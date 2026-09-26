@@ -18,7 +18,7 @@ sluis is three layers: upstream, gate, downstream (ADR-0003), in one binary (ADR
 ## Assumptions to confirm
 
 - **Publishing is out of scope for v1.** The `api` field in cargo's `config.json` stays empty (spike 001, finding 8).
-- **Plain HTTP between the layers until M4.** They run on loopback until the server leaves the machine; The control plane, configuration files and enrollment by one-time code arrive in E9, mTLS with the public server in E10, the OIDC exchange for CI jobs in E11, and human access beyond the configuration files (private access, local accounts, Okta SSO) in E12.
+- **Plain HTTP between the layers until M4.** They run on loopback until the server leaves the machine. The control plane, configuration files and enrollment by one-time code arrive in E9, mTLS with the public server in E10, the OIDC exchange for CI jobs in E11, and human access beyond the configuration files (private access, local accounts, Okta SSO) in E12.
 
 ---
 
