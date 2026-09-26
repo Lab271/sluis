@@ -28,7 +28,7 @@ The local proxy always talks to a central, never to upstream (spec 001, Req 6), 
 
 *Stories:*
 
-1. **Workspace and binaries.** `sluis-core` (library), `sluis` (local), `sluis-central` (server) (ADR-0007). Makefile gates and CI: `test`, `lint`, `fmt`, `deny`, `vet`, `mvl-check`.
+1. **Workspace and binaries.** `sluis-core` (library), `sluis` (local), `sluis-central` (server) (ADR-0006). Makefile gates and CI: `test`, `lint`, `fmt`, `deny`, `vet`, `mvl-check`.
 2. **HTTP core.** The spike's server, client, parsers and chunked decoding carried into `sluis-core`, with `#[mvl::total]` parsers, request limits and **fail-fast timeouts** so a stall never hangs a build (finding 11).
 3. **Cargo sparse protocol in `sluis`.** Local `config.json` (`dl` back to sluis, no `api`), index and download routes, conditional requests passed through.
 4. **Light central.** `sluis-central` as a temporary pass-through to crates.io, running on localhost. `sluis` forwards to it instead of to upstream.
@@ -43,7 +43,7 @@ The local proxy always talks to a central, never to upstream (spec 001, Req 6), 
 
 1. **Content-addressed cache** in `sluis`, digest re-checked on every read.
 2. **Verification against the index.** Every crate is checked against the index `cksum` before it's cached or served; `Tainted` becomes `Verified` only there (ADR-0004, finding 7).
-3. **Test server for adversarial cases.** A temporary local server, started by tests, that serves a genuine index entry with a tampered crate, a forced 404 or 502, or a stall (ADR-0006).
+3. **Test server for adversarial cases.** A temporary local server, started by tests, that serves a genuine index entry with a tampered crate, a forced 404 or 502, or a stall (ADR-0005).
 4. **Offline mode and `sluis prefetch`.** Finding 12 makes this natural for cargo: with a lockfile and a warm cache, cargo needs nothing.
 5. **Local protection.** Per-user token and `Host` header check (spec 001, Req 5).
 
@@ -122,4 +122,4 @@ Each language arrives with M1 and M2 already in place: cache, verification, offl
 
 ## Testing across the plan
 
-Every MVP is tested against the **real** registries with the real clients (ADR-0006). From E1 on, `sluis` and `sluis-central` run natively on the same machine in the end-to-end tests. The temporary local test server (E2, story 3) covers what the real upstream can't produce on demand. Central moves into a container in E9.
+Every MVP is tested against the **real** registries with the real clients (ADR-0005). From E1 on, `sluis` and `sluis-central` run natively on the same machine in the end-to-end tests. The temporary local test server (E2, story 3) covers what the real upstream can't produce on demand. Central moves into a container in E9.

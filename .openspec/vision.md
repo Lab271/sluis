@@ -16,7 +16,7 @@ sluis is a **sovereign software supply chain proxy**. Every package a developer 
 
 ## How it works
 
-Two binaries (ADR-0007):
+Two binaries (ADR-0006):
 
 - **`sluis`** runs on every developer machine and CI runner. It speaks the native registry protocols on a loopback port, keeps a content-addressed cache, works offline, and talks only to central.
 - **`sluis-central`** runs once per organization. It is the only component that talks to the public registries. It fetches each artifact once, verifies it, computes its facts, stores it, and serves each team under its own path with the team's policy applied.
@@ -46,7 +46,7 @@ Spike 001 put cargo through a pass-through proxy against the real crates.io and 
 - **The safest Rust we can write.** Minimal dependencies (ADR-0001): TLS and crypto from rustls with ring, everything else written in-tree. Security properties are checked at compile time with mvl-rust (ADR-0004): upstream bytes are `Tainted` until hash verification makes them `Verified`, policy evaluation has no effects, parsers never panic, and there is no `unsafe`.
 - **Generation over libraries.** Writing a small, audited implementation is often cheaper than trusting an external maintainer forever. sluis applies to itself what it enforces for others.
 - **Sovereign by construction.** Everything sluis needs runs on infrastructure you choose. Nothing in it phones home, and its own supply chain is as small as we can make it.
-- **Real upstreams in tests** (ADR-0006), with a temporary local test server only for the cases the real world can't produce on demand.
+- **Real upstreams in tests** (ADR-0005), with a temporary local test server only for the cases the real world can't produce on demand.
 
 ## Scope
 

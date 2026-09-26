@@ -1,4 +1,4 @@
-# 0007: Two binaries, one workspace
+# 0006: Two binaries, one workspace
 
 **Status:** Accepted · **Date:** 2026-09-26
 
