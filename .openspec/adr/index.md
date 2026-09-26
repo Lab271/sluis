@@ -9,4 +9,4 @@
 | [0005](0005-testing-strategy.md) | Testing: real registries, a temporary test server, the adversarial suite as acceptance | Accepted |
 | [0006](0006-one-binary-three-layers.md) | One binary, three layers, a slim downstream build later; XDG file locations | Accepted |
 | [0007](0007-public-server-identity-ci.md) | A public server for sluis clients only; mTLS and OIDC identity; sluis in every CI job, with lockfile audit and safe caching | Accepted |
-| [0008](0008-two-listeners-sso.md) | Two listeners: a one-way, read-only data plane and a control plane on 443 with Okta SSO, CLI and machine calls; roles, enrollment, configuration files as the emergency route | Accepted |
+| [0008](0008-two-listeners-sso.md) | A one-way data plane, a control plane, and a cascade of human access: configuration files, private only, local accounts with one-time codes, Okta SSO | Accepted |

@@ -233,7 +233,7 @@ The server SHALL publish policy, release state and facts as signed (Ed25519), ve
 
 ### Requirement 14: Two listeners [MUST]
 
-The server SHALL separate a **data plane** on a dedicated proxy port from a **control plane** on the management port (443), with separate limits and threads (ADR-0008). The data plane SHALL be one-way and read-only: it SHALL accept only `GET` and `HEAD` for artifacts, metadata and snapshots, SHALL NOT set cookies or serve HTML, and SHALL change no server state. Every state change SHALL go through the control plane: the admin API for the browser and the CLI, enrollment, the OIDC exchange for CI jobs and audit-log upload. Browser sessions SHALL use CSRF protection and strict security headers; the CLI SHALL use bearer tokens.
+The server SHALL separate a **data plane** on a dedicated proxy port from a **control plane** on the management port (443), with separate limits and threads (ADR-0008). The data plane SHALL be one-way and read-only: it SHALL accept only `GET` and `HEAD` for artifacts, metadata and snapshots, SHALL NOT set cookies or serve HTML, and SHALL change no server state. Every state change SHALL go through the control plane: machine calls (enrollment, the OIDC exchange for CI jobs, audit-log upload) and human access at the deployment's access level (Req 15). Browser sessions SHALL use CSRF protection and strict security headers; the CLI SHALL use bearer tokens.
 
 **Implementation:** `crates/sluis/src/server/listeners.rs`
 
@@ -253,35 +253,59 @@ The server SHALL separate a **data plane** on a dedicated proxy port from a **co
 
 **Tests:** `tests/e2e/listeners.rs::data_plane_read_only`
 
-### Requirement 15: SSO, enrollment and roles [MUST]
+### Requirement 15: Access cascade, enrollment and roles [MUST]
 
-The management port SHALL authenticate people through OIDC, with Okta as the first supported identity provider: authorization code flow with PKCE in the browser, device authorization flow for `sluis login` and `sluis admin`. `sluis login` SHALL issue a short-lived client certificate for the proxy port. Roles (security admin, security analyst, team lead, auditor, developer and CI) SHALL be derived from identity-provider groups. The baseline, the exclusion list and the kill switch SHALL be stored as configuration files on the server, which the management API writes to; the server SHALL reload them on `SIGHUP` or restart, log a diff of every change, and publish a new signed snapshot. An opt-in username, password and one-time-code account MAY be enabled for organizations without shell access; it SHALL be off by default, SHALL only operate the kill switch and the exclusion list, and every use SHALL alert.
+The server SHALL support four levels of human access, chosen per deployment, each including the levels below it (ADR-0008): **(0)** configuration files on the server as the single source of truth, with `sluis admin` on the server itself and reload on `SIGHUP` or restart, logging a diff and publishing a new signed snapshot; **(1)** human access to the control plane bound to loopback or a private network only; **(2)** local accounts with password (PBKDF2-HMAC-SHA256) and a time-based one-time code, required for admin roles, with rate limiting and lockout; **(3)** SSO through OIDC, Okta first, with the authorization code flow with PKCE in the browser and the device flow for the CLI. Machine calls (enrollment, the OIDC exchange, audit-log upload) SHALL be available regardless of the level. Enrollment SHALL issue a short-lived client certificate, through a one-time enrollment code at levels 0 to 2 and through SSO at level 3. Roles (security admin, security analyst, team lead, auditor, developer and CI) SHALL come from the configuration files for local accounts and from identity-provider groups under SSO.
 
-**Implementation:** `crates/sluis/src/identity/sso.rs`, `crates/sluis/src/identity/enroll.rs`, `crates/sluis/src/identity/roles.rs`, `crates/sluis/src/server/config_reload.rs`
+**Implementation:** `crates/sluis/src/server/config_reload.rs`, `crates/sluis/src/identity/local.rs`, `crates/sluis/src/identity/sso.rs`, `crates/sluis/src/identity/enroll.rs`, `crates/sluis/src/identity/roles.rs`
 
-#### Scenario: enrollment through Okta
-
-- GIVEN a developer in the Okta group for developers
-- WHEN `sluis login` completes the device flow
-- THEN the developer's downstream holds a client certificate valid for days, and the audit log records the person
-
-**Tests:** `tests/e2e/sso.rs::login_issues_short_lived_cert`
-
-#### Scenario: a team lead can't loosen the baseline
-
-- GIVEN a team lead signed in through SSO
-- WHEN they try to change the security baseline
-- THEN the management API refuses with 403
-
-**Tests:** `tests/e2e/sso.rs::team_lead_cannot_change_baseline`
-
-#### Scenario: emergency change when Okta is down
+#### Scenario: emergency change through the configuration files
 
 - GIVEN the identity provider is unreachable
 - WHEN an operator edits the kill-switch file on the server and sends `SIGHUP`
 - THEN the upstream is cut, the reload is logged with a diff, and downstreams see the change in their next snapshot
 
 **Tests:** `tests/e2e/config_reload.rs::kill_switch_by_file`
+
+#### Scenario: level 1 exposes no public login
+
+- GIVEN a server configured at level 1
+- WHEN a browser from outside the private network requests the web interface
+- THEN no connection is accepted for human access, while a CI job's OIDC exchange on the control plane still succeeds
+
+**Tests:** `tests/e2e/access_levels.rs::level_1_no_public_login`
+
+#### Scenario: an admin without a one-time code is refused
+
+- GIVEN a server at level 2 and a security admin with a correct password
+- WHEN they sign in without a valid one-time code
+- THEN the sign-in fails, and repeated failures lock the account
+
+**Tests:** `tests/e2e/access_levels.rs::admin_requires_otp`
+
+#### Scenario: enrollment with a one-time code
+
+- GIVEN an enrollment code issued with `sluis admin enroll --for build-agent-7`
+- WHEN a machine runs `sluis login --code` with it, and later tries the same code again
+- THEN the first attempt yields a client certificate valid for days, recorded for `build-agent-7`, and the second is refused
+
+**Tests:** `tests/e2e/enroll.rs::one_time_code`
+
+#### Scenario: enrollment through Okta
+
+- GIVEN a server at level 3 and a developer in the Okta group for developers
+- WHEN `sluis login` completes the device flow
+- THEN the developer's downstream holds a client certificate valid for days, and the audit log records the person
+
+**Tests:** `tests/e2e/sso.rs::login_issues_short_lived_cert`
+
+#### Scenario: a team lead can't change the baseline
+
+- GIVEN a team lead signed in at level 2 or 3
+- WHEN they try to change the security baseline
+- THEN the admin API refuses with 403
+
+**Tests:** `tests/e2e/access_levels.rs::team_lead_cannot_change_baseline`
 
 ### Requirement 16: Management API [MUST]
 
