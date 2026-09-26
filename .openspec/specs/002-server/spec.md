@@ -61,7 +61,7 @@ The gate SHALL enforce the security baseline, loaded from a policy file kept in 
 
 ### Requirement 4: Baseline gates [MUST]
 
-The baseline SHALL support these gates: the **delay rule** as the quarantine period (a version is released only when it's at least *N* days old, and metadata downward omits younger versions with a changed ETag); an **exclusion list**, maintained through an admin interface (package, optional version range, reason, timestamp); **dependency confusion** (a name in an internal namespace never resolves upstream); **malware advisories** from OSV.dev (`MAL-`), always blocking; and **vulnerabilities** from OSV.dev above a severity threshold.
+The baseline SHALL support these gates: the **delay rule** as the quarantine period (a version is released only when it's at least *N* days old, and metadata downward omits younger versions with a changed ETag; publish time from the registry where it carries one, otherwise the source chosen in spike 003, falling back to the time the gate first saw the version); an **exclusion list**, maintained through `sluis admin` and later the admin API (package, optional version range, reason, timestamp); **dependency confusion** (a name in an internal namespace never resolves from a public registry, only from the internal upstream, Req 20); **malware advisories** from OSV.dev (`MAL-`), always blocking; **vulnerabilities** from OSV.dev above a severity threshold; and a **typosquat score** (edit distance against the most popular names in that registry) above a threshold.
 
 **Implementation:** `crates/sluis-core/src/gate/gates.rs`, `crates/sluis/src/admin.rs`
 
@@ -75,8 +75,8 @@ The baseline SHALL support these gates: the **delay rule** as the quarantine per
 
 #### Scenario: dependency confusion is blocked
 
-- GIVEN the internal namespace prefix `sbp-` and a public crate `sbp-utils` on crates.io
-- WHEN a downstream requests `sbp-utils`
+- GIVEN the internal namespace prefix `acme-`, no internal registry serving `acme-tools`, and a public crate `acme-tools` on crates.io
+- WHEN a downstream requests `acme-tools`
 - THEN the gate never resolves it from upstream
 
 **Tests:** `tests/e2e/gates.rs::dependency_confusion`
@@ -135,7 +135,7 @@ The server SHALL store every artifact once, content-addressed, in a filesystem o
 
 ### Requirement 7: Survives upstream [MUST]
 
-Layer 1 SHALL keep every artifact a build has used, together with the metadata needed to resolve it, for as long as it's referenced. An upstream removal SHALL be treated as a signal, not a delete: removals for security reasons enter the exclusion list; other removals are kept and flagged for review.
+Layer 1 SHALL keep every artifact a build has used, together with the metadata needed to resolve it, for as long as it's referenced. An upstream removal SHALL be treated as a signal, not a delete: removals for security reasons enter the exclusion list; other removals are kept and flagged for review. **Recall overrides retention:** a recalled or blocked artifact SHALL stay in the mirror as evidence and SHALL NOT be served, however long it's kept (ADR-0003).
 
 **Implementation:** `crates/sluis-core/src/upstream/retention.rs`
 
@@ -146,6 +146,14 @@ Layer 1 SHALL keep every artifact a build has used, together with the metadata n
 - THEN downstreams still resolve and download it, and the server flags it for review
 
 **Tests:** `tests/e2e/retention.rs::unpublish_is_signal`
+
+#### Scenario: a recalled artifact is kept but never served
+
+- GIVEN a crate that builds have used and that is later recalled after a malware advisory
+- WHEN a downstream requests it, and when an operator inspects the mirror
+- THEN the request is refused with the advisory named, and the artifact is still in the mirror, marked recalled
+
+**Tests:** `tests/e2e/retention.rs::recall_overrides_retention`
 
 ### Requirement 8: Kill switch per upstream [MUST]
 
@@ -177,7 +185,7 @@ The gate SHOULD support an expedite request that, after approval by the security
 
 ### Requirement 10: Blast radius, history and SBOM [SHOULD]
 
-From the audit logs and artifact records, the server SHOULD answer which machines, CI jobs and builds fetched a given artifact version and when, and whether it was already known to be bad when it was cached. It SHOULD offer an **SBOM enrichment** API that takes a build-time SBOM (Syft, cdxgen) and returns, per component, whether it came through sluis and with which facts; and it SHOULD match new advisories against the SBOMs of deployed applications.
+From the audit logs and artifact records, the server SHOULD answer which machines, CI jobs and builds fetched a given artifact version and when, and whether it was already known to be bad when it was cached. It SHOULD offer an **SBOM enrichment** API that takes a build-time SBOM (Syft, cdxgen) and returns, per component, whether it came through sluis and with which facts; and it SHOULD feed Dependency-Track with those enriched SBOMs, so new advisories are correlated with deployed applications there rather than in sluis.
 
 **Implementation:** `crates/sluis/src/blast.rs`, `crates/sluis/src/sbom_enrich.rs`
 
@@ -199,13 +207,13 @@ From the audit logs and artifact records, the server SHOULD answer which machine
 
 ### Requirement 11: Wider mirror scope [MAY]
 
-Layer 1 MAY mirror container images (OCI), CI actions, the git sources of direct dependencies (into Forgejo), and the Nix binary cache, under the same retention and kill-switch rules. This is out of scope for the first release.
+Layer 1 MAY mirror CI actions, the git sources of direct dependencies (into Forgejo), and the Nix binary cache, under the same retention, recall and kill-switch rules. This is out of scope for the first release. Container images (OCI) are planned as their own epic (plan, E13) and will get their own requirements after its build-or-integrate spike.
 
 **Implementation:** _planned_
 
 ### Requirement 12: The remaining facts [SHOULD]
 
-The gate SHOULD compute, once per artifact version: a typosquat score (edit distance against the most popular names in that registry), install-time code (npm lifecycle scripts, Python build hooks and `.pth` files, Rust `build.rs`), OpenSSF Scorecard where available, licence, upstream publish time, and a risk score combining maintenance, CVE history and origin. Facts SHALL be recorded in the artifact record and published in signed fact snapshots, so downstreams can apply team rules over them.
+The gate SHOULD compute, once per artifact version, beyond the baseline facts of Req 4: install-time code (npm lifecycle scripts, Python build hooks and `.pth` files, Rust `build.rs`), OpenSSF Scorecard where available, licence, upstream publish time, and a risk score combining maintenance, CVE history and origin. Facts SHALL be recorded in the artifact record and published in signed fact snapshots, so downstreams can apply team rules over them.
 
 **Implementation:** `crates/sluis-core/src/gate/facts/`
 
@@ -320,3 +328,68 @@ The management port SHALL expose an API, used by `sluis admin` and by a thin ser
 - THEN the version stays in quarantine
 
 **Tests:** `tests/e2e/admin.rs::breakglass_needs_second_approver`
+
+### Requirement 17: Key management and rotation [MUST]
+
+The server SHALL generate and protect its signing key (for snapshots and sidecars) and its client-certificate CA, SHALL rotate them on a schedule with an overlap period in which downstreams trust both the old and the new key, and SHALL support an emergency rotation after a suspected compromise that downstreams follow without a reinstall.
+
+**Implementation:** `crates/sluis/src/keys.rs`
+
+#### Scenario: a scheduled rotation doesn't interrupt anyone
+
+- GIVEN downstreams that trust the current signing key
+- WHEN the server rotates to a new key
+- THEN snapshots signed with either key are accepted during the overlap, and only the new key afterwards
+
+**Tests:** `tests/e2e/keys.rs::rotation_with_overlap`
+
+#### Scenario: an emergency rotation
+
+- GIVEN a signing key reported as compromised
+- WHEN the operator runs the emergency rotation
+- THEN downstreams reject snapshots signed with the old key from their next poll, and accept the new key
+
+**Tests:** `tests/e2e/keys.rs::emergency_rotation`
+
+### Requirement 18: Protocol versioning [MUST]
+
+Every request between layers SHALL carry the protocol version. A downstream and a server of adjacent versions SHALL work together; an incompatible pair SHALL refuse with a body that names both versions and what to upgrade.
+
+**Implementation:** `crates/sluis-core/src/protocol/version.rs`
+
+#### Scenario: an old downstream meets a new server
+
+- GIVEN a downstream one protocol version behind the server
+- WHEN it fetches, polls snapshots and uploads its audit log
+- THEN everything works; two versions behind, it's refused with an upgrade message
+
+**Tests:** `tests/e2e/protocol_version.rs::adjacent_versions_interoperate`
+
+### Requirement 19: Backup and restore [MUST]
+
+The server SHALL support a consistent backup of its store, artifact records, configuration and keys, and a restore onto a new machine that downstreams accept without re-enrollment.
+
+**Implementation:** `crates/sluis/src/backup.rs`
+
+#### Scenario: a restored server serves what was kept
+
+- GIVEN a backup taken from a server that has served real projects
+- WHEN it's restored onto a fresh machine and downstreams are pointed at it
+- THEN every project whose dependencies were kept still builds, and recalled artifacts are still refused
+
+**Tests:** `tests/e2e/backup.rs::restore_serves_kept`
+
+### Requirement 20: Internal upstream [MUST]
+
+Layer 1 SHALL support internal registries as additional upstreams, each bound to one or more internal namespaces. Names in an internal namespace SHALL resolve only from that internal upstream, and SHALL pass the same quarantine, record and audit as public artifacts.
+
+**Implementation:** `crates/sluis-core/src/upstream/internal.rs`
+
+#### Scenario: an internal crate resolves from the internal registry only
+
+- GIVEN an internal namespace prefix `acme-`, an internal registry that serves `acme-utils`, and a public crate `acme-utils` on crates.io
+- WHEN a downstream resolves `acme-utils`
+- THEN it gets the internal crate, and the public one is never fetched
+
+**Tests:** `tests/e2e/internal_upstream.rs::internal_namespace_wins`
+

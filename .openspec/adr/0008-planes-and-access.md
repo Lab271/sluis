@@ -55,6 +55,7 @@ OIDC and local accounts need JSON parsing, JWT validation, password hashing and 
 ## Consequences
 
 - A compromised or hostile downstream can only read on the data plane; every write passes the control plane's authentication, limits and audit.
+- The control plane exists from the moment writes do: it starts minimal, carrying only audit-log upload, when the layers first split (plan, E3), and becomes complete with management and access (E7, E9).
 - Browser vulnerabilities can't reach the artifact path, and a flood on one port can't starve the other.
 - A deployment exposes exactly the human surface it chose: at levels 0 and 1 there's no public login form at all.
 - Okta is a dependency for SSO and SSO-based enrollment, never for builds, and every lower level is a tested way around it.

@@ -8,7 +8,8 @@ Specifications and architectural decisions for **sluis**, a sovereign software s
 
 Block compromised packages from reaching developer machines and CI, without slowing developers down and without depending on any single upstream service.
 
-- **Default allow, quarantine, recall.** No human approval per package (unless a team opts in).
+- **A developer tool first.** Resolving through sluis pins every artifact by hash; CI then installs exactly those bytes and is protected by auditing its lockfiles.
+- **Default allow, quarantine, recall.** No human approval per package (unless a team opts in); a recall reaches every lockfile that pins a version found malicious later.
 - **Facts once, policy per team.** The expensive work (hashing, advisories, scoring) happens once, in the gate. Teams only tighten the security baseline, in their own downstream.
 - **Survives upstream.** What a build has used is kept forever. Each upstream has a kill switch.
 - **Works anywhere.** A laptop builds on a plane; any CI system uses it over the public internet, without a VPN and never anonymously.
@@ -33,14 +34,14 @@ One binary runs any combination of layers (ADR-0006):
 |---|---|---|
 | **Everything in one process** | 1 + 2 + 3 | Development, tests, solo use |
 | **Server** | 1 + 2 | Public internet, one per organization, redundant |
-| **Downstream** | 3 | Every laptop, every CI job (`sluis ci`), and optional team deployments |
+| **Downstream** | 3 | Every laptop, optional team deployments, and CI jobs that use the CI proxy (`sluis ci`); every CI job runs `sluis audit` |
 
 The server has two listeners (ADR-0008): a **one-way, read-only data plane** on the proxy port, where only sluis downstreams fetch content, authenticated with mTLS or a short-lived token; and a **control plane** on 443 for every state change: machine calls (enrollment, the OIDC exchange, audit-log upload) and human access in a cascade of four levels, from configuration files on the server, through private-only access and local accounts with one-time codes, up to Okta SSO. Native tools only ever talk to a downstream on `127.0.0.1` (ADR-0007).
 
 ## Vision and plan
 
 - [vision.md](vision.md): the problem, what sluis promises, how it works, how bad packages are found, and what spike 001 taught us.
-- [plan.md](plan.md): four milestones, twelve epics, six MVPs, from working to working, Rust first.
+- [plan.md](plan.md): five milestones, thirteen epics, ten MVPs, from working to working, Rust first.
 
 ## Decisions
 
@@ -50,7 +51,7 @@ See [adr/index.md](adr/index.md).
 
 | Spec | Scope |
 |---|---|
-| [001-downstream](specs/001-downstream/spec.md) | Layer 3: registry protocols, cache, offline, team rules, lockfile audit, CI |
-| [002-server](specs/002-server/spec.md) | Layers 1 and 2: upstream, quarantine, gates, facts, SBOM, identity, sovereignty |
+| [001-downstream](specs/001-downstream/spec.md) | Layer 3: registry protocols, universal hashes, cache, offline, team rules, lockfile audit, CI |
+| [002-server](specs/002-server/spec.md) | Layers 1 and 2: upstream and internal upstreams, quarantine, gates, facts, SBOM, identity, keys, backup, sovereignty |
 
 Specs are in draft. `**Implementation:**` and `**Tests:**` lines name the *planned* paths; they become real links as the code lands.

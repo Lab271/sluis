@@ -21,8 +21,8 @@ The real upstream can't produce every case on demand. Spike 001 needed a tampere
 | 1. Unit | Pure functions: parsers, URL rewriting, policy evaluation, cache addressing | `cargo test` | Correctness; property tests on parsers |
 | 2. End-to-end, native | **Real** cargo (later npm, uv, pip, go) → a downstream (`sluis proxy`) → a server (`sluis server`), both native on one machine → the real registry; and the same with all layers in one `sluis dev` process. Each test runs with its own temporary `HOME` and XDG directories. | `make e2e` | The real clients work with minimal config; everything goes through the gate |
 | 3. Adversarial | The same topology with the temporary test server, or with outbound traffic denied | `make e2e` | Every gate refuses what it must |
-| 4. Server in a container | Downstream native; server and Garage (S3) in a container (from E10) | `make e2e-container` | A real network boundary, mTLS and OIDC exchange, real S3 storage |
-| 5. Egress proof | Clients in a container on an `--internal` network with no route to the internet; only sluis is reachable (from E10) | CI | Nothing bypasses the proxy |
+| 4. Server in a container | Downstream native; server and Garage (S3) in a container (from E8) | `make e2e-container` | A real network boundary, mTLS and OIDC exchange, real S3 storage |
+| 5. Egress proof | Clients in a container on an `--internal` network with no route to the internet; only sluis is reachable (from E8) | CI | Nothing bypasses the proxy |
 
 **The adversarial suite is the acceptance test.** Each gate gets a case that must be refused, added in the epic that introduces the gate:
 
@@ -34,7 +34,9 @@ The real upstream can't produce every case on demand. Spike 001 needed a tampere
 - policy older than 10 minutes, via an **injectable clock** (a generic parameter, not a trait object)
 - offline mode with an artifact that isn't cached
 - a stalled upstream, which must fail fast instead of hanging the client
-- a lockfile entry that's recalled in the latest snapshot, with every artifact already cached
+- a lockfile entry that's recalled in the latest snapshot, with every artifact already cached, and a recalled artifact that is still kept in the mirror (it must never be served)
+- a lockfile entry the gate has never seen, and one younger than the delay
+- a cargo git dependency, and a container image reference without a digest, both flagged by the audit
 - later: a typosquat name, install-time code under a policy that forbids it, dependency confusion, a connection to the server without a client certificate or with an expired token, a team rule that tries to loosen the baseline, an upstream cut by the kill switch, a poisoned entry in a restored CI cache
 
 **CI gates:** `cargo test`, `cargo mvl check`, `cargo-deny`, `cargo-vet`, `cargo fmt --check`, `cargo clippy`. Later: `cargo-mutants` on the policy engine and fuzzing of every parser.
@@ -44,4 +46,4 @@ The real upstream can't produce every case on demand. Spike 001 needed a tampere
 - Tests that touch the real registries need network access and can be affected by upstream availability. They're marked as such, so CI can retry them and a laptop without network can skip them.
 - Protocol drift upstream shows up in normal test runs instead of in a separate smoke test.
 - Every adversarial case needs a small server script. That's cheaper than maintaining a fake registry.
-- Levels 4 and 5 need a container runtime and arrive with E10; levels 1 to 3 run anywhere.
+- Levels 4 and 5 need a container runtime and arrive with E8; levels 1 to 3 run anywhere.

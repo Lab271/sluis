@@ -1,178 +1,231 @@
 # Plan
 
-sluis is built **from working to working**: every MVP is a system that works end to end against the real registries and that somebody could actually use. Rust (cargo) goes deep before any other language goes wide, and the gate becomes real before the second language arrives.
+sluis is built **from working to working**: every MVP is a system that works end to end against the real registries and that somebody could actually use.
 
-**Four milestones, twelve epics, six MVPs.** Epics become GitHub issues with the `epic` label; their stories become sub-issues that cite spec requirements (`Refs: 001/Req-3`).
+sluis is **a developer tool first**. A developer resolves through sluis; the lockfile records each artifact's hash; every later install, in CI or on another machine, gets exactly those bytes. So protecting the moment of resolution protects everything downstream of it, and CI is covered by **auditing lockfiles**, not by proxying every download. Sharing a server, a CI proxy, LLM advice and containers are value added on top.
 
-| Milestone | Epics | MVP at the end |
+Rust (cargo) and JavaScript (npm) go first, together: Rust because its protocol is the cleanest to get the architecture right, JavaScript because that's where the big attacks happen, and because two ecosystems from the start keep the gate from being shaped around one.
+
+**Five milestones, thirteen epics, ten MVPs.** Epics become GitHub issues with the `epic` label; their stories become sub-issues that cite spec requirements (`Refs: 001/Req-3`). Every MVP names a **value signal**: the thing to measure to know it's delivering.
+
+| Milestone | Epics | MVPs |
 |---|---|---|
-| **M1: All layers in one process, for Rust** | E1 Straight through, E2 Downstream cache and offline | **MVP 1** cargo through sluis · **MVP 2** cached, verified, offline |
-| **M2: The gate, for Rust** | E3 Quarantine core, E4 First protection | **MVP 3** the gate verifies, records and keeps · **MVP 4** compromised versions stay out |
-| **M3: More languages** | E5 JavaScript, E6 Python, E7 Go | **MVP 5** four languages, all protected |
-| **M4: Shared and sovereign** | E8 Facts, SBOM and team rules, E9 Control plane and management, E10 Public server and sovereignty, E11 CI/CD, E12 Human access and SSO (in parallel with E10 and E11) | **MVP 6** one public server for the organization, every CI job behind it |
+| **M1: Local, for Rust and JavaScript** | E1 Straight through, E2 Cache, universal hashes and offline | **MVP 1** cargo and npm through sluis · **MVP 2** cached, verified, offline |
+| **M2: The gate, for Rust and JavaScript** | spike 003, E3 Quarantine core, E4 Protection and audit | **MVP 3** the gate verifies and keeps · **MVP 4** compromised versions stay out, on laptops and in CI |
+| **M3: More languages** | E5 Python, E6 Go | **MVP 5** four languages protected |
+| **M4: Shared** | E7 Control plane and management, E8 Shared server, E9 Human access and SSO | **MVP 6** one server for the organization, on its own network · **MVP 7** public, with SSO |
+| **M5: Added value** | E10 Facts and SBOM, E11 CI/CD proxy, E12 LLM regeneration advisor, E13 Containers (OCI) | **MVP 8** every team and CI job behind sluis · **MVP 9** sluis advises what to regenerate · **MVP 10** containers through sluis |
 
 ## Topology from day one
 
-sluis is three layers: upstream, gate, downstream (ADR-0003), in one binary (ADR-0006). From the first commit, a native tool talks to layer 3 on loopback, layer 3 talks to layer 2, and only layer 1 talks to the registry: `cargo → downstream → gate → upstream → crates.io`. In M1 all three run in one `sluis dev` process with the gate as a pass-through; in M2 the gate becomes real and the layers split into `sluis server` and `sluis proxy`, still on one machine; in M4 the server goes public.
+sluis is three layers: upstream, gate, downstream (ADR-0003), in one binary (ADR-0006). From the first commit, a native tool talks to layer 3 on loopback, layer 3 talks to layer 2, and only layer 1 talks to the registry: `cargo → downstream → gate → upstream → crates.io`. In M1 all three run in one `sluis dev` process with the gate as a pass-through; in M2 the gate becomes real and the layers split into `sluis server` and `sluis proxy`, still on one machine; in M4 the server is shared, first on the organization's own network, then publicly.
 
 ## Assumptions to confirm
 
-- **Publishing is out of scope for v1.** The `api` field in cargo's `config.json` stays empty (spike 001, finding 8).
-- **Plain HTTP between the layers until M4.** They run on loopback until the server leaves the machine. The control plane, configuration files and enrollment by one-time code arrive in E9, mTLS with the public server in E10, the OIDC exchange for CI jobs in E11, and human access beyond the configuration files (private access, local accounts, Okta SSO) in E12.
+- **Publishing is out of scope for v1.** The `api` field in cargo's `config.json` stays empty (spike 001, finding 8); internal packages come from an internal upstream (E4).
+- **Plain HTTP between the layers until M4.** They run on loopback until the server leaves the machine. The control plane starts minimal in E3 (machine calls only) and becomes complete in E7; mTLS arrives in E8, human access over the network in E9, the OIDC exchange for CI jobs in E11.
 
 ---
 
-## M1: All layers in one process, for Rust
+## M1: Local, for Rust and JavaScript
 
 ### E1: Straight through
 
 *Stories:*
 
 1. **Workspace and binary.** `sluis-core` (library) and `sluis` (binary), with the layers as cargo features `upstream`, `gate`, `downstream` (ADR-0006). Makefile gates and CI: `test`, `lint`, `fmt`, `deny`, `vet`, `mvl-check`.
-2. **HTTP core, built to face the internet.** The spike's server, client, parsers and chunked decoding carried into `sluis-core`, with `#[mvl::total]` parsers, header and body limits, **fail-fast timeouts** (a stall must never hang a build, finding 11) and a first fuzz target.
+2. **HTTP core.** The spike's server, client, parsers and chunked decoding carried into `sluis-core`, with `#[mvl::total]` parsers, header and body limits, **fail-fast timeouts** (a stall must never hang a build, finding 11) and a first fuzz target. Internet-grade hardening follows in E8.
 3. **Cargo in layer 3.** The sparse index and downloads on loopback, a local `config.json` (`dl` back to sluis, no `api`), conditional requests passed through.
-4. **Layers 1 and 2 as pass-through.** `sluis dev` runs all three layers in one process; layer 1 fetches from crates.io, layer 2 releases everything for now. The layers talk through the same protocol they'll use across machines.
-5. **`sluis setup` / `sluis setup --undo`** for cargo, with what it changed recorded under `$XDG_STATE_HOME/sluis` so undo restores it byte for byte. All sluis files follow XDG.
-6. **Errors that explain.** Every refusal or upstream failure returns a body that says why, because that text is what cargo shows the developer (finding 16).
+4. **npm in layer 3.** Packuments with `dist.tarball` rewritten to sluis (the URL rewriting cargo didn't need), scoped packages, abbreviated metadata. A small in-tree JSON parser, `#[mvl::total]`.
+5. **Layers 1 and 2 as pass-through.** `sluis dev` runs all three layers in one process; layer 1 fetches from crates.io and the npm registry, layer 2 releases everything for now. The layers talk through the same protocol they'll use across machines.
+6. **`sluis setup` / `sluis setup --undo`** for cargo and npm, with what it changed recorded under `$XDG_STATE_HOME/sluis` so undo restores it byte for byte. All sluis files follow XDG.
+7. **Errors that explain.** Every refusal or upstream failure returns a body that says why, because that text is what cargo and npm show the developer (finding 16).
 
-> **MVP 1: cargo through sluis.** After `sluis setup`, `cargo build` on a real project resolves through `sluis dev` against crates.io, and all gates pass in CI.
+> **MVP 1: cargo and npm through sluis.** After `sluis setup`, `cargo build` and `npm ci` on real projects resolve through `sluis dev`, and all gates pass in CI.
+> *Value signal:* every package a developer installs is visible in one log.
 
-### E2: Downstream cache and offline
+### E2: Cache, universal hashes and offline
 
 *Stories:*
 
-1. **Content-addressed store** in `$XDG_CACHE_HOME/sluis`, digest re-checked on every read.
-2. **Verification against the index.** Every crate is checked against the index `cksum` before it's stored or served; `Tainted` becomes `Verified` only there (ADR-0004, finding 7).
-3. **Test server for adversarial cases.** A temporary local server, started by tests, that serves a genuine index entry with a tampered crate, a forced 404 or 502, or a stall (ADR-0005).
-4. **Offline mode and `sluis prefetch`.** Finding 12 makes this natural for cargo: with a lockfile and a warm cache, cargo needs nothing.
-5. **Local protection.** Per-user token and `Host` header check (spec 001, Req 5).
+1. **Universal hashes.** Every artifact is identified by sluis's own SHA-256 of its bytes, and every native hash is recorded alongside: cargo's SHA-256 `cksum`, npm's SHA-512 `integrity`, later PyPI's SHA-256 and Go's `h1:` (computed over the module zip's contents). One identity across languages; each lockfile checked with its own hash.
+2. **Content-addressed store** in `$XDG_CACHE_HOME/sluis`, digest re-checked on every read; a digest is served only when current metadata or a lockfile references it.
+3. **Verification against the upstream-published hash** before anything is stored or served; `Tainted` becomes `Verified` only there (ADR-0004, finding 7).
+4. **Test server for adversarial cases.** A temporary local server, started by tests, that serves genuine metadata with a tampered artifact, a forced 404 or 502, or a stall (ADR-0005).
+5. **Offline mode and `sluis prefetch`.** Finding 12 makes this natural: with a lockfile and a warm cache, the package manager needs nothing.
+6. **Local protection.** Per-user token and `Host` header check (spec 001, Req 5).
 
-> **MVP 2: cached, verified, offline.** A project builds on a plane after `sluis prefetch`, and a tampered crate from the test server is refused before cargo sees it.
+> **MVP 2: cached, verified, offline.** A project builds on a plane after `sluis prefetch`, and a tampered artifact from the test server is refused before the package manager sees it.
+> *Value signal:* builds that succeed offline; artifacts refused for integrity.
 
-## M2: The gate, for Rust
+## M2: The gate, for Rust and JavaScript
+
+**Spike 003 comes first** (issue #4): the crates.io sparse index has no publish time, so the delay rule for cargo needs another source (the crates.io API, the daily database dump, or the time sluis first saw a version). npm carries its publish times in the packument, so JavaScript is not blocked.
 
 ### E3: Quarantine core
 
 *Stories:*
 
 1. **Split the layers.** `sluis server` (layers 1 and 2) and `sluis proxy` (layer 3) as separate processes on one machine, over plain HTTP on loopback. `sluis dev` keeps working.
-2. **Layer 1 mirror.** Fetch once, keep a raw mirror, upstream keep-alive (finding 9). **Keep what's used forever**; an upstream deletion is a signal, not a delete (spec 002, Req 7).
-3. **Quarantine.** Every artifact enters quarantine on first fetch and is released when integrity checks out against the **upstream** index. Metadata served downward is built from the released set only.
-4. **The artifact record.** A database as the source of truth for every stored artifact (hashes, package URL, origin, licence, cached-at time, quarantine state), with a CycloneDX sidecar generated next to each artifact and signed by the server.
-5. **Periodic re-verification** of stored artifacts against their recorded hashes.
-6. **Audit log.** Each downstream records what it served and uploads it to the server in batches.
+2. **Protocol versioning** between the layers: every request carries the protocol version; a downstream and a server of adjacent versions keep working together, and an incompatible pair refuses with an explanation.
+3. **A minimal control plane** next to the read-only data plane (ADR-0008): only machine calls for now, starting with audit-log upload. E7 completes it.
+4. **Layer 1 mirror.** Fetch once, keep a raw mirror, upstream keep-alive (finding 9). **Keep what's used**, and an upstream deletion is a signal, not a delete (spec 002, Req 7). **Recall overrides retention:** a recalled or blocked artifact is kept but never served (the Go module mirror kept a backdoor available for three years).
+5. **Quarantine.** Every artifact enters quarantine on first fetch and is released when integrity checks out against the upstream-published hash. Metadata served downward is built from the released set only.
+6. **The artifact record.** A database as the source of truth for every stored artifact (hashes, package URL, origin, licence, first-seen time, quarantine state), with a CycloneDX sidecar generated next to each artifact and signed by the server.
+7. **Periodic re-verification** of stored artifacts against their recorded hashes.
+8. **Audit log.** Each downstream records what it served and uploads it through the control plane in batches.
 
-> **MVP 3: the gate verifies, records and keeps.** Two downstreams on one machine resolve through one server; the second fetch of a crate costs crates.io nothing; a tampered upstream crate never leaves quarantine; every stored crate has a signed sidecar; a crate unpublished upstream still resolves.
+> **MVP 3: the gate verifies and keeps.** Two downstreams on one machine resolve through one server; the second fetch costs the registry nothing; a tampered upstream artifact never leaves quarantine; every stored artifact has a signed sidecar; a package unpublished upstream still resolves.
+> *Value signal:* fetches served from the mirror instead of upstream; artifacts kept that upstream has since removed.
 
-### E4: First protection
+### E4: Protection and audit
 
 *Stories:*
 
-1. **Security baseline** loaded from a policy file in git.
-2. **Delay rule as quarantine period.** cargo picks "latest" itself from the index, so the gate serves index files without versions younger than the delay, with a changed ETag.
-3. **Exclusion list**, managed with `sluis admin` on the server's machine: package name and optional version range, with reason and timestamp. The web interface with SSO follows in E9.
-4. **Dependency-confusion guard.** A name in an internal namespace never resolves upstream.
-5. **Vulnerabilities from OSV.dev.** Malware advisories (`MAL-`) always block; CVEs above the baseline threshold block. Batch queries at fetch time, recorded in the artifact record and the sidecar.
-6. **Rescans and recall.** Stored artifacts are re-queried when advisories change; a new advisory recalls an artifact that was already released and cached.
-7. **Kill switch** per upstream, host and jurisdiction (spec 002, Req 8): known versions keep resolving from the mirror, new ones aren't fetched.
-8. **Signed snapshots** of policy and release state, pulled by every downstream with conditional GET; fail closed after 10 minutes; rollback rejected (ADR-0002).
-9. **Lockfile audit.** `sluis audit` checks every locked name, version and checksum in `Cargo.lock` against the latest snapshot and fails on anything recalled, excluded or blocked, even when everything is cached.
-10. **Dogfooding in CI.** sluis's own CI builds through `sluis dev`, running all three layers inside the job: the store restored per lockfile hash, `sluis audit` before the build. CI gets the delay rule, advisories, exclusions and the lockfile audit from this MVP on, without a public server; E11 turns it into the shared model.
+1. **Security baseline** loaded from a policy file in git. A first signing key for snapshots and sidecars, generated and stored on the server; management and rotation follow in E7.
+2. **Delay rule as quarantine period.** Package managers pick "latest" themselves from metadata, so the gate serves index files and packuments without versions younger than the delay, with a changed ETag. Publish time from npm's `time` field; for cargo, the source chosen in spike 003.
+3. **Exclusion list**, managed with `sluis admin` on the server's machine: package name and optional version range, with reason and timestamp. The web interface follows in E9.
+4. **Internal upstream and the dependency-confusion guard.** Internal packages resolve from an internal registry configured as a second upstream; a name in an internal namespace never resolves from a public registry.
+5. **Advisories from OSV.dev.** Malware advisories (`MAL-`) always block; CVEs above the baseline threshold block. Batch queries at fetch time, recorded in the artifact record and the sidecar.
+6. **Typosquat score** (edit distance against the most popular names in each registry), in the baseline: three of the four known pinned-then-malicious cases were look-alike packages (faster_log, boltdb-go, flatmap-stream).
+7. **Rescans and recall.** Stored artifacts are re-queried when advisories change; a new advisory recalls an artifact that was already released and cached. Recall is the answer to malware that stays undetected for months, which the delay rule can't catch (faster_log: 4 months on crates.io; event-stream: about 2.5 months on npm).
+8. **Kill switch** per upstream, host and jurisdiction (spec 002, Req 8): known versions keep resolving from the mirror, new ones aren't fetched. **Exit drill** in the test suite: everything already used still builds with every upstream cut.
+9. **Signed snapshots** of policy and release state, pulled by every downstream with conditional GET; fail closed after 10 minutes; rollback rejected (ADR-0002). **Retro-check after offline use** against the latest snapshot on reconnect.
+10. **Lockfile audit.** `sluis audit` checks every locked name, version and hash in `Cargo.lock` and `package-lock.json` (plus pnpm and yarn lockfiles) and fails on anything recalled, excluded, blocked, younger than the delay, or not known to the gate. It flags cargo git dependencies, which bypass every registry, and container image references without a digest in Dockerfiles, compose files and Kubernetes manifests. **Standalone mode** works without a server: against OSV, publish age and the exclusion list from the policy repository.
+11. **CI protected through the audit.** `sluis audit` as a CI step for every team. Pinned lockfiles mean CI installs exactly what developers resolved through sluis; the audit catches what was recalled since, and what a pull request or a dependency bot brought in without sluis (ADR-0007). sluis's own CI runs it first.
+12. **Developer onboarding.** Install, `sluis setup`, what a refusal means and what to do about it, in a short guide.
 
-> **MVP 4: compromised versions stay out.** A crate version published yesterday is invisible to cargo under a 3-day delay (the Axios versions were gone after 18 hours); an excluded crate and a crate with a malware advisory can't be resolved; an internal crate name never resolves from crates.io; a new advisory recalls an already-cached crate and `sluis audit` flags the lockfile; a downstream with a stale snapshot stops resolving new crates; sluis's own CI builds through sluis. **The core goal is reached for Rust.**
+> **MVP 4: compromised versions stay out, on laptops and in CI.** A version published yesterday is invisible under a 3-day delay; an excluded package, a package with a malware advisory and a look-alike name are refused; an internal name never resolves from a public registry; a new advisory recalls an already-cached artifact, and `sluis audit` fails every lockfile that pins it, in CI too. **The core goal is reached for Rust and JavaScript.**
+> *Value signal:* versions held in quarantine; recalls that reached a real lockfile; CI jobs that fail the audit.
 
 ## M3: More languages
 
-Each language arrives with M1 and M2 already in place: cache, verification, offline, quarantine, artifact records, every gate from E4 and the lockfile audit. What each epic adds is the protocol, the language's integrity anchor, how the delay rule filters its metadata, how its install-time code is recognized, and its lockfile format.
+Each language arrives with M1 and M2 already in place. What each epic adds is the protocol, the language's native hash, how the delay rule filters its metadata, how its install-time code is recognized, and its lockfile format for the audit.
 
-### E5: JavaScript (npm, pnpm, yarn, bun)
+### E5: Python (uv, pip)
 
-*Stories:* spike 002 (npm packument URL rewriting, which cargo didn't need thanks to `dl`), scoped packages and abbreviated metadata, `dist.integrity` as the integrity anchor, delay rule by filtering packument versions and `dist-tags`, lifecycle scripts (`preinstall`, `install`, `postinstall`) recorded as install-time code, `package-lock.json` (and pnpm, yarn lockfiles) in the audit, `sluis setup` for npm.
+*Stories:* PEP 503 and PEP 691 simple API, PEP 658/714 metadata files, file URL rewriting, file hashes as the native hash, delay rule by filtering files by `upload_time`, build hooks and **`.pth` files** recorded as install-time code (the LiteLLM case), `uv.lock` and hash-pinned requirements in the audit, `sluis setup` for uv and pip.
 
-### E6: Python (uv, pip)
+### E6: Go
 
-*Stories:* PEP 503 and PEP 691 simple API, PEP 658/714 metadata files, file URL rewriting, file hashes as the integrity anchor, delay rule by filtering files, build hooks and **`.pth` files** recorded as install-time code (the LiteLLM case), `uv.lock` and hash-pinned requirements in the audit, `sluis setup` for uv and pip.
+*Stories:* GOPROXY protocol, `h1:` computed over the module zip's contents, delay rule from the `.info` time, **`/sumdb/` proxying** so Go no longer depends on `sum.golang.org`, `go.sum` in the audit, `sluis setup` for go.
 
-### E7: Go
+> **MVP 5: four languages protected.** `cargo build`, `npm ci`, `uv sync`, `pip install` and `go mod download` on real projects all resolve through the gate, with quarantine, advisories, exclusions and the lockfile audit in force.
+> *Value signal:* share of the organization's projects whose lockfiles pass the audit.
 
-*Stories:* GOPROXY protocol, `/sumdb/` proxying so Go no longer depends on `sum.golang.org` directly, `go.sum` in the audit, `sluis setup` for go.
+## M4: Shared
 
-> **MVP 5: four languages, all protected.** `cargo build`, `npm ci`, `uv sync`, `pip install` and `go mod download` on real projects all resolve through the gate, with quarantine, exclusions, advisories and the lockfile audit in force.
+### E7: Control plane and management
 
-## M4: Shared and sovereign
-
-### E8: Facts, SBOM and team rules
-
-*Stories:*
-
-1. **The remaining facts.** Typosquat score (edit distance against the most popular names per registry), install-time code across all four languages, OpenSSF Scorecard, licence, and a **risk score** combining maintenance, CVE history and origin.
-2. **Fact snapshots**, signed and pulled like the policy snapshots, so every downstream knows the facts behind a refusal.
-3. **Team rules in layer 3.** Stricter-only rules evaluated in every downstream as a pure function over facts; a rule that would loosen the baseline is rejected at load (ADR-0003). A **team deployment** is a layer 3 on its own machine, which laptops and CI of that team can stack on.
-4. **SBOM enrichment.** An API that takes a build-time SBOM (from Syft or cdxgen) and returns, per component, whether it came through sluis and with which facts.
-5. **Blast radius and history.** "X@Y is malicious: which teams, machines and builds pulled it, and when?" and "was it already known to be bad when we cached it?", from the audit log and the artifact records.
-6. **CVE correlation with what's deployed.** A new advisory is matched against the SBOMs of deployed applications, so a team knows within hours whether it's affected.
-7. **Retro-check after offline use.** Everything served while offline is checked against the latest snapshots on reconnect.
-
-### E9: Control plane and management
-
-The server gets its control plane next to the one-way data plane (ADR-0008), managed through configuration files and the CLI on the server itself (access level 0). This is enough to run a shared server; human access over the network follows in E12.
+The control plane from E3 becomes complete (ADR-0008), managed through configuration files and the CLI on the server itself (access level 0). This is enough to run a shared server.
 
 *Stories:*
 
-1. **Two planes.** The proxy port is one-way and read-only (`GET`/`HEAD` for artifacts, metadata and snapshots, no cookies, no HTML). The management port (443) takes every state change: machine calls (enrollment, OIDC exchange, audit-log upload) and, from E12, human access. Separate limits and threads.
-2. **Configuration files as the source of truth.** The baseline, exclusions, kill switch, CI trust configuration and later accounts and identity-provider settings as files on the server (in git); reload on `SIGHUP` or restart with a logged diff and a new snapshot.
-3. **Admin API and `sluis admin`** on the server itself, writing to the configuration files, and a thin server-rendered web interface on the same API, without a JavaScript framework, reachable on loopback only until E12.
+1. **Two planes.** The proxy port is one-way and read-only (`GET`/`HEAD` for artifacts, metadata and snapshots, no cookies, no HTML). The management port (443) takes every state change: machine calls and, from E9, human access. Separate limits and threads.
+2. **Configuration files as the source of truth.** The baseline, exclusions, kill switch, CI trust configuration and, later, accounts and identity-provider settings as files on the server (in git); reload on `SIGHUP` or restart with a logged diff and a new snapshot.
+3. **Admin API and `sluis admin`** on the server itself, writing to the configuration files, and a thin server-rendered web interface on the same API, without a JavaScript framework, on loopback until E9.
 4. **Enrollment by one-time code.** `sluis admin enroll --for <name>` issues a code; `sluis login --code` exchanges it for a short-lived client certificate.
-5. **The security team's workplace:** quarantine (what's waiting, why, until when), incidents (recalls, integrity failures, affected teams and builds), exclusions, the kill switch, **break-glass approvals with a second approver**, audit-log search, reports.
-6. **Notifications.** A recall or a new advisory that affects a team reaches it by webhook, mail or chat.
+5. **Key management and rotation** for the snapshot and sidecar signing key and the client-certificate CA: generation, protected storage, scheduled rotation with overlap so downstreams trust old and new keys during the switch, and a documented procedure for a compromised key. (The Nix binary cache's signing key has most likely never been rotated since 2015.)
+6. **The security team's workplace:** quarantine (what's waiting, why, until when), incidents (recalls, integrity failures, affected machines and builds, the blast radius), exclusions, the kill switch, **break-glass approvals with a second approver**, audit-log search, reports.
+7. **Notifications.** A recall or a new advisory that affects a team reaches it by webhook, mail or chat.
 
-### E10: Public server and sovereignty
+### E8: Shared server
 
 *Stories:*
 
-1. **mTLS on the public proxy port** for laptops, persistent CI runners and team deployments, with the certificates enrolled through E9 (one-time code) or E12 (Okta), and revocation. No anonymous access, metadata included (ADR-0007).
-2. **Hardened for the internet.** Early rejection, rate limits per identity, slow-client protection, a fuzz target per parser, and a **security review** of both listeners before the first public deployment.
-3. **Slim downstream build** (`--features downstream`) as the distributed laptop and CI binary; optional hosted team tenants for systems that can't run sluis.
-4. **Exit drill in CI:** the full suite with every public upstream cut. Crates.io, like the Nix binary cache, is served from AWS S3 behind Fastly (finding 6).
+1. **mTLS on the proxy port** for laptops, persistent CI runners and team deployments, with certificates enrolled through E7 (one-time code) or E9 (Okta), and revocation. No anonymous access, metadata included (ADR-0007).
+2. **On the organization's own network first**, then public: the same server, exposure as configuration.
+3. **Hardened for the internet.** Early rejection, rate limits per identity, slow-client protection, a fuzz target per parser, and a **security review of both listeners** before the first public exposure (the human surface is reviewed in E9).
+4. **Backup and restore** of the store, the artifact records, the configuration and the keys, with a tested restore: retention is only a promise if it survives the loss of a server.
 5. **S3 backend**, tested against Garage.
 6. **Operations:** Nix and container packaging, the server as two instances at an EU host with DDoS protection and a 1 to 10 Gbit uplink, observability. No CDN (ADR-0007, capacity).
+7. **Team rules in layer 3.** Stricter-only rules evaluated in every downstream as a pure function over facts (the baseline facts from E4 first, the extended facts from E10 when they arrive); a rule that would loosen the baseline is rejected at load (ADR-0003). **Team deployments**: a layer 3 on its own machine that a team's laptops and CI stack on; optionally hosted by the server as a tenant for systems that can't run sluis.
+8. **Rollout.** `sluis setup` distributed at scale (device management), onboarding per team, and a migration path from direct registry access.
 
-### E11: CI/CD
+> **MVP 6: one server for the organization, on its own network.** Developers across teams resolve through one shared server over mTLS, each team with its own stricter rules; the second developer to need a package costs the registry nothing; a recall reaches every machine that cached it; the server survives being restored from backup.
+> *Value signal:* share of developers resolving through the shared server; registry traffic saved.
 
-Every CI job runs its own downstream (ADR-0007). This epic turns the standalone `sluis dev` in CI from E4 into the shared model behind the public server; the CI trust configuration is managed through the management port (E9).
+### E9: Human access and SSO
+
+Human access to the control plane over the network, in the cascade of ADR-0008: each level includes the ones below, and the configuration files from E7 stay the fallback.
+
+*Stories:*
+
+1. **Level 1: private human access.** Bound to loopback or a private network, reached over an SSH tunnel or VPN; machine calls stay reachable.
+2. **Browser hardening** for the web interface: sessions, CSRF protection, strict security headers (CSP, HSTS). The CLI uses bearer tokens, never cookies.
+3. **Level 2: local accounts.** Username and password (PBKDF2 from ring), a one-time code (TOTP) required for admin roles, rate limiting and lockout; accounts and roles in the configuration files.
+4. **Level 3: Okta SSO through OIDC.** Authorization code flow with PKCE in the browser, device flow for `sluis login` and `sluis admin`; OIDC discovery and JWT validation with ring and the in-tree JSON parser. Other identity providers follow the same standard.
+5. **Roles from Okta groups**, and **enrollment through Okta**: `sluis login` issues the short-lived client certificate after the device flow; offboarding in Okta stops renewal.
+6. **Security review of the human surface**, per access level, before it's exposed beyond a private network.
+
+> **MVP 7: public, with SSO.** Any developer reaches the server without a VPN, enrolled through Okta; the security team works through SSO, with local accounts, private access and the configuration files as fallbacks.
+> *Value signal:* developers enrolled through SSO; time from joining to a first resolve through sluis.
+
+## M5: Added value
+
+### E10: Facts and SBOM
+
+*Stories:*
+
+1. **The remaining facts.** Install-time code across all four languages (npm lifecycle scripts, Python build hooks and `.pth` files, Rust `build.rs`), OpenSSF Scorecard, licence, and a **risk score** combining maintenance, CVE history and origin (it drives the regeneration advice in E12); new facts become available to team rules (E8) as they arrive.
+2. **Fact snapshots**, signed and pulled like the policy snapshots, so every downstream knows the facts behind a refusal.
+3. **SBOM enrichment.** An API that takes a build-time SBOM (from Syft or cdxgen) and returns, per component, whether it came through sluis and with which facts; it **feeds Dependency-Track** for correlation with deployed applications, instead of rebuilding that.
+4. **History.** "Was it already known to be bad when we cached it?", from the artifact records.
+
+### E11: CI/CD proxy
+
+The audit already protects CI (E4). This epic adds what only a proxy in the job gives: survival when upstream is gone, speed, and one identity per job (ADR-0007).
 
 *Stories:*
 
 1. **OIDC token exchange** for CI jobs (GitHub Actions, GitLab CI, Forgejo): a trust configuration per platform (issuer, audience, allowed claims), short-lived tokens, claims recorded in the audit log. No long-lived secret in CI.
 2. **`sluis ci`.** Verify own binary, exchange OIDC, restore the store, start on loopback, configure the job's tools, audit the lockfiles, bulk-fetch what's missing, wait until ready.
-3. **Bulk fetch by lockfile.** A downstream sends its lockfile once and the server streams every missing artifact back in one response, so a distant CI runner pays one round trip instead of hundreds (ADR-0007, capacity). `sluis prefetch` uses the same path.
-4. **Cache handling.** Cache sluis's store keyed by the lockfile hash, never cargo's registry or its equivalents; restore on every run, save only from trusted branches; build output only from trusted branches.
-5. **Packaging.** A GitHub Action, a GitLab CI component and a Forgejo action, each pinned by commit SHA, and a container image pinned by digest, all from our own code hosting. Persistent runners run `sluis proxy` with mTLS instead.
+3. **Bulk fetch by lockfile.** A downstream sends its lockfile once and the server streams every missing artifact back in one response, so a distant runner pays one round trip instead of hundreds. `sluis prefetch` uses the same path.
+4. **Cache handling.** Cache sluis's store keyed by the lockfile hash, never the package manager's own cache; restore on every run, save only from trusted branches; build output only from trusted branches.
+5. **Packaging.** A **slim downstream build** (`--features downstream`); a GitHub Action, a GitLab CI component and a Forgejo action, each pinned by commit SHA, and a container image pinned by digest, all from our own code hosting. Persistent runners run `sluis proxy` with mTLS.
 6. **Bypass detection.** Required-workflow guidance per CI platform, an SBOM check before merge or deploy ("did every component come through sluis?"), and egress rules for self-hosted runners.
 7. **Latency where it's measured.** A read-through layer 3 near distant runners, only if CI measurements show the bulk fetch isn't enough.
 
-### E12: Human access and SSO
+> **MVP 8: every team and CI job behind sluis.** Every CI job runs `sluis ci` and keeps building with every upstream cut; every component in a build's SBOM is traceable to sluis, with its facts, and Dependency-Track knows which deployed applications are affected by a new advisory.
+> *Value signal:* CI jobs through `sluis ci`; builds that succeed during an upstream outage.
 
-Human access to the control plane over the network, in the cascade of ADR-0008: each level includes the ones below, and the configuration files from E9 stay the fallback. This epic runs in parallel with E10 and E11: the public server and CI need only the machine calls from E9, not human login.
+### E12: LLM regeneration advisor
+
+sluis knows the risk side of every dependency; an LLM coding agent knows the code side. Together they decide what's worth replacing with generated, owned code, as sqlite-rs did when 180 vendored lines replaced a 50,000-line dependency (ADR-0009).
 
 *Stories:*
 
-1. **Level 1: private human access.** Human access bound to loopback or a private network, reached over an SSH tunnel or VPN; machine calls stay reachable.
-2. **Browser hardening** for the web interface: sessions, CSRF protection, strict security headers (CSP, HSTS). The CLI uses bearer tokens, never cookies.
-3. **Level 2: local accounts.** Username and password (PBKDF2 from ring), a one-time code (TOTP) required for admin roles, rate limiting and lockout; accounts and roles in the configuration files.
-4. **Level 3: Okta SSO through OIDC.** Authorization code flow with PKCE in the browser, device flow for `sluis login` and `sluis admin`; OIDC discovery and JWT validation with ring and a small in-tree JSON parser. Other identity providers follow the same standard.
-5. **Roles from Okta groups**, and **enrollment through Okta**: `sluis login` issues the short-lived client certificate after the device flow; offboarding in Okta stops renewal.
-6. **Security review of the human surface**, per access level, before it's exposed beyond a private network.
+1. **`sluis mcp`.** An MCP server in layer 3, local and read-only over stdio, answering from the fact snapshots, the lockfiles and the audit log, with no extra server call.
+2. **What sluis provides per project:** the dependency graph with transitive weight; per component its advisory and malware history, Scorecard, install-time code, size, release frequency, risk score, and how many projects and builds use it.
+3. **Regeneration candidates.** A ratio the agent completes with what it sees in the code: a small used surface, high risk and a large transitive tree make a candidate.
+4. **Regeneration tickets** with an AAE evidence requirement: tests that show the generated code behaves like the part of the dependency it replaces.
+5. **Data classification** of what `sluis mcp` exposes, per ADR-0009: a dependency list reveals a technology stack.
 
-> **MVP 6: one public server for the organization, every CI job behind it.** Any CI system and any developer reach the server without a VPN, authenticated by mTLS or OIDC; developers enroll and the security team works through Okta SSO, with local accounts, private access and the configuration files as fallbacks; every CI job runs `sluis ci` with its lockfiles audited; teams apply their own stricter rules in their downstreams; for any component the security team can say who pulled it, when, and what was known about it then; a new CVE reaches the affected teams within hours; and with every upstream cut, every project whose dependencies were used before still builds.
+> **MVP 9: sluis advises what to regenerate.** A coding agent, asked about a project, names its regeneration candidates with the reasons from sluis's facts and opens tickets with an evidence requirement.
+> *Value signal:* dependencies replaced by generated code; transitive dependencies removed.
+
+### E13: Containers (OCI)
+
+OCI images are content-addressed by nature, carry the same mutable-reference risk as package versions (tags), and are the largest artifacts a build pulls, from registries that are mostly non-EU.
+
+*Stories:*
+
+1. **Spike: build or integrate.** Serve OCI from sluis itself, or put an existing registry (Zot, CNCF Distribution; Harbor for comparison) behind sluis's policy, and what each means for the dependency policy (ADR-0001).
+2. **Pull-through for Docker Hub, ghcr.io and quay.io**, with the same quarantine, retention, recall and kill switch.
+3. **Delay for new tags** and digest pinning: a tag moved within the delay isn't followed.
+4. **Facts for images:** signatures (cosign/Sigstore), provenance (SLSA attestations), attached SBOMs, and advisories from an image scanner run in isolation, since a scanner is supply chain too.
+5. **Capacity.** Revisit the estimate in ADR-0007: image traffic likely dominates.
+
+> **MVP 10: containers through sluis.** `docker pull` and CI image pulls resolve through sluis; a tag moved yesterday isn't followed; a recalled image digest fails the audit of every manifest that references it.
+> *Value signal:* image traffic served from sluis; image references pinned by digest.
 
 ## Later
 
-- Wider mirror scope: container images (OCI), CI actions, git sources of direct dependencies, the Nix binary cache (spec 002, Req 11).
+- Wider mirror scope: CI actions, git sources of direct dependencies, the Nix binary cache (spec 002, Req 11).
 - Maintainer and publisher change detection between versions.
 - Sandboxed behavioral analysis of packages.
 - Maven and NuGet.
 
 ## Testing across the plan
 
-Every MVP is tested against the **real** registries with the real clients (ADR-0005). In M1 the end-to-end tests run `sluis dev`; from E3 they run `sluis proxy` and `sluis server` natively on the same machine, and `sluis dev` as well. The temporary local test server (E2, story 3) covers what the real upstream can't produce on demand. The server moves into a container with mTLS in E10, and CI jobs authenticate with OIDC in E11.
+Every MVP is tested against the **real** registries with the real clients (ADR-0005). In M1 the end-to-end tests run `sluis dev`; from E3 they run `sluis proxy` and `sluis server` natively on the same machine, and `sluis dev` as well. The temporary local test server (E2, story 4) covers what the real upstream can't produce on demand. The server moves into a container with mTLS in E8, and CI jobs authenticate with OIDC in E11.

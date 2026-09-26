@@ -12,7 +12,9 @@ An earlier design split sluis into a "local" and a "central" component. That nam
 
 **sluis is three layers.** Each layer is a registry to the layer below it: it speaks the native protocol (plus sluis extensions for facts and snapshots), rewrites metadata URLs to point at itself, and caches. On a miss it asks the layer directly above, never one further up.
 
-**Layer 1, upstream.** Fetches from the public registries, keeps a raw mirror of everything that was ever used, and honors the kill switch per upstream, host and jurisdiction. It's the only layer that talks to the outside world.
+**Layer 1, upstream.** Fetches from the public registries and from internal ones, keeps a raw mirror of everything that was ever used, and honors the kill switch per upstream, host and jurisdiction. It's the only layer that talks to the outside world.
+
+**Recall overrides retention.** Keeping what was used is what lets builds survive an upstream that disappears, but a mirror that keeps everything also keeps what turns out to be malicious. The Go module mirror kept a backdoored typosquat of BoltDB available for more than three years after the source repository was cleaned up. So retention and serving are separate: a recalled or blocked artifact stays in the mirror as evidence and is **never served**, however long it's kept.
 
 **Layer 2, gate.** Every artifact enters **quarantine** on first fetch and is released only when the gates pass:
 

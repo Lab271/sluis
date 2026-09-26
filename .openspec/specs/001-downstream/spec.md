@@ -217,7 +217,7 @@ The downstream SHALL apply its team's rules on top of what the gate released, as
 
 ### Requirement 10: Lockfile audit [MUST]
 
-`sluis audit` SHALL check every locked name, version and checksum (`Cargo.lock`, later `package-lock.json`, pnpm and yarn lockfiles, `uv.lock`, hash-pinned requirements, `go.sum`) against the latest snapshot and SHALL fail on any entry that is recalled, excluded, blocked, or not known to the gate, even when every artifact is already cached.
+`sluis audit` SHALL check every locked name, version and hash (`Cargo.lock`, `package-lock.json`, pnpm and yarn lockfiles, later `uv.lock`, hash-pinned requirements and `go.sum`) and SHALL fail on any entry that is recalled, excluded, blocked, younger than the delay, or not known to the gate, even when every artifact is already cached. It SHALL flag cargo git dependencies, which bypass every registry, and container image references without a digest in Dockerfiles, compose files and Kubernetes manifests. It SHALL work in two modes: against the latest snapshot from the server, and **standalone**, without a server, against OSV advisories, publish age and the exclusion list from the policy repository. It SHALL download nothing, so it can run as a CI step with no cache and no proxy (ADR-0007).
 
 **Implementation:** `crates/sluis/src/audit.rs`
 
@@ -229,9 +229,33 @@ The downstream SHALL apply its team's rules on top of what the gate released, as
 
 **Tests:** `tests/e2e/audit.rs::recalled_crate_fails_audit`
 
-### Requirement 11: sluis in CI [MUST]
+#### Scenario: a dependency bot's lockfile change
 
-`sluis ci` SHALL, in one step: verify its own binary digest and signature; exchange the job's OIDC token for a short-lived server token on the control plane; restore its store from the CI platform's cache; start the downstream on loopback and configure the job's tools; run the lockfile audit; and return only when the downstream answers. It SHALL save its store to the CI cache only from trusted branches.
+- GIVEN a pull request in which a dependency bot updated `package-lock.json` to a version published an hour ago, resolved directly against the npm registry
+- WHEN `sluis audit` runs in CI
+- THEN it fails, naming the version as younger than the delay and not known to the gate
+
+**Tests:** `tests/e2e/audit.rs::bot_update_fails_audit`
+
+#### Scenario: standalone audit without a server
+
+- GIVEN no sluis server, a policy repository with an exclusion list, and a lockfile containing a package with an OSV malware advisory
+- WHEN `sluis audit --standalone` runs
+- THEN it fails, naming the package and the advisory
+
+**Tests:** `tests/e2e/audit.rs::standalone_mode`
+
+#### Scenario: bypasses are flagged
+
+- GIVEN a `Cargo.toml` with a git dependency and a Dockerfile with `FROM debian:stable`
+- WHEN `sluis audit` runs
+- THEN both are reported, the git dependency as bypassing every registry and the image as not pinned by digest
+
+**Tests:** `tests/e2e/audit.rs::bypasses_flagged`
+
+### Requirement 11: sluis in CI [SHOULD]
+
+The lockfile audit (Req 10) is what protects CI; `sluis ci` adds survival when upstream is gone, speed and one identity per job (ADR-0007). `sluis ci` SHALL, in one step: verify its own binary digest and signature; exchange the job's OIDC token for a short-lived server token on the control plane; restore its store from the CI platform's cache; start the downstream on loopback and configure the job's tools; run the lockfile audit; and return only when the downstream answers. It SHALL save its store to the CI cache only from trusted branches.
 
 **Implementation:** `crates/sluis/src/ci.rs`
 
@@ -278,3 +302,26 @@ The downstream SHALL keep its files where the XDG Base Directory specification s
 - THEN every file sluis created itself lies under those directories; only the tools' own configuration files are written elsewhere, and all of them are recorded for undo
 
 **Tests:** `tests/e2e/dirs.rs::only_xdg_directories`
+
+### Requirement 14: Universal hashes [MUST]
+
+The downstream SHALL identify every artifact by its own SHA-256 of the artifact's bytes, and SHALL record every native hash alongside: cargo's SHA-256 `cksum`, npm's SHA-512 `integrity`, PyPI's SHA-256 file hash, and Go's `h1:` hash, which sluis computes over the contents of the module zip. Store keys use the sluis hash; verification and the lockfile audit use each ecosystem's native hash.
+
+**Implementation:** `crates/sluis-core/src/hash.rs`
+
+#### Scenario: one identity, native checks
+
+- GIVEN the same bytes fetched as a crate and recorded with cargo's `cksum`
+- WHEN the downstream stores it and a lockfile with that `checksum` is audited
+- THEN the store key is the sluis SHA-256 and the audit matches on the native hash
+
+**Tests:** `tests/unit/hash.rs::native_and_universal`
+
+#### Scenario: Go's h1 hash is computed, not copied
+
+- GIVEN a Go module zip and its `go.sum` line
+- WHEN sluis computes `h1:` over the zip's contents
+- THEN it equals the `go.sum` value, while the SHA-256 of the zip bytes differs
+
+**Tests:** `tests/unit/hash.rs::go_h1_over_contents`
+
