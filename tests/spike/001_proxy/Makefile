@@ -36,6 +36,7 @@ run: ## Run the proxy in the foreground (Ctrl-C to stop; VERBOSE=1 logs headers)
 
 demo: ## With the proxy running: fetch the demo's dependencies through it
 	@test -f $(CFG) || { echo "cargo is not configured for the proxy; run 'make install' first"; exit 1; }
+	@curl -sf --max-time 2 -o /dev/null http://127.0.0.1:$(PORT)/index/config.json || { echo "proxy not responding on 127.0.0.1:$(PORT): start it with 'make run' in another terminal (suspended with Ctrl-Z? use 'fg' then Ctrl-C, or 'bg')"; exit 1; }
 	@mkdir -p $(SANDBOX)
 	cd demo && CARGO_HOME=$(abspath $(SANDBOX)) cargo fetch
 
