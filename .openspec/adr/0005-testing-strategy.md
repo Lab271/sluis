@@ -1,6 +1,6 @@
 # 0005: Testing: fake upstream, six levels, adversarial suite as acceptance
 
-**Status:** Accepted · **Date:** 2026-09-26
+**Status:** Partially superseded by ADR-0006 (real upstreams instead of a fake upstream) · **Date:** 2026-09-26
 
 ## Context
 

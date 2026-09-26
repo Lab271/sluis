@@ -35,6 +35,11 @@ Block compromised packages from reaching developer machines and CI, without slow
 
 Two components. A separate team gateway exists only for segregated networks (for example a customer environment), and it speaks the same protocol as a local proxy.
 
+## Vision and plan
+
+- [vision.md](vision.md): the problem, what sluis promises, how it works, and what spike 001 taught us.
+- [plan.md](plan.md): the MVP ladder, from working to working, Rust first.
+
 ## Decisions
 
 See [adr/index.md](adr/index.md).
