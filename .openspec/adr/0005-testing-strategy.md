@@ -19,9 +19,9 @@ The real upstream can't produce every case on demand. Spike 001 needed a tampere
 | Level | What runs | How | Proves |
 |---|---|---|---|
 | 1. Unit | Pure functions: parsers, URL rewriting, policy evaluation, cache addressing | `cargo test` | Correctness; property tests on parsers |
-| 2. End-to-end, native | **Real** cargo (later npm, uv, pip, go) → `sluis` → `sluis-central`, both native on one machine → the real registry. Each test runs with its own temporary `HOME`, `CARGO_HOME` and caches. | `make e2e` | The real clients work with minimal config; everything goes through central |
+| 2. End-to-end, native | **Real** cargo (later npm, uv, pip, go) → a downstream (`sluis proxy`) → a server (`sluis server`), both native on one machine → the real registry; and the same with all layers in one `sluis dev` process. Each test runs with its own temporary `HOME` and XDG directories. | `make e2e` | The real clients work with minimal config; everything goes through the gate |
 | 3. Adversarial | The same topology with the temporary test server, or with outbound traffic denied | `make e2e` | Every gate refuses what it must |
-| 4. Central in a container | Local native; central and Garage (S3) in a container (from E9) | `make e2e-container` | A real network boundary and real S3 storage |
+| 4. Server in a container | Downstream native; server and Garage (S3) in a container (from E9) | `make e2e-container` | A real network boundary, mTLS and OIDC exchange, real S3 storage |
 | 5. Egress proof | Clients in a container on an `--internal` network with no route to the internet; only sluis is reachable (from E9) | CI | Nothing bypasses the proxy |
 
 **The adversarial suite is the acceptance test.** Each gate gets a case that must be refused, added in the epic that introduces the gate:
@@ -34,7 +34,8 @@ The real upstream can't produce every case on demand. Spike 001 needed a tampere
 - policy older than 10 minutes, via an **injectable clock** (a generic parameter, not a trait object)
 - offline mode with an artifact that isn't cached
 - a stalled upstream, which must fail fast instead of hanging the client
-- later: a typosquat name, install-time code under a policy that forbids it, dependency confusion, a connection to central without a client certificate, a team rule that tries to loosen the baseline, an upstream cut by the kill switch
+- a lockfile entry that's recalled in the latest snapshot, with every artifact already cached
+- later: a typosquat name, install-time code under a policy that forbids it, dependency confusion, a connection to the server without a client certificate or with an expired token, a team rule that tries to loosen the baseline, an upstream cut by the kill switch, a poisoned entry in a restored CI cache
 
 **CI gates:** `cargo test`, `cargo mvl check`, `cargo-deny`, `cargo-vet`, `cargo fmt --check`, `cargo clippy`. Later: `cargo-mutants` on the policy engine and fuzzing of every parser.
 

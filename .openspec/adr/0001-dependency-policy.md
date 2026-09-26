@@ -32,6 +32,7 @@ Every dependency is audited with `cargo-deny` (licences, advisories, sources) an
 
 ## Consequences
 
-- The in-tree HTTP code is ours to maintain and harden: request smuggling, header limits, slow clients. It gets its own fuzz target.
-- No async runtime means a hard ceiling on concurrent connections per process. That's acceptable for a local proxy and for team-scale central use; if central needs more, that is a later ADR.
+- The in-tree HTTP code is ours to maintain and harden: request smuggling, header limits, slow clients. The server faces the public internet (ADR-0007), so this is a requirement from the first line, with a fuzz target per parser.
+- No async runtime means a hard ceiling on concurrent connections per process. That's acceptable for a downstream and for an organization's server at first; if the server needs more, that is a later ADR.
+- The audit scope includes build-time dependencies, not only what ends up in the binary: ring's build pulls in `cc`, `shlex` and `find-msvc-tools` to compile C and assembly (spike 001, finding 10).
 - rustls uses trait objects internally. Our TLS glue lives in one boundary module (`src/tls/`) that is explicitly exempt from the `rust-limit` "no `dyn`" rule; see ADR-0004.
