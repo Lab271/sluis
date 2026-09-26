@@ -1,0 +1,322 @@
+---
+domain: server
+version: 0.2.0
+status: draft
+date: 2026-09-26
+---
+
+# 002: Server (layers 1 and 2)
+
+The server is layer 1 (upstream) and layer 2 (gate) of sluis (ADR-0003), run as `sluis server` or inside `sluis dev` (ADR-0006). Layer 1 is the only part that talks to the public registries; it keeps what was used and honors the kill switch. Layer 2 is a quarantine: it computes facts once, enforces the security baseline, and serves downward only what it released. The server is team-agnostic, public, never anonymous, and talks only to sluis downstreams (ADR-0007). Paths in `**Implementation:**` and `**Tests:**` are planned.
+
+### Requirement 1: Quarantine intake and integrity [MUST]
+
+On the first request for an artifact on the data plane, layer 1 SHALL fetch it from upstream and layer 2 SHALL place it in quarantine. The bytes SHALL be verified against the upstream-published hash (cargo index `cksum`, npm `dist.integrity`, PyPI file hashes, the Go checksum database) before they're stored; a mismatch is never stored. Metadata served downward SHALL be built from the released set only.
+
+**Implementation:** `crates/sluis-core/src/gate/quarantine.rs`, `crates/sluis-core/src/upstream/fetch.rs`
+
+#### Scenario: hash mismatch is never stored
+
+- GIVEN the temporary test server serves a genuine index entry with a tampered crate
+- WHEN a downstream requests the crate
+- THEN nothing is stored, the request is refused with an integrity error, and an integrity incident is recorded
+
+**Tests:** `tests/e2e/gate.rs::hash_mismatch_refused`
+
+#### Scenario: fetched once
+
+- GIVEN two downstreams request the same new artifact
+- WHEN both requests complete
+- THEN upstream received exactly one download request
+
+**Tests:** `tests/e2e/gate.rs::fetched_once`
+
+### Requirement 2: Rescan and recall [MUST]
+
+The gate SHALL rescan stored artifacts when advisory data changes and SHALL recall a released artifact (back to quarantine, or to blocked) when a new advisory applies. Recalls SHALL appear in the next release-state snapshot.
+
+**Implementation:** `crates/sluis-core/src/gate/rescan.rs`
+
+#### Scenario: a new advisory recalls a cached artifact
+
+- GIVEN a released artifact that downstreams have cached
+- WHEN a malware advisory for it appears and the rescan runs
+- THEN the next snapshot marks it recalled, and downstreams refuse it and fail lockfile audits that contain it
+
+**Tests:** `tests/e2e/gate.rs::advisory_recalls_cached`
+
+### Requirement 3: Security baseline [MUST]
+
+The gate SHALL enforce the security baseline, loaded from a policy file kept in git, and nothing else: it holds no team rules (team rules live in downstreams, spec 001, Req 9). Evaluation SHALL be a pure function of facts, policy and the current time passed in as a value (ADR-0004).
+
+**Implementation:** `crates/sluis-core/src/policy/baseline.rs`
+
+#### Scenario: the baseline is the same for every client
+
+- GIVEN two downstreams of different teams
+- WHEN both request a version the baseline blocks
+- THEN the gate refuses it for both, before any team rule is involved
+
+**Tests:** `tests/e2e/baseline.rs::baseline_for_everyone`
+
+### Requirement 4: Baseline gates [MUST]
+
+The baseline SHALL support these gates: the **delay rule** as the quarantine period (a version is released only when it's at least *N* days old, and metadata downward omits younger versions with a changed ETag); an **exclusion list**, maintained through an admin interface (package, optional version range, reason, timestamp); **dependency confusion** (a name in an internal namespace never resolves upstream); **malware advisories** from OSV.dev (`MAL-`), always blocking; and **vulnerabilities** from OSV.dev above a severity threshold.
+
+**Implementation:** `crates/sluis-core/src/gate/gates.rs`, `crates/sluis/src/admin.rs`
+
+#### Scenario: a version younger than the delay isn't visible
+
+- GIVEN a crate whose newest version is 1 day old and a delay of 3 days
+- WHEN cargo resolves the latest compatible version
+- THEN it gets the newest version that is at least 3 days old
+
+**Tests:** `tests/e2e/gates.rs::delay_hides_young_version`
+
+#### Scenario: dependency confusion is blocked
+
+- GIVEN the internal namespace prefix `sbp-` and a public crate `sbp-utils` on crates.io
+- WHEN a downstream requests `sbp-utils`
+- THEN the gate never resolves it from upstream
+
+**Tests:** `tests/e2e/gates.rs::dependency_confusion`
+
+### Requirement 5: Public, never anonymous [MUST]
+
+The server SHALL be reachable over the public internet and SHALL refuse every unauthenticated request, metadata included. Long-lived downstreams SHALL authenticate with a client certificate (a missing one fails the TLS handshake); CI jobs SHALL authenticate with a short-lived token obtained by exchanging the job's OIDC token, whose claims are recorded. Unauthenticated requests SHALL be rejected after reading only the request line and minimal headers. The HTTP layer SHALL enforce header and body limits, timeouts, slow-client protection and rate limits per identity.
+
+**Implementation:** `crates/sluis-core/src/tls/server.rs`, `crates/sluis/src/identity/oidc.rs`, `crates/sluis-core/src/http/limits.rs`
+
+#### Scenario: no certificate, no connection
+
+- GIVEN the server requires client certificates on its mTLS listener
+- WHEN a client connects without one
+- THEN the TLS handshake fails and no HTTP request is processed
+
+**Tests:** `tests/e2e/identity.rs::no_client_cert_refused`
+
+#### Scenario: an OIDC exchange for a CI job
+
+- GIVEN a CI job with a valid OIDC token from a trusted issuer and allowed claims
+- WHEN `sluis ci` exchanges it
+- THEN it receives a token valid for minutes, and the audit log records the job's organization, repository and branch
+
+**Tests:** `tests/e2e/identity.rs::oidc_exchange`
+
+#### Scenario: anonymous metadata is refused
+
+- GIVEN no credential
+- WHEN a request for `/cargo/index/config.json` arrives
+- THEN the server responds 401 without evaluating the path
+
+**Tests:** `tests/e2e/identity.rs::anonymous_metadata_refused`
+
+### Requirement 6: Storage and the artifact record [MUST]
+
+The server SHALL store every artifact once, content-addressed, in a filesystem or S3-compatible backend. A database SHALL be the source of truth for each artifact's record (hashes, package URL, origin, licence, cached-at time, quarantine state, facts), and a CycloneDX sidecar signed by the server SHALL be generated from it next to the artifact. Stored artifacts SHALL be re-verified periodically against their recorded hashes.
+
+**Implementation:** `crates/sluis-core/src/store/`, `crates/sluis-core/src/record.rs`
+
+#### Scenario: the same suite passes on both backends
+
+- GIVEN the end-to-end suite
+- WHEN it runs once against the filesystem backend and once against Garage
+- THEN both runs pass with identical results
+
+**Tests:** `tests/e2e/store.rs::fs_and_s3_equivalent`
+
+#### Scenario: a sidecar for every stored artifact
+
+- GIVEN a crate that passed quarantine
+- WHEN its store entry is inspected
+- THEN a CycloneDX sidecar with its hashes, purl, origin and licence sits next to it, with a valid server signature
+
+**Tests:** `tests/e2e/store.rs::signed_sidecar`
+
+### Requirement 7: Survives upstream [MUST]
+
+Layer 1 SHALL keep every artifact a build has used, together with the metadata needed to resolve it, for as long as it's referenced. An upstream removal SHALL be treated as a signal, not a delete: removals for security reasons enter the exclusion list; other removals are kept and flagged for review.
+
+**Implementation:** `crates/sluis-core/src/upstream/retention.rs`
+
+#### Scenario: an unpublished crate keeps building
+
+- GIVEN a crate that builds have used
+- WHEN the temporary test server stands in for an upstream that no longer serves it
+- THEN downstreams still resolve and download it, and the server flags it for review
+
+**Tests:** `tests/e2e/retention.rs::unpublish_is_signal`
+
+### Requirement 8: Kill switch per upstream [MUST]
+
+Layer 1 SHALL allow the security team to cut an upstream per registry, per host or per jurisdiction. While cut, known versions SHALL keep resolving from the mirror and new versions SHALL NOT be fetched, with a refusal body naming the kill switch.
+
+**Implementation:** `crates/sluis-core/src/upstream/killswitch.rs`
+
+#### Scenario: builds survive a cut upstream
+
+- GIVEN every upstream is cut
+- WHEN the end-to-end suite runs for projects whose dependencies are stored
+- THEN every build succeeds, and a request for a version that isn't stored fails with a kill-switch error
+
+**Tests:** `tests/e2e/killswitch.rs::all_upstreams_cut`
+
+### Requirement 9: Break glass [SHOULD]
+
+The gate SHOULD support an expedite request that, after approval by the security team, releases one artifact version before its delay has passed. Every other gate SHALL still apply, and the decision SHALL be logged.
+
+**Implementation:** `crates/sluis/src/breakglass.rs`
+
+#### Scenario: expedite still checks integrity
+
+- GIVEN an approved expedite for a version with a hash mismatch
+- WHEN a downstream requests it
+- THEN the gate still refuses it
+
+**Tests:** `tests/e2e/breakglass.rs::breakglass_keeps_gates`
+
+### Requirement 10: Blast radius, history and SBOM [SHOULD]
+
+From the audit logs and artifact records, the server SHOULD answer which machines, CI jobs and builds fetched a given artifact version and when, and whether it was already known to be bad when it was cached. It SHOULD offer an **SBOM enrichment** API that takes a build-time SBOM (Syft, cdxgen) and returns, per component, whether it came through sluis and with which facts; and it SHOULD match new advisories against the SBOMs of deployed applications.
+
+**Implementation:** `crates/sluis/src/blast.rs`, `crates/sluis/src/sbom_enrich.rs`
+
+#### Scenario: find every consumer of a compromised version
+
+- GIVEN audit logs from three downstreams, one of them a CI job
+- WHEN the security team queries a version
+- THEN the server lists every fetch of it, with machine or job identity, time and snapshot version
+
+**Tests:** `tests/e2e/blast.rs::consumers_of_version`
+
+#### Scenario: a component that bypassed sluis
+
+- GIVEN a build SBOM with one component that sluis never served
+- WHEN it's submitted for enrichment
+- THEN that component is marked as not having come through sluis
+
+**Tests:** `tests/e2e/sbom.rs::bypass_detected`
+
+### Requirement 11: Wider mirror scope [MAY]
+
+Layer 1 MAY mirror container images (OCI), CI actions, the git sources of direct dependencies (into Forgejo), and the Nix binary cache, under the same retention and kill-switch rules. This is out of scope for the first release.
+
+**Implementation:** _planned_
+
+### Requirement 12: The remaining facts [SHOULD]
+
+The gate SHOULD compute, once per artifact version: a typosquat score (edit distance against the most popular names in that registry), install-time code (npm lifecycle scripts, Python build hooks and `.pth` files, Rust `build.rs`), OpenSSF Scorecard where available, licence, upstream publish time, and a risk score combining maintenance, CVE history and origin. Facts SHALL be recorded in the artifact record and published in signed fact snapshots, so downstreams can apply team rules over them.
+
+**Implementation:** `crates/sluis-core/src/gate/facts/`
+
+#### Scenario: a .pth file is recorded as install-time code
+
+- GIVEN a Python wheel that contains a `.pth` file
+- WHEN it passes through quarantine
+- THEN its record and fact snapshot mark install-time code, naming the file
+
+**Tests:** `tests/e2e/facts.rs::pth_file_detected`
+
+### Requirement 13: Snapshots [MUST]
+
+The server SHALL publish policy, release state and facts as signed (Ed25519), versioned snapshots with monotonically increasing sequence numbers, served as static, cacheable metadata with `ETag` for conditional polling (ADR-0002).
+
+**Implementation:** `crates/sluis-core/src/snapshot.rs`
+
+#### Scenario: an unchanged snapshot costs one small request
+
+- GIVEN a downstream holding the latest snapshot
+- WHEN it polls with `If-None-Match`
+- THEN the server responds 304 with no body
+
+**Tests:** `tests/e2e/snapshot.rs::unchanged_is_304`
+
+### Requirement 14: Two listeners [MUST]
+
+The server SHALL separate a **data plane** on a dedicated proxy port from a **control plane** on the management port (443), with separate limits and threads (ADR-0008). The data plane SHALL be one-way and read-only: it SHALL accept only `GET` and `HEAD` for artifacts, metadata and snapshots, SHALL NOT set cookies or serve HTML, and SHALL change no server state. Every state change SHALL go through the control plane: machine calls (enrollment, the OIDC exchange for CI jobs, audit-log upload) and human access at the deployment's access level (Req 15). Browser sessions SHALL use CSRF protection and strict security headers; the CLI SHALL use bearer tokens.
+
+**Implementation:** `crates/sluis/src/server/listeners.rs`
+
+#### Scenario: a flood on one port doesn't starve the other
+
+- GIVEN the management port is saturated with requests
+- WHEN a downstream fetches an artifact on the proxy port
+- THEN it's served within its normal latency
+
+**Tests:** `tests/e2e/listeners.rs::isolated_under_load`
+
+#### Scenario: the data plane refuses writes
+
+- GIVEN a downstream with a valid client certificate
+- WHEN it sends a `POST`, `PUT` or `DELETE` to the proxy port
+- THEN the server responds 405 and no state changes
+
+**Tests:** `tests/e2e/listeners.rs::data_plane_read_only`
+
+### Requirement 15: Access cascade, enrollment and roles [MUST]
+
+The server SHALL support four levels of human access, chosen per deployment, each including the levels below it (ADR-0008): **(0)** configuration files on the server as the single source of truth, with `sluis admin` on the server itself and reload on `SIGHUP` or restart, logging a diff and publishing a new signed snapshot; **(1)** human access to the control plane bound to loopback or a private network only; **(2)** local accounts with password (PBKDF2-HMAC-SHA256) and a time-based one-time code, required for admin roles, with rate limiting and lockout; **(3)** SSO through OIDC, Okta first, with the authorization code flow with PKCE in the browser and the device flow for the CLI. Machine calls (enrollment, the OIDC exchange, audit-log upload) SHALL be available regardless of the level. Enrollment SHALL issue a short-lived client certificate, through a one-time enrollment code at levels 0 to 2 and through SSO at level 3. Roles (security admin, security analyst, team lead, auditor, developer and CI) SHALL come from the configuration files for local accounts and from identity-provider groups under SSO.
+
+**Implementation:** `crates/sluis/src/server/config_reload.rs`, `crates/sluis/src/identity/local.rs`, `crates/sluis/src/identity/sso.rs`, `crates/sluis/src/identity/enroll.rs`, `crates/sluis/src/identity/roles.rs`
+
+#### Scenario: emergency change through the configuration files
+
+- GIVEN the identity provider is unreachable
+- WHEN an operator edits the kill-switch file on the server and sends `SIGHUP`
+- THEN the upstream is cut, the reload is logged with a diff, and downstreams see the change in their next snapshot
+
+**Tests:** `tests/e2e/config_reload.rs::kill_switch_by_file`
+
+#### Scenario: level 1 exposes no public login
+
+- GIVEN a server configured at level 1
+- WHEN a browser from outside the private network requests the web interface
+- THEN no connection is accepted for human access, while a CI job's OIDC exchange on the control plane still succeeds
+
+**Tests:** `tests/e2e/access_levels.rs::level_1_no_public_login`
+
+#### Scenario: an admin without a one-time code is refused
+
+- GIVEN a server at level 2 and a security admin with a correct password
+- WHEN they sign in without a valid one-time code
+- THEN the sign-in fails, and repeated failures lock the account
+
+**Tests:** `tests/e2e/access_levels.rs::admin_requires_otp`
+
+#### Scenario: enrollment with a one-time code
+
+- GIVEN an enrollment code issued with `sluis admin enroll --for build-agent-7`
+- WHEN a machine runs `sluis login --code` with it, and later tries the same code again
+- THEN the first attempt yields a client certificate valid for days, recorded for `build-agent-7`, and the second is refused
+
+**Tests:** `tests/e2e/enroll.rs::one_time_code`
+
+#### Scenario: enrollment through Okta
+
+- GIVEN a server at level 3 and a developer in the Okta group for developers
+- WHEN `sluis login` completes the device flow
+- THEN the developer's downstream holds a client certificate valid for days, and the audit log records the person
+
+**Tests:** `tests/e2e/sso.rs::login_issues_short_lived_cert`
+
+#### Scenario: a team lead can't change the baseline
+
+- GIVEN a team lead signed in at level 2 or 3
+- WHEN they try to change the security baseline
+- THEN the admin API refuses with 403
+
+**Tests:** `tests/e2e/access_levels.rs::team_lead_cannot_change_baseline`
+
+### Requirement 16: Management API [MUST]
+
+The management port SHALL expose an API, used by `sluis admin` and by a thin server-rendered web interface without a JavaScript framework, for: the quarantine view, incidents (recalls, integrity failures, affected teams and builds), exclusions, the kill switch, break-glass approvals with a second approver, audit-log search, reports, the CI trust configuration, and notifications to affected teams.
+
+**Implementation:** `crates/sluis/src/admin/`
+
+#### Scenario: break glass needs two people
+
+- GIVEN a security admin requests early release of a quarantined version
+- WHEN no second security admin has approved it
+- THEN the version stays in quarantine
+
+**Tests:** `tests/e2e/admin.rs::breakglass_needs_second_approver`

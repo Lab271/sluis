@@ -1,0 +1,14 @@
+[package]
+name = "spike-001-proxy"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Spike 001: cargo pass-through proxy to crates.io (issue #1). Throwaway."
+
+# Standalone: not part of any workspace.
+[workspace]
+
+# ADR-0001: rustls with the ring provider, and webpki-roots. Nothing else.
+[dependencies]
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+webpki-roots = "1"

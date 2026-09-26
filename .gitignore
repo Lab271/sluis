@@ -19,3 +19,8 @@ target
 #  and can be added to the global gitignore or merged into this file.  For a more nuclear
 #  option (not recommended) you can uncomment the following to ignore the entire idea folder.
 #.idea/
+
+# spike sandboxes (CARGO_HOME, caches)
+.sandbox/
+tests/spike/001_proxy/demo/.cargo/
+tests/spike/001_proxy/demo/Cargo.lock

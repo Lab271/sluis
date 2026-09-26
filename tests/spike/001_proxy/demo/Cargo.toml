@@ -1,0 +1,14 @@
+[package]
+name = "spike-001-demo"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# Standalone: not part of any workspace.
+[workspace]
+
+# Three small crates without build scripts, fetched through the spike proxy.
+[dependencies]
+itoa = "1"
+ryu = "1"
+cfg-if = "1"
