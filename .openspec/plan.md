@@ -118,12 +118,13 @@ Each language arrives with M1 and M2 already in place: cache, verification, offl
 
 1. **Identity.** mTLS for long-lived downstreams (laptops, persistent runners, team deployments), with certificate enrollment and revocation; **OIDC token exchange** for CI jobs (GitHub Actions, GitLab CI, Forgejo), with claims recorded in the audit log. No anonymous access, metadata included (ADR-0007).
 2. **Hardened for the internet.** Early rejection, rate limits per identity, slow-client protection, a fuzz target per parser, and a **security review** before the first public deployment.
-3. **`sluis ci`.** Verify own binary, exchange OIDC, restore the store, start on loopback, configure the job's tools, audit the lockfiles, wait until ready. Delivered as a GitHub Action, a GitLab CI component and a Forgejo action pinned by commit SHA, and as a container image pinned by digest. Caches the store, never cargo's registry; saves caches only from trusted branches.
-4. **Bypass detection.** Required-workflow guidance per CI platform, an SBOM check before merge or deploy ("did every component come through sluis?"), and egress rules for self-hosted runners.
-5. **Slim downstream build** (`--features downstream`) as the distributed laptop and CI binary; optional hosted team tenants for systems that can't run sluis.
-6. **Exit drill in CI:** the full suite with every public upstream cut. Crates.io, like the Nix binary cache, is served from AWS S3 behind Fastly (finding 6).
-7. **S3 backend**, tested against Garage.
-8. **Operations:** Nix and container packaging, the server on two hosts, observability.
+3. **`sluis ci`.** Verify own binary, exchange OIDC, restore the store, start on loopback, configure the job's tools, audit the lockfiles, bulk-fetch what's missing, wait until ready. Delivered as a GitHub Action, a GitLab CI component and a Forgejo action pinned by commit SHA, and as a container image pinned by digest. Caches the store, never cargo's registry; saves caches only from trusted branches.
+4. **Bulk fetch by lockfile.** A downstream sends its lockfile once and the server streams every missing artifact back in one response, so a distant CI runner pays one round trip instead of hundreds (ADR-0007, capacity). `sluis prefetch` uses the same path.
+5. **Bypass detection.** Required-workflow guidance per CI platform, an SBOM check before merge or deploy ("did every component come through sluis?"), and egress rules for self-hosted runners.
+6. **Slim downstream build** (`--features downstream`) as the distributed laptop and CI binary; optional hosted team tenants for systems that can't run sluis.
+7. **Exit drill in CI:** the full suite with every public upstream cut. Crates.io, like the Nix binary cache, is served from AWS S3 behind Fastly (finding 6).
+8. **S3 backend**, tested against Garage.
+9. **Operations:** Nix and container packaging, the server as two instances at an EU host with DDoS protection and a 1 to 10 Gbit uplink, observability. No CDN; a read-through layer 3 near distant runners if measurements show CI latency needs it.
 
 > **MVP 6: one public server for the organization, every CI job behind it.** Any CI system and any developer reach the server without a VPN, authenticated by mTLS or OIDC; every CI job runs `sluis ci` with its lockfiles audited; teams apply their own stricter rules in their downstreams; for any component the security team can say who pulled it, when, and what was known about it then; a new CVE reaches the affected teams within hours; and with every upstream cut, every project whose dependencies were used before still builds.
 

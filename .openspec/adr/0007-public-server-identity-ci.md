@@ -17,7 +17,26 @@ The server (layers 1 and 2) must be usable by any CI/CD system and any developer
 - **Reject early.** A missing certificate fails the TLS handshake; a missing or invalid token gets `401` after reading only the request line and minimal headers, before any registry logic.
 - **Hardening is a requirement, not an option.** The in-tree HTTP code faces the internet: header and body limits, timeouts and slow-client protection, no request smuggling, rate limits per identity, and a fuzz target per parser. A security review precedes the first public deployment.
 - **Ingress isn't egress.** The server is reachable from outside; its own outbound traffic goes only to allowed upstreams, and the kill switch cuts it.
-- No CDN in front by default: the ones that matter are non-EU, which contradicts the purpose. The caches in every downstream absorb most load.
+- **No CDN.** For an organization of about 700 people the load is small, the downstream caches absorb most of it, and a CDN would hurt more than it helps. See *Capacity and why there's no CDN* below.
+
+**Capacity and why there's no CDN.** An order-of-magnitude estimate for an organization of about 700 people, about 350 of whom write code, with about 3,000 CI jobs a day:
+
+| Source | What misses the downstream cache | Per day |
+|---|---|---|
+| Laptops | New projects and updates; with a lockfile and a warm cache, cargo makes no requests (spike 001, finding 12) | 350 × ~100 MB ≈ 35 GB |
+| CI jobs | Only jobs whose lockfile changed miss the restored store; assume 20% | 600 × ~200 MB ≈ 120 GB |
+| **Total** | | **~150–200 GB a day, ~5–6 TB a month** |
+
+That is about 2 MB/s on average and 150–200 Mbit/s at a tenfold peak: well within one server on a 1 Gbit line. Large ML artifacts (a PyTorch wheel with CUDA is 1–2 GB) can dominate the volume for a few teams; that's a reason for a 10 Gbit line, not for a CDN. Thread-per-connection (ADR-0001) holds: 50 concurrent CI jobs with a handful of connections each is a few hundred threads.
+
+Where a CDN would help, sluis has better answers:
+
+- **Latency to distant CI runners** (hosted runners are often in another continent, and a resolve makes many small requests): a **bulk fetch by lockfile**, where the downstream sends its lockfile once and receives every missing artifact in one stream; and, where measurements show it's needed, a **read-through layer 3 near the runners**, which caches, verifies and applies rules like any downstream and is, in effect, our own CDN node (ADR-0003).
+- **DDoS on a public server:** an EU host with network-level DDoS protection included, early rejection of unauthenticated requests, and a design that degrades gracefully: during an outage every downstream keeps building from its cache, and only new artifacts stop, after the 10-minute staleness limit.
+
+And a CDN would make things worse: every request is authenticated, so edge caching needs signed URLs or edge tokens; a CDN is a third party that sees exactly which packages the organization pulls, the list this ADR keeps private; and the CDNs that matter are non-EU, the same dependency that crates.io and the Nix binary cache have on Fastly.
+
+The server therefore runs as **two instances** at an EU host with DDoS protection and a 1 to 10 Gbit uplink depending on ML volume.
 
 **sluis runs inside every CI job.** `sluis ci` is one step that:
 
@@ -25,7 +44,7 @@ The server (layers 1 and 2) must be usable by any CI/CD system and any developer
 2. exchanges the job's OIDC token for a short-lived server token,
 3. restores its content-addressed store from the CI platform's cache,
 4. starts a downstream on `127.0.0.1` and runs `sluis setup` for the job's tools,
-5. **audits the lockfiles** against the latest snapshot and fails the job if anything is recalled, excluded or blocked,
+5. **audits the lockfiles** against the latest snapshot and fails the job if anything is recalled, excluded or blocked, then **bulk-fetches** what the restored store is missing in one request,
 6. waits until the downstream answers, then hands over to the build.
 
 **Bootstrap is supply chain too.** `sluis ci` is delivered as a CI component pinned by **commit SHA** (a GitHub Action, a GitLab CI component, a Forgejo action), as a container image pinned by **digest**, or baked into the runner image. Never by a mutable tag: that's how the Trivy action was hijacked in March 2026. Releases come from our own code hosting.
