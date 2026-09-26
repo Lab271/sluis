@@ -16,7 +16,7 @@ SANDBOX      := $(SPIKE001)/.sandbox
 PORT         ?= 7271
 
 spike-001-guard:
-	@test -f $(SPIKE001)/Cargo.toml || { echo "spike 001 is not implemented yet ($(SPIKE001)/Cargo.toml missing)"; exit 1; }
+	@test -f $(SPIKE001)/Cargo.toml || { echo "spike 001 is not implemented yet ($(SPIKE001)/Cargo.toml missing); see issue #1"; exit 1; }
 
 spike-001-install: spike-001-guard ## Build the spike proxy and write a sandbox cargo config that uses it
 	cargo build --release --manifest-path $(SPIKE001)/Cargo.toml
