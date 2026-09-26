@@ -2,14 +2,14 @@
 
 sluis is built **from working to working**: every MVP is a system that works end to end against the real registries and that somebody could actually use. Rust (cargo) goes deep before any other language goes wide, and the gate becomes real before the second language arrives.
 
-**Four milestones, eleven epics, six MVPs.** Epics become GitHub issues with the `epic` label; their stories become sub-issues that cite spec requirements (`Refs: 001/Req-3`).
+**Four milestones, twelve epics, six MVPs.** Epics become GitHub issues with the `epic` label; their stories become sub-issues that cite spec requirements (`Refs: 001/Req-3`).
 
 | Milestone | Epics | MVP at the end |
 |---|---|---|
 | **M1: All layers in one process, for Rust** | E1 Straight through, E2 Downstream cache and offline | **MVP 1** cargo through sluis · **MVP 2** cached, verified, offline |
 | **M2: The gate, for Rust** | E3 Quarantine core, E4 First protection | **MVP 3** the gate verifies, records and keeps · **MVP 4** compromised versions stay out |
 | **M3: More languages** | E5 JavaScript, E6 Python, E7 Go | **MVP 5** four languages, all protected |
-| **M4: Shared and sovereign** | E8 Facts, SBOM and team rules, E9 Management plane and access, E10 Public server and sovereignty, E11 CI/CD | **MVP 6** one public server for the organization, every CI job behind it |
+| **M4: Shared and sovereign** | E8 Facts, SBOM and team rules, E9 Control plane and management, E10 Public server and sovereignty, E11 CI/CD, E12 Human access and SSO (in parallel with E10 and E11) | **MVP 6** one public server for the organization, every CI job behind it |
 
 ## Topology from day one
 
@@ -18,7 +18,7 @@ sluis is three layers: upstream, gate, downstream (ADR-0003), in one binary (ADR
 ## Assumptions to confirm
 
 - **Publishing is out of scope for v1.** The `api` field in cargo's `config.json` stays empty (spike 001, finding 8).
-- **Plain HTTP between the layers until M4.** They run on loopback until the server leaves the machine; The control plane, enrollment and human access (configuration files up to Okta SSO) arrive in E9, mTLS with the public server in E10, the OIDC exchange for CI jobs in E11.
+- **Plain HTTP between the layers until M4.** They run on loopback until the server leaves the machine; The control plane, configuration files and enrollment by one-time code arrive in E9, mTLS with the public server in E10, the OIDC exchange for CI jobs in E11, and human access beyond the configuration files (private access, local accounts, Okta SSO) in E12.
 
 ---
 
@@ -113,26 +113,24 @@ Each language arrives with M1 and M2 already in place: cache, verification, offl
 6. **CVE correlation with what's deployed.** A new advisory is matched against the SBOMs of deployed applications, so a team knows within hours whether it's affected.
 7. **Retro-check after offline use.** Everything served while offline is checked against the latest snapshots on reconnect.
 
-### E9: Management plane and access
+### E9: Control plane and management
 
-The server gets its control plane next to the one-way data plane, and human access in four levels (ADR-0008). The stories follow the levels, from working to working.
+The server gets its control plane next to the one-way data plane (ADR-0008), managed through configuration files and the CLI on the server itself (access level 0). This is enough to run a shared server; human access over the network follows in E12.
 
 *Stories:*
 
-1. **Two planes.** The proxy port is one-way and read-only (`GET`/`HEAD` for artifacts, metadata and snapshots, no cookies, no HTML). The management port (443) takes every state change: machine calls (enrollment, OIDC exchange, audit-log upload) and human access. Separate limits and threads.
-2. **Level 0: configuration files.** The baseline, exclusions, kill switch, accounts, CI trust configuration and identity-provider settings as files on the server (in git); `sluis admin` on the server itself; reload on `SIGHUP` or restart with a logged diff and a new snapshot. Enrollment by one-time code (`sluis admin enroll`, `sluis login --code`).
-3. **Admin API** with `sluis admin`, and a thin server-rendered web interface on the same API, without a JavaScript framework. The API writes to the configuration files.
-4. **Level 1: private human access.** Human access bound to loopback or a private network, reached over an SSH tunnel or VPN; machine calls stay reachable.
-5. **Level 2: local accounts.** Username and password (PBKDF2 from ring), a one-time code (TOTP) required for admin roles, rate limiting and lockout; roles assigned in the configuration files.
-6. **Level 3: Okta SSO through OIDC.** Authorization code flow with PKCE in the browser, device flow for `sluis login` and `sluis admin`; roles from Okta groups; OIDC discovery and JWT validation with ring and a small in-tree JSON parser. Other identity providers follow the same standard.
-7. **The security team's workplace:** quarantine (what's waiting, why, until when), incidents (recalls, integrity failures, affected teams and builds), exclusions, the kill switch, **break-glass approvals with a second approver**, audit-log search, reports.
-8. **Notifications.** A recall or a new advisory that affects a team reaches it by webhook, mail or chat.
+1. **Two planes.** The proxy port is one-way and read-only (`GET`/`HEAD` for artifacts, metadata and snapshots, no cookies, no HTML). The management port (443) takes every state change: machine calls (enrollment, OIDC exchange, audit-log upload) and, from E12, human access. Separate limits and threads.
+2. **Configuration files as the source of truth.** The baseline, exclusions, kill switch, CI trust configuration and later accounts and identity-provider settings as files on the server (in git); reload on `SIGHUP` or restart with a logged diff and a new snapshot.
+3. **Admin API and `sluis admin`** on the server itself, writing to the configuration files, and a thin server-rendered web interface on the same API, without a JavaScript framework, reachable on loopback only until E12.
+4. **Enrollment by one-time code.** `sluis admin enroll --for <name>` issues a code; `sluis login --code` exchanges it for a short-lived client certificate.
+5. **The security team's workplace:** quarantine (what's waiting, why, until when), incidents (recalls, integrity failures, affected teams and builds), exclusions, the kill switch, **break-glass approvals with a second approver**, audit-log search, reports.
+6. **Notifications.** A recall or a new advisory that affects a team reaches it by webhook, mail or chat.
 
 ### E10: Public server and sovereignty
 
 *Stories:*
 
-1. **mTLS on the public proxy port** for laptops, persistent CI runners and team deployments, with the certificates enrolled through E9 (one-time code or Okta) and revocation. No anonymous access, metadata included (ADR-0007).
+1. **mTLS on the public proxy port** for laptops, persistent CI runners and team deployments, with the certificates enrolled through E9 (one-time code) or E12 (Okta), and revocation. No anonymous access, metadata included (ADR-0007).
 2. **Hardened for the internet.** Early rejection, rate limits per identity, slow-client protection, a fuzz target per parser, and a **security review** of both listeners before the first public deployment.
 3. **Slim downstream build** (`--features downstream`) as the distributed laptop and CI binary; optional hosted team tenants for systems that can't run sluis.
 4. **Exit drill in CI:** the full suite with every public upstream cut. Crates.io, like the Nix binary cache, is served from AWS S3 behind Fastly (finding 6).
@@ -152,6 +150,19 @@ Every CI job runs its own downstream (ADR-0007). This epic turns the standalone 
 5. **Packaging.** A GitHub Action, a GitLab CI component and a Forgejo action, each pinned by commit SHA, and a container image pinned by digest, all from our own code hosting. Persistent runners run `sluis proxy` with mTLS instead.
 6. **Bypass detection.** Required-workflow guidance per CI platform, an SBOM check before merge or deploy ("did every component come through sluis?"), and egress rules for self-hosted runners.
 7. **Latency where it's measured.** A read-through layer 3 near distant runners, only if CI measurements show the bulk fetch isn't enough.
+
+### E12: Human access and SSO
+
+Human access to the control plane over the network, in the cascade of ADR-0008: each level includes the ones below, and the configuration files from E9 stay the fallback. This epic runs in parallel with E10 and E11: the public server and CI need only the machine calls from E9, not human login.
+
+*Stories:*
+
+1. **Level 1: private human access.** Human access bound to loopback or a private network, reached over an SSH tunnel or VPN; machine calls stay reachable.
+2. **Browser hardening** for the web interface: sessions, CSRF protection, strict security headers (CSP, HSTS). The CLI uses bearer tokens, never cookies.
+3. **Level 2: local accounts.** Username and password (PBKDF2 from ring), a one-time code (TOTP) required for admin roles, rate limiting and lockout; accounts and roles in the configuration files.
+4. **Level 3: Okta SSO through OIDC.** Authorization code flow with PKCE in the browser, device flow for `sluis login` and `sluis admin`; OIDC discovery and JWT validation with ring and a small in-tree JSON parser. Other identity providers follow the same standard.
+5. **Roles from Okta groups**, and **enrollment through Okta**: `sluis login` issues the short-lived client certificate after the device flow; offboarding in Okta stops renewal.
+6. **Security review of the human surface**, per access level, before it's exposed beyond a private network.
 
 > **MVP 6: one public server for the organization, every CI job behind it.** Any CI system and any developer reach the server without a VPN, authenticated by mTLS or OIDC; developers enroll and the security team works through Okta SSO, with local accounts, private access and the configuration files as fallbacks; every CI job runs `sluis ci` with its lockfiles audited; teams apply their own stricter rules in their downstreams; for any component the security team can say who pulled it, when, and what was known about it then; a new CVE reaches the affected teams within hours; and with every upstream cut, every project whose dependencies were used before still builds.
 

@@ -40,7 +40,7 @@ The server has two listeners (ADR-0008): a **one-way, read-only data plane** on 
 ## Vision and plan
 
 - [vision.md](vision.md): the problem, what sluis promises, how it works, how bad packages are found, and what spike 001 taught us.
-- [plan.md](plan.md): four milestones, eleven epics, six MVPs, from working to working, Rust first.
+- [plan.md](plan.md): four milestones, twelve epics, six MVPs, from working to working, Rust first.
 
 ## Decisions
 
