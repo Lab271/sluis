@@ -23,3 +23,4 @@ target
 # spike sandboxes (CARGO_HOME, caches)
 .sandbox/
 tests/spike/001_proxy/demo/.cargo/
+tests/spike/001_proxy/demo/Cargo.lock
