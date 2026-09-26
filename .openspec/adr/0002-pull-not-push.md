@@ -26,7 +26,7 @@ That analysis assumed push without questioning it. The actual requirement is "a 
 - Builds made offline are marked as offline in provenance, with the snapshot version they ran under.
 - On reconnect, every artifact used while offline is checked against the latest snapshots. If one has been excluded meanwhile, the developer and the security team are alerted.
 
-**Audit logs are pushed in batches.** Downstreams upload their fetch logs (who fetched what, when, under which snapshot) to the server on a schedule, as append-only files. This feeds the blast-radius query ("X@Y is malicious; who pulled it?") without a live event stream.
+**Audit logs are pushed in batches.** Downstreams upload their fetch logs (who fetched what, when, under which snapshot) to the server's control plane on a schedule, as append-only files; the data plane stays read-only (ADR-0008). This feeds the blast-radius query ("X@Y is malicious; who pulled it?") without a live event stream.
 
 ## Consequences
 

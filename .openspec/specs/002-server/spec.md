@@ -11,7 +11,7 @@ The server is layer 1 (upstream) and layer 2 (gate) of sluis (ADR-0003), run as 
 
 ### Requirement 1: Quarantine intake and integrity [MUST]
 
-On the first request for an artifact, layer 1 SHALL fetch it from upstream and layer 2 SHALL place it in quarantine. The bytes SHALL be verified against the upstream-published hash (cargo index `cksum`, npm `dist.integrity`, PyPI file hashes, the Go checksum database) before they're stored; a mismatch is never stored. Metadata served downward SHALL be built from the released set only.
+On the first request for an artifact on the data plane, layer 1 SHALL fetch it from upstream and layer 2 SHALL place it in quarantine. The bytes SHALL be verified against the upstream-published hash (cargo index `cksum`, npm `dist.integrity`, PyPI file hashes, the Go checksum database) before they're stored; a mismatch is never stored. Metadata served downward SHALL be built from the released set only.
 
 **Implementation:** `crates/sluis-core/src/gate/quarantine.rs`, `crates/sluis-core/src/upstream/fetch.rs`
 
@@ -233,7 +233,7 @@ The server SHALL publish policy, release state and facts as signed (Ed25519), ve
 
 ### Requirement 14: Two listeners [MUST]
 
-The server SHALL serve the sluis protocol on a dedicated proxy port and people on a separate management port (443), with separate limits and threads (ADR-0008). The proxy port SHALL NOT set cookies or serve HTML; the management port SHALL use sessions with CSRF protection and strict security headers.
+The server SHALL separate a **data plane** on a dedicated proxy port from a **control plane** on the management port (443), with separate limits and threads (ADR-0008). The data plane SHALL be one-way and read-only: it SHALL accept only `GET` and `HEAD` for artifacts, metadata and snapshots, SHALL NOT set cookies or serve HTML, and SHALL change no server state. Every state change SHALL go through the control plane: the admin API for the browser and the CLI, enrollment, the OIDC exchange for CI jobs and audit-log upload. Browser sessions SHALL use CSRF protection and strict security headers; the CLI SHALL use bearer tokens.
 
 **Implementation:** `crates/sluis/src/server/listeners.rs`
 
@@ -244,6 +244,14 @@ The server SHALL serve the sluis protocol on a dedicated proxy port and people o
 - THEN it's served within its normal latency
 
 **Tests:** `tests/e2e/listeners.rs::isolated_under_load`
+
+#### Scenario: the data plane refuses writes
+
+- GIVEN a downstream with a valid client certificate
+- WHEN it sends a `POST`, `PUT` or `DELETE` to the proxy port
+- THEN the server responds 405 and no state changes
+
+**Tests:** `tests/e2e/listeners.rs::data_plane_read_only`
 
 ### Requirement 15: SSO, enrollment and roles [MUST]
 

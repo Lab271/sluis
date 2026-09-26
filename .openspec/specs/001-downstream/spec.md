@@ -181,7 +181,7 @@ The downstream SHALL poll the layer above for policy, release-state and fact sna
 
 ### Requirement 8: Audit log upload [SHOULD]
 
-The downstream SHOULD record every artifact it serves (who, what, when, which snapshot, and for CI the OIDC claims) under `$XDG_STATE_HOME/sluis` and upload the log to the server in batches as append-only files.
+The downstream SHOULD record every artifact it serves (who, what, when, which snapshot, and for CI the OIDC claims) under `$XDG_STATE_HOME/sluis` and upload the log to the server's control plane in batches as append-only files.
 
 **Implementation:** `crates/sluis/src/audit_log.rs`
 
@@ -231,7 +231,7 @@ The downstream SHALL apply its team's rules on top of what the gate released, as
 
 ### Requirement 11: sluis in CI [MUST]
 
-`sluis ci` SHALL, in one step: verify its own binary digest and signature; exchange the job's OIDC token for a short-lived server token; restore its store from the CI platform's cache; start the downstream on loopback and configure the job's tools; run the lockfile audit; and return only when the downstream answers. It SHALL save its store to the CI cache only from trusted branches.
+`sluis ci` SHALL, in one step: verify its own binary digest and signature; exchange the job's OIDC token for a short-lived server token on the control plane; restore its store from the CI platform's cache; start the downstream on loopback and configure the job's tools; run the lockfile audit; and return only when the downstream answers. It SHALL save its store to the CI cache only from trusted branches.
 
 **Implementation:** `crates/sluis/src/ci.rs`
 

@@ -1,4 +1,4 @@
-# 0008: Two listeners: a proxy port for machines, 443 for people with SSO
+# 0008: Two listeners: a one-way data plane and a control plane on 443 with SSO
 
 **Status:** Accepted · **Date:** 2026-09-26
 
@@ -10,15 +10,16 @@ The organization's identity provider is **Okta**. Okta is a non-EU service, so m
 
 ## Decision
 
-**The server has two listeners** in one process, with separate limits and threads:
+**The server has two listeners** in one process, with separate limits and threads: a **data plane** that only moves content one way, and a **control plane** for everything that changes state.
 
-| | Proxy port (dedicated) | Management port (443) |
+| | Data plane: proxy port (dedicated) | Control plane: management port (443) |
 |---|---|---|
-| Serves | The sluis protocol: artifacts, metadata, snapshots, the OIDC exchange for CI jobs, audit-log upload | The admin API, a thin web interface, `sluis login` enrollment |
-| Clients | sluis downstreams only | People, through a browser or `sluis admin` |
-| Authentication | mTLS at the handshake, or a short-lived token from the OIDC exchange (ADR-0007) | **SSO through OIDC, Okta first**: authorization code flow with PKCE in the browser, device authorization flow for the CLI |
-| Browser surface | None: no cookies, no HTML | Sessions, CSRF protection, strict security headers (CSP, HSTS) |
-| Exposure | Public, for CI anywhere | Public or restricted, configured separately |
+| Direction | **One way.** Content flows from upstream through the gate to downstreams; the server fetches outbound and answers read requests | Both ways; every state change goes here |
+| Serves | Artifacts, metadata and snapshots. **`GET` and `HEAD` only**; every other method is refused | The admin API; a thin web interface; the CLI (`sluis admin`, `sluis login`); enrollment; the **OIDC exchange** for CI jobs; **audit-log upload** from downstreams |
+| Clients | sluis downstreams only | People through a browser; people through the CLI; downstreams and CI jobs for enrollment, token exchange and log upload |
+| Authentication | mTLS at the handshake, or a short-lived token from the OIDC exchange (ADR-0007) | **SSO through OIDC, Okta first**: authorization code flow with PKCE in the browser (session), device authorization flow for the CLI (bearer token); machine calls with their client certificate or CI job token |
+| Browser surface | None: no cookies, no HTML | Sessions, CSRF protection and strict security headers (CSP, HSTS) for the browser; the CLI uses bearer tokens, never cookies |
+| Exposure | Public, for CI anywhere | Public (CI jobs need the OIDC exchange and log upload), configurable separately |
 
 **SSO is standard OIDC**, so Okta comes first and other identity providers follow without redesign. SAML only if a customer requires it. OIDC discovery and JWT validation need JSON parsing and signature checks: signatures (RS256, ES256) come from ring; JSON gets a small in-tree, total parser (`#[mvl::total]`), which the npm and PyPI protocols need as well (ADR-0001).
 
@@ -44,6 +45,7 @@ Downstreams keep working through an Okta outage: their certificates stay valid u
 
 ## Consequences
 
+- A compromised or hostile downstream can only read on the data plane; every write passes the control plane's authentication, limits and audit.
 - Browser vulnerabilities can't reach the artifact path, and a flood on one port can't starve the other.
 - The management port is a second public surface with its own hardening and its own place in the security review.
 - Okta is a dependency for management and enrollment, not for builds, and the configuration files are a tested way around it.

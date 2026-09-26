@@ -119,7 +119,7 @@ The server gets its second listener: the management port (443) for people, next 
 
 *Stories:*
 
-1. **Two listeners.** The proxy port serves only sluis downstreams, with no cookies and no HTML; the management port serves people. Separate limits and threads, separately configurable exposure.
+1. **Two listeners: data plane and control plane.** The proxy port is one-way and read-only (`GET`/`HEAD` for artifacts, metadata and snapshots, no cookies, no HTML). The management port (443) takes every state change: the browser UI, the CLI (`sluis admin`, `sluis login`) with bearer tokens, enrollment, the OIDC exchange and audit-log upload. Separate limits and threads, separately configurable exposure.
 2. **Okta SSO through OIDC.** Authorization code flow with PKCE in the browser, device authorization flow for the CLI; OIDC discovery and JWT validation with ring and a small in-tree JSON parser. Other identity providers follow the same standard.
 3. **Enrollment with `sluis login`.** The device flow against Okta issues a short-lived client certificate for the proxy port; offboarding in Okta stops renewal. The audit log records the person.
 4. **Roles from Okta groups:** security admin, security analyst, team lead, auditor, developer and CI.

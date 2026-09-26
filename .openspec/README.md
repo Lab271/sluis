@@ -35,7 +35,7 @@ One binary runs any combination of layers (ADR-0006):
 | **Server** | 1 + 2 | Public internet, one per organization, redundant |
 | **Downstream** | 3 | Every laptop, every CI job (`sluis ci`), and optional team deployments |
 
-The server has two listeners (ADR-0008): a **proxy port** that talks only to sluis downstreams, which authenticate with mTLS or a short-lived token (in CI, exchanged from the job's OIDC token), and a **management port (443)** for people, with Okta SSO. Native tools only ever talk to a downstream on `127.0.0.1` (ADR-0007).
+The server has two listeners (ADR-0008): a **one-way, read-only data plane** on the proxy port, where only sluis downstreams fetch content, authenticated with mTLS or a short-lived token; and a **control plane** on 443 for every state change: people through the browser or the CLI with Okta SSO, and downstreams and CI jobs for enrollment, the OIDC exchange and audit-log upload. Native tools only ever talk to a downstream on `127.0.0.1` (ADR-0007).
 
 ## Vision and plan
 
