@@ -1,0 +1,61 @@
+# 0008: A one-way data plane, a control plane, and a cascade of human access
+
+**Status:** Accepted · **Date:** 2026-09-26
+
+## Context
+
+The server (layers 1 and 2) serves machines and people. Machines, meaning sluis downstreams on laptops, in CI jobs and in team deployments, fetch content, and also enroll, exchange CI tokens and upload audit logs. People, meaning the security team, team leads and auditors, manage quarantine, exclusions, the kill switch and incidents. Mixing all of this on one listener would put browser concerns next to the artifact path and let a hostile downstream reach state-changing endpoints.
+
+Organizations differ in how they want people to reach a server: some only through the machine itself, some never over the public internet, some with local accounts, some through their identity provider. The first target organization uses **Okta**, a non-EU service, so management must keep working without it.
+
+## Decision
+
+### Two planes
+
+The server has two listeners in one process, with separate limits and threads:
+
+| | Data plane: proxy port (dedicated) | Control plane: management port (443) |
+|---|---|---|
+| Direction | **One way.** Content flows from upstream through the gate to downstreams | Both ways; every state change goes here |
+| Serves | Artifacts, metadata and snapshots. **`GET` and `HEAD` only**; every other method is refused | **Machine calls:** enrollment, the OIDC exchange for CI jobs, audit-log upload. **Human access:** the admin API for the CLI and a thin web interface, depending on the access level below |
+| Authentication | mTLS at the handshake, or a short-lived token from the OIDC exchange (ADR-0007) | Machine calls with a client certificate, an enrollment code or a CI job token; people according to the access level |
+| Browser surface | None: no cookies, no HTML | For the web interface only: sessions, CSRF protection, strict security headers (CSP, HSTS). The CLI uses bearer tokens, never cookies |
+
+A compromised or hostile downstream can only read on the data plane. Machine calls on the control plane are needed as soon as the server is shared, and don't depend on how people reach it.
+
+### A cascade of human access
+
+Each deployment chooses a level. Every level includes the ones below it, and the lower levels stay available as fallbacks:
+
+| Level | Human access | Typical use |
+|---|---|---|
+| **0. Configuration files** | Always present. The security baseline, exclusion list, kill switch, local accounts, CI trust configuration and identity-provider settings are files on the server, kept in git. `sluis admin` works on the server itself. The server reloads on `SIGHUP` or restart. | Every deployment; the emergency route |
+| **1. No public web server** | Human access to the control plane is bound to loopback or a private network and reached over an SSH tunnel or VPN. Machine calls stay reachable. | Small or cautious organizations |
+| **2. Username and password, with a one-time code** | Local accounts, stored hashed in the configuration files (PBKDF2-HMAC-SHA256 from ring, with a high iteration count). A time-based one-time code (TOTP, RFC 6238) is required for admin roles and optional for others. Rate limiting and lockout. | Organizations without SSO, or a fallback next to SSO |
+| **3. SSO** | OIDC, **Okta first**: authorization code flow with PKCE in the browser, device authorization flow for the CLI. Other identity providers follow the same standard; SAML only if a customer requires it. | The target model |
+
+**The configuration files are the single source of truth at every level.** The admin API writes to the same files, so the web interface and the CLI are editors, not a second store. Every reload is logged with a diff and produces a new signed snapshot, so downstreams pick up a change within their poll interval. Restarting is always safe: downstreams keep building from their caches, and only new artifacts wait.
+
+**Enrollment follows the level.** At levels 0 to 2, an admin issues a one-time enrollment code (`sluis admin enroll --for <name>`), which a machine exchanges with `sluis login --code` for a short-lived client certificate. At level 3, `sluis login` runs the device flow against Okta. Either way the certificate is valid for days, not years, and the audit log records the person or name it was issued for.
+
+**Roles** are assigned in the configuration files for local accounts, and derived from identity-provider groups under SSO:
+
+| Role | May |
+|---|---|
+| Security admin | Change the baseline, exclusions and kill switch; approve break glass (with a second approver) |
+| Security analyst | See quarantine, recalls and incidents; query the blast radius; search the audit log |
+| Team lead | Manage the team's rules, still stricter-only |
+| Auditor | Read the audit log, reports and evidence |
+| Developer, CI | Enroll; fetch through the data plane |
+
+**The management interface is API first.** `sluis admin` and a thin, server-rendered web interface sit on the same API. No JavaScript framework: a management UI that pulls in an npm dependency tree would contradict what sluis exists for.
+
+OIDC and local accounts need JSON parsing, JWT validation, password hashing and HMAC. Signatures (RS256, ES256), PBKDF2 and HMAC come from ring; JSON gets a small in-tree, total parser (`#[mvl::total]`), which the npm and PyPI protocols need as well (ADR-0001).
+
+## Consequences
+
+- A compromised or hostile downstream can only read on the data plane; every write passes the control plane's authentication, limits and audit.
+- Browser vulnerabilities can't reach the artifact path, and a flood on one port can't starve the other.
+- A deployment exposes exactly the human surface it chose: at levels 0 and 1 there's no public login form at all.
+- Okta is a dependency for SSO and SSO-based enrollment, never for builds, and every lower level is a tested way around it.
+- The control plane is public for machine calls in any shared deployment, so it has its own hardening and its own place in the security review.
