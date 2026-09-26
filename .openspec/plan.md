@@ -2,14 +2,14 @@
 
 sluis is built **from working to working**: every MVP is a system that works end to end against the real registries and that somebody could actually use. Rust (cargo) goes deep before any other language goes wide, and the gate becomes real before the second language arrives.
 
-**Four milestones, nine epics, six MVPs.** Epics become GitHub issues with the `epic` label; their stories become sub-issues that cite spec requirements (`Refs: 001/Req-3`).
+**Four milestones, ten epics, six MVPs.** Epics become GitHub issues with the `epic` label; their stories become sub-issues that cite spec requirements (`Refs: 001/Req-3`).
 
 | Milestone | Epics | MVP at the end |
 |---|---|---|
 | **M1: All layers in one process, for Rust** | E1 Straight through, E2 Downstream cache and offline | **MVP 1** cargo through sluis · **MVP 2** cached, verified, offline |
 | **M2: The gate, for Rust** | E3 Quarantine core, E4 First protection | **MVP 3** the gate verifies, records and keeps · **MVP 4** compromised versions stay out |
 | **M3: More languages** | E5 JavaScript, E6 Python, E7 Go | **MVP 5** four languages, all protected |
-| **M4: Shared and sovereign** | E8 Facts, SBOM and team rules, E9 Public server, CI and sovereignty | **MVP 6** one public server for the organization, every CI job behind it |
+| **M4: Shared and sovereign** | E8 Facts, SBOM and team rules, E9 Public server and sovereignty, E10 CI/CD | **MVP 6** one public server for the organization, every CI job behind it |
 
 ## Topology from day one
 
@@ -18,7 +18,7 @@ sluis is three layers: upstream, gate, downstream (ADR-0003), in one binary (ADR
 ## Assumptions to confirm
 
 - **Publishing is out of scope for v1.** The `api` field in cargo's `config.json` stays empty (spike 001, finding 8).
-- **Plain HTTP between the layers until M4.** They run on loopback until the server leaves the machine; mTLS and OIDC arrive with the public server in E9.
+- **Plain HTTP between the layers until M4.** They run on loopback until the server leaves the machine; mTLS arrives with the public server in E9, the OIDC exchange for CI jobs in E10.
 
 ---
 
@@ -77,8 +77,9 @@ sluis is three layers: upstream, gate, downstream (ADR-0003), in one binary (ADR
 7. **Kill switch** per upstream, host and jurisdiction (spec 002, Req 8): known versions keep resolving from the mirror, new ones aren't fetched.
 8. **Signed snapshots** of policy and release state, pulled by every downstream with conditional GET; fail closed after 10 minutes; rollback rejected (ADR-0002).
 9. **Lockfile audit.** `sluis audit` checks every locked name, version and checksum in `Cargo.lock` against the latest snapshot and fails on anything recalled, excluded or blocked, even when everything is cached.
+10. **Dogfooding in CI.** sluis's own CI builds through `sluis dev`, running all three layers inside the job: the store restored per lockfile hash, `sluis audit` before the build. CI gets the delay rule, advisories, exclusions and the lockfile audit from this MVP on, without a public server; E10 turns it into the shared model.
 
-> **MVP 4: compromised versions stay out.** A crate version published yesterday is invisible to cargo under a 3-day delay (the Axios versions were gone after 18 hours); an excluded crate and a crate with a malware advisory can't be resolved; an internal crate name never resolves from crates.io; a new advisory recalls an already-cached crate and `sluis audit` flags the lockfile; a downstream with a stale snapshot stops resolving new crates. **The core goal is reached for Rust.**
+> **MVP 4: compromised versions stay out.** A crate version published yesterday is invisible to cargo under a 3-day delay (the Axios versions were gone after 18 hours); an excluded crate and a crate with a malware advisory can't be resolved; an internal crate name never resolves from crates.io; a new advisory recalls an already-cached crate and `sluis audit` flags the lockfile; a downstream with a stale snapshot stops resolving new crates; sluis's own CI builds through sluis. **The core goal is reached for Rust.**
 
 ## M3: More languages
 
@@ -112,19 +113,30 @@ Each language arrives with M1 and M2 already in place: cache, verification, offl
 6. **CVE correlation with what's deployed.** A new advisory is matched against the SBOMs of deployed applications, so a team knows within hours whether it's affected.
 7. **Retro-check after offline use.** Everything served while offline is checked against the latest snapshots on reconnect.
 
-### E9: Public server, CI and sovereignty
+### E9: Public server and sovereignty
 
 *Stories:*
 
-1. **Identity.** mTLS for long-lived downstreams (laptops, persistent runners, team deployments), with certificate enrollment and revocation; **OIDC token exchange** for CI jobs (GitHub Actions, GitLab CI, Forgejo), with claims recorded in the audit log. No anonymous access, metadata included (ADR-0007).
+1. **Identity for long-lived downstreams.** mTLS for laptops, persistent CI runners and team deployments, with certificate enrollment and revocation. No anonymous access, metadata included (ADR-0007).
 2. **Hardened for the internet.** Early rejection, rate limits per identity, slow-client protection, a fuzz target per parser, and a **security review** before the first public deployment.
-3. **`sluis ci`.** Verify own binary, exchange OIDC, restore the store, start on loopback, configure the job's tools, audit the lockfiles, bulk-fetch what's missing, wait until ready. Delivered as a GitHub Action, a GitLab CI component and a Forgejo action pinned by commit SHA, and as a container image pinned by digest. Caches the store, never cargo's registry; saves caches only from trusted branches.
-4. **Bulk fetch by lockfile.** A downstream sends its lockfile once and the server streams every missing artifact back in one response, so a distant CI runner pays one round trip instead of hundreds (ADR-0007, capacity). `sluis prefetch` uses the same path.
-5. **Bypass detection.** Required-workflow guidance per CI platform, an SBOM check before merge or deploy ("did every component come through sluis?"), and egress rules for self-hosted runners.
-6. **Slim downstream build** (`--features downstream`) as the distributed laptop and CI binary; optional hosted team tenants for systems that can't run sluis.
-7. **Exit drill in CI:** the full suite with every public upstream cut. Crates.io, like the Nix binary cache, is served from AWS S3 behind Fastly (finding 6).
-8. **S3 backend**, tested against Garage.
-9. **Operations:** Nix and container packaging, the server as two instances at an EU host with DDoS protection and a 1 to 10 Gbit uplink, observability. No CDN; a read-through layer 3 near distant runners if measurements show CI latency needs it.
+3. **Slim downstream build** (`--features downstream`) as the distributed laptop and CI binary; optional hosted team tenants for systems that can't run sluis.
+4. **Exit drill in CI:** the full suite with every public upstream cut. Crates.io, like the Nix binary cache, is served from AWS S3 behind Fastly (finding 6).
+5. **S3 backend**, tested against Garage.
+6. **Operations:** Nix and container packaging, the server as two instances at an EU host with DDoS protection and a 1 to 10 Gbit uplink, observability. No CDN (ADR-0007, capacity).
+
+### E10: CI/CD
+
+Every CI job runs its own downstream (ADR-0007). This epic turns the standalone `sluis dev` in CI from E4 into the shared model behind the public server.
+
+*Stories:*
+
+1. **OIDC token exchange** for CI jobs (GitHub Actions, GitLab CI, Forgejo): a trust configuration per platform (issuer, audience, allowed claims), short-lived tokens, claims recorded in the audit log. No long-lived secret in CI.
+2. **`sluis ci`.** Verify own binary, exchange OIDC, restore the store, start on loopback, configure the job's tools, audit the lockfiles, bulk-fetch what's missing, wait until ready.
+3. **Bulk fetch by lockfile.** A downstream sends its lockfile once and the server streams every missing artifact back in one response, so a distant CI runner pays one round trip instead of hundreds (ADR-0007, capacity). `sluis prefetch` uses the same path.
+4. **Cache handling.** Cache sluis's store keyed by the lockfile hash, never cargo's registry or its equivalents; restore on every run, save only from trusted branches; build output only from trusted branches.
+5. **Packaging.** A GitHub Action, a GitLab CI component and a Forgejo action, each pinned by commit SHA, and a container image pinned by digest, all from our own code hosting. Persistent runners run `sluis proxy` with mTLS instead.
+6. **Bypass detection.** Required-workflow guidance per CI platform, an SBOM check before merge or deploy ("did every component come through sluis?"), and egress rules for self-hosted runners.
+7. **Latency where it's measured.** A read-through layer 3 near distant runners, only if CI measurements show the bulk fetch isn't enough.
 
 > **MVP 6: one public server for the organization, every CI job behind it.** Any CI system and any developer reach the server without a VPN, authenticated by mTLS or OIDC; every CI job runs `sluis ci` with its lockfiles audited; teams apply their own stricter rules in their downstreams; for any component the security team can say who pulled it, when, and what was known about it then; a new CVE reaches the affected teams within hours; and with every upstream cut, every project whose dependencies were used before still builds.
 
@@ -138,4 +150,4 @@ Each language arrives with M1 and M2 already in place: cache, verification, offl
 
 ## Testing across the plan
 
-Every MVP is tested against the **real** registries with the real clients (ADR-0005). In M1 the end-to-end tests run `sluis dev`; from E3 they run `sluis proxy` and `sluis server` natively on the same machine, and `sluis dev` as well. The temporary local test server (E2, story 3) covers what the real upstream can't produce on demand. The server moves into a container, with mTLS and OIDC, in E9.
+Every MVP is tested against the **real** registries with the real clients (ADR-0005). In M1 the end-to-end tests run `sluis dev`; from E3 they run `sluis proxy` and `sluis server` natively on the same machine, and `sluis dev` as well. The temporary local test server (E2, story 3) covers what the real upstream can't produce on demand. The server moves into a container with mTLS in E9, and CI jobs authenticate with OIDC in E10.

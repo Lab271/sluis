@@ -40,7 +40,7 @@ The server talks only to sluis downstreams, which authenticate with mTLS or a sh
 ## Vision and plan
 
 - [vision.md](vision.md): the problem, what sluis promises, how it works, how bad packages are found, and what spike 001 taught us.
-- [plan.md](plan.md): four milestones, nine epics, six MVPs, from working to working, Rust first.
+- [plan.md](plan.md): four milestones, ten epics, six MVPs, from working to working, Rust first.
 
 ## Decisions
 
