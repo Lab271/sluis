@@ -9,7 +9,7 @@ sluis is built **from working to working**: every MVP is a system that works end
 | **M1: Local, for Rust** | E1 Local proxy, E2 Local cache and offline | **MVP 1** cargo through sluis · **MVP 2** cached, verified, offline |
 | **M2: Central, run locally** | E3 Central core, E4 First protection | **MVP 3** central verifies and stores · **MVP 4** compromised versions stay out |
 | **M3: More languages** | E5 JavaScript, E6 Python, E7 Go | **MVP 5** four languages, all protected |
-| **M4: Shared and sovereign** | E8 Teams and facts, E9 Sovereign operation | **MVP 6** one central for the organization, survives upstream |
+| **M4: Shared and sovereign** | E8 Facts and SBOM, E9 Shared and sovereign operation | **MVP 6** one central for the organization: knows what came in, survives upstream |
 
 ## Topology from day one
 
@@ -18,7 +18,7 @@ The local proxy always talks to a central, never to upstream (spec 001, Req 6), 
 ## Assumptions to confirm
 
 - **Publishing is out of scope for v1.** The `api` field in cargo's `config.json` stays empty (spike 001, finding 8).
-- **Plain HTTP between local and central until M4.** Both run on loopback until central leaves the laptop; mTLS arrives with the shared deployment in E8.
+- **Plain HTTP between local and central until M4.** Both run on loopback until central leaves the laptop; mTLS arrives with the shared deployment in E9.
 
 ---
 
@@ -59,8 +59,10 @@ The local proxy always talks to a central, never to upstream (spec 001, Req 6), 
 2. **Upstream keep-alive**, so central doesn't pay a TLS handshake per request (finding 9).
 3. **Serve from the store.** Repeat requests from any local proxy are answered from central's store.
 4. **Audit log.** `sluis` records what it served and uploads it to central in batches.
+5. **The artifact record.** A database as the source of truth for every stored artifact (hashes, package URL, origin, licence, cached-at time), with a CycloneDX sidecar generated next to each artifact and signed by central. This is the foundation the gates in E4 and the facts in E8 write into.
+6. **Periodic re-verification** of stored artifacts against their recorded hashes.
 
-> **MVP 3: central verifies and stores.** Two local proxies on one machine resolve through one local central; the second fetch of a crate costs crates.io nothing; a tampered upstream crate is refused by central.
+> **MVP 3: central verifies and stores.** Two local proxies on one machine resolve through one local central; the second fetch of a crate costs crates.io nothing; a tampered upstream crate is refused by central; every stored crate has a signed CycloneDX sidecar.
 
 ### E4: First protection
 
@@ -68,22 +70,25 @@ The local proxy always talks to a central, never to upstream (spec 001, Req 6), 
 
 1. **Security baseline** loaded from a policy file in git.
 2. **Delay rule by index filtering.** cargo picks "latest" itself from the index, so central serves index files without versions younger than the delay, with a changed ETag.
-3. **Exclusion list and malware advisories** (OSV `MAL-`).
-4. **Signed policy snapshots**, pulled by `sluis` with conditional GET; fail closed after 10 minutes; rollback rejected (ADR-0002).
+3. **Exclusion list**, with a small admin interface: package name and optional version range, with reason and timestamp.
+4. **Dependency-confusion guard.** A name in an internal namespace never resolves upstream.
+5. **Vulnerabilities from OSV.dev.** Malware advisories (`MAL-`) always block; CVEs above the baseline severity threshold block. Batch queries at fetch time, recorded in the artifact record and the sidecar.
+6. **Rescans.** Stored artifacts are re-queried when advisories change, so a new CVE or malware advisory blocks what's already cached.
+7. **Signed policy snapshots**, pulled by `sluis` with conditional GET; fail closed after 10 minutes; rollback rejected (ADR-0002).
 
-> **MVP 4: compromised versions stay out.** A crate version published yesterday is invisible to cargo under a 3-day delay, an excluded crate can't be resolved, and a local proxy with a stale snapshot stops resolving new crates. **The core goal is reached for Rust.**
+> **MVP 4: compromised versions stay out.** A crate version published yesterday is invisible to cargo under a 3-day delay (the Axios versions were gone after 18 hours), an excluded crate and a crate with a malware advisory can't be resolved, an internal crate name never resolves from crates.io, a new advisory blocks an already-cached crate, and a local proxy with a stale snapshot stops resolving new crates. **The core goal is reached for Rust.**
 
 ## M3: More languages
 
-Each language arrives with M1 and M2 already in place: cache, verification, offline, central store and the protection from E4.
+Each language arrives with M1 and M2 already in place: cache, verification, offline, central store, artifact records and every gate from E4. What each epic adds is the protocol, the language's integrity anchor, how the delay rule filters its metadata, and how its install-time code is recognized.
 
 ### E5: JavaScript (npm, pnpm, yarn, bun)
 
-*Stories:* spike 002 (npm packument URL rewriting, which cargo didn't need thanks to `dl`), scoped packages and abbreviated metadata, `dist.integrity` as the integrity anchor, delay rule by filtering packument versions and `dist-tags`, `sluis setup` for npm.
+*Stories:* spike 002 (npm packument URL rewriting, which cargo didn't need thanks to `dl`), scoped packages and abbreviated metadata, `dist.integrity` as the integrity anchor, delay rule by filtering packument versions and `dist-tags`, lifecycle scripts (`preinstall`, `install`, `postinstall`) recorded as install-time code, `sluis setup` for npm.
 
 ### E6: Python (uv, pip)
 
-*Stories:* PEP 503 and PEP 691 simple API, PEP 658/714 metadata files, file URL rewriting, file hashes as the integrity anchor, delay rule by filtering files, `sluis setup` for uv and pip.
+*Stories:* PEP 503 and PEP 691 simple API, PEP 658/714 metadata files, file URL rewriting, file hashes as the integrity anchor, delay rule by filtering files, build hooks and **`.pth` files** recorded as install-time code (the LiteLLM case), `sluis setup` for uv and pip.
 
 ### E7: Go
 
@@ -93,31 +98,38 @@ Each language arrives with M1 and M2 already in place: cache, verification, offl
 
 ## M4: Shared and sovereign
 
-### E8: Teams and facts
+### E8: Facts and SBOM
+
+*Stories:*
+
+1. **The remaining facts.** Typosquat score (edit distance against the most popular names per registry), install-time code across all four languages, OpenSSF Scorecard, licence, and a **risk score** combining maintenance, CVE history and origin.
+2. **Fact snapshots**, signed and pulled like policy snapshots, so every local proxy knows the facts behind a refusal.
+3. **SBOM enrichment.** An API that takes a build-time SBOM (from Syft or cdxgen) and returns, per component, whether it came through sluis and with which facts.
+4. **Blast radius and history.** "X@Y is malicious: which teams, machines and builds pulled it, and when?" and "was it already known to be bad when we cached it?", from the audit log and the artifact records.
+5. **CVE correlation with what's deployed.** A new advisory is matched against the SBOMs of deployed applications, so a team knows within hours whether it's affected.
+6. **Retro-check after offline use.** Everything served while offline is checked against the latest snapshots on reconnect.
+
+### E9: Shared and sovereign operation
 
 *Stories:*
 
 1. **mTLS between local and central**, with client certificates that map to a team; no certificate, no connection.
 2. **Per-team endpoints** `/t/<team>/` and **stricter-only team rules**, rejected at load when they would loosen the baseline (ADR-0003).
-3. **The fact factory:** CVE (OSV) with severity thresholds, typosquat score, install-time code, OpenSSF Scorecard, publish time, licence; signed CycloneDX sidecars; rescans when advisories change; signed fact snapshots.
-4. **Retro-check** after offline use, and the **blast-radius query**.
+3. **Keep what's used forever**; an upstream deletion is a signal, not a delete (spec 002, Req 7).
+4. **Kill switch** per upstream, host and jurisdiction (spec 002, Req 8).
+5. **Exit drill in CI:** the full suite with every public upstream cut. Crates.io, like the Nix binary cache, is served from AWS S3 behind Fastly (finding 6).
+6. **S3 backend**, tested against Garage.
+7. **Packaging and deployment:** Nix and a container image; central on two real hosts; observability; guidance for CI runners (ephemeral runners use the platform cache keyed by lockfile hash, with cache writes restricted to trusted branches; persistent runners keep a local cache).
 
-### E9: Sovereign operation
-
-*Stories:*
-
-1. **Keep what's used forever**; an upstream deletion is a signal, not a delete (spec 002, Req 7).
-2. **Kill switch** per upstream, host and jurisdiction (spec 002, Req 8).
-3. **Exit drill in CI:** the full suite with every public upstream cut. Crates.io, like the Nix binary cache, is served from AWS S3 behind Fastly (finding 6).
-4. **S3 backend**, tested against Garage.
-5. **Packaging and deployment:** Nix and a container image; central on two real hosts; observability.
-
-> **MVP 6: one central for the organization, survives upstream.** Teams resolve through a shared, redundant central over mTLS with their own policy; with every upstream cut, every project whose dependencies were used before still builds.
+> **MVP 6: one central for the organization, knows what came in, survives upstream.** Teams resolve through a shared, redundant central over mTLS with their own stricter policy; for any component the security team can say who pulled it, when, and what was known about it then; a new CVE reaches the affected teams within hours; and with every upstream cut, every project whose dependencies were used before still builds.
 
 ## Later
 
 - Wider mirror scope: container images (OCI), CI actions, git sources of direct dependencies, the Nix binary cache (spec 002, Req 11).
-- Break glass through the gate (spec 002, Req 9).
+- Break glass through the gate (spec 002, Req 9): an approved expedite skips only the delay, never integrity or advisories.
+- Maintainer and publisher change detection between versions.
+- Sandboxed behavioral analysis of packages.
+- Maven and NuGet.
 - Physical team gateways for segregated networks.
 
 ## Testing across the plan

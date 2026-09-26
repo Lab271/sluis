@@ -2,7 +2,9 @@
 
 ## The problem
 
-Every build pulls code from strangers. A Rust project fetches crates from crates.io, a JavaScript project from npm, a Python project from PyPI, a Go project through Google's module proxy. The attacks of the past years used exactly that path: a hijacked maintainer account publishing a poisoned new version (event-stream, ua-parser-js), a backdoor hidden in build tooling (xz), a repointed CI tag (tj-actions), look-alike names and internal names published publicly. The artifacts that do arrive come from a handful of public services, and those services are themselves a dependency. Spike 001 found that crates.io serves its index and crates from AWS S3 behind Fastly, the same pattern as the NixOS binary cache. The code is open source; the distribution is not sovereign.
+Every build pulls code from strangers. A Rust project fetches crates from crates.io, a JavaScript project from npm, a Python project from PyPI, a Go project through Google's module proxy. The attacks of the past years used exactly that path: a hijacked maintainer account publishing a poisoned new version (event-stream, ua-parser-js), a backdoor hidden in build tooling (xz), a repointed CI tag (tj-actions), look-alike names and internal names published publicly.
+
+March 2026 showed the pattern at scale: five credential-stealing attacks in twelve days by one actor. **Axios** (about 100 million weekly downloads) got two poisoned versions from a hijacked maintainer account, which installed a remote access trojan through an npm `postinstall` hook and were live for **18 hours**. **LiteLLM** on PyPI shipped a `.pth` file, which Python executes on every interpreter start without any import. **Trivy**, a security scanner, was itself the attack vector through a repointed GitHub Actions tag. What they share: mutable references, automatic execution at install time, and trust in exactly the tools meant to protect you. The artifacts that do arrive come from a handful of public services, and those services are themselves a dependency. Spike 001 found that crates.io serves its index and crates from AWS S3 behind Fastly, the same pattern as the NixOS binary cache. The code is open source; the distribution is not sovereign.
 
 ## What sluis is
 
@@ -27,6 +29,38 @@ The security model, in the order decisions are made:
 - **Facts once, policy per team.** Central does the expensive, objective work once: hashes, CVE and malware advisories, typosquat score, install-time code, project health, publish time, licence. Each team's policy is a pure function over those facts.
 - **Stricter only.** The security team owns the baseline. Teams may only tighten it; a rule that would loosen it is rejected when it's loaded.
 - **Pull, not push** (ADR-0002). Policy and facts reach every machine as signed, versioned snapshots that are polled. A machine that can't refresh for 10 minutes stops resolving anything new. Offline mode is explicit, for building on a plane.
+
+## How bad packages are found
+
+Central runs every gate once per artifact version and stores the result as facts. The gates, in the order a request meets them:
+
+| Gate | What it catches | How |
+|---|---|---|
+| **Exclusion list** | Anything the security team has blocked | Name and version range, with reason and timestamp, set through a small admin interface |
+| **Dependency-confusion guard** | An internal package name published publicly | A name in an internal namespace never resolves upstream |
+| **Delay rule** | Poisoned new versions, which are usually pulled within hours or days | "Latest" resolves to the newest version at least *N* days old. A 3-day delay would have kept the Axios versions out: they were gone after 18 hours. |
+| **Malware advisories** | Known malicious packages | OSV `MAL-` advisories; always blocking, for every team |
+| **Vulnerabilities** | Known CVEs above a threshold | [OSV.dev](https://osv.dev/): one open database for every ecosystem we serve, with a batch query API and no vendor lock-in, and faster than NVD, which is CVE-only. Stored artifacts are **rescanned** when advisories change, so a new CVE blocks what's already cached. |
+| **Typosquat score** | Look-alike names | Edit distance against the most popular names in that registry |
+| **Install-time code** | Code that runs without being called | npm lifecycle scripts (`postinstall`), Python build hooks and **`.pth` files**, Rust `build.rs` |
+| **Project health** | Unmaintained or weakly protected projects | OpenSSF Scorecard (maintenance, 2FA, CI hygiene) combined into a risk score with CVE history and origin |
+| **Integrity** | Same version, different bytes: a compromised registry, CDN or connection | The upstream-published hash (cargo `cksum`, npm `dist.integrity`, PyPI file hashes, Go checksum database) checked before storing. A hard gate, never warn-and-log. Stored artifacts are re-verified periodically. |
+
+sluis doesn't embed third-party scanners. Trivy showed that a scanner is supply chain too; sluis uses open advisory data and its own, small checks.
+
+**Deferred to after v1:** detection of a change of maintainer or publisher between versions (how several real incidents started, but it needs identity history across versions), and sandboxed behavioral analysis of packages.
+
+## SBOM: ground truth per artifact
+
+sluis knows exactly which bytes entered the organization, from where, when, and what was known about them at that moment. It records that; it doesn't try to replace build-time SBOM tools.
+
+- **One CycloneDX sidecar per artifact**, next to it in the store (`package.tgz.cdx.json`): hashes, licence, package URL (purl), origin, and the vulnerabilities known at fetch time. CycloneDX rather than SPDX, because its component model fits one self-contained record per artifact. Sidecars are signed by central.
+- **A database is the source of truth**, and sidecars are generated from it. It also holds what changes or needs history: when an artifact was cached, its exclusion status, typosquat, install-time code and Scorecard signals, maintainer history, dependency-confusion flags, and the audit log of who fetched what, when.
+- **Application SBOMs stay with the build.** Tools like Syft or cdxgen produce them from the resolved lockfile; sluis enriches them by lookup: which of these components came through sluis, and with which facts.
+- **Questions only sluis can answer:** "X@Y turned out to be malicious; which teams, machines and builds pulled it, and when?" (the blast radius), and "was it already known to be bad when we cached it?"
+- **Correlation with what's deployed:** when a new CVE arrives, match it against the SBOMs of deployed applications, so a team knows within hours whether it's affected.
+
+This makes sluis the organization's single source of truth for third-party artifacts: the gate that blocks unapproved sources and the record that makes SBOMs, risk scoring and CVE correlation possible.
 
 ## What the spike taught us
 
@@ -56,8 +90,10 @@ Spike 001 put cargo through a pass-through proxy against the real crates.io and 
 
 - Publishing: sluis proxies fetches; publishing goes to an internal registry directly.
 - Per-package human approval by default (a team may opt in).
-- Sandboxed behavioral analysis of packages.
+- Sandboxed behavioral analysis of packages, and maintainer or publisher change detection.
+- Generating application SBOMs: that's the build's job; sluis enriches them.
 - Container images, CI actions, git source mirrors and the Nix binary cache: planned, after v1.
+- Maven and NuGet: the same model applies, after the first four.
 
 ## Why it matters beyond one organization
 
