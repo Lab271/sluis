@@ -21,8 +21,8 @@ The real upstream can't produce every case on demand. Spike 001 needed a tampere
 | 1. Unit | Pure functions: parsers, URL rewriting, policy evaluation, cache addressing | `cargo test` | Correctness; property tests on parsers |
 | 2. End-to-end, native | **Real** cargo (later npm, uv, pip, go) → a downstream (`sluis proxy`) → a server (`sluis server`), both native on one machine → the real registry; and the same with all layers in one `sluis dev` process. Each test runs with its own temporary `HOME` and XDG directories. | `make e2e` | The real clients work with minimal config; everything goes through the gate |
 | 3. Adversarial | The same topology with the temporary test server, or with outbound traffic denied | `make e2e` | Every gate refuses what it must |
-| 4. Server in a container | Downstream native; server and Garage (S3) in a container (from E9) | `make e2e-container` | A real network boundary, mTLS and OIDC exchange, real S3 storage |
-| 5. Egress proof | Clients in a container on an `--internal` network with no route to the internet; only sluis is reachable (from E9) | CI | Nothing bypasses the proxy |
+| 4. Server in a container | Downstream native; server and Garage (S3) in a container (from E10) | `make e2e-container` | A real network boundary, mTLS and OIDC exchange, real S3 storage |
+| 5. Egress proof | Clients in a container on an `--internal` network with no route to the internet; only sluis is reachable (from E10) | CI | Nothing bypasses the proxy |
 
 **The adversarial suite is the acceptance test.** Each gate gets a case that must be refused, added in the epic that introduces the gate:
 
@@ -44,4 +44,4 @@ The real upstream can't produce every case on demand. Spike 001 needed a tampere
 - Tests that touch the real registries need network access and can be affected by upstream availability. They're marked as such, so CI can retry them and a laptop without network can skip them.
 - Protocol drift upstream shows up in normal test runs instead of in a separate smoke test.
 - Every adversarial case needs a small server script. That's cheaper than maintaining a fake registry.
-- Levels 4 and 5 need a container runtime and arrive with E9; levels 1 to 3 run anywhere.
+- Levels 4 and 5 need a container runtime and arrive with E10; levels 1 to 3 run anywhere.

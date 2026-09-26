@@ -35,12 +35,12 @@ One binary runs any combination of layers (ADR-0006):
 | **Server** | 1 + 2 | Public internet, one per organization, redundant |
 | **Downstream** | 3 | Every laptop, every CI job (`sluis ci`), and optional team deployments |
 
-The server talks only to sluis downstreams, which authenticate with mTLS or a short-lived token (in CI, exchanged from the job's OIDC token). Native tools only ever talk to a downstream on `127.0.0.1` (ADR-0007).
+The server has two listeners (ADR-0008): a **proxy port** that talks only to sluis downstreams, which authenticate with mTLS or a short-lived token (in CI, exchanged from the job's OIDC token), and a **management port (443)** for people, with Okta SSO. Native tools only ever talk to a downstream on `127.0.0.1` (ADR-0007).
 
 ## Vision and plan
 
 - [vision.md](vision.md): the problem, what sluis promises, how it works, how bad packages are found, and what spike 001 taught us.
-- [plan.md](plan.md): four milestones, ten epics, six MVPs, from working to working, Rust first.
+- [plan.md](plan.md): four milestones, eleven epics, six MVPs, from working to working, Rust first.
 
 ## Decisions
 

@@ -230,3 +230,61 @@ The server SHALL publish policy, release state and facts as signed (Ed25519), ve
 - THEN the server responds 304 with no body
 
 **Tests:** `tests/e2e/snapshot.rs::unchanged_is_304`
+
+### Requirement 14: Two listeners [MUST]
+
+The server SHALL serve the sluis protocol on a dedicated proxy port and people on a separate management port (443), with separate limits and threads (ADR-0008). The proxy port SHALL NOT set cookies or serve HTML; the management port SHALL use sessions with CSRF protection and strict security headers.
+
+**Implementation:** `crates/sluis/src/server/listeners.rs`
+
+#### Scenario: a flood on one port doesn't starve the other
+
+- GIVEN the management port is saturated with requests
+- WHEN a downstream fetches an artifact on the proxy port
+- THEN it's served within its normal latency
+
+**Tests:** `tests/e2e/listeners.rs::isolated_under_load`
+
+### Requirement 15: SSO, enrollment and roles [MUST]
+
+The management port SHALL authenticate people through OIDC, with Okta as the first supported identity provider: authorization code flow with PKCE in the browser, device authorization flow for `sluis login` and `sluis admin`. `sluis login` SHALL issue a short-lived client certificate for the proxy port. Roles (security admin, security analyst, team lead, auditor, developer and CI) SHALL be derived from identity-provider groups. The baseline, the exclusion list and the kill switch SHALL be stored as configuration files on the server, which the management API writes to; the server SHALL reload them on `SIGHUP` or restart, log a diff of every change, and publish a new signed snapshot. An opt-in username, password and one-time-code account MAY be enabled for organizations without shell access; it SHALL be off by default, SHALL only operate the kill switch and the exclusion list, and every use SHALL alert.
+
+**Implementation:** `crates/sluis/src/identity/sso.rs`, `crates/sluis/src/identity/enroll.rs`, `crates/sluis/src/identity/roles.rs`, `crates/sluis/src/server/config_reload.rs`
+
+#### Scenario: enrollment through Okta
+
+- GIVEN a developer in the Okta group for developers
+- WHEN `sluis login` completes the device flow
+- THEN the developer's downstream holds a client certificate valid for days, and the audit log records the person
+
+**Tests:** `tests/e2e/sso.rs::login_issues_short_lived_cert`
+
+#### Scenario: a team lead can't loosen the baseline
+
+- GIVEN a team lead signed in through SSO
+- WHEN they try to change the security baseline
+- THEN the management API refuses with 403
+
+**Tests:** `tests/e2e/sso.rs::team_lead_cannot_change_baseline`
+
+#### Scenario: emergency change when Okta is down
+
+- GIVEN the identity provider is unreachable
+- WHEN an operator edits the kill-switch file on the server and sends `SIGHUP`
+- THEN the upstream is cut, the reload is logged with a diff, and downstreams see the change in their next snapshot
+
+**Tests:** `tests/e2e/config_reload.rs::kill_switch_by_file`
+
+### Requirement 16: Management API [MUST]
+
+The management port SHALL expose an API, used by `sluis admin` and by a thin server-rendered web interface without a JavaScript framework, for: the quarantine view, incidents (recalls, integrity failures, affected teams and builds), exclusions, the kill switch, break-glass approvals with a second approver, audit-log search, reports, the CI trust configuration, and notifications to affected teams.
+
+**Implementation:** `crates/sluis/src/admin/`
+
+#### Scenario: break glass needs two people
+
+- GIVEN a security admin requests early release of a quarantined version
+- WHEN no second security admin has approved it
+- THEN the version stays in quarantine
+
+**Tests:** `tests/e2e/admin.rs::breakglass_needs_second_approver`
