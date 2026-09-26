@@ -8,11 +8,13 @@ March 2026 showed the pattern at scale: five credential-stealing attacks in twel
 
 ## What sluis is
 
-sluis is a **sovereign software supply chain proxy**. Every package a developer or CI runner installs passes through it, and it makes three promises:
+sluis is a **sovereign software supply chain proxy**, and it is **a developer tool first**. It makes three promises:
 
 1. **Compromised packages don't get in.** Integrity is verified, new versions wait before they're let through, and known malware and excluded packages are refused.
 2. **Builds keep working when upstream doesn't.** What a build has used is kept, each upstream can be cut, and a laptop builds offline.
 3. **Developers barely notice.** The native tools stay as they are, with one line of configuration each.
+
+**Why the developer comes first: hashes and pinning.** A developer resolves through sluis, and the lockfile records each artifact's hash. Every later install, in CI or on a colleague's machine, gets exactly those bytes, whichever registry they come from: the package manager checks them against the lockfile. So protecting the moment of resolution protects everything downstream of it. CI is then covered by **auditing its lockfiles** rather than proxying its downloads, and a shared server, a CI proxy, LLM advice and containers are value added on top.
 
 *Sluis* is Dutch for a canal lock. A lock holds a boat in its chamber, checks the level, lets it through under control, and keeps the land dry when the water outside rises.
 
@@ -30,7 +32,7 @@ sluis is **three layers** (ADR-0003). Each layer is a registry to the layer belo
 - **Layer 2, the gate**, is a **quarantine**. Every artifact enters it on first fetch and is released only when integrity checks out, the delay has passed and no advisory stands against it. A rescan can **recall** a released artifact. What layer 2 serves downward is a view of the released set only.
 - **Layer 3, downstream**, is what the native tools talk to, always on loopback. It caches, works offline, fails fast, applies the team's rules and audits lockfiles.
 
-**One binary** runs any combination of layers (ADR-0006): `sluis dev` runs all three in one process for development, tests and solo use; `sluis server` runs layers 1 and 2 for the organization; `sluis proxy` and `sluis ci` run layer 3 on laptops, in team deployments and inside every CI job. A slim downstream-only build follows from the same code when it's needed. Layer 3 keeps its files where XDG says: configuration in `~/.config/sluis`, the store in `~/.cache/sluis`, state in `~/.local/state/sluis`.
+**One binary** runs any combination of layers (ADR-0006): `sluis dev` runs all three in one process for development, tests and solo use; `sluis server` runs layers 1 and 2 for the organization; `sluis proxy` runs layer 3 on laptops and in team deployments, and `sluis ci` inside CI jobs that use the CI proxy. A slim downstream-only build follows from the same code when it's needed. Layer 3 keeps its files where XDG says: configuration in `~/.config/sluis`, the store in `~/.cache/sluis`, state in `~/.local/state/sluis`.
 
 **The server is public** (ADR-0007): any CI system and any developer can use it without a VPN, but never anonymously, and it only talks to sluis. Long-lived downstreams authenticate with mTLS; CI jobs exchange their platform's OIDC token for a short-lived one, so no secret is stored in CI. Native tools never reach the server themselves. Content only ever flows one way, on a read-only data plane; everything that changes state goes through a separate control plane (ADR-0008). People reach it in a cascade each deployment chooses from: configuration files on the server (always there, and the emergency route), private access only, local accounts with one-time codes, or SSO, Okta first. The security team manages quarantine, exclusions, the kill switch and incidents there; developers enroll their laptops with `sluis login`, which issues a short-lived client certificate. If Okta is unavailable, builds keep working and every lower level still works.
 
@@ -43,12 +45,22 @@ The security model, in the order decisions are made:
 
 ## sluis in CI
 
-Every CI job runs its own downstream: `sluis ci` verifies its own binary, exchanges the job's OIDC token, restores its store from the CI platform's cache, starts on `127.0.0.1`, configures the job's tools, **audits the lockfiles** against the latest snapshot, and only then hands over to the build.
+**First, the audit.** Every CI job runs `sluis audit`: it checks every locked name, version and hash against the gate and fails the job on anything recalled, excluded, blocked, younger than the delay, or not known to the gate. It downloads nothing and needs no cache, no proxy and, in standalone mode, no server.
 
-- **The lockfile audit** closes a gap the spike exposed: with a lockfile and a warm cache, cargo makes no requests at all, so a recalled crate would be built from cache unnoticed. The audit checks every locked name, version and checksum against the latest snapshot and fails the job on anything recalled, excluded or blocked. The same works on a laptop (`sluis audit`).
-- **Cache sluis's store, not cargo's.** The store re-checks every hash on read and only serves digests a fresh index references, so a poisoned CI cache entry is rejected or never used. Caches are saved only from trusted branches.
+- **Why that's enough to start:** pinned lockfiles mean CI installs what developers resolved through sluis. What pinning can't cover is what changed since, and that's what the audit catches.
+- **Malware that stays hidden for months is real.** `faster_log` and `async_println` were malicious on crates.io for four months in 2025; `event-stream` 3.3.6 on npm for about two and a half months in 2018; a backdoored `boltdb-go` module for more than three years; xz-utils 5.6 for one to two months. The delay rule can't catch these. A recall does, and the audit makes every lockfile that pins a recalled version fail.
+- **Lockfiles also change without sluis:** a pull request, or a dependency bot that resolves directly against a public registry. Those versions are unknown to the gate, and the audit says so.
+- It also flags what bypasses every registry: cargo git dependencies, and container images referenced without a digest.
+
+**Then, as added value, the CI proxy.** `sluis ci` runs a downstream inside the job, for survival when an upstream is gone, speed, and one identity per job: it verifies its own binary, exchanges the job's OIDC token, restores its store from the CI platform's cache, starts on `127.0.0.1`, configures the job's tools, audits the lockfiles, and bulk-fetches what's missing in one request.
+
+- **Cache sluis's store, not the package manager's.** The store re-checks every hash on read and only serves digests a fresh index references, so a poisoned CI cache entry is rejected or never used. Caches are saved only from trusted branches.
 - **Bootstrap is supply chain too.** `sluis ci` is pinned by commit SHA or image digest, never by a mutable tag: that's how the Trivy action was hijacked.
-- **Bypass is detected.** Required workflows make the step mandatory, the build's SBOM is checked against sluis before merge or deploy ("did every component come through sluis?"), and self-hosted runners block the public registries at their egress firewall.
+- **Bypass is detected.** Required workflows make the step mandatory, the build's SBOM is checked against sluis before merge or deploy, and self-hosted runners block the public registries at their egress firewall.
+
+## sluis and coding agents
+
+sluis knows the risk side of every dependency: its advisory and malware history, project health, install-time code, size and transitive weight, and how widely it's used. A coding agent knows the code side: which functions of a dependency a project actually calls. **`sluis mcp`** (ADR-0009) brings them together. It's a local, read-only MCP server in the downstream that a coding agent asks which dependencies are worth replacing with generated, owned code. A small used surface, a high risk and a large transitive tree make a candidate, as when sqlite-rs replaced a 50,000-line dependency with 180 vendored lines. The agent opens regeneration tickets that require evidence: tests showing the generated code behaves like the part it replaces. What `sluis mcp` exposes follows the project's data classification, because a dependency list reveals a technology stack.
 
 ## How bad packages are found
 
@@ -96,7 +108,7 @@ Spike 001 put cargo through a pass-through proxy against the real crates.io and 
 
 ## Principles
 
-- **From working to working.** Every step ends with a system that works against the real registries (see [plan.md](plan.md)). Rust goes deep before any other registry goes wide.
+- **From working to working.** Every step ends with a system that works against the real registries (see [plan.md](plan.md)). Rust and JavaScript go deep before any other ecosystem goes wide.
 - **The safest Rust we can write.** Minimal dependencies (ADR-0001): TLS and crypto from rustls with ring, everything else written in-tree. Security properties are checked at compile time with mvl-rust (ADR-0004): upstream bytes are `Tainted` until hash verification makes them `Verified`, policy evaluation has no effects, parsers never panic, and there is no `unsafe`.
 - **Generation over libraries.** Writing a small, audited implementation is often cheaper than trusting an external maintainer forever. sluis applies to itself what it enforces for others.
 - **Public, never anonymous.** The server is reachable from anywhere without a VPN, talks only to sluis, and knows who asked for every byte.
@@ -105,7 +117,7 @@ Spike 001 put cargo through a pass-through proxy against the real crates.io and 
 
 ## Scope
 
-**In, in this order:** Rust, then JavaScript (npm, pnpm, yarn, bun), then Python (uv, pip), then Go (including the checksum database). Then full facts, SBOM and team rules, and finally the public server, CI and sovereignty: identity, `sluis ci`, retention, kill switches, the exit drill, S3 storage, a redundant server.
+**In, in this order** (see [plan.md](plan.md)): Rust and JavaScript (npm, pnpm, yarn, bun) together, locally and then with the gate and the lockfile audit, which already protects CI; then Python (uv, pip) and Go (including the checksum database); then a shared server, first on the organization's own network and then public with SSO; and team rules come with the shared server; and finally the added value: facts and SBOM, the CI proxy, the regeneration advisor for coding agents, and containers.
 
 **Out of scope for v1:**
 
@@ -113,7 +125,7 @@ Spike 001 put cargo through a pass-through proxy against the real crates.io and 
 - Per-package human approval by default (a team may opt in).
 - Sandboxed behavioral analysis of packages, and maintainer or publisher change detection.
 - Generating application SBOMs: that's the build's job; sluis enriches them.
-- Container images, CI actions, git source mirrors and the Nix binary cache: planned, after v1.
+- CI actions, git source mirrors and the Nix binary cache: planned, after v1. Containers (OCI) have their own epic, after the first four languages.
 - Maven and NuGet: the same model applies, after the first four.
 
 ## Why it matters beyond one organization

@@ -1,4 +1,4 @@
-# 0007: A public server for sluis clients only; identity through mTLS and OIDC; sluis in every CI job
+# 0007: A public server for sluis clients only; CI protected by auditing lockfiles; a CI proxy as added value
 
 **Status:** Accepted · **Date:** 2026-09-26
 
@@ -38,7 +38,16 @@ And a CDN would make things worse: every request is authenticated, so edge cachi
 
 The server therefore runs as **two instances** at an EU host with DDoS protection and a 1 to 10 Gbit uplink depending on ML volume.
 
-**sluis runs inside every CI job.** `sluis ci` is one step that:
+**CI is protected by auditing lockfiles, first.** A developer resolves through sluis and the lockfile records each artifact's hash (cargo `checksum`, npm `integrity`, uv hashes, `go.sum`). CI then installs exactly those bytes, whichever registry it fetches them from; the quarantine did its work when the developer resolved. What pinning doesn't cover is what changed since:
+
+- **A version that turns out to be malicious after it was pinned.** This happens, and for long periods: `faster_log` and `async_println` on crates.io were malicious for four months (May to September 2025) before discovery; `event-stream` 3.3.6 on npm for about two and a half months (September to November 2018); a backdoored `boltdb-go` Go module for more than three years (November 2021 to January 2025); xz-utils 5.6.0 and 5.6.1 for one to two months (February to March 2024). The delay rule doesn't catch these; a recall does.
+- **A lockfile changed without sluis:** by a pull request, or by a dependency bot that resolves directly against a public registry.
+
+So every CI job runs **`sluis audit`**: it checks every locked name, version and hash against the gate and fails on anything recalled, excluded, blocked, younger than the delay, or not known to the gate. It downloads nothing, needs no cache and no OIDC exchange, and runs standalone (against OSV, publish age and the exclusion list in git) before a shared server exists. The upstream registry stays a dependency of such a CI job; removing that dependency is what the CI proxy below adds.
+
+Sources: [crates.io on faster_log and async_println](https://blog.rust-lang.org/2025/09/24/crates.io-malicious-crates-fasterlog-and-asyncprintln), [Snyk on event-stream](https://snyk.io/blog/a-post-mortem-of-the-malicious-event-stream-backdoor/), [Socket on boltdb-go](https://socket.dev/blog/malicious-package-exploits-go-module-proxy-caching-for-persistence), [the xz-utils backdoor](https://en.wikipedia.org/wiki/XZ_Utils_backdoor).
+
+**The CI proxy is added value: sluis inside every CI job.** For survival when an upstream is gone, speed, and one identity per job, `sluis ci` is one step that:
 
 1. verifies its own binary digest and signature,
 2. exchanges the job's OIDC token for a short-lived server token,
@@ -62,5 +71,5 @@ The server therefore runs as **two instances** at an EU host with DDoS protectio
 
 - One authentication surface on the server, and a narrow one: sluis clients only.
 - The server needs an OIDC trust configuration per CI platform (issuer, audience, allowed claims).
-- Every CI job pays a few seconds for `sluis ci`; the restored store and the lockfile audit make the rest of the job faster and safer.
+- Every CI job gets protection from the audit alone, which costs seconds and needs no server infrastructure. The CI proxy adds survival and speed for organizations that want CI independent of public registries.
 - The lockfile audit is also useful outside CI: `sluis audit` on a laptop.
