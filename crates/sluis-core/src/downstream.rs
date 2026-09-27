@@ -9,28 +9,36 @@ use crate::http::response::Response;
 use crate::http::server::text;
 use crate::protocol::{LayerAddr, for_client, forward_headers, require_get};
 use crate::registry::Registry;
+use crate::registry::cargo;
 
 /// Layer 3.
 #[derive(Debug, Clone)]
 pub struct Downstream {
     gate: LayerAddr,
+    /// This downstream's own address, for the cargo adapter's `config.json`.
+    public: LayerAddr,
     limits: Limits,
 }
 
 impl Downstream {
-    /// A downstream in front of the gate at `gate`.
+    /// A downstream at `public`, in front of the gate at `gate`.
     #[mvl::total]
-    pub fn in_front_of(gate: LayerAddr, limits: Limits) -> Downstream {
-        Downstream { gate, limits }
+    pub fn in_front_of(gate: LayerAddr, public: LayerAddr, limits: Limits) -> Downstream {
+        Downstream {
+            gate,
+            public,
+            limits,
+        }
     }
 
-    /// Answer a package manager: forward registry paths to the gate.
+    /// Answer a package manager: `config.json` locally for cargo, everything
+    /// else forwarded to the gate.
     #[mvl::partial]
     pub fn handle(&self, request: RequestHead) -> Response {
         if let Err(refusal) = require_get(&request) {
             return refusal;
         }
-        if Registry::from_path(&request.path).is_none() {
+        let Some((registry, rest)) = Registry::from_path(&request.path) else {
             let prefixes: Vec<String> = Registry::ALL
                 .iter()
                 .map(|r| format!("/{}/", r.name()))
@@ -44,6 +52,14 @@ impl Downstream {
                     prefixes.join(" and ")
                 ),
             );
+        };
+        if registry == Registry::Cargo && cargo::route(rest) == Some(cargo::Route::Config) {
+            return Response {
+                status: 200,
+                reason: "OK".to_string(),
+                headers: vec![("Content-Type".to_string(), "application/json".to_string())],
+                body: cargo::config_json(&self.public).into_bytes(),
+            };
         }
         match fetch_plain(
             &self.gate.host,

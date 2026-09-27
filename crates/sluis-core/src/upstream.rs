@@ -13,6 +13,7 @@ use crate::protocol::{
     PROTOCOL_HEADER, PROTOCOL_VERSION, check_version, pass_back, registry_headers, require_get,
 };
 use crate::registry::Registry;
+use crate::registry::cargo;
 
 /// Where a registry is fetched from: `https://index.crates.io`, or a plain
 /// `http://` origin for tests and internal registries.
@@ -133,9 +134,42 @@ impl Upstream {
         let Some((registry, rest)) = Registry::from_path(&request.path) else {
             return text(404, "Not Found", "sluis upstream: not a registry path\n");
         };
-        let origin = self.origin(registry);
-        let path = if rest.is_empty() { "/" } else { rest };
-        let headers = registry_headers(&request);
+        match registry {
+            Registry::Cargo => match cargo::route(rest) {
+                Some(cargo::Route::Index(path)) => {
+                    self.fetch_from(registry, &self.origin(registry), &path, &request)
+                }
+                Some(cargo::Route::Download(path)) => {
+                    let origin = Origin {
+                        tls: true,
+                        host: cargo::DOWNLOAD_HOST.to_string(),
+                        port: 443,
+                    };
+                    self.fetch_from(registry, &origin, &path, &request)
+                }
+                // `config.json` is answered by the downstream layer, which
+                // knows its own address; it never reaches layer 1.
+                Some(cargo::Route::Config) | None => {
+                    text(404, "Not Found", "sluis upstream: not a cargo path\n")
+                }
+            },
+            Registry::Npm => {
+                let path = if rest.is_empty() { "/" } else { rest };
+                self.fetch_from(registry, &self.origin(registry), path, &request)
+            }
+        }
+    }
+
+    /// Fetch `path` from `origin` and pass the response back to layer 2.
+    #[mvl::partial]
+    fn fetch_from(
+        &self,
+        registry: Registry,
+        origin: &Origin,
+        path: &str,
+        request: &RequestHead,
+    ) -> Response {
+        let headers = registry_headers(request);
         let result = if origin.tls {
             fetch(
                 &self.tls,
@@ -159,7 +193,7 @@ impl Upstream {
             Err(e) => text(
                 502,
                 "Bad Gateway",
-                &unreachable_message(registry, &origin, &e),
+                &unreachable_message(registry, origin, &e),
             ),
         }
     }

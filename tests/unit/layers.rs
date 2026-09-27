@@ -14,6 +14,14 @@ use sluis_core::upstream::{Origin, Upstream};
 use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
 
+/// A stand-in for this downstream's own public address.
+fn public() -> LayerAddr {
+    LayerAddr {
+        host: "127.0.0.1".to_string(),
+        port: 7271,
+    }
+}
+
 fn ok<T, E: std::fmt::Debug>(r: Result<T, E>) -> T {
     match r {
         Ok(v) => v,
@@ -86,7 +94,7 @@ fn layer1_with_origin(origin: &LayerAddr) -> Upstream {
 fn layer1_forwards_the_registry_path_to_its_origin_without_sluis_headers() {
     let (origin, seen) = stand_in("index file");
     let r = layer1_with_origin(&origin).handle(request(
-        "/cargo/it/oa/itoa",
+        "/cargo/index/it/oa/itoa",
         &[protocol(), ("If-None-Match", "\"e0\"")],
     ));
     assert_eq!((r.status, body(&r).as_str()), (200, "index file"));
@@ -129,7 +137,7 @@ fn layer1_explains_an_unreachable_origin() {
         host: "127.0.0.1".to_string(),
         port,
     };
-    let r = layer1_with_origin(&closed).handle(request("/cargo/it/oa/itoa", &[protocol()]));
+    let r = layer1_with_origin(&closed).handle(request("/cargo/index/it/oa/itoa", &[protocol()]));
     assert_eq!(r.status, 502);
     assert!(body(&r).contains("the cargo registry at http://127.0.0.1:"));
     assert!(body(&r).contains("is unreachable"));
@@ -202,7 +210,7 @@ fn layer2_refuses_a_protocol_version_mismatch() {
 #[test]
 fn layer3_forwards_to_layer2_and_never_to_a_registry() {
     let (layer2, seen) = stand_in("from the gate");
-    let r = Downstream::in_front_of(layer2, Limits::standard())
+    let r = Downstream::in_front_of(layer2, public(), Limits::standard())
         .handle(request("/cargo/it/oa/itoa", &[]));
     assert_eq!((r.status, body(&r).as_str()), (200, "from the gate"));
     assert_eq!(
@@ -220,8 +228,8 @@ fn layer3_forwards_to_layer2_and_never_to_a_registry() {
 #[test]
 fn layer3_refuses_paths_outside_the_registries() {
     let (layer2, seen) = stand_in("unused");
-    let r =
-        Downstream::in_front_of(layer2, Limits::standard()).handle(request("/favicon.ico", &[]));
+    let r = Downstream::in_front_of(layer2, public(), Limits::standard())
+        .handle(request("/favicon.ico", &[]));
     assert_eq!(r.status, 404);
     assert!(body(&r).contains("sluis serves /cargo/ and /npm/"));
     assert!(seen_requests(&seen).is_empty());
@@ -233,7 +241,7 @@ fn layer3_only_answers_get() {
     let mut post = request("/npm/-/npm/v1/security/advisories/bulk", &[]);
     post.method = "POST".to_string();
     assert_eq!(
-        Downstream::in_front_of(layer2, Limits::standard())
+        Downstream::in_front_of(layer2, public(), Limits::standard())
             .handle(post)
             .status,
         405
