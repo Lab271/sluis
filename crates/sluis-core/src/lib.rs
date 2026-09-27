@@ -14,6 +14,7 @@ pub mod model;
 pub mod protocol;
 pub mod refusal;
 pub mod registry;
+pub mod setup;
 pub mod store;
 
 #[cfg(feature = "downstream")]
