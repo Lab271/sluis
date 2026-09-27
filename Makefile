@@ -2,12 +2,12 @@
 
 .DEFAULT_GOAL := help
 
-.PHONY: help spike-001-test spike-001-install spike-001-run spike-001-demo spike-001-clear
+.PHONY: help spike-001-test spike-001-install spike-001-run spike-001-demo spike-001-clear spike-002-test spike-002-install spike-002-run spike-002-demo spike-002-clear
 
 # == spike 001: cargo pass-through proxy (issue #1) ===========================
 # The spike has its own Makefile; these targets delegate to it.
 
-SPIKE001 := tests/spike/001_proxy
+SPIKE001 := tests/spike/001_proxy_rust
 
 spike-001-test: ## Spike 001: run the unit tests
 	$(MAKE) -C $(SPIKE001) test
@@ -23,6 +23,26 @@ spike-001-demo: ## Spike 001: fetch the demo's dependencies through the running 
 
 spike-001-clear: ## Spike 001: remove the cargo settings, sandbox and build output
 	$(MAKE) -C $(SPIKE001) clear
+
+# == spike 002: npm pass-through proxy (issue #16) ============================
+# The spike has its own Makefile; these targets delegate to it.
+
+SPIKE002 := tests/spike/002_proxy_npm
+
+spike-002-test: ## Spike 002: run the unit tests
+	$(MAKE) -C $(SPIKE002) test
+
+spike-002-install: ## Spike 002: build the proxy and configure npm (demo) to use it
+	$(MAKE) -C $(SPIKE002) install
+
+spike-002-run: ## Spike 002: run the proxy in the foreground (VERBOSE=1 logs headers)
+	$(MAKE) -C $(SPIKE002) run
+
+spike-002-demo: ## Spike 002: install the demo's dependencies through the running proxy
+	$(MAKE) -C $(SPIKE002) demo
+
+spike-002-clear: ## Spike 002: remove the npm settings, sandbox and build output
+	$(MAKE) -C $(SPIKE002) clear
 
 # == help ======================================================================
 

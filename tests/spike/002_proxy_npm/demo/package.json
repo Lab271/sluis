@@ -1,0 +1,10 @@
+{
+  "name": "spike-002-demo",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Two small dependencies, one of them scoped, fetched through the spike 002 proxy.",
+  "dependencies": {
+    "ms": "2.1.3",
+    "@isaacs/string-locale-compare": "1.1.0"
+  }
+}
