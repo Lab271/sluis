@@ -14,6 +14,7 @@ use crate::protocol::{
 };
 use crate::registry::Registry;
 use crate::registry::cargo;
+use crate::registry::npm;
 
 /// Where a registry is fetched from: `https://index.crates.io`, or a plain
 /// `http://` origin for tests and internal registries.
@@ -153,10 +154,12 @@ impl Upstream {
                     text(404, "Not Found", "sluis upstream: not a cargo path\n")
                 }
             },
-            Registry::Npm => {
-                let path = if rest.is_empty() { "/" } else { rest };
-                self.fetch_from(registry, &self.origin(registry), path, &request)
-            }
+            Registry::Npm => match npm::route(rest) {
+                Some(npm::Route::Packument(path) | npm::Route::Tarball(path)) => {
+                    self.fetch_from(registry, &self.origin(registry), &path, &request)
+                }
+                None => text(404, "Not Found", "sluis upstream: not an npm path\n"),
+            },
         }
     }
 
