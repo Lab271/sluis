@@ -1,0 +1,284 @@
+//! HTTP core (E1-S2): parsers, limits, chunked decoding, the server loop, and
+//! fail-fast behaviour against a stalled upstream.
+
+use sluis_core::http::Limits;
+use sluis_core::http::chunked::decode_chunked;
+use sluis_core::http::client::{FetchError, fetch};
+use sluis_core::http::request::{HeadError, parse_request_head, read_request_head};
+use sluis_core::http::response::{Response, parse_status_line, read_response, write_response};
+use sluis_core::http::server::{serve, text};
+use sluis_core::http::tls::TlsClient;
+use std::io::{BufReader, Cursor, Write};
+use std::net::{TcpListener, TcpStream};
+use std::time::{Duration, Instant};
+
+fn ok<T, E: std::fmt::Debug>(r: Result<T, E>) -> T {
+    match r {
+        Ok(v) => v,
+        Err(e) => unreachable!("unexpected error: {e:?}"),
+    }
+}
+
+// == request heads ==========================================================
+
+#[test]
+fn parses_a_cargo_request_head() {
+    let head = "GET /index/it/oa/itoa HTTP/1.1\r\nHost: 127.0.0.1:7271\r\nIf-None-Match: \"abc\"";
+    let r = ok(parse_request_head(head, &Limits::standard()));
+    assert_eq!(
+        (r.method.as_str(), r.path.as_str()),
+        ("GET", "/index/it/oa/itoa")
+    );
+    assert_eq!(r.header("if-none-match"), Some("\"abc\""));
+    assert_eq!(r.header("HOST"), Some("127.0.0.1:7271"));
+    assert_eq!(r.header("absent"), None);
+}
+
+#[test]
+fn rejects_malformed_request_heads() {
+    let limits = Limits::standard();
+    for head in [
+        "",
+        "GET",
+        "GET index HTTP/1.1",
+        "GET / HTTP/2",
+        "GET / HTTP/1.1 extra",
+        "G(T / HTTP/1.1",
+        "GET / HTTP/1.1\r\nnocolon",
+        "GET / HTTP/1.1\r\nbad name: x",
+        "GET / HTTP/1.1\r\n: empty",
+    ] {
+        assert!(
+            parse_request_head(head, &limits).is_err(),
+            "head {head:?} should be rejected"
+        );
+    }
+}
+
+#[test]
+fn limits_the_number_of_headers() {
+    let limits = Limits {
+        max_headers: 2,
+        ..Limits::standard()
+    };
+    let head = "GET / HTTP/1.1\r\na: 1\r\nb: 2\r\nc: 3";
+    assert_eq!(
+        parse_request_head(head, &limits),
+        Err(HeadError::TooManyHeaders)
+    );
+}
+
+#[test]
+fn request_head_reading_is_bounded() {
+    let limits = Limits::standard();
+    let big = format!(
+        "GET / HTTP/1.1\r\nX: {}\r\n\r\n",
+        "a".repeat(limits.max_head_bytes)
+    );
+    assert_eq!(
+        read_request_head(&mut Cursor::new(big), &limits),
+        Err(HeadError::TooLarge)
+    );
+    let fine = "GET / HTTP/1.1\r\nHost: x\r\n\r\n";
+    assert_eq!(
+        ok(read_request_head(&mut Cursor::new(fine), &limits)),
+        "GET / HTTP/1.1\r\nHost: x"
+    );
+    assert_eq!(
+        read_request_head(&mut Cursor::new("GET / HTTP/1.1\r\n"), &limits),
+        Err(HeadError::Closed)
+    );
+}
+
+// == chunked bodies =========================================================
+
+#[test]
+fn decodes_chunked_bodies() {
+    let raw = b"4\r\nWiki\r\n5;ext=1\r\npedia\r\n0\r\nTrailer: x\r\n\r\n";
+    assert_eq!(
+        ok(decode_chunked(&mut Cursor::new(&raw[..]), 1024)),
+        b"Wikipedia"
+    );
+}
+
+#[test]
+fn rejects_bad_and_oversized_chunks() {
+    assert!(decode_chunked(&mut Cursor::new(&b"zz\r\n"[..]), 1024).is_err());
+    assert!(decode_chunked(&mut Cursor::new(&b"4\r\nWikiXX"[..]), 1024).is_err());
+    assert!(decode_chunked(&mut Cursor::new(&b"4\r\nWiki\r\n0\r\n\r\n"[..]), 3).is_err());
+    assert!(decode_chunked(&mut Cursor::new(&b"ffffffffffffffffff\r\n"[..]), 1024).is_err());
+}
+
+// == responses ==============================================================
+
+#[test]
+fn parses_status_lines() {
+    assert_eq!(
+        ok(parse_status_line("HTTP/1.1 200 OK\r\n")),
+        (200, "OK".to_string())
+    );
+    assert_eq!(
+        ok(parse_status_line("HTTP/1.1 304 Not Modified")),
+        (304, "Not Modified".to_string())
+    );
+    for bad in [
+        "",
+        "HTTP/2 200 OK",
+        "HTTP/1.1 abc OK",
+        "HTTP/1.1 42 Low",
+        "FTP 200",
+    ] {
+        assert!(
+            parse_status_line(bad).is_err(),
+            "status line {bad:?} should be rejected"
+        );
+    }
+}
+
+#[test]
+fn reads_responses_by_length_chunked_close_and_304() {
+    let limits = Limits::standard();
+    let by_len = b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nETag: \"e\"\r\n\r\nhello";
+    let r = ok(read_response(&mut Cursor::new(&by_len[..]), &limits, false));
+    assert_eq!((r.status, r.body.as_slice()), (200, &b"hello"[..]));
+    assert_eq!(r.header("etag"), Some("\"e\""));
+
+    let chunked = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n";
+    assert_eq!(
+        ok(read_response(
+            &mut Cursor::new(&chunked[..]),
+            &limits,
+            false
+        ))
+        .body,
+        b"abc"
+    );
+
+    let to_close = b"HTTP/1.1 200 OK\r\n\r\nuntil the end";
+    assert_eq!(
+        ok(read_response(
+            &mut Cursor::new(&to_close[..]),
+            &limits,
+            false
+        ))
+        .body,
+        b"until the end"
+    );
+
+    let not_modified = b"HTTP/1.1 304 Not Modified\r\nETag: \"e\"\r\n\r\n";
+    let r = ok(read_response(
+        &mut Cursor::new(&not_modified[..]),
+        &limits,
+        false,
+    ));
+    assert_eq!((r.status, r.body.len()), (304, 0));
+}
+
+#[test]
+fn response_bodies_are_bounded() {
+    let limits = Limits {
+        max_body_bytes: 4,
+        ..Limits::standard()
+    };
+    let by_len = b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello";
+    assert!(read_response(&mut Cursor::new(&by_len[..]), &limits, false).is_err());
+    let to_close = b"HTTP/1.1 200 OK\r\n\r\nhello";
+    assert!(read_response(&mut Cursor::new(&to_close[..]), &limits, false).is_err());
+}
+
+#[test]
+fn writes_responses_with_length_and_close() {
+    let mut out = Vec::new();
+    ok(write_response(&mut out, &text(404, "Not Found", "nope\n")));
+    let written = String::from_utf8_lossy(&out);
+    assert!(written.starts_with("HTTP/1.1 404 Not Found\r\n"));
+    assert!(written.contains("Content-Length: 5\r\n"));
+    assert!(written.contains("Connection: close\r\n"));
+    assert!(written.ends_with("\r\n\r\nnope\n"));
+}
+
+// == server loop ============================================================
+
+fn start_server() -> u16 {
+    let listener = ok(TcpListener::bind("127.0.0.1:0"));
+    let port = ok(listener.local_addr()).port();
+    std::thread::spawn(move || {
+        serve(listener, Limits::standard(), |req| {
+            text(200, "OK", &format!("{} {}", req.method, req.path))
+        })
+    });
+    port
+}
+
+fn raw_request(port: u16, request: &[u8]) -> Response {
+    let mut stream = ok(TcpStream::connect(("127.0.0.1", port)));
+    ok(stream.write_all(request));
+    ok(read_response(
+        &mut BufReader::new(stream),
+        &Limits::standard(),
+        false,
+    ))
+}
+
+#[test]
+fn server_answers_through_the_handler() {
+    let port = start_server();
+    let r = raw_request(
+        port,
+        b"GET /index/config.json HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+    );
+    assert_eq!(
+        (r.status, r.body.as_slice()),
+        (200, &b"GET /index/config.json"[..])
+    );
+}
+
+#[test]
+fn server_refuses_malformed_and_oversized_heads() {
+    let port = start_server();
+    assert_eq!(raw_request(port, b"GARBAGE\r\n\r\n").status, 400);
+    let big = format!(
+        "GET / HTTP/1.1\r\nX: {}\r\n\r\n",
+        "a".repeat(Limits::standard().max_head_bytes)
+    );
+    assert_eq!(raw_request(port, big.as_bytes()).status, 431);
+}
+
+// == fail fast ==============================================================
+
+#[test]
+fn a_stalled_upstream_fails_within_the_timeout() {
+    // Accepts the connection and never answers, like a suspended process.
+    let listener = ok(TcpListener::bind("127.0.0.1:0"));
+    let port = ok(listener.local_addr()).port();
+    std::thread::spawn(move || {
+        let held: Vec<TcpStream> = listener.incoming().flatten().collect();
+        drop(held);
+    });
+    let limits = Limits {
+        io_timeout: Duration::from_millis(300),
+        total_timeout: Duration::from_secs(2),
+        ..Limits::standard()
+    };
+    let tls = ok(TlsClient::with_mozilla_roots());
+    let started = Instant::now();
+    let result = fetch(&tls, "localhost", port, "/", &[], &limits);
+    assert_eq!(result, Err(FetchError::Timeout));
+    assert!(
+        started.elapsed() < Duration::from_secs(3),
+        "took {:?}",
+        started.elapsed()
+    );
+}
+
+#[test]
+fn an_unreachable_upstream_fails_to_connect() {
+    // Bind and drop, so the port is very likely closed.
+    let port = ok(ok(TcpListener::bind("127.0.0.1:0")).local_addr()).port();
+    let tls = ok(TlsClient::with_mozilla_roots());
+    let result = fetch(&tls, "127.0.0.1", port, "/", &[], &Limits::standard());
+    assert!(
+        matches!(result, Err(FetchError::Connect(_))),
+        "got {result:?}"
+    );
+}

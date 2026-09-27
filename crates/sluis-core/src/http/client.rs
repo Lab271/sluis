@@ -1,0 +1,107 @@
+//! The upstream client: a GET over TLS with a connect, per-read and overall
+//! timeout, so a stalled upstream fails within seconds (spike 001, finding 11).
+
+use super::Limits;
+use super::response::{Response, read_response};
+use super::tls::TlsClient;
+use std::io::{self, BufReader, Read, Write};
+use std::net::{TcpStream, ToSocketAddrs};
+use std::time::Instant;
+
+/// Why an upstream request failed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FetchError {
+    /// The host name didn't resolve.
+    Resolve(String),
+    /// No address accepted a connection in time.
+    Connect(String),
+    /// The TLS session couldn't be set up.
+    Tls(String),
+    /// The upstream didn't answer within the timeouts.
+    Timeout,
+    /// A read or write failed, or the response was malformed.
+    Io(String),
+}
+
+/// A reader that fails once an overall deadline has passed, so a peer that
+/// trickles bytes can't stretch an exchange beyond `total_timeout`.
+struct Deadline<R> {
+    inner: R,
+    deadline: Instant,
+}
+
+impl<R: Read> Read for Deadline<R> {
+    #[mvl::partial]
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if Instant::now() > self.deadline {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "overall deadline passed",
+            ));
+        }
+        self.inner.read(buf)
+    }
+}
+
+/// `GET https://{host}:{port}{path}` with the given extra headers.
+#[mvl::partial]
+pub fn fetch(
+    tls: &TlsClient,
+    host: &str,
+    port: u16,
+    path: &str,
+    headers: &[(String, String)],
+    limits: &Limits,
+) -> Result<Response, FetchError> {
+    let deadline = Instant::now()
+        .checked_add(limits.total_timeout)
+        .ok_or_else(|| FetchError::Io("total timeout too large".to_string()))?;
+    let sock = connect(host, port, limits)?;
+    let mut stream = tls.connect(host, sock).map_err(FetchError::Tls)?;
+    let mut request = format!(
+        "GET {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: sluis/{}\r\nAccept-Encoding: identity\r\nConnection: close\r\n",
+        crate::VERSION
+    );
+    for (k, v) in headers {
+        request.push_str(&format!("{k}: {v}\r\n"));
+    }
+    request.push_str("\r\n");
+    stream.write_all(request.as_bytes()).map_err(io_error)?;
+    let mut reader = BufReader::new(Deadline {
+        inner: stream,
+        deadline,
+    });
+    read_response(&mut reader, limits, false).map_err(io_error)
+}
+
+/// Connect to the first address of `host` that accepts within the connect
+/// timeout, and set the per-read and per-write timeouts.
+#[mvl::partial]
+fn connect(host: &str, port: u16, limits: &Limits) -> Result<TcpStream, FetchError> {
+    let addrs = (host, port)
+        .to_socket_addrs()
+        .map_err(|e| FetchError::Resolve(format!("{host}: {e}")))?;
+    let mut last = format!("{host}: no addresses");
+    for addr in addrs {
+        match TcpStream::connect_timeout(&addr, limits.connect_timeout) {
+            Ok(sock) => {
+                sock.set_read_timeout(Some(limits.io_timeout))
+                    .map_err(io_error)?;
+                sock.set_write_timeout(Some(limits.io_timeout))
+                    .map_err(io_error)?;
+                return Ok(sock);
+            }
+            Err(e) => last = format!("{addr}: {e}"),
+        }
+    }
+    Err(FetchError::Connect(last))
+}
+
+/// Map an I/O error, turning timeouts into [`FetchError::Timeout`].
+#[mvl::total]
+fn io_error(e: io::Error) -> FetchError {
+    match e.kind() {
+        io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock => FetchError::Timeout,
+        _ => FetchError::Io(e.to_string()),
+    }
+}

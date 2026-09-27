@@ -18,7 +18,17 @@ ignore = []
 [licenses]
 # Only what the resolved graph needs; `cargo deny check licenses` reports any
 # new requirement instead of passing silently.
-allow = ["Apache-2.0", "MIT", "Unicode-3.0"]
+allow = [
+    "Apache-2.0",
+    "MIT",
+    "Unicode-3.0",
+    # rustls' stack (ADR-0001): ring, rustls-webpki, untrusted.
+    "ISC",
+    # subtle (constant-time primitives, via rustls).
+    "BSD-3-Clause",
+    # webpki-roots: the Mozilla root certificate data.
+    "CDLA-Permissive-2.0",
+]
 confidence-threshold = 0.8
 
 [bans]

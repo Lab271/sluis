@@ -18,7 +18,7 @@ sluis uses the mvl-rust tools as a build gate (`cargo mvl check` in CI):
 | **rust-refine** | Preconditions such as "a SHA-256 digest is 32 bytes" and "a cache path has no `..` segment" are declared with `#[mvl::requires]` and proven where possible. |
 | **rust-limit** | No `unsafe`, no `dyn`, no explicit lifetimes beyond `'static`/`'_`. Storage is `enum Backend { Fs, S3 }`; the clock is a generic parameter, not a trait object. |
 
-**One boundary module.** `src/tls/` wraps rustls, which uses trait objects internally. It is the only module exempt from `rust-limit`, and the exemption is explicit in the Makefile. Every other module calls its safe, concrete wrapper functions.
+**One boundary module.** `http/tls.rs` in `sluis-core` wraps rustls, which uses trait objects internally. Every other module calls its safe, concrete wrappers. Because the module's own code writes no `dyn`, it passes `rust-limit` as it stands; should it ever need an exemption, that exemption is made explicit in the Makefile.
 
 `#![forbid(unsafe_code)]` applies crate-wide.
 
