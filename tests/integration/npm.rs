@@ -317,6 +317,7 @@ fn npm_shows_sluis_explanation_when_the_upstream_is_unreachable() {
 }
 
 /// The most recently written npm debug log under `npm_cache/_logs`.
+#[cfg(target_os = "macos")]
 fn find_latest_log(npm_cache: &Path) -> PathBuf {
     let logs_dir = npm_cache.join("_logs");
     let mut logs: Vec<PathBuf> = ok(fs::read_dir(&logs_dir))
