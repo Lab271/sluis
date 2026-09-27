@@ -19,38 +19,38 @@ MVL_FILES    := $(shell find src crates -name '*.rs' | LC_ALL=C sort)
 
 ##@ Everyday
 
-check: lint deny vet mvl-check test ## Run every gate CI runs
+check: lint deny vet mvl-check test ## Run all CI gates
 fmt: ## Format the code
 	cargo fmt
 
 ##@ Tests
 
-test: test-unit test-integration ## Unit and integration tests
-test-unit: ## Unit tests: fast and offline (tests/unit/)
+test: test-unit test-integration ## Unit + integration tests
+test-unit: ## Unit tests (offline)
 	cargo test --locked --test unit
-test-integration: ## Integration tests: the real binary, later real package managers (tests/integration/)
+test-integration: ## Integration tests
 	cargo test --locked --test integration
 
 ##@ Code quality
 
-lint: ## clippy (strict lints), formatting, and no mod.rs (Rust 2018 module style, ADR-0010)
+lint: ## clippy, fmt check, no mod.rs
 	@found=$$(git ls-files --cached --others --exclude-standard | grep -E '(^|/)mod\.rs$$' | sort); \
 	if [ -n "$$found" ]; then echo "mod.rs is not allowed (ADR-0010); use name.rs next to name/:"; echo "$$found"; exit 1; fi
 	cargo clippy --locked --workspace --all-targets -- -D warnings
 	cargo fmt -- --check
-mvl-check: ## mvl-rust gate (limit, total, refine, effect, ifc) on every product source file
+mvl-check: ## mvl-rust gate
 	cargo mvl check $(MVL_FILES)
 
 ##@ Supply chain
 
-deny: ## Advisories, licences, bans and sources (deny.toml)
+deny: ## cargo-deny checks
 	cargo deny check
-vet: ## Audits and exemptions (supply-chain/)
+vet: ## cargo-vet audits
 	cargo vet --locked
 
 ##@ Setup
 
-tools: ## Install the mvl-rust tools at the pinned commit, and cargo-deny and cargo-vet at CI's versions
+tools: ## Install the pinned dev tools
 	cargo install --locked --git https://github.com/mvl-lang/mvl-rust --rev $(MVL_RUST_REV) $(MVL_TOOLS)
 	cargo install --locked cargo-deny@$(CARGO_DENY_VERSION) cargo-vet@$(CARGO_VET_VERSION)
 
