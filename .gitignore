@@ -27,3 +27,4 @@ tests/spike/001_proxy_rust/demo/Cargo.lock
 tests/spike/002_proxy_npm/demo/.npmrc
 tests/spike/002_proxy_npm/demo/node_modules/
 tests/spike/002_proxy_npm/demo/package-lock.json
+AGENTS.md
