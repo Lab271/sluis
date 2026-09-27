@@ -14,8 +14,10 @@ A separate downstream binary would keep upstream access and signing code off lap
 
 | Crate | Kind | Contents |
 |---|---|---|
-| `sluis-core` | library | HTTP, registry protocols, verification and labels, stores, snapshot format, policy evaluation |
-| `sluis` | binary | The three layers and the CLI |
+| `sluis` | binary, the root package | The CLI and the wiring of the three layers; also the home of `tests/unit/` and `tests/integration/` |
+| `sluis-core` | library, in `crates/sluis-core` | The generic model and the registry adapters (ADR-0010), HTTP, verification and labels, stores, snapshot format, policy evaluation, the layers |
+
+The full folder structure, in Rust 2018 module style without `mod.rs`, is in ADR-0010.
 
 The CLI selects which layers run:
 

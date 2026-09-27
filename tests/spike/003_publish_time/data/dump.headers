@@ -1,0 +1,21 @@
+HTTP/2 307 
+location: https://cloudfront-static.crates.io/db-dump.tar.gz
+x-served-by: cache-ams-eham8680072-AMS
+date: Sun, 27 Sep 2026 08:16:01 GMT
+
+HTTP/2 200 
+content-type: application/gzip
+content-length: 1912774994
+server: AmazonS3
+date: Sun, 27 Sep 2026 02:11:32 GMT
+last-modified: Sun, 27 Sep 2026 02:08:15 GMT
+etag: "3bc17465b614d854b62cdeaaed9f1528-183"
+x-amz-server-side-encryption: AES256
+x-amz-version-id: WIwlDsWCjiQVjdYHxRhpVar3OP08N7M2
+accept-ranges: bytes
+x-cache: Hit from cloudfront
+via: 1.1 1cd1c24523b61d46b093d317bb196d92.cloudfront.net (CloudFront)
+x-amz-cf-pop: AMS1-P3
+x-amz-cf-id: TFJ7lkwBMOAmBAv-jWp1rZSkVKx1FtjdfRJG1Z7nCtF26EtrCLArew==
+age: 21871
+

@@ -11,7 +11,7 @@ Rust (cargo) and JavaScript (npm) go first, together: Rust because its protocol 
 | Milestone | Epics | MVPs |
 |---|---|---|
 | **M1: Local, for Rust and JavaScript** | E1 Straight through, E2 Cache, universal hashes and offline | **MVP 1** cargo and npm through sluis · **MVP 2** cached, verified, offline |
-| **M2: The gate, for Rust and JavaScript** | spike 003, E3 Quarantine core, E4 Protection and audit | **MVP 3** the gate verifies and keeps · **MVP 4** compromised versions stay out, on laptops and in CI |
+| **M2: The gate, for Rust and JavaScript** | E3 Quarantine core, E4 Protection and audit | **MVP 3** the gate verifies and keeps · **MVP 4** compromised versions stay out, on laptops and in CI |
 | **M3: More languages** | E5 Python, E6 Go | **MVP 5** four languages protected |
 | **M4: Shared** | E7 Control plane and management, E8 Shared server, E9 Human access and SSO | **MVP 6** one server for the organization, on its own network · **MVP 7** public, with SSO |
 | **M5: Added value** | E10 Facts and SBOM, E11 CI/CD proxy, E12 LLM regeneration advisor, E13 Containers (OCI) | **MVP 8** every team and CI job behind sluis · **MVP 9** sluis advises what to regenerate · **MVP 10** containers through sluis |
@@ -33,10 +33,10 @@ sluis is three layers: upstream, gate, downstream (ADR-0003), in one binary (ADR
 
 *Stories:*
 
-1. **Workspace and binary.** `sluis-core` (library) and `sluis` (binary), with the layers as cargo features `upstream`, `gate`, `downstream` (ADR-0006). Makefile gates and CI: `test`, `lint`, `fmt`, `deny`, `vet`, `mvl-check`.
+1. **Workspace, binary and folder structure.** The root package `sluis` (binary) and `crates/sluis-core` (library), with the layers as cargo features `upstream`, `gate`, `downstream` (ADR-0006), and the structure of ADR-0010: the generic `model`, a `registry` section with one entry per registry (`cargo`, `npm`), the layers, and `tests/unit` and `tests/integration`. Rust 2018 module style, no `mod.rs`, enforced by clippy's `mod_module_files` lint. Makefile gates and CI: `test`, `lint`, `fmt`, `deny`, `vet`, `mvl-check`.
 2. **HTTP core.** The spike's server, client, parsers and chunked decoding carried into `sluis-core`, with `#[mvl::total]` parsers, header and body limits, **fail-fast timeouts** (a stall must never hang a build, finding 11) and a first fuzz target. Internet-grade hardening follows in E8.
-3. **Cargo in layer 3.** The sparse index and downloads on loopback, a local `config.json` (`dl` back to sluis, no `api`), conditional requests passed through.
-4. **npm in layer 3.** Packuments served unchanged for `registry.npmjs.org` tarballs, so npm's `replace-registry-host` routes them through sluis and lockfiles stay portable (spike 002, finding 3); scoped packages; the full packument fetched upstream, since only it carries publish times. A small in-tree JSON parser, `#[mvl::total]`.
+3. **Cargo in layer 3,** as the `registry/cargo` adapter (ADR-0010). The sparse index and downloads on loopback, a local `config.json` (`dl` back to sluis, no `api`), conditional requests passed through.
+4. **npm in layer 3,** as the `registry/npm` adapter. Packuments served unchanged for `registry.npmjs.org` tarballs, so npm's `replace-registry-host` routes them through sluis and lockfiles stay portable (spike 002, finding 3); scoped packages; the full packument fetched upstream, since only it carries publish times. A small in-tree JSON parser, `#[mvl::total]`.
 5. **Layers 1 and 2 as pass-through.** `sluis dev` runs all three layers in one process; layer 1 fetches from crates.io and the npm registry, layer 2 releases everything for now. The layers talk through the same protocol they'll use across machines.
 6. **`sluis setup` / `sluis setup --undo`** for cargo and npm, with what it changed recorded under `$XDG_STATE_HOME/sluis` so undo restores it byte for byte. All sluis files follow XDG.
 7. **Errors that explain.** Every refusal or upstream failure returns a body that says why, because that text is what cargo and npm show the developer (finding 16).
@@ -60,7 +60,7 @@ sluis is three layers: upstream, gate, downstream (ADR-0003), in one binary (ADR
 
 ## M2: The gate, for Rust and JavaScript
 
-**Spike 003 comes first** (issue #4): the crates.io sparse index has no publish time, so the delay rule for cargo needs another source (the crates.io API, the daily database dump, or the time sluis first saw a version). npm carries its publish times in the packument, so JavaScript is not blocked.
+Both ecosystems carry publish times in the metadata the gate fetches anyway: cargo's sparse index has a `pubtime` per version (spike 003, #4), npm's full packument a `time` map (spike 002). So the delay rule needs no extra source.
 
 ### E3: Quarantine core
 
@@ -83,7 +83,7 @@ sluis is three layers: upstream, gate, downstream (ADR-0003), in one binary (ADR
 *Stories:*
 
 1. **Security baseline** loaded from a policy file in git. A first signing key for snapshots and sidecars, generated and stored on the server; management and rotation follow in E7.
-2. **Delay rule as quarantine period.** Package managers pick "latest" themselves from metadata, so the gate serves index files and packuments without versions younger than the delay, with a changed ETag. Publish time from npm's `time` field; for cargo, the source chosen in spike 003.
+2. **Delay rule as quarantine period.** Package managers pick "latest" themselves from metadata, so the gate serves index files and packuments without versions younger than the delay, with a changed ETag. Publish time from cargo's `pubtime` in the index (spike 003) and npm's `time` map in the full packument (spike 002); where a registry doesn't provide one, the time the gate first saw the version.
 3. **Exclusion list**, managed with `sluis admin` on the server's machine: package name and optional version range, with reason and timestamp. The web interface follows in E9.
 4. **Internal upstream and the dependency-confusion guard.** Internal packages resolve from an internal registry configured as a second upstream; a name in an internal namespace never resolves from a public registry.
 5. **Advisories from OSV.dev.** Malware advisories (`MAL-`) always block; CVEs above the baseline threshold block. Batch queries at fetch time, recorded in the artifact record and the sidecar. The gate also **answers `npm audit`** (`/-/npm/v1/security/advisories/bulk`) from this data, instead of sending the dependency list to the public registry (spike 002, finding 8).
