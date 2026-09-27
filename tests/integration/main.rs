@@ -1,0 +1,6 @@
+//! Integration tests: the real `sluis` binary, and from E1-S4 on real package
+//! managers against the real registries (ADR-0005). One module per area next
+//! to this file; cargo discovers `tests/integration/main.rs` as the test target
+//! `integration`. No `mod.rs`.
+
+mod cli;
