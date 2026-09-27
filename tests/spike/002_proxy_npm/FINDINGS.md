@@ -27,7 +27,7 @@ npm works through a local pass-through proxy with nothing more than a project-le
 
 4. **npm asks for the full packument, not abbreviated metadata.** npm 11 sent `accept: application/json` for installs, never `application/vnd.npm.install-v1+json`. Other clients (pnpm, yarn, bun) weren't tested and may use the abbreviated form.
 
-5. **Abbreviated metadata carries no publish times.** Only the full packument has the `time` map (`"2.1.3": "2020-12-08T13:54:35.223Z"`); the abbreviated form has just `modified` for the package as a whole. For the delay rule, the gate must fetch the full packument upstream and can derive the abbreviated form itself. Unlike cargo (issue #4), npm has publish times; they're just not in every variant.
+5. **Abbreviated metadata carries no publish times.** Only the full packument has the `time` map (`"2.1.3": "2020-12-08T13:54:35.223Z"`); the abbreviated form has just `modified` for the package as a whole. For the delay rule, the gate must fetch the full packument upstream and can derive the abbreviated form itself. Like cargo, whose sparse index carries a `pubtime` per version (spike 003), npm has publish times; they're just not in every variant.
 
 6. **`integrity` (SHA-512) is in both variants** and ends up in the lockfile. It's the native hash for spec 001, Req 14.
 

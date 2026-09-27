@@ -2,7 +2,7 @@
 
 .DEFAULT_GOAL := help
 
-.PHONY: help spike-001-test spike-001-install spike-001-run spike-001-demo spike-001-clear spike-002-test spike-002-install spike-002-run spike-002-demo spike-002-clear
+.PHONY: help spike-001-test spike-001-install spike-001-run spike-001-demo spike-001-clear spike-002-test spike-002-install spike-002-run spike-002-demo spike-002-clear spike-003-probe spike-003-analyze
 
 # == spike 001: cargo pass-through proxy (issue #1) ===========================
 # The spike has its own Makefile; these targets delegate to it.
@@ -43,6 +43,16 @@ spike-002-demo: ## Spike 002: install the demo's dependencies through the runnin
 
 spike-002-clear: ## Spike 002: remove the npm settings, sandbox and build output
 	$(MAKE) -C $(SPIKE002) clear
+
+# == spike 003: publish time for the cargo delay rule (issue #4) =============
+
+SPIKE003 := tests/spike/003_publish_time
+
+spike-003-probe: ## Spike 003: fetch the evidence from crates.io
+	$(MAKE) -C $(SPIKE003) probe
+
+spike-003-analyze: ## Spike 003: analyse the saved evidence
+	$(MAKE) -C $(SPIKE003) analyze
 
 # == help ======================================================================
 

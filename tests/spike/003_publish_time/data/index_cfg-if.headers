@@ -1,0 +1,20 @@
+HTTP/2 200 
+x-amz-request-id: AYAN29SJ5SRSAH99
+x-amz-id-2: w89tkNQAvphS6/UIQlE7pCUJNHk2SPecWH7VmBLpAfVLbAdMuhSBt0CZMAnQqWTQ4aKmJDO1GlEa15iaSXn1SIh7yuqm4mxr
+server: AmazonS3
+last-modified: Wed, 16 Sep 2026 17:36:12 GMT
+etag: "6080fbc76b90d35eeb6603653b6330ef"
+x-amz-version-id: KVGpKD_W8wI3wxp5RgAJqR94Biv9ihK0
+cache-control: public,max-age=600
+content-type: text/plain
+x-amz-server-side-encryption: AES256
+accept-ranges: bytes
+date: Sun, 27 Sep 2026 08:15:59 GMT
+via: 1.1 varnish
+age: 8
+x-served-by: cache-rtm-ehrd2290047-RTM
+x-cache: HIT
+x-cache-hits: 1
+x-timer: S1790496960.901352,VS0,VE1
+content-length: 4972
+
