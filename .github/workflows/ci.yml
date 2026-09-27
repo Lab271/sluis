@@ -8,7 +8,17 @@ name: ci
 on:
   push:
     branches: [main]
+    paths: &rust_paths
+      - "**/*.rs"
+      - "**/Cargo.toml"
+      - "**/Cargo.lock"
+      - "**/Makefile"
+      - "deny.toml"
+      - "supply-chain/**"
+      - "tests/spike/**"
+      - ".github/workflows/ci.yml"
   pull_request:
+    paths: *rust_paths
 
 permissions:
   contents: read
