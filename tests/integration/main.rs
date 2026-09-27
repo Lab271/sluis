@@ -6,3 +6,4 @@
 mod cargo;
 mod cli;
 mod dev;
+mod setup;

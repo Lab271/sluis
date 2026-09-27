@@ -6,4 +6,5 @@ mod hash;
 mod http;
 mod layers;
 mod registry;
+mod setup;
 mod version;

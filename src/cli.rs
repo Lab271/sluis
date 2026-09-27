@@ -4,11 +4,13 @@
 use std::io::Write;
 
 mod dev;
+mod setup;
 
 const USAGE: &str = "usage: sluis <command>
 
 commands:
   dev        run all three layers in one process (--port 7271, --upstream REGISTRY=URL)
+  setup      point cargo and npm at sluis dev (--undo, --port 7271)
   help       show this help
   version    show the version
 ";
@@ -24,6 +26,7 @@ pub fn run(args: &[String]) -> i32 {
             0
         }
         Some("dev") => dev::command(args.get(1..).unwrap_or(&[])),
+        Some("setup") => setup::command(args.get(1..).unwrap_or(&[])),
         Some("version" | "--version" | "-V") => {
             println!("sluis {}", sluis_core::VERSION);
             0
