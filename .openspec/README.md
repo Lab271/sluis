@@ -38,6 +38,8 @@ One binary runs any combination of layers (ADR-0006):
 
 The server has two listeners (ADR-0008): a **one-way, read-only data plane** on the proxy port, where only sluis downstreams fetch content, authenticated with mTLS or a short-lived token; and a **control plane** on 443 for every state change: machine calls (enrollment, the OIDC exchange, audit-log upload) and human access in a cascade of four levels, from configuration files on the server, through private-only access and local accounts with one-time codes, up to Okta SSO. Native tools only ever talk to a downstream on `127.0.0.1` (ADR-0007).
 
+The layers work against one **generic artifact model**; each registry is a pure **adapter** that translates between the model and its native protocol (ADR-0010).
+
 ## Vision and plan
 
 - [vision.md](vision.md): the problem, what sluis promises, how it works, how bad packages are found, and what spike 001 taught us.
