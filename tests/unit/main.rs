@@ -3,5 +3,6 @@
 //! discovers `tests/unit/main.rs` as the test target `unit`. No `mod.rs`.
 
 mod http;
+mod layers;
 mod registry;
 mod version;

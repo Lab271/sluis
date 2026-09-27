@@ -4,3 +4,4 @@
 //! `integration`. No `mod.rs`.
 
 mod cli;
+mod dev;

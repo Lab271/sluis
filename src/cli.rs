@@ -3,9 +3,12 @@
 
 use std::io::Write;
 
+mod dev;
+
 const USAGE: &str = "usage: sluis <command>
 
 commands:
+  dev        run all three layers in one process (--port 7271, --upstream REGISTRY=URL)
   help       show this help
   version    show the version
 ";
@@ -20,6 +23,7 @@ pub fn run(args: &[String]) -> i32 {
             print!("{USAGE}");
             0
         }
+        Some("dev") => dev::command(args.get(1..).unwrap_or(&[])),
         Some("version" | "--version" | "-V") => {
             println!("sluis {}", sluis_core::VERSION);
             0

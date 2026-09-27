@@ -21,6 +21,22 @@ impl Registry {
     /// All registries, in a stable order.
     pub const ALL: [Registry; 2] = [Registry::Cargo, Registry::Npm];
 
+    /// The registry a downstream path belongs to, and the rest of the path:
+    /// `/cargo/index/it/oa/itoa` gives `(Cargo, "/index/it/oa/itoa")`.
+    #[mvl::total]
+    pub fn from_path(path: &str) -> Option<(Registry, &str)> {
+        Registry::ALL.into_iter().find_map(|r| {
+            let rest = path.strip_prefix('/')?.strip_prefix(r.name())?;
+            (rest.is_empty() || rest.starts_with('/')).then_some((r, rest))
+        })
+    }
+
+    /// The registry with this short name.
+    #[mvl::total]
+    pub fn from_name(name: &str) -> Option<Registry> {
+        Registry::ALL.into_iter().find(|r| r.name() == name)
+    }
+
     /// The registry's short name, as used in paths (`/cargo`, `/npm`) and logs.
     #[mvl::total]
     pub fn name(self) -> &'static str {

@@ -58,6 +58,41 @@ pub fn fetch(
         .ok_or_else(|| FetchError::Io("total timeout too large".to_string()))?;
     let sock = connect(host, port, limits)?;
     let mut stream = tls.connect(host, sock).map_err(FetchError::Tls)?;
+    let request = request_head(host, path, headers);
+    stream.write_all(request.as_bytes()).map_err(io_error)?;
+    let mut reader = BufReader::new(Deadline {
+        inner: stream,
+        deadline,
+    });
+    read_response(&mut reader, limits, false).map_err(io_error)
+}
+
+/// `GET http://{host}:{port}{path}` without TLS: for the loopback hops between
+/// sluis layers, and for test stand-ins. Same timeouts as [`fetch`].
+#[mvl::partial]
+pub fn fetch_plain(
+    host: &str,
+    port: u16,
+    path: &str,
+    headers: &[(String, String)],
+    limits: &Limits,
+) -> Result<Response, FetchError> {
+    let deadline = Instant::now()
+        .checked_add(limits.total_timeout)
+        .ok_or_else(|| FetchError::Io("total timeout too large".to_string()))?;
+    let mut sock = connect(host, port, limits)?;
+    let request = request_head(host, path, headers);
+    sock.write_all(request.as_bytes()).map_err(io_error)?;
+    let mut reader = BufReader::new(Deadline {
+        inner: sock,
+        deadline,
+    });
+    read_response(&mut reader, limits, false).map_err(io_error)
+}
+
+/// The request head sluis sends upstream.
+#[mvl::total]
+fn request_head(host: &str, path: &str, headers: &[(String, String)]) -> String {
     let mut request = format!(
         "GET {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: sluis/{}\r\nAccept-Encoding: identity\r\nConnection: close\r\n",
         crate::VERSION
@@ -66,12 +101,7 @@ pub fn fetch(
         request.push_str(&format!("{k}: {v}\r\n"));
     }
     request.push_str("\r\n");
-    stream.write_all(request.as_bytes()).map_err(io_error)?;
-    let mut reader = BufReader::new(Deadline {
-        inner: stream,
-        deadline,
-    });
-    read_response(&mut reader, limits, false).map_err(io_error)
+    request
 }
 
 /// Connect to the first address of `host` that accepts within the connect

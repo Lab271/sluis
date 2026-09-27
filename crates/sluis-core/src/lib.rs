@@ -11,6 +11,7 @@ pub mod hash;
 pub mod http;
 pub mod json;
 pub mod model;
+pub mod protocol;
 pub mod refusal;
 pub mod registry;
 pub mod store;

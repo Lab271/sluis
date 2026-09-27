@@ -1,3 +1,183 @@
 //! Layer 1, upstream (ADR-0003): the only layer that talks to the outside
-//! world. Fetches from the registries, keeps what's used, honors the kill
-//! switch. Filled in by E1-S3.
+//! world. In MVP 1 it forwards a registry path to that registry's origin; the
+//! registry-specific mapping arrives with the adapters (E1-S4, E1-S5), and
+//! the mirror, retention and kill switch in E3 and E4.
+
+use crate::http::Limits;
+use crate::http::client::{FetchError, fetch, fetch_plain};
+use crate::http::request::RequestHead;
+use crate::http::response::Response;
+use crate::http::server::text;
+use crate::http::tls::TlsClient;
+use crate::protocol::{
+    PROTOCOL_HEADER, PROTOCOL_VERSION, check_version, pass_back, registry_headers, require_get,
+};
+use crate::registry::Registry;
+
+/// Where a registry is fetched from: `https://index.crates.io`, or a plain
+/// `http://` origin for tests and internal registries.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Origin {
+    /// Whether to use TLS.
+    pub tls: bool,
+    /// Host name.
+    pub host: String,
+    /// TCP port.
+    pub port: u16,
+}
+
+impl Origin {
+    /// Parse `https://host[:port]` or `http://host[:port]`, without a path.
+    #[mvl::total]
+    pub fn parse(url: &str) -> Result<Origin, String> {
+        let (tls, rest, default_port) = if let Some(rest) = url.strip_prefix("https://") {
+            (true, rest, 443)
+        } else if let Some(rest) = url.strip_prefix("http://") {
+            (false, rest, 80)
+        } else {
+            return Err(format!("origin must start with https:// or http://: {url}"));
+        };
+        let rest = rest.strip_suffix('/').unwrap_or(rest);
+        if rest.is_empty() || rest.contains('/') {
+            return Err(format!(
+                "origin must be scheme://host[:port] without a path: {url}"
+            ));
+        }
+        let (host, port) = match rest.rsplit_once(':') {
+            Some((host, port)) => (
+                host,
+                port.parse::<u16>()
+                    .map_err(|_| format!("invalid port in origin: {url}"))?,
+            ),
+            None => (rest, default_port),
+        };
+        if host.is_empty() {
+            return Err(format!("origin without a host: {url}"));
+        }
+        Ok(Origin {
+            tls,
+            host: host.to_string(),
+            port,
+        })
+    }
+
+    /// The public origin of each registry.
+    #[mvl::total]
+    pub fn default_for(registry: Registry) -> Origin {
+        let host = match registry {
+            Registry::Cargo => "index.crates.io",
+            Registry::Npm => "registry.npmjs.org",
+        };
+        Origin {
+            tls: true,
+            host: host.to_string(),
+            port: 443,
+        }
+    }
+
+    /// The origin as a URL, for logs and messages.
+    #[mvl::total]
+    pub fn url(&self) -> String {
+        let scheme = if self.tls { "https" } else { "http" };
+        format!("{scheme}://{}:{}", self.host, self.port)
+    }
+}
+
+/// Layer 1.
+#[derive(Clone)]
+pub struct Upstream {
+    origins: Vec<(Registry, Origin)>,
+    tls: TlsClient,
+    limits: Limits,
+}
+
+impl Upstream {
+    /// Layer 1 with every registry at its public origin.
+    #[mvl::total]
+    pub fn public(tls: TlsClient, limits: Limits) -> Upstream {
+        let origins = Registry::ALL
+            .iter()
+            .map(|r| (*r, Origin::default_for(*r)))
+            .collect();
+        Upstream {
+            origins,
+            tls,
+            limits,
+        }
+    }
+
+    /// Point one registry at another origin.
+    #[mvl::total]
+    pub fn with_origin(mut self, registry: Registry, origin: Origin) -> Upstream {
+        self.origins.retain(|(r, _)| *r != registry);
+        self.origins.push((registry, origin));
+        self
+    }
+
+    /// The origin a registry is fetched from.
+    #[mvl::total]
+    pub fn origin(&self, registry: Registry) -> Origin {
+        self.origins
+            .iter()
+            .find(|(r, _)| *r == registry)
+            .map(|(_, o)| o.clone())
+            .unwrap_or_else(|| Origin::default_for(registry))
+    }
+
+    /// Answer a request from layer 2.
+    #[mvl::partial]
+    pub fn handle(&self, request: RequestHead) -> Response {
+        if let Err(refusal) = require_get(&request).and_then(|()| check_version(&request)) {
+            return refusal;
+        }
+        let Some((registry, rest)) = Registry::from_path(&request.path) else {
+            return text(404, "Not Found", "sluis upstream: not a registry path\n");
+        };
+        let origin = self.origin(registry);
+        let path = if rest.is_empty() { "/" } else { rest };
+        let headers = registry_headers(&request);
+        let result = if origin.tls {
+            fetch(
+                &self.tls,
+                &origin.host,
+                origin.port,
+                path,
+                &headers,
+                &self.limits,
+            )
+        } else {
+            fetch_plain(&origin.host, origin.port, path, &headers, &self.limits)
+        };
+        match result {
+            Ok(response) => {
+                let mut response = pass_back(response);
+                response
+                    .headers
+                    .push((PROTOCOL_HEADER.to_string(), PROTOCOL_VERSION.to_string()));
+                response
+            }
+            Err(e) => text(
+                502,
+                "Bad Gateway",
+                &unreachable_message(registry, &origin, &e),
+            ),
+        }
+    }
+}
+
+/// What a developer reads when a registry can't be reached.
+#[mvl::total]
+fn unreachable_message(registry: Registry, origin: &Origin, error: &FetchError) -> String {
+    let why = match error {
+        FetchError::Timeout => "it didn't answer in time".to_string(),
+        FetchError::Resolve(e) => format!("its name didn't resolve ({e})"),
+        FetchError::Connect(e) => format!("the connection failed ({e})"),
+        FetchError::Tls(e) => format!("TLS failed ({e})"),
+        FetchError::Io(e) => format!("the exchange failed ({e})"),
+    };
+    format!(
+        "sluis upstream: the {} registry at {} is unreachable: {why}\n",
+        registry.name(),
+        origin.url()
+    )
+}
