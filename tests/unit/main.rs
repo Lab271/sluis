@@ -1,0 +1,8 @@
+//! Unit tests: fast and offline, against the public API of sluis-core.
+//! One module per area next to this file (`tests/unit/<area>.rs`); cargo
+//! discovers `tests/unit/main.rs` as the test target `unit`. No `mod.rs`.
+
+mod http;
+mod layers;
+mod registry;
+mod version;

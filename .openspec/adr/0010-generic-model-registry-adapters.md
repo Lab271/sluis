@@ -45,7 +45,7 @@ Adapters are **pure translation**: they parse and render, and perform no network
 
 ## Structure
 
-The layout follows Rust 2018 module style: a `name.rs` file next to a `name/` directory, **never `mod.rs`**. The clippy lint `mod_module_files` is set to `deny` in the workspace lints, and `make lint` also fails on any `mod.rs` file.
+The layout follows Rust 2018 module style: a `name.rs` file next to a `name/` directory, **never `mod.rs`**. The two test crates use cargo's convention for multi-file tests, `tests/<target>/main.rs`, which is a crate root rather than a `mod.rs`. The clippy lint `mod_module_files` is set to `deny` in the workspace lints, and `make lint` also fails on any `mod.rs` file.
 
 ```
 Cargo.toml                    # workspace, and the root package `sluis` (the binary)
@@ -66,8 +66,8 @@ crates/sluis-core/src/        # the library
   http.rs, http/              # server, client, parsers, limits, timeouts
   hash.rs, store.rs, store/, refusal.rs, dirs.rs (XDG), json.rs
 tests/
-  unit.rs, unit/              # `make test-unit`: fast and offline; per layer and per registry
-  integration.rs, integration/  # `make test-integration`: real clients against real registries
+  unit/main.rs, unit/*.rs     # `make test-unit`: fast and offline; per layer and per registry
+  integration/main.rs, integration/*.rs  # `make test-integration`: real clients against real registries
   mcdc/obligations.json       # E1-S9
   spike/                      # throwaway spikes, kept as reference
 ```

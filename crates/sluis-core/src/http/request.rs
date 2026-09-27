@@ -1,0 +1,124 @@
+//! Request heads: reading them from a client, bounded, and parsing them.
+
+use super::Limits;
+use std::io::BufRead;
+
+/// A parsed HTTP/1.x request head.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RequestHead {
+    /// The method, e.g. `GET`.
+    pub method: String,
+    /// The request target, always starting with `/`.
+    pub path: String,
+    /// Header lines in order, names as sent.
+    pub headers: Vec<(String, String)>,
+}
+
+impl RequestHead {
+    /// The value of the first header with this name, case-insensitively.
+    #[mvl::total]
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.as_str())
+    }
+}
+
+/// Why a request head was refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HeadError {
+    /// The request line was empty.
+    Empty,
+    /// The request line had no method.
+    MissingMethod,
+    /// The request target was missing or didn't start with `/`.
+    BadPath,
+    /// Not HTTP/1.0 or HTTP/1.1, or trailing garbage on the request line.
+    UnsupportedRequestLine(String),
+    /// More header lines than the limit allows.
+    TooManyHeaders,
+    /// A header line without a colon, or with an invalid name.
+    MalformedHeader(String),
+    /// The head exceeded the size limit.
+    TooLarge,
+    /// The peer closed the connection before the head ended.
+    Closed,
+    /// A read failed.
+    Io(String),
+}
+
+/// Characters allowed in a header name (RFC 9110 `tchar`).
+#[mvl::total]
+fn is_token_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || "!#$%&'*+-.^_`|~".contains(c)
+}
+
+/// Parse a request head: the request line and header lines, without the final
+/// blank line, as returned by [`read_request_head`].
+#[mvl::total]
+pub fn parse_request_head(head: &str, limits: &Limits) -> Result<RequestHead, HeadError> {
+    let mut lines = head.split("\r\n");
+    let request_line = lines
+        .next()
+        .filter(|l| !l.is_empty())
+        .ok_or(HeadError::Empty)?;
+    let mut parts = request_line.split(' ');
+    let method = parts
+        .next()
+        .filter(|m| !m.is_empty() && m.chars().all(is_token_char))
+        .ok_or(HeadError::MissingMethod)?;
+    let path = parts
+        .next()
+        .filter(|p| p.starts_with('/'))
+        .ok_or(HeadError::BadPath)?;
+    let version = parts.next().unwrap_or("");
+    if parts.next().is_some() || !(version == "HTTP/1.1" || version == "HTTP/1.0") {
+        return Err(HeadError::UnsupportedRequestLine(request_line.to_string()));
+    }
+    let mut headers = Vec::new();
+    for line in lines.filter(|l| !l.is_empty()) {
+        if headers.len() >= limits.max_headers {
+            return Err(HeadError::TooManyHeaders);
+        }
+        let (name, value) = line
+            .split_once(':')
+            .ok_or_else(|| HeadError::MalformedHeader(line.to_string()))?;
+        if name.is_empty() || !name.chars().all(is_token_char) {
+            return Err(HeadError::MalformedHeader(line.to_string()));
+        }
+        headers.push((name.to_string(), value.trim().to_string()));
+    }
+    Ok(RequestHead {
+        method: method.to_string(),
+        path: path.to_string(),
+        headers,
+    })
+}
+
+/// Read a request head from a client, up to and excluding the blank line that
+/// ends it, bounded by `limits.max_head_bytes`.
+#[mvl::partial]
+pub fn read_request_head<R: BufRead>(reader: &mut R, limits: &Limits) -> Result<String, HeadError> {
+    let mut head = String::new();
+    loop {
+        let mut line = String::new();
+        let n = reader
+            .read_line(&mut line)
+            .map_err(|e| HeadError::Io(e.to_string()))?;
+        if n == 0 {
+            return Err(HeadError::Closed);
+        }
+        let total = head
+            .len()
+            .checked_add(line.len())
+            .ok_or(HeadError::TooLarge)?;
+        if total > limits.max_head_bytes {
+            return Err(HeadError::TooLarge);
+        }
+        if line == "\r\n" || line == "\n" {
+            return Ok(head.trim_end().to_string());
+        }
+        head.push_str(&line);
+    }
+}

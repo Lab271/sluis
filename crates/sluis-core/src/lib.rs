@@ -1,0 +1,29 @@
+//! sluis-core: the generic artifact model, the registry adapters, and the
+//! three layers of sluis (ADR-0003, ADR-0010).
+//!
+//! Module layout follows Rust 2018 style: a `name.rs` file next to a `name/`
+//! directory, never `mod.rs` (enforced by `clippy::mod_module_files`).
+
+#![forbid(unsafe_code)]
+
+pub mod dirs;
+pub mod hash;
+pub mod http;
+pub mod json;
+pub mod model;
+pub mod protocol;
+pub mod refusal;
+pub mod registry;
+pub mod store;
+
+#[cfg(feature = "downstream")]
+pub mod downstream;
+#[cfg(feature = "gate")]
+pub mod gate;
+#[cfg(feature = "upstream")]
+pub mod upstream;
+
+/// The version of sluis. Kept equal to `version` in Cargo.toml: both change in
+/// one release commit, and `tests/unit/version.rs` fails if they drift.
+/// (A literal, because `env!` is outside rust-limit's macro allowlist.)
+pub const VERSION: &str = "0.1.0";

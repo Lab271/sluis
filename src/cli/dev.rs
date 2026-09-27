@@ -1,0 +1,146 @@
+//! `sluis dev`: all three layers in one process (ADR-0006). Layers 1 and 2
+//! listen on free loopback ports and talk to each other over the same protocol
+//! they use across machines; layer 3 listens on `--port` for package managers.
+
+use sluis_core::downstream::Downstream;
+use sluis_core::gate::Gate;
+use sluis_core::http::Limits;
+use sluis_core::http::server::serve;
+use sluis_core::http::tls::TlsClient;
+use sluis_core::protocol::LayerAddr;
+use sluis_core::registry::Registry;
+use sluis_core::upstream::{Origin, Upstream};
+use std::io::Write;
+use std::net::TcpListener;
+
+/// Options for `sluis dev`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Options {
+    /// The loopback port package managers talk to.
+    pub port: u16,
+    /// Registries pointed at another origin (`--upstream cargo=http://...`).
+    pub origins: Vec<(Registry, Origin)>,
+}
+
+/// Parse `sluis dev` arguments.
+#[mvl::total]
+pub fn parse_options(args: &[String]) -> Result<Options, String> {
+    let mut options = Options {
+        port: 7271,
+        origins: Vec::new(),
+    };
+    // A `for` over the arguments, with the flag awaiting its value as state:
+    // no `while`, so rust-total can see that the loop ends.
+    let mut awaiting: Option<&str> = None;
+    for arg in args {
+        match awaiting.take() {
+            Some("--port") => {
+                options.port = arg.parse().map_err(|_| format!("invalid port: {arg}"))?;
+            }
+            Some(_) => {
+                let (name, url) = arg
+                    .split_once('=')
+                    .ok_or_else(|| format!("--upstream needs REGISTRY=URL, got {arg}"))?;
+                let registry =
+                    Registry::from_name(name).ok_or_else(|| format!("unknown registry: {name}"))?;
+                options.origins.push((registry, Origin::parse(url)?));
+            }
+            None => match arg.as_str() {
+                flag @ ("--port" | "--upstream") => awaiting = Some(flag),
+                other => return Err(format!("unknown argument for dev: {other}")),
+            },
+        }
+    }
+    if let Some(flag) = awaiting {
+        return Err(format!("{flag} needs a value"));
+    }
+    Ok(options)
+}
+
+/// Run `sluis dev` until the process is stopped. (Named `command`, not `run`:
+/// rust-total's recursion check matches callee names.) Returns an exit code only
+/// when startup fails.
+#[mvl::partial]
+#[mvl::effect(Console)]
+pub fn command(args: &[String]) -> i32 {
+    let mut stderr = std::io::stderr();
+    let options = match parse_options(args) {
+        Ok(o) => o,
+        Err(e) => {
+            if writeln!(stderr, "sluis dev: {e}").is_err() {
+                return 2;
+            }
+            return 2;
+        }
+    };
+    match start(&options) {
+        Ok(()) => 0,
+        Err(e) => {
+            if writeln!(stderr, "sluis dev: {e}").is_err() {
+                return 1;
+            }
+            1
+        }
+    }
+}
+
+/// Bind the three layers and serve until stopped.
+#[mvl::partial]
+#[mvl::effect(Console)]
+fn start(options: &Options) -> Result<(), String> {
+    let limits = Limits::standard();
+    let tls = TlsClient::with_mozilla_roots()?;
+    let upstream = options
+        .origins
+        .iter()
+        .fold(Upstream::public(tls, limits), |u, (r, o)| {
+            u.with_origin(*r, o.clone())
+        });
+
+    let layer1 = listen("127.0.0.1", 0)?;
+    let layer1_addr = local(&layer1)?;
+    let layer2 = listen("127.0.0.1", 0)?;
+    let layer2_addr = local(&layer2)?;
+    let layer3 = listen("127.0.0.1", options.port)?;
+
+    println!("sluis dev {}", sluis_core::VERSION);
+    for registry in Registry::ALL {
+        println!(
+            "  {:<6} http://127.0.0.1:{}/{}/  ->  {}",
+            registry.name(),
+            options.port,
+            registry.name(),
+            upstream.origin(registry).url()
+        );
+    }
+    println!(
+        "  layers: 3 on :{}, 2 on :{}, 1 on :{}",
+        options.port, layer2_addr.port, layer1_addr.port
+    );
+
+    std::thread::spawn(move || serve(layer1, limits, move |req| upstream.handle(req)));
+    let gate = Gate::in_front_of(layer1_addr, limits);
+    std::thread::spawn(move || serve(layer2, limits, move |req| gate.handle(req)));
+    let downstream = Downstream::in_front_of(layer2_addr, limits);
+    serve(layer3, limits, move |req| {
+        let path = req.path.clone();
+        let response = downstream.handle(req);
+        println!("GET {path} -> {}", response.status);
+        response
+    });
+    Ok(())
+}
+
+#[mvl::total]
+fn listen(host: &str, port: u16) -> Result<TcpListener, String> {
+    TcpListener::bind((host, port)).map_err(|e| format!("cannot listen on {host}:{port}: {e}"))
+}
+
+#[mvl::total]
+fn local(listener: &TcpListener) -> Result<LayerAddr, String> {
+    let addr = listener.local_addr().map_err(|e| e.to_string())?;
+    Ok(LayerAddr {
+        host: addr.ip().to_string(),
+        port: addr.port(),
+    })
+}
