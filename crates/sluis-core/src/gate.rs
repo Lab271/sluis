@@ -5,8 +5,8 @@ use crate::http::Limits;
 use crate::http::client::fetch_plain;
 use crate::http::request::RequestHead;
 use crate::http::response::Response;
-use crate::http::server::text;
 use crate::protocol::{LayerAddr, check_version, forward_headers, pass_back, require_get};
+use crate::refusal::Refusal;
 
 /// Layer 2.
 #[derive(Debug, Clone)]
@@ -36,14 +36,13 @@ impl Gate {
             &self.limits,
         ) {
             Ok(response) => pass_back(response),
-            Err(e) => text(
-                502,
-                "Bad Gateway",
-                &format!(
-                    "sluis gate: the upstream layer at {}:{} is unreachable: {e:?}\n",
-                    self.upstream.host, self.upstream.port
-                ),
-            ),
+            Err(e) => Refusal::unreachable(
+                "sluis gate",
+                "the upstream layer",
+                &format!("{}:{}", self.upstream.host, self.upstream.port),
+                &e,
+            )
+            .into_response(),
         }
     }
 }

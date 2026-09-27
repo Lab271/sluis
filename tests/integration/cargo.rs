@@ -260,3 +260,78 @@ fn a_real_cargo_fetch_and_build_go_through_sluis_dev() {
 
     ok(fs::remove_dir_all(&sandbox.root));
 }
+
+/// Refusals that explain (E1-S7, issue #12): with crates.io unreachable,
+/// sluis's own explanation (not a debug dump) reaches cargo's error output
+/// (spike 001, finding 16).
+#[test]
+#[cfg(target_os = "macos")]
+fn cargo_shows_sluis_explanation_when_the_upstream_is_unreachable() {
+    let port = free_port();
+    let sandbox = Sandbox::new(port);
+
+    // sandbox-exec denies outbound TLS, so sluis can reach cargo on loopback
+    // but never crates.io.
+    let dev = ok(Command::new("sandbox-exec")
+        .args([
+            "-p",
+            "(version 1)(allow default)(deny network-outbound (remote tcp \"*:443\"))",
+            env!("CARGO_BIN_EXE_sluis"),
+            "dev",
+            "--port",
+            &port.to_string(),
+        ])
+        .envs(sandbox.sluis_env())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn());
+    let _dev = Running(dev);
+    wait_until_listening(port);
+
+    let fetch = cargo(&sandbox, &["fetch"]);
+    assert!(
+        !fetch.status.success(),
+        "cargo fetch should fail when sluis can't reach crates.io"
+    );
+    let stderr = String::from_utf8_lossy(&fetch.stderr);
+    assert!(
+        stderr.contains("is unreachable"),
+        "cargo's error should carry sluis's explanation, not just a status code:\n{stderr}"
+    );
+
+    ok(fs::remove_dir_all(&sandbox.root));
+}
+
+/// Refusals that explain (E1-S7, issue #12): a genuinely nonexistent crate is
+/// a clean, explained negative answer, not a crash (spike 001, finding 15).
+#[test]
+fn cargo_reports_a_nonexistent_crate_cleanly() {
+    let port = free_port();
+    let sandbox = Sandbox::new(port);
+    ok(fs::write(
+        sandbox.project.join("Cargo.toml"),
+        "[package]\nname = \"e1-s7-demo\"\nversion = \"0.1.0\"\nedition = \"2021\"\npublish = false\n\n[workspace]\n\n[dependencies]\nthis-crate-definitely-does-not-exist-e1-s7 = \"1\"\n",
+    ));
+
+    let dev = ok(Command::new(env!("CARGO_BIN_EXE_sluis"))
+        .args(["dev", "--port", &port.to_string()])
+        .envs(sandbox.sluis_env())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn());
+    let _dev = Running(dev);
+    wait_until_listening(port);
+
+    let fetch = cargo(&sandbox, &["fetch"]);
+    assert!(
+        !fetch.status.success(),
+        "cargo fetch should fail for a nonexistent crate"
+    );
+    let stderr = String::from_utf8_lossy(&fetch.stderr);
+    assert!(
+        stderr.contains("this-crate-definitely-does-not-exist-e1-s7"),
+        "cargo's error should name the missing crate:\n{stderr}"
+    );
+
+    ok(fs::remove_dir_all(&sandbox.root));
+}
