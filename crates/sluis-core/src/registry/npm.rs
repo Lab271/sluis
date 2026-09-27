@@ -1,6 +1,132 @@
 //! The npm adapter: packuments and tarballs, translated to and from the generic
 //! model. Publish time from the full packument's `time` map, native hash from
-//! `integrity`; tarball URLs are left unchanged (spike 002). Filled in by E1-S5.
+//! `integrity`; tarball URLs are left unchanged (spike 002, finding 3), so
+//! `replace-registry-host` keeps lockfiles portable and this adapter never
+//! rewrites a body.
+
+use crate::json::Value;
+use crate::model::NativeHash;
 
 /// The registry's short name.
 pub const NAME: &str = "npm";
+
+/// Where a downstream npm path (the part after `/npm`) is served from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Route {
+    /// A packument: `/name` or, for a scoped package, `/@scope%2fname`
+    /// (spike 002, finding 2). Forwarded upstream unchanged.
+    Packument(String),
+    /// A tarball: `/name/-/name-1.0.0.tgz`, or `/@scope/name/-/name-1.0.0.tgz`
+    /// for a scoped package. Forwarded upstream unchanged.
+    Tarball(String),
+}
+
+/// Map a downstream path (after `/npm`) to a [`Route`]. Only a strict
+/// character set is accepted, so nothing like `..` reaches an upstream URL;
+/// anything else (including `npm audit`'s `/-/npm/v1/...` path) is refused.
+#[mvl::total]
+pub fn route(rest: &str) -> Option<Route> {
+    let path = rest.strip_prefix('/')?;
+    let valid = !path.is_empty()
+        && path.chars().all(is_path_char)
+        && path
+            .split('/')
+            .all(|segment| !segment.is_empty() && segment != "..");
+    if !valid {
+        return None;
+    }
+    if path.contains("/-/") {
+        Some(Route::Tarball(format!("/{path}")))
+    } else if !path.contains('/') {
+        Some(Route::Packument(format!("/{path}")))
+    } else {
+        None
+    }
+}
+
+#[mvl::total]
+fn is_path_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '@' | '%' | '/')
+}
+
+/// A version's native hash, from its packument entry's `dist.integrity`
+/// (spike 002, finding 6): the SHA-512 the lockfile and npm itself verify
+/// against.
+#[mvl::total]
+pub fn version_integrity(packument: &Value, version: &str) -> Option<NativeHash> {
+    packument
+        .get("versions")?
+        .get(version)?
+        .get("dist")?
+        .get("integrity")?
+        .as_str()
+        .map(|s| NativeHash::Integrity(s.to_string()))
+}
+
+/// A version's publish time, as the raw RFC 3339 string from the full
+/// packument's `time` map (spike 002, finding 5): only the full packument
+/// carries it, never the abbreviated metadata.
+#[mvl::total]
+pub fn version_published_at(packument: &Value, version: &str) -> Option<String> {
+    packument
+        .get("time")?
+        .get(version)?
+        .as_str()
+        .map(|s| s.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[mvl::total]
+    fn routes_packuments_and_tarballs() {
+        assert_eq!(route("/ms"), Some(Route::Packument("/ms".to_string())));
+        assert_eq!(
+            route("/@isaacs%2fstring-locale-compare"),
+            Some(Route::Packument(
+                "/@isaacs%2fstring-locale-compare".to_string()
+            ))
+        );
+        assert_eq!(
+            route("/ms/-/ms-2.1.3.tgz"),
+            Some(Route::Tarball("/ms/-/ms-2.1.3.tgz".to_string()))
+        );
+        assert_eq!(
+            route("/@isaacs/string-locale-compare/-/string-locale-compare-1.0.0.tgz"),
+            Some(Route::Tarball(
+                "/@isaacs/string-locale-compare/-/string-locale-compare-1.0.0.tgz".to_string()
+            ))
+        );
+    }
+
+    #[test]
+    #[mvl::total]
+    fn refuses_paths_outside_the_strict_character_set() {
+        assert_eq!(route("/../../etc/passwd"), None);
+        assert_eq!(route("/ms/../secret"), None);
+        assert_eq!(route(""), None);
+        assert_eq!(route("/"), None);
+        assert_eq!(route("/-/npm/v1/security/advisories/bulk"), None);
+        assert_eq!(route("/ms;rm -rf"), None);
+    }
+
+    #[test]
+    #[mvl::total]
+    fn reads_integrity_and_publish_time_from_a_packument() {
+        let doc = crate::json::parse(
+            br#"{"time":{"1.3.0":"2015-02-24T16:54:33.291Z"},"versions":{"1.3.0":{"dist":{"integrity":"sha512-abc"}}}}"#,
+        );
+        let packument = doc.unwrap_or(Value::Null);
+        assert_eq!(
+            version_integrity(&packument, "1.3.0"),
+            Some(NativeHash::Integrity("sha512-abc".to_string()))
+        );
+        assert_eq!(
+            version_published_at(&packument, "1.3.0"),
+            Some("2015-02-24T16:54:33.291Z".to_string())
+        );
+        assert_eq!(version_integrity(&packument, "9.9.9"), None);
+    }
+}
