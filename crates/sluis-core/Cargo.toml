@@ -18,6 +18,7 @@ downstream = []
 mvl = { workspace = true }
 rustls = { workspace = true }
 webpki-roots = { workspace = true }
+ring = { workspace = true }
 
 [lints]
 workspace = true

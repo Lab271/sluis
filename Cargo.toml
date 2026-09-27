@@ -18,6 +18,9 @@ mvl = { git = "https://github.com/mvl-lang/mvl-rust", rev = "5a5ffd5a8e79298271a
 # ADR-0001: TLS and crypto from rustls with the ring provider, Mozilla roots compiled in.
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 webpki-roots = "1"
+# SHA-256 for sluis's own identity and cargo's cksum (spec 001, Req 14); already
+# in the tree via rustls's ring provider (ADR-0001).
+ring = "0.17"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
