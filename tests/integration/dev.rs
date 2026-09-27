@@ -78,7 +78,7 @@ fn sluis_dev_forwards_through_all_three_layers() {
     let r = ok(fetch_plain(
         "127.0.0.1",
         port,
-        "/cargo/it/oa/itoa",
+        "/cargo/index/it/oa/itoa",
         &[],
         &Limits::standard(),
     ));
@@ -95,7 +95,7 @@ fn sluis_dev_forwards_through_all_three_layers() {
     assert_eq!(
         first,
         Some(("/it/oa/itoa", None)),
-        "layer 1 strips the registry prefix and sluis's headers"
+        "layer 1 maps the cargo adapter's index path and drops sluis's headers"
     );
 }
 
