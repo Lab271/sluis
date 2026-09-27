@@ -6,7 +6,7 @@
 
 .DEFAULT_GOAL := help
 
-.PHONY: help check test test-unit test-integration lint fmt check-no-mod-rs deny vet mvl-check tools
+.PHONY: help check test test-unit test-integration lint fmt deny vet mvl-check tools
 
 # mvl-rust tools are not on crates.io: installed from the commit Cargo.toml pins.
 MVL_RUST_REV := $(shell sed -n 's/.*mvl-rust", rev = "\([0-9a-f]*\)".*/\1/p' Cargo.toml)
@@ -33,13 +33,11 @@ test-integration: ## Integration tests: the real binary, later real package mana
 
 ##@ Code quality
 
-lint: check-no-mod-rs ## clippy (strict lints), formatting, no mod.rs
+lint: ## clippy (strict lints), formatting, and no mod.rs (Rust 2018 module style, ADR-0010)
+	@found=$$(git ls-files --cached --others --exclude-standard | grep -E '(^|/)mod\.rs$$' | sort); \
+	if [ -n "$$found" ]; then echo "mod.rs is not allowed (ADR-0010); use name.rs next to name/:"; echo "$$found"; exit 1; fi
 	cargo clippy --locked --workspace --all-targets -- -D warnings
 	cargo fmt -- --check
-check-no-mod-rs: ## Rust 2018 module style: fail on any mod.rs (backup for clippy::mod_module_files)
-	@found=$$(git ls-files --cached --others --exclude-standard | grep -E '(^|/)mod\.rs$$' | sort); \
-	if [ -n "$$found" ]; then echo "mod.rs is not allowed (ADR-0010); use name.rs next to name/:"; echo "$$found"; exit 1; fi; \
-	echo "check-no-mod-rs: no mod.rs files"
 mvl-check: ## mvl-rust gate (limit, total, refine, effect, ifc) on every product source file
 	cargo mvl check $(MVL_FILES)
 
