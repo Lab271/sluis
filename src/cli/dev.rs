@@ -121,7 +121,11 @@ fn start(options: &Options) -> Result<(), String> {
     std::thread::spawn(move || serve(layer1, limits, move |req| upstream.handle(req)));
     let gate = Gate::in_front_of(layer1_addr, limits);
     std::thread::spawn(move || serve(layer2, limits, move |req| gate.handle(req)));
-    let downstream = Downstream::in_front_of(layer2_addr, limits);
+    let layer3_addr = LayerAddr {
+        host: "127.0.0.1".to_string(),
+        port: options.port,
+    };
+    let downstream = Downstream::in_front_of(layer2_addr, layer3_addr, limits);
     serve(layer3, limits, move |req| {
         let path = req.path.clone();
         let response = downstream.handle(req);
