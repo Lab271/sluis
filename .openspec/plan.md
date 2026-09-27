@@ -36,7 +36,7 @@ sluis is three layers: upstream, gate, downstream (ADR-0003), in one binary (ADR
 1. **Workspace and binary.** `sluis-core` (library) and `sluis` (binary), with the layers as cargo features `upstream`, `gate`, `downstream` (ADR-0006). Makefile gates and CI: `test`, `lint`, `fmt`, `deny`, `vet`, `mvl-check`.
 2. **HTTP core.** The spike's server, client, parsers and chunked decoding carried into `sluis-core`, with `#[mvl::total]` parsers, header and body limits, **fail-fast timeouts** (a stall must never hang a build, finding 11) and a first fuzz target. Internet-grade hardening follows in E8.
 3. **Cargo in layer 3.** The sparse index and downloads on loopback, a local `config.json` (`dl` back to sluis, no `api`), conditional requests passed through.
-4. **npm in layer 3.** Packuments with `dist.tarball` rewritten to sluis (the URL rewriting cargo didn't need), scoped packages, abbreviated metadata. A small in-tree JSON parser, `#[mvl::total]`.
+4. **npm in layer 3.** Packuments served unchanged for `registry.npmjs.org` tarballs, so npm's `replace-registry-host` routes them through sluis and lockfiles stay portable (spike 002, finding 3); scoped packages; the full packument fetched upstream, since only it carries publish times. A small in-tree JSON parser, `#[mvl::total]`.
 5. **Layers 1 and 2 as pass-through.** `sluis dev` runs all three layers in one process; layer 1 fetches from crates.io and the npm registry, layer 2 releases everything for now. The layers talk through the same protocol they'll use across machines.
 6. **`sluis setup` / `sluis setup --undo`** for cargo and npm, with what it changed recorded under `$XDG_STATE_HOME/sluis` so undo restores it byte for byte. All sluis files follow XDG.
 7. **Errors that explain.** Every refusal or upstream failure returns a body that says why, because that text is what cargo and npm show the developer (finding 16).
@@ -86,7 +86,7 @@ sluis is three layers: upstream, gate, downstream (ADR-0003), in one binary (ADR
 2. **Delay rule as quarantine period.** Package managers pick "latest" themselves from metadata, so the gate serves index files and packuments without versions younger than the delay, with a changed ETag. Publish time from npm's `time` field; for cargo, the source chosen in spike 003.
 3. **Exclusion list**, managed with `sluis admin` on the server's machine: package name and optional version range, with reason and timestamp. The web interface follows in E9.
 4. **Internal upstream and the dependency-confusion guard.** Internal packages resolve from an internal registry configured as a second upstream; a name in an internal namespace never resolves from a public registry.
-5. **Advisories from OSV.dev.** Malware advisories (`MAL-`) always block; CVEs above the baseline threshold block. Batch queries at fetch time, recorded in the artifact record and the sidecar.
+5. **Advisories from OSV.dev.** Malware advisories (`MAL-`) always block; CVEs above the baseline threshold block. Batch queries at fetch time, recorded in the artifact record and the sidecar. The gate also **answers `npm audit`** (`/-/npm/v1/security/advisories/bulk`) from this data, instead of sending the dependency list to the public registry (spike 002, finding 8).
 6. **Typosquat score** (edit distance against the most popular names in each registry), in the baseline: three of the four known pinned-then-malicious cases were look-alike packages (faster_log, boltdb-go, flatmap-stream).
 7. **Rescans and recall.** Stored artifacts are re-queried when advisories change; a new advisory recalls an artifact that was already released and cached. Recall is the answer to malware that stays undetected for months, which the delay rule can't catch (faster_log: 4 months on crates.io; event-stream: about 2.5 months on npm).
 8. **Kill switch** per upstream, host and jurisdiction (spec 002, Req 8): known versions keep resolving from the mirror, new ones aren't fetched. **Exit drill** in the test suite: everything already used still builds with every upstream cut.
@@ -220,6 +220,13 @@ OCI images are content-addressed by nature, carry the same mutable-reference ris
 > *Value signal:* image traffic served from sluis; image references pinned by digest.
 
 ## Later
+
+**The long-term direction: the first stopgap when a provider pulls the plug.** Language registries come first because builds depend on them daily, but the same model (a mirror of what's used, quarantine, recall, a kill switch per upstream) applies to every download an organization depends on. Candidates, each a spike first:
+
+- **OS packages:** Debian and Ubuntu (`apt`), Fedora and RHEL (`dnf`), Alpine (`apk`).
+- **The Nix binary cache**, whose cache.nixos.org lives in one AWS region behind a US CDN on a sponsorship renewed year to year.
+- Toolchains (`rustup`, `nvm`, Python builds) and other large binary downloads.
+
 
 - Wider mirror scope: CI actions, git sources of direct dependencies, the Nix binary cache (spec 002, Req 11).
 - Maintainer and publisher change detection between versions.
