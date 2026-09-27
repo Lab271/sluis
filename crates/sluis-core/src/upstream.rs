@@ -4,14 +4,14 @@
 //! the mirror, retention and kill switch in E3 and E4.
 
 use crate::http::Limits;
-use crate::http::client::{FetchError, fetch, fetch_plain};
+use crate::http::client::{fetch, fetch_plain};
 use crate::http::request::RequestHead;
 use crate::http::response::Response;
-use crate::http::server::text;
 use crate::http::tls::TlsClient;
 use crate::protocol::{
     PROTOCOL_HEADER, PROTOCOL_VERSION, check_version, pass_back, registry_headers, require_get,
 };
+use crate::refusal::Refusal;
 use crate::registry::Registry;
 use crate::registry::cargo;
 use crate::registry::npm;
@@ -133,7 +133,8 @@ impl Upstream {
             return refusal;
         }
         let Some((registry, rest)) = Registry::from_path(&request.path) else {
-            return text(404, "Not Found", "sluis upstream: not a registry path\n");
+            return Refusal::not_found("sluis upstream: not a registry path\n".to_string())
+                .into_response();
         };
         match registry {
             Registry::Cargo => match cargo::route(rest) {
@@ -151,14 +152,16 @@ impl Upstream {
                 // `config.json` is answered by the downstream layer, which
                 // knows its own address; it never reaches layer 1.
                 Some(cargo::Route::Config) | None => {
-                    text(404, "Not Found", "sluis upstream: not a cargo path\n")
+                    Refusal::not_found("sluis upstream: not a cargo path\n".to_string())
+                        .into_response_for(Some(registry))
                 }
             },
             Registry::Npm => match npm::route(rest) {
                 Some(npm::Route::Packument(path) | npm::Route::Tarball(path)) => {
                     self.fetch_from(registry, &self.origin(registry), &path, &request)
                 }
-                None => text(404, "Not Found", "sluis upstream: not an npm path\n"),
+                None => Refusal::not_found("sluis upstream: not an npm path\n".to_string())
+                    .into_response_for(Some(registry)),
             },
         }
     }
@@ -193,28 +196,13 @@ impl Upstream {
                     .push((PROTOCOL_HEADER.to_string(), PROTOCOL_VERSION.to_string()));
                 response
             }
-            Err(e) => text(
-                502,
-                "Bad Gateway",
-                &unreachable_message(registry, origin, &e),
-            ),
+            Err(e) => Refusal::unreachable(
+                "sluis upstream",
+                &format!("the {} registry", registry.name()),
+                &origin.url(),
+                &e,
+            )
+            .into_response_for(Some(registry)),
         }
     }
-}
-
-/// What a developer reads when a registry can't be reached.
-#[mvl::total]
-fn unreachable_message(registry: Registry, origin: &Origin, error: &FetchError) -> String {
-    let why = match error {
-        FetchError::Timeout => "it didn't answer in time".to_string(),
-        FetchError::Resolve(e) => format!("its name didn't resolve ({e})"),
-        FetchError::Connect(e) => format!("the connection failed ({e})"),
-        FetchError::Tls(e) => format!("TLS failed ({e})"),
-        FetchError::Io(e) => format!("the exchange failed ({e})"),
-    };
-    format!(
-        "sluis upstream: the {} registry at {} is unreachable: {why}\n",
-        registry.name(),
-        origin.url()
-    )
 }

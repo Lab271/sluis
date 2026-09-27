@@ -6,8 +6,8 @@ use crate::http::Limits;
 use crate::http::client::fetch_plain;
 use crate::http::request::RequestHead;
 use crate::http::response::Response;
-use crate::http::server::text;
 use crate::protocol::{LayerAddr, for_client, forward_headers, require_get};
+use crate::refusal::Refusal;
 use crate::registry::Registry;
 use crate::registry::cargo;
 
@@ -43,15 +43,12 @@ impl Downstream {
                 .iter()
                 .map(|r| format!("/{}/", r.name()))
                 .collect();
-            return text(
-                404,
-                "Not Found",
-                &format!(
-                    "sluis: {} is not a registry path; sluis serves {}\n",
-                    request.path,
-                    prefixes.join(" and ")
-                ),
-            );
+            return Refusal::not_found(format!(
+                "sluis: {} is not a registry path; sluis serves {}\n",
+                request.path,
+                prefixes.join(" and ")
+            ))
+            .into_response();
         };
         if registry == Registry::Cargo && cargo::route(rest) == Some(cargo::Route::Config) {
             return Response {
@@ -69,14 +66,13 @@ impl Downstream {
             &self.limits,
         ) {
             Ok(response) => for_client(response),
-            Err(e) => text(
-                502,
-                "Bad Gateway",
-                &format!(
-                    "sluis: the gate at {}:{} is unreachable: {e:?}\n",
-                    self.gate.host, self.gate.port
-                ),
-            ),
+            Err(e) => Refusal::unreachable(
+                "sluis",
+                "the gate",
+                &format!("{}:{}", self.gate.host, self.gate.port),
+                &e,
+            )
+            .into_response_for(Some(registry)),
         }
     }
 }

@@ -5,7 +5,7 @@
 
 use crate::http::request::RequestHead;
 use crate::http::response::Response;
-use crate::http::server::text;
+use crate::refusal::Refusal;
 
 /// The version of the inter-layer protocol this build speaks.
 pub const PROTOCOL_VERSION: u32 = 1;
@@ -31,21 +31,15 @@ pub const FORWARDED_RESPONSE_HEADERS: [&str; 5] = [
 pub fn check_version(request: &RequestHead) -> Result<(), Response> {
     match request.header(PROTOCOL_HEADER) {
         Some(v) if v.trim() == PROTOCOL_VERSION.to_string() => Ok(()),
-        Some(v) => Err(text(
-            400,
-            "Bad Request",
-            &format!(
-                "sluis: protocol version mismatch: this layer speaks {PROTOCOL_HEADER}: {PROTOCOL_VERSION}, the request says {}; upgrade the older side\n",
-                v.trim()
-            ),
-        )),
-        None => Err(text(
-            400,
-            "Bad Request",
-            &format!(
-                "sluis: missing {PROTOCOL_HEADER} header; this endpoint only serves another sluis layer\n"
-            ),
-        )),
+        Some(v) => Err(Refusal::protocol_version_mismatch(format!(
+            "sluis: protocol version mismatch: this layer speaks {PROTOCOL_HEADER}: {PROTOCOL_VERSION}, the request says {}; upgrade the older side\n",
+            v.trim()
+        ))
+        .into_response()),
+        None => Err(Refusal::protocol_version_mismatch(format!(
+            "sluis: missing {PROTOCOL_HEADER} header; this endpoint only serves another sluis layer\n"
+        ))
+        .into_response()),
     }
 }
 
@@ -65,14 +59,11 @@ pub fn require_get(request: &RequestHead) -> Result<(), Response> {
     if request.method == "GET" {
         Ok(())
     } else {
-        Err(text(
-            405,
-            "Method Not Allowed",
-            &format!(
-                "sluis: {} is not served here; the data plane only answers GET\n",
-                request.method
-            ),
+        Err(Refusal::method_not_allowed(format!(
+            "sluis: {} is not served here; the data plane only answers GET\n",
+            request.method
         ))
+        .into_response())
     }
 }
 

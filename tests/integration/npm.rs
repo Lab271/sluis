@@ -270,3 +270,105 @@ fn a_real_npm_ci_with_a_scoped_dependency_goes_through_sluis_dev() {
 
     ok(fs::remove_dir_all(&sandbox.root));
 }
+
+/// Refusals that explain (E1-S7, issue #12): with the npm registry
+/// unreachable, sluis's own explanation (not a debug dump) reaches npm's
+/// error output (spike 001, finding 16).
+#[test]
+#[cfg(target_os = "macos")]
+fn npm_shows_sluis_explanation_when_the_upstream_is_unreachable() {
+    let port = free_port();
+    let sandbox = Sandbox::new(port);
+
+    // sandbox-exec denies outbound TLS, so sluis can reach npm on loopback
+    // but never registry.npmjs.org.
+    let dev = ok(Command::new("sandbox-exec")
+        .args([
+            "-p",
+            "(version 1)(allow default)(deny network-outbound (remote tcp \"*:443\"))",
+            env!("CARGO_BIN_EXE_sluis"),
+            "dev",
+            "--port",
+            &port.to_string(),
+        ])
+        .envs(sandbox.sluis_env())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn());
+    let _dev = Running(dev);
+    wait_until_listening(port);
+
+    let install = npm(&sandbox, &["install", "--no-audit"]);
+    assert!(
+        !install.status.success(),
+        "npm install should fail when sluis can't reach the npm registry"
+    );
+    // npm's registry client only surfaces an error body it can parse as
+    // JSON (unlike cargo, which shows plain text verbatim), so sluis's
+    // explanation reaches npm via the debug log's captured response body,
+    // not the raw stderr.
+    let log = ok(fs::read_to_string(find_latest_log(&sandbox.npm_cache)));
+    assert!(
+        log.contains("is unreachable"),
+        "npm's captured error body should carry sluis's explanation:\n{log}"
+    );
+
+    ok(fs::remove_dir_all(&sandbox.root));
+}
+
+/// The most recently written npm debug log under `npm_cache/_logs`.
+fn find_latest_log(npm_cache: &Path) -> PathBuf {
+    let logs_dir = npm_cache.join("_logs");
+    let mut logs: Vec<PathBuf> = ok(fs::read_dir(&logs_dir))
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|ext| ext == "log"))
+        .collect();
+    logs.sort();
+    match logs.pop() {
+        Some(log) => log,
+        None => unreachable!("no npm debug log found under {logs_dir:?}"),
+    }
+}
+
+/// Refusals that explain (E1-S7, issue #12): a genuinely nonexistent package
+/// is a clean, explained negative answer, not a crash (spike 001, finding 15).
+#[test]
+fn npm_reports_a_nonexistent_package_cleanly() {
+    let port = free_port();
+    let sandbox = Sandbox::new(port);
+    ok(fs::write(
+        sandbox.project.join("package.json"),
+        r#"{
+  "name": "e1-s7-demo",
+  "version": "0.1.0",
+  "private": true,
+  "dependencies": {
+    "this-package-definitely-does-not-exist-e1-s7": "1.0.0"
+  }
+}
+"#,
+    ));
+
+    let dev = ok(Command::new(env!("CARGO_BIN_EXE_sluis"))
+        .args(["dev", "--port", &port.to_string()])
+        .envs(sandbox.sluis_env())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn());
+    let _dev = Running(dev);
+    wait_until_listening(port);
+
+    let install = npm(&sandbox, &["install", "--no-audit"]);
+    assert!(
+        !install.status.success(),
+        "npm install should fail for a nonexistent package"
+    );
+    let stderr = String::from_utf8_lossy(&install.stderr);
+    assert!(
+        stderr.contains("this-package-definitely-does-not-exist-e1-s7"),
+        "npm's error should name the missing package:\n{stderr}"
+    );
+
+    ok(fs::remove_dir_all(&sandbox.root));
+}
