@@ -60,4 +60,4 @@ cargo works through a local pass-through proxy with nothing more than a project-
 
 - Spec 002, Req 1: make central's "verify against the upstream published hash" concrete for cargo, meaning the index `cksum`, per finding 7.
 - Spec 001, Req 1: decide what the local `config.json` puts in `api` (finding 8).
-- Spike 002: the same pass-through for PyPI (uv, pip) and npm, which need URL rewriting in the metadata. cargo didn't, thanks to `dl`.
+- Spike 002 (npm, done in `tests/spike/002_proxy_npm`): showed that npm needs no URL rewriting at all, because `replace-registry-host` routes `registry.npmjs.org` tarballs to the configured registry and keeps lockfiles portable. PyPI gets its own spike with E5.
