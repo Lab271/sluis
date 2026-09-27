@@ -11,7 +11,7 @@ The downstream is what native package managers talk to: on a developer laptop, i
 
 ### Requirement 1: Native registry protocols [MUST]
 
-The downstream SHALL serve the cargo sparse index, the PyPI simple API (PEP 503 HTML, PEP 691 JSON, and PEP 658/714 metadata files), the npm registry API (including scoped packages and abbreviated metadata) and the GOPROXY protocol (including `/sumdb/` proxying) on one loopback port, under `/cargo`, `/pypi`, `/npm` and `/go`. Any URL in metadata that points at a layer above SHALL be rewritten to point at the downstream. Cargo's `config.json` SHALL NOT carry an `api` URL (publishing is out of scope).
+The downstream SHALL serve the cargo sparse index, the PyPI simple API (PEP 503 HTML, PEP 691 JSON, and PEP 658/714 metadata files), the npm registry API (including scoped packages and abbreviated metadata) and the GOPROXY protocol (including `/sumdb/` proxying) on one loopback port, under `/cargo`, `/pypi`, `/npm` and `/go`. Metadata SHALL keep package managers going through the downstream without writing the downstream's address into lockfiles: cargo gets a local `config.json` whose `dl` points back at the downstream; npm metadata is served **unchanged** for `registry.npmjs.org` tarball URLs, because npm's default `replace-registry-host` routes them to the configured registry and the lockfile stays canonical and portable (spike 002, finding 3). URLs on other hosts SHALL be rewritten only where the client has no such mechanism. Cargo's `config.json` SHALL NOT carry an `api` URL (publishing is out of scope).
 
 **Implementation:** `crates/sluis-core/src/protocol/cargo.rs`, `…/pypi.rs`, `…/npm.rs`, `…/go.rs`
 
@@ -35,7 +35,15 @@ The downstream SHALL serve the cargo sparse index, the PyPI simple API (PEP 503 
 
 - GIVEN `sluis setup` has configured npm
 - WHEN `npm ci` runs for a project with a scoped dependency
-- THEN the install succeeds and `dist.tarball` in the served metadata points at the downstream
+- THEN the install succeeds, every tarball is fetched through the downstream, and `package-lock.json` records `https://registry.npmjs.org/` URLs
+
+#### Scenario: a lockfile written through sluis installs without sluis
+
+- GIVEN a `package-lock.json` written by `npm install` through sluis
+- WHEN `npm ci` runs on a machine without sluis
+- THEN it installs the same versions from the public registry, with the same `integrity` hashes
+
+**Tests:** `tests/integration/npm.rs::lockfile_portable_without_sluis`
 
 **Tests:** `tests/e2e/npm.rs::scoped_package_install`
 
