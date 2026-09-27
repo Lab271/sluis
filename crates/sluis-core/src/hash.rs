@@ -2,6 +2,7 @@
 //! identity, and each ecosystem's native hash alongside. Store keys use the
 //! sluis hash; verification and the lockfile audit use each ecosystem's own.
 
+use crate::model::NativeHash;
 use ring::digest::{Context, SHA256};
 
 /// sluis's own identity for an artifact: the SHA-256 of its bytes, as
@@ -25,27 +26,19 @@ impl Sha256 {
     }
 }
 
-/// A registry's own hash of an artifact, alongside sluis's [`Sha256`].
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub enum NativeHash {
-    /// cargo's sparse-index `cksum`: SHA-256 of the crate file, lower-case hex
-    /// (spike 001, finding 7).
-    Cargo(String),
+/// cargo's `cksum`, computed over `bytes` (spike 001, finding 7): the same
+/// SHA-256 as sluis's own identity, carried as a [`NativeHash`].
+#[mvl::total]
+pub fn cargo_cksum(bytes: &[u8]) -> NativeHash {
+    NativeHash::Sha256Hex(Sha256::of(bytes).hex().to_string())
 }
 
-impl NativeHash {
-    /// cargo's `cksum` computed over `bytes`.
-    #[mvl::total]
-    pub fn cargo(bytes: &[u8]) -> NativeHash {
-        NativeHash::Cargo(Sha256::of(bytes).hex().to_string())
-    }
-
-    /// Whether `bytes` matches this native hash.
-    #[mvl::total]
-    pub fn verify(&self, bytes: &[u8]) -> bool {
-        match self {
-            NativeHash::Cargo(cksum) => Sha256::of(bytes).hex() == cksum,
-        }
+/// Whether `bytes` matches a cargo `cksum`.
+#[mvl::total]
+pub fn verify_cargo_cksum(native: &NativeHash, bytes: &[u8]) -> bool {
+    match native {
+        NativeHash::Sha256Hex(cksum) => Sha256::of(bytes).hex() == cksum,
+        NativeHash::Integrity(_) => false,
     }
 }
 
