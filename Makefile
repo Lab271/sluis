@@ -6,7 +6,7 @@
 
 .DEFAULT_GOAL := help
 
-.PHONY: help check test test-unit test-integration lint fmt deny vet mvl-check tools
+.PHONY: help check test test-unit test-integration lint fmt deny vet mvl-check tools mcdc-obligations check-mcdc-fresh test-mcdc
 
 # mvl-rust tools are not on crates.io: installed from the commit Cargo.toml pins.
 MVL_RUST_REV := $(shell sed -n 's/.*mvl-rust", rev = "\([0-9a-f]*\)".*/\1/p' Cargo.toml)
@@ -40,6 +40,28 @@ lint: ## clippy, fmt check, no mod.rs
 	cargo fmt -- --check
 mvl-check: ## mvl-rust gate
 	cargo mvl check $(MVL_FILES)
+
+##@ MC/DC coverage
+
+# Every product source file, same set mvl-check gates (ADR-0011).
+mcdc-obligations: ## Regenerate the committed MC/DC obligations snapshot (tests/mcdc/obligations.json)
+	@command -v cargo-mvl-mcdc >/dev/null 2>&1 || { \
+		echo "cargo-mvl-mcdc not found — install with: make tools"; \
+		exit 1; \
+	}
+	@mkdir -p tests/mcdc
+	@cargo-mvl-mcdc scan -o tests/mcdc/obligations.json $(MVL_FILES)
+	@echo "wrote tests/mcdc/obligations.json — commit it alongside the source change that added or edited a decision"
+
+check-mcdc-fresh: ## tests/mcdc/obligations.json matches a fresh scan of crates/*/src
+	@cargo-mvl-mcdc scan -o target/obligations.fresh.json $(MVL_FILES) \
+		&& cmp -s target/obligations.fresh.json tests/mcdc/obligations.json \
+		&& echo "check-mcdc-fresh: snapshot is current" \
+		|| { echo "check-mcdc-fresh: tests/mcdc/obligations.json is stale — run make mcdc-obligations and commit it"; exit 1; }
+
+test-mcdc: mcdc-obligations ## MC/DC dashboard; fails if any multi-leaf obligation is undischarged (VERBOSE=1 for per-obligation detail); not part of make test
+	cargo-mvl-mcdc harvest --obligations=tests/mcdc/obligations.json --run-dir=. 2>/dev/null \
+		| python3 tools/mcdc_report.py $(if $(filter 1,$(VERBOSE)),--verbose,)
 
 ##@ Supply chain
 

@@ -1,0 +1,376 @@
+//! MC/DC vectors for the multi-leaf decisions in `tests/mcdc/obligations.json`
+//! (ADR-0011). Each test is tagged `mcdc__<obligation-id>__v<N>`; `make
+//! test-mcdc` matches these tags against `cargo-mvl-mcdc harvest`'s output.
+//! Single-leaf branches and compiler-void `match` arms aren't gated, so they
+//! have no tagged tests here.
+
+use sluis_core::downstream::Downstream;
+use sluis_core::http::Limits;
+use sluis_core::http::chunked::decode_chunked;
+use sluis_core::http::request::{HeadError, parse_request_head, read_request_head};
+use sluis_core::json::{self, JsonError, Value};
+use sluis_core::protocol::LayerAddr;
+use sluis_core::setup::{Edit, revert_ini_key, set_ini_key};
+use sluis_core::upstream::Origin;
+use std::io::{BufReader, Cursor};
+use std::net::TcpListener;
+
+fn ok<T, E: std::fmt::Debug>(r: Result<T, E>) -> T {
+    match r {
+        Ok(v) => v,
+        Err(e) => unreachable!("unexpected error: {e:?}"),
+    }
+}
+
+fn err<T, E>(r: Result<T, E>) -> E {
+    match r {
+        Ok(_) => unreachable!("expected an error"),
+        Err(e) => e,
+    }
+}
+
+// == downstream_handle_12259b4c: registry == Cargo && route(rest) == Config ==
+
+fn closed_port() -> LayerAddr {
+    let port = ok(ok(TcpListener::bind("127.0.0.1:0")).local_addr()).port();
+    LayerAddr {
+        host: "127.0.0.1".to_string(),
+        port,
+    }
+}
+
+fn public() -> LayerAddr {
+    LayerAddr {
+        host: "127.0.0.1".to_string(),
+        port: 7271,
+    }
+}
+
+fn get(path: &str) -> sluis_core::http::request::RequestHead {
+    sluis_core::http::request::RequestHead {
+        method: "GET".to_string(),
+        path: path.to_string(),
+        headers: Vec::new(),
+    }
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__downstream_handle_12259b4c__v1_cargo_and_config() {
+    let r = Downstream::in_front_of(closed_port(), public(), Limits::standard())
+        .handle(get("/cargo/index/config.json"));
+    assert_eq!(r.status, 200);
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__downstream_handle_12259b4c__v2_cargo_but_not_config() {
+    let r = Downstream::in_front_of(closed_port(), public(), Limits::standard())
+        .handle(get("/cargo/index/it/oa/itoa"));
+    assert_eq!(r.status, 502, "falls through to the (unreachable) gate");
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__downstream_handle_12259b4c__v3_not_cargo() {
+    let r =
+        Downstream::in_front_of(closed_port(), public(), Limits::standard()).handle(get("/npm/ms"));
+    assert_eq!(r.status, 502, "falls through to the (unreachable) gate");
+}
+
+// == http_chunked_skip_trailers_ec7a73bd: eof || trailer is empty ============
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__http_chunked_skip_trailers_ec7a73bd__v1_eof_before_trailers_end() {
+    let mut reader = BufReader::new(Cursor::new(b"0\r\n".as_slice()));
+    let body = ok(decode_chunked(&mut reader, 1024));
+    assert!(body.is_empty());
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__http_chunked_skip_trailers_ec7a73bd__v2_trailers_end_immediately() {
+    let mut reader = BufReader::new(Cursor::new(b"0\r\n\r\n".as_slice()));
+    let body = ok(decode_chunked(&mut reader, 1024));
+    assert!(body.is_empty());
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__http_chunked_skip_trailers_ec7a73bd__v3_a_trailer_line_then_the_end() {
+    let mut reader = BufReader::new(Cursor::new(b"0\r\nX-Trailer: foo\r\n\r\n".as_slice()));
+    let body = ok(decode_chunked(&mut reader, 1024));
+    assert!(body.is_empty());
+}
+
+// == http_request_parse_request_head_24e1813d: trailing garbage || bad version =
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__http_request_parse_request_head_24e1813d__v1_trailing_garbage() {
+    let e = err(parse_request_head(
+        "GET / HTTP/1.1 extra",
+        &Limits::standard(),
+    ));
+    assert!(matches!(e, HeadError::UnsupportedRequestLine(_)));
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__http_request_parse_request_head_24e1813d__v2_unsupported_version() {
+    let e = err(parse_request_head("GET / FTP/2.0", &Limits::standard()));
+    assert!(matches!(e, HeadError::UnsupportedRequestLine(_)));
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__http_request_parse_request_head_24e1813d__v3_http_1_1_is_accepted() {
+    let r = ok(parse_request_head("GET / HTTP/1.1", &Limits::standard()));
+    assert_eq!(r.path, "/");
+}
+
+// == http_request_parse_request_head_a9cae84d: empty name || not all token chars =
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__http_request_parse_request_head_a9cae84d__v1_empty_header_name() {
+    let e = err(parse_request_head(
+        "GET / HTTP/1.1\r\n: value",
+        &Limits::standard(),
+    ));
+    assert!(matches!(e, HeadError::MalformedHeader(_)));
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__http_request_parse_request_head_a9cae84d__v2_invalid_char_in_name() {
+    let e = err(parse_request_head(
+        "GET / HTTP/1.1\r\nBad Name: value",
+        &Limits::standard(),
+    ));
+    assert!(matches!(e, HeadError::MalformedHeader(_)));
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__http_request_parse_request_head_a9cae84d__v3_valid_header_name() {
+    let r = ok(parse_request_head(
+        "GET / HTTP/1.1\r\nHost: h",
+        &Limits::standard(),
+    ));
+    assert_eq!(r.header("host"), Some("h"));
+}
+
+// == http_request_read_request_head_74a25cd7: line == "\r\n" || line == "\n" ==
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__http_request_read_request_head_74a25cd7__v1_crlf_blank_line() {
+    let mut reader = Cursor::new(b"GET / HTTP/1.1\r\n\r\n".as_slice());
+    let head = ok(read_request_head(&mut reader, &Limits::standard()));
+    assert_eq!(head, "GET / HTTP/1.1");
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__http_request_read_request_head_74a25cd7__v2_lf_only_blank_line() {
+    let mut reader = Cursor::new(b"GET / HTTP/1.1\r\n\n".as_slice());
+    let head = ok(read_request_head(&mut reader, &Limits::standard()));
+    assert_eq!(head, "GET / HTTP/1.1");
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__http_request_read_request_head_74a25cd7__v3_a_header_line_then_the_end() {
+    let mut reader = Cursor::new(b"GET / HTTP/1.1\r\nHost: h\r\n\r\n".as_slice());
+    let head = ok(read_request_head(&mut reader, &Limits::standard()));
+    assert_eq!(head, "GET / HTTP/1.1\r\nHost: h");
+}
+
+// == json_parse_value_bbd17e23: *c == '-' || c.is_ascii_digit() ==============
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__json_parse_value_bbd17e23__v1_leading_minus() {
+    assert_eq!(ok(json::parse(b"-5")), Value::Number(-5.0));
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__json_parse_value_bbd17e23__v2_a_digit() {
+    assert_eq!(ok(json::parse(b"5")), Value::Number(5.0));
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__json_parse_value_bbd17e23__v3_neither() {
+    assert_eq!(err(json::parse(b"?")), JsonError::UnexpectedChar('?'));
+}
+
+// == setup_key_name_af693318: empty || starts_with('#') || starts_with('[') =
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__setup_key_name_af693318__v1_blank_line_is_skipped() {
+    let (_, edit) = set_ini_key("\nkey=old\n", "key", "new");
+    assert_eq!(edit.previous.as_deref(), Some("key=old"));
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__setup_key_name_af693318__v2_comment_line_is_skipped() {
+    let (_, edit) = set_ini_key("# comment\nkey=old\n", "key", "new");
+    assert_eq!(edit.previous.as_deref(), Some("key=old"));
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__setup_key_name_af693318__v3_table_header_is_skipped() {
+    let (_, edit) = set_ini_key("[header]\nkey=old\n", "key", "new");
+    assert_eq!(edit.previous.as_deref(), Some("key=old"));
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__setup_key_name_af693318__v4_a_plain_key_line_matches() {
+    let (_, edit) = set_ini_key("key=old\n", "key", "new");
+    assert_eq!(edit.previous.as_deref(), Some("key=old"));
+}
+
+// == setup_join_d37b0333: !out.is_empty() && trailing ========================
+
+fn edit(previous: Option<&str>, had_trailing_newline: bool) -> Edit {
+    Edit {
+        table: None,
+        created_table: false,
+        key: "key".to_string(),
+        previous: previous.map(str::to_string),
+        had_trailing_newline,
+    }
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__setup_join_d37b0333__v1_non_empty_and_trailing() {
+    let out = revert_ini_key("key=old\n", &edit(Some("key=old"), true));
+    assert_eq!(out, "key=old\n");
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__setup_join_d37b0333__v2_non_empty_but_not_trailing() {
+    let out = revert_ini_key("key=old\n", &edit(Some("key=old"), false));
+    assert_eq!(out, "key=old");
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__setup_join_d37b0333__v3_empty_short_circuits() {
+    let out = revert_ini_key("", &edit(None, true));
+    assert_eq!(out, "");
+}
+
+// == upstream_parse_ec753646: rest.is_empty() || rest.contains('/') =========
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__upstream_parse_ec753646__v1_empty_host() {
+    assert!(Origin::parse("https://").is_err());
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__upstream_parse_ec753646__v2_a_path_after_the_host() {
+    assert!(Origin::parse("https://x/path").is_err());
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__upstream_parse_ec753646__v3_a_bare_host_is_accepted() {
+    assert!(Origin::parse("https://example.com").is_ok());
+}

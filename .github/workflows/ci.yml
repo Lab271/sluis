@@ -89,6 +89,7 @@ jobs:
             --rev "${{ steps.mvl.outputs.rev }}" \
             cargo-mvl rust-limit rust-total rust-refine rust-effect rust-ifc rust-mcdc
       - run: make mvl-check
+      - run: make check-mcdc-fresh
 
   spikes:
     name: spikes (offline checks)
