@@ -18,6 +18,7 @@ fn pick(xdg_value: Option<&str>, home: Option<&str>, default_rel: &str) -> Optio
     }
 }
 
+#[mvl::total]
 fn env(var: &str) -> Option<String> {
     std::env::var(var).ok()
 }
@@ -82,6 +83,7 @@ mod tests {
     use super::*;
 
     #[test]
+    #[mvl::total]
     fn pick_prefers_set_and_non_empty_xdg_value() {
         assert_eq!(
             pick(Some("/custom/path"), Some("/home/x"), ".config"),
@@ -90,6 +92,7 @@ mod tests {
     }
 
     #[test]
+    #[mvl::total]
     fn pick_falls_back_when_xdg_value_absent() {
         assert_eq!(
             pick(None, Some("/home/x"), ".config"),
@@ -98,6 +101,7 @@ mod tests {
     }
 
     #[test]
+    #[mvl::total]
     fn pick_falls_back_when_xdg_value_empty() {
         assert_eq!(
             pick(Some(""), Some("/home/x"), ".config"),
@@ -106,6 +110,7 @@ mod tests {
     }
 
     #[test]
+    #[mvl::total]
     fn pick_returns_none_without_home_or_xdg_value() {
         assert_eq!(pick(None, None, ".config"), None);
     }

@@ -69,6 +69,7 @@ mod tests {
     use super::*;
 
     #[test]
+    #[mvl::total]
     fn artifact_id_carries_registry_name_and_version() {
         let id = ArtifactId {
             registry: Registry::Npm,
@@ -80,6 +81,7 @@ mod tests {
     }
 
     #[test]
+    #[mvl::total]
     fn native_hash_variants_are_distinct() {
         let a = NativeHash::Integrity("sha512-abc".to_string());
         let b = NativeHash::Sha256Hex("abc".to_string());
