@@ -1,4 +1,213 @@
 # sluis
-A sovereign software supply chain proxy
 
-Architecture, decisions and specifications: [.openspec/](.openspec/README.md).
+**A sovereign software supply chain proxy.**
+
+A *sluis* is a Dutch canal lock: boats get in, but only through a chamber where the water level is checked and set before the next gate opens. sluis does that for packages. Every crate, npm package, wheel or Go module reaches your build through a quarantine where it's verified, then kept, before it's released downstream.
+
+> **Status: early.** MVP 1 is under way. `sluis dev` passes cargo and npm traffic through all three layers to the real registries; caching, the quarantine rules and the other languages come next. See the [roadmap](#roadmap).
+
+## Why
+
+Every build pulls code from strangers, and the attacks come in exactly that way:
+
+- **Poisoned new versions** from hijacked maintainer accounts. In March 2026 **Axios** (about 100M weekly downloads) had two versions that installed a remote access trojan through a `postinstall` hook. They were live for **18 hours**.
+- **Code that runs at install time.** **LiteLLM** on PyPI shipped a `.pth` file, which runs on every interpreter start without being imported.
+- **Mutable references.** **Trivy**, a security scanner, was itself the attack vector, through a repointed GitHub Actions tag.
+- **Malware that goes unnoticed after you've pinned it:**
+  - `faster_log` on crates.io, 4 months
+  - `event-stream` on npm, about 2.5 months
+  - a backdoored `boltdb-go` module, more than 3 years
+  - xz-utils
+
+Pinning and lockfiles don't protect you from something that was already bad when you pinned it.
+
+- **The registries are a dependency too.** crates.io serves its index and crates from AWS S3 behind Fastly. npm sits behind Cloudflare. When a provider pulls the plug, your builds stop.
+
+## What sluis promises
+
+1. **Compromised packages don't get in.** They are held in quarantine until they're old enough and verified. Recalled versions are pulled back from every cache, and every lockfile that pins one fails the audit.
+2. **Builds keep working when upstream doesn't.** What you use is kept, and there's an offline mode and a kill switch per registry.
+3. **Developers barely notice.** Native protocols, your usual `cargo`, `npm`, `uv` and `go` commands, and no rewritten lockfiles.
+
+## How it works
+
+This is the design; M1 builds the skeleton of all three layers and M2 fills in the gate. sluis has three layers (see [ADR-0003](.openspec/adr/0003-three-layers-quarantine.md)):
+
+```
+ cargo / npm / uv / go
+          │  native protocols on 127.0.0.1
+┌─────────▼──────────┐
+│ 3  downstream      │  cache · offline · team rules (stricter only) · lockfile audit · fail fast
+└─────────┬──────────┘
+          │  pull, never push; signed snapshots; fail closed after 10 min
+┌─────────▼──────────┐
+│ 2  gate            │  quarantine: fetched → quarantined → released ⇄ recalled / blocked
+└─────────┬──────────┘  delay rule · computed facts · security baseline · universal hashes
+┌─────────▼──────────┐
+│ 1  upstream        │  the only layer that talks to registries · mirror · kill switch
+└─────────┬──────────┘
+          ▼
+ crates.io · npmjs · PyPI · proxy.golang.org
+```
+
+- **The quarantine.** What's served downstream is only a view of the released set. The **delay rule** resolves "latest" to the newest version at least *N* days old. A 3-day delay would have kept the Axios versions out. **A recall overrides retention**: an artifact that turns out to be bad is withdrawn even when it's pinned (the boltdb-go lesson).
+- **Universal hashes.** Every artifact carries sluis's own SHA-256 alongside its native hash:
+  - cargo `cksum`
+  - npm `integrity`
+  - PyPI SHA-256
+  - Go `h1:`
+- **Verified bytes by type.** Bytes move from `Tainted` to `Verified` to `Released` as information-flow labels, so that the mvl-rust `ifc` gate can check that no unverified byte reaches a client ([ADR-0004](.openspec/adr/0004-ifc-verified-bytes.md)).
+- **One binary, several modes** ([ADR-0006](.openspec/adr/0006-one-binary-three-layers.md)):
+
+  | Mode | Layers | For |
+  |---|---|---|
+  | `sluis dev` | 1 + 2 + 3 | a single laptop, all in one process |
+  | `sluis server` | 1 + 2 | the shared organization server |
+  | `sluis proxy` | 3 | a developer machine in front of a server |
+  | `sluis ci` | 3 | a CI job in front of a server |
+
+- **Two planes** ([ADR-0008](.openspec/adr/0008-planes-and-access.md)):
+  - **The data plane** is read-only, GET and HEAD only, on the proxy port.
+  - **The control plane** is on 443.
+  - **Human access** falls back in this order: Okta SSO (OIDC), local accounts with TOTP, private access, the configuration files.
+- **Never anonymous** ([ADR-0007](.openspec/adr/0007-public-server-identity-ci.md)):
+  - A public server only talks to sluis clients: developers over mTLS, CI jobs through an OIDC exchange.
+  - CI is protected first by `sluis audit` against its lockfiles; the CI proxy comes on top of that.
+- **An advisor for coding agents.** `sluis mcp` is a local, read-only MCP server. It tells a coding agent which dependencies are candidates to regenerate rather than keep ([ADR-0009](.openspec/adr/0009-mcp-regeneration-advisor.md)).
+
+## Quick start
+
+For now you build from source; `sluis setup` comes later in E1. You need a Rust toolchain; the version is pinned in `rust-toolchain.toml`.
+
+```sh
+cargo build --release
+./target/release/sluis dev            # default port 7271
+```
+
+```
+sluis dev 0.1.0
+  cargo  http://127.0.0.1:7271/cargo/  ->  https://index.crates.io:443
+  npm    http://127.0.0.1:7271/npm/  ->  https://registry.npmjs.org:443
+```
+
+**cargo:** add to `.cargo/config.toml` in a project, or in `$CARGO_HOME`:
+
+```toml
+[source.crates-io]
+replace-with = "sluis"
+
+[source.sluis]
+registry = "sparse+http://127.0.0.1:7271/cargo/"
+```
+
+**npm:** add to `.npmrc`:
+
+```ini
+registry=http://127.0.0.1:7271/npm/
+```
+
+npm's `resolved` URLs in `package-lock.json` keep pointing at `registry.npmjs.org`, on purpose: npm's `replace-registry-host` sends them through sluis anyway, and the lockfile stays portable for people without sluis (spike 002).
+
+**Other upstreams:** point a registry somewhere else, such as a mirror or a local test server:
+
+```sh
+sluis dev --upstream npm=http://127.0.0.1:4873
+```
+
+`sluis help` lists the commands; `sluis version` prints the version.
+
+## Development
+
+```sh
+make tools    # install the pinned mvl-rust tools, cargo-deny and cargo-vet
+make check    # every gate CI runs
+make          # list all targets
+```
+
+| Group | Target | What it does |
+|---|---|---|
+| Everyday | `check` | Run all CI gates |
+| | `fmt` | Format the code |
+| Tests | `test` | Unit + integration tests |
+| | `test-unit` | Unit tests (offline) |
+| | `test-integration` | Integration tests (end to end, through the `sluis` binary) |
+| Code quality | `lint` | clippy, fmt check, no `mod.rs` |
+| | `mvl-check` | mvl-rust gate: limit, total, refine, effect, ifc |
+| Supply chain | `deny` | cargo-deny: licences, advisories, sources |
+| | `vet` | cargo-vet audits |
+| Setup | `tools` | Install the pinned dev tools |
+
+**CI** (`.github/workflows/ci.yml`) runs `lint`, `test`, `deny` + `vet`, `mvl-check` and the spikes' offline checks. Every action is pinned by commit SHA, never by tag.
+
+### Engineering rules
+
+- **Minimal dependencies** ([ADR-0001](.openspec/adr/0001-dependency-policy.md)):
+  - `rustls` (with `ring`), `webpki-roots` and `mvl` only.
+  - HTTP and JSON are written in-tree.
+  - Every dependency is licence-checked (`deny.toml`) and vetted (`supply-chain/`).
+  - A supply chain proxy should practise what it preaches.
+- **Strict lints:**
+  - `unsafe_code` is forbidden.
+  - `unwrap`, `expect`, `panic`, unchecked indexing, unchecked arithmetic and ignored `#[must_use]` results are denied.
+- **mvl-rust gates** on every product source file: bounded resources (`limit`), termination (`total`), refinement types (`refine`), effects (`effect`) and information flow (`ifc`).
+- **A generic model with pure adapters** ([ADR-0010](.openspec/adr/0010-generic-model-registry-adapters.md)):
+  - One artifact model.
+  - One pure adapter per registry, dispatched through `enum Registry` without `dyn`.
+  - Rust 2018 module layout: `name.rs` next to `name/`, never `mod.rs`.
+- **Real registries in tests** ([ADR-0005](.openspec/adr/0005-testing-strategy.md)): no fake upstream harness. A temporary local test server covers only what the real upstream can't produce on demand, such as a tampered artifact.
+
+### Layout
+
+```
+src/                     the sluis binary: main.rs, cli.rs, cli/<command>.rs
+crates/sluis-core/src/
+  model.rs               the generic artifact model
+  registry.rs            enum Registry + registry/{cargo,npm}.rs adapters
+  upstream.rs gate.rs downstream.rs   the three layers
+  protocol.rs            the Sluis-Protocol header between layers
+  http.rs http/          in-tree HTTP/1.1 client and server, TLS through rustls
+  hash.rs store.rs refusal.rs dirs.rs json.rs
+tests/unit/              offline unit tests      (make test-unit)
+tests/integration/       end to end through the binary (make test-integration)
+tests/spike/             spikes, each with its own Makefile and FINDINGS.md
+.openspec/               vision, plan, ADRs and specs
+```
+
+### Spikes
+
+Spikes are experiments that answer one question, and they're kept as evidence:
+
+| Spike | Question | Finding |
+|---|---|---|
+| [001_proxy_rust](tests/spike/001_proxy_rust/FINDINGS.md) | Can cargo go through a local proxy transparently? | Yes, through source replacement. crates.io is on AWS S3 behind Fastly. |
+| [002_proxy_npm](tests/spike/002_proxy_npm/FINDINGS.md) | And npm? | Yes. Don't rewrite `dist.tarball`, which keeps lockfiles portable. |
+| [003_publish_time](tests/spike/003_publish_time/FINDINGS.md) | Where does the delay rule get a publish time for crates? | From the sparse index: every entry carries `pubtime`, so no extra request is needed. |
+
+`tests/spike/run_all.sh` runs every spike's offline check. Step into a spike's folder to run it in full.
+
+## Roadmap
+
+sluis is built **from working to working**: every MVP works end to end against the real registries and has a value signal to measure. The full breakdown is in [.openspec/plan.md](.openspec/plan.md).
+
+| Milestone | MVPs |
+|---|---|
+| **M1 Local, Rust + JS** | **MVP 1** cargo and npm through sluis *(in progress)* · **MVP 2** cached, verified, offline |
+| **M2 The gate** | **MVP 3** the gate verifies and keeps · **MVP 4** compromised versions stay out, on laptops and in CI |
+| **M3 More languages** | **MVP 5** Rust, JavaScript, Python and Go protected |
+| **M4 Shared** | **MVP 6** one server for the organization · **MVP 7** public, with SSO |
+| **M5 Added value** | **MVP 8** every team and CI job behind sluis, with SBOMs · **MVP 9** sluis advises what to regenerate · **MVP 10** containers through sluis |
+
+**Later:** OS packages (apt, dnf, apk), a Nix binary cache and toolchains. These would be the first stopgap when a provider pulls the plug.
+
+## Documentation
+
+- [Vision](.openspec/vision.md): the problem, the promises, what sluis is and isn't
+- [Plan](.openspec/plan.md): milestones, epics, MVPs
+- [ADRs](.openspec/adr/index.md): the decisions and their reasons
+- Specs:
+  - [001 downstream](.openspec/specs/001-downstream/spec.md)
+  - [002 server](.openspec/specs/002-server/spec.md)
+
+## Licence
+
+[Apache-2.0](LICENSE)
