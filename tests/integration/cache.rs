@@ -1,0 +1,239 @@
+//! Layer 3's content-addressed cache (E2-S2, #38; spec 001, Req 3), against
+//! the local test server: a cached entry is re-verified on every read, served
+//! only for the hash current metadata gives it, and a warm second run of real
+//! cargo and npm downloads nothing from upstream. Loopback only.
+
+use crate::adversarial::{body, dev_against, get};
+use crate::dev::{XdgSandbox, ok};
+use crate::upstream_server::{CARGO_CRATE, NPM_PACKUMENT, NPM_TARBALL, UpstreamServer, fixture};
+use sluis_core::hash::{Sha256, Sha512};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+const CRATE_PATH: &str = "/cargo/dl/cfg-if/1.0.0/download";
+const TARBALL_PATH: &str = "/npm/ms/-/ms-2.1.3.tgz";
+
+/// A blob's path in the store, by its sluis SHA-256.
+fn blob(store: &Path, digest: &Sha256) -> PathBuf {
+    let hex = digest.hex();
+    store
+        .join("sha256")
+        .join(hex.get(..2).unwrap_or_default())
+        .join(hex)
+}
+
+/// The alias an npm integrity gets in the store.
+fn alias(store: &Path, integrity: &str) -> PathBuf {
+    store
+        .join("alias")
+        .join(integrity.replace('/', "_").replace('+', "-"))
+}
+
+fn write(path: &Path, bytes: &[u8]) {
+    if let Some(parent) = path.parent() {
+        ok(fs::create_dir_all(parent));
+    }
+    ok(fs::write(path, bytes));
+}
+
+fn tampered(bytes: &[u8]) -> Vec<u8> {
+    let mut out = bytes.to_vec();
+    if let Some(last) = out.last_mut() {
+        *last ^= 0xff;
+    }
+    out
+}
+
+#[test]
+fn tampered_entry_refetched() {
+    let server = UpstreamServer::start();
+    let dev = dev_against(&server, XdgSandbox::new("cache-tampered"));
+
+    // No packument first: layer 3 fetches the metadata itself to learn the
+    // tarball's integrity, then stores the verified bytes.
+    assert_eq!(get(dev.port, TARBALL_PATH).body, fixture(NPM_TARBALL));
+    assert_eq!(server.requests(NPM_PACKUMENT), 1);
+    assert_eq!(server.requests(NPM_TARBALL), 1);
+    let entry = blob(&dev.xdg.store(), &Sha256::of(fixture(NPM_TARBALL)));
+    assert!(entry.exists(), "the verified tarball is in the store");
+
+    // Someone modifies the file on disk: it is discarded, fetched again, and
+    // the verified bytes are served.
+    write(&entry, &tampered(fixture(NPM_TARBALL)));
+    assert_eq!(get(dev.port, TARBALL_PATH).body, fixture(NPM_TARBALL));
+    assert_eq!(
+        server.requests(NPM_TARBALL),
+        2,
+        "the tampered entry was refetched"
+    );
+    assert_eq!(ok(fs::read(&entry)), fixture(NPM_TARBALL), "and replaced");
+
+    // From now on it comes from the store.
+    let log = dev.log();
+    assert_eq!(get(dev.port, TARBALL_PATH).body, fixture(NPM_TARBALL));
+    assert_eq!(server.requests(NPM_TARBALL), 2);
+    let log = [log, dev.log()].concat();
+    assert!(
+        log.iter()
+            .any(|l| l.contains(TARBALL_PATH) && l.contains("from cache")),
+        "no cache hit in the log:\n{}",
+        log.join("\n")
+    );
+}
+
+#[test]
+fn poisoned_restore_ignored() {
+    let xdg = XdgSandbox::new("cache-poisoned");
+    let store = xdg.store();
+    let evil = b"not what the registry published".as_slice();
+
+    // A restored cache with two kinds of poison, planted before sluis starts:
+    // a digest-mismatched blob where cfg-if's crate would be...
+    let crate_digest = Sha256::of(fixture(CARGO_CRATE));
+    write(&blob(&store, &crate_digest), evil);
+    // ...and an extra, internally consistent blob that a forged alias claims
+    // is ms's tarball.
+    let evil_digest = Sha256::of(evil);
+    write(&blob(&store, &evil_digest), evil);
+    let ms_integrity = Sha512::of(fixture(NPM_TARBALL)).integrity();
+    write(&alias(&store, &ms_integrity), evil_digest.hex().as_bytes());
+
+    let server = UpstreamServer::start();
+    let dev = dev_against(&server, xdg);
+
+    let crate_response = get(dev.port, CRATE_PATH);
+    assert_eq!(
+        crate_response.body,
+        fixture(CARGO_CRATE),
+        "{}",
+        body(&crate_response)
+    );
+    assert_eq!(
+        server.requests(CARGO_CRATE),
+        1,
+        "the mismatched blob was not served"
+    );
+
+    let tarball = get(dev.port, TARBALL_PATH);
+    assert_eq!(tarball.body, fixture(NPM_TARBALL));
+    assert_eq!(
+        server.requests(NPM_TARBALL),
+        1,
+        "the forged alias was not followed"
+    );
+
+    // The store now holds the genuine artifacts in their place.
+    assert_eq!(
+        ok(fs::read(blob(&store, &crate_digest))),
+        fixture(CARGO_CRATE)
+    );
+    assert_eq!(
+        ok(fs::read_to_string(alias(&store, &ms_integrity))),
+        Sha256::of(fixture(NPM_TARBALL)).hex()
+    );
+}
+
+/// Run a tool in `dir` with `env`, and insist it succeeds.
+fn run(program: &str, args: &[&str], dir: &Path, env: &[(&str, PathBuf)]) {
+    let out = ok(Command::new(program)
+        .args(args)
+        .current_dir(dir)
+        .envs(env.iter().map(|(k, v)| (*k, v.as_os_str())))
+        .env_remove("CARGO_NET_OFFLINE")
+        .output());
+    assert!(
+        out.status.success(),
+        "{program} {args:?} failed:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn a_warm_second_cargo_fetch_downloads_nothing_from_upstream() {
+    let server = UpstreamServer::start();
+    let dev = dev_against(&server, XdgSandbox::new("cache-cargo"));
+    let root = dev.xdg.root.clone();
+    let project = root.join("project");
+    write(
+        &project.join("Cargo.toml"),
+        b"[package]\nname = \"e2-s2-demo\"\nversion = \"0.1.0\"\nedition = \"2021\"\npublish = false\n\n[workspace]\n\n[dependencies]\ncfg-if = \"=1.0.0\"\n",
+    );
+    write(&project.join("src/main.rs"), b"fn main() {}\n");
+    write(
+        &project.join(".cargo/config.toml"),
+        format!(
+            "[source.crates-io]\nreplace-with = \"sluis\"\n\n[source.sluis]\nregistry = \"sparse+http://127.0.0.1:{}/cargo/index/\"\n",
+            dev.port
+        )
+        .as_bytes(),
+    );
+    let home = root.join("home");
+
+    // Two fresh CARGO_HOMEs, so cargo itself has nothing cached the second time.
+    for (run_number, cargo_home) in [(1, "cargo-home-1"), (2, "cargo-home-2")] {
+        run(
+            "cargo",
+            &["fetch"],
+            &project,
+            &[
+                ("HOME", home.clone()),
+                ("CARGO_HOME", root.join(cargo_home)),
+            ],
+        );
+        assert_eq!(server.requests(CARGO_CRATE), 1, "after run {run_number}");
+    }
+    let log = dev.log();
+    assert!(
+        log.iter()
+            .any(|l| l.contains(CRATE_PATH) && l.contains("from cache")),
+        "the second fetch should be served from the cache:\n{}",
+        log.join("\n")
+    );
+}
+
+#[test]
+fn a_warm_second_npm_ci_downloads_nothing_from_upstream() {
+    let server = UpstreamServer::start();
+    let dev = dev_against(&server, XdgSandbox::new("cache-npm"));
+    let root = dev.xdg.root.clone();
+    let project = root.join("project");
+    write(
+        &project.join("package.json"),
+        br#"{"name":"e2-s2-demo","version":"1.0.0","private":true,"dependencies":{"ms":"2.1.3"}}"#,
+    );
+    write(
+        &project.join(".npmrc"),
+        format!(
+            "registry=http://127.0.0.1:{}/npm/\naudit=false\nfund=false\nupdate-notifier=false\n",
+            dev.port
+        )
+        .as_bytes(),
+    );
+    write(&root.join("npmrc"), b"");
+    let env = |cache: &str| {
+        vec![
+            ("HOME", root.join("home")),
+            ("npm_config_userconfig", root.join("npmrc")),
+            ("npm_config_cache", root.join(cache)),
+        ]
+    };
+
+    run("npm", &["install"], &project, &env("npm-cache-1"));
+    assert_eq!(server.requests(NPM_TARBALL), 1);
+    ok(fs::remove_dir_all(project.join("node_modules")));
+    run("npm", &["ci"], &project, &env("npm-cache-2"));
+    assert_eq!(
+        server.requests(NPM_TARBALL),
+        1,
+        "npm ci was served from the cache"
+    );
+
+    let log = dev.log();
+    assert!(
+        log.iter()
+            .any(|l| l.contains(TARBALL_PATH) && l.contains("from cache")),
+        "no cache hit in the log:\n{}",
+        log.join("\n")
+    );
+}

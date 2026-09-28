@@ -9,4 +9,5 @@ mod mcdc;
 mod refusal;
 mod registry;
 mod setup;
+mod store;
 mod version;

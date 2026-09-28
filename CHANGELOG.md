@@ -23,6 +23,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `dist.integrity` from metadata, and a malformed or non-SHA-512 hash is a
   typed error. Verification is still not wired into the fetch path; that is
   E2-S3 (#39).
+- The content-addressed store in `$XDG_CACHE_HOME/sluis` (E2-S2, #38): blobs
+  keyed by sluis's SHA-256, re-hashed on every read, and written atomically
+  and user-only. Layer 3 serves a crate or tarball from it only for the hash
+  current metadata gives it, so a poisoned or extra entry in a restored
+  cache is never served. A warm second `cargo fetch` or `npm ci` downloads
+  nothing from upstream, and the log marks those requests `from cache`.
 
 ### Fixed
 

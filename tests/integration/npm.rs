@@ -3,6 +3,7 @@
 //! against the real npm registry, with a temporary `HOME` and `XDG_*`
 //! directories.
 
+use crate::dev::in_xdg_dirs;
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::net::{TcpListener, TcpStream};
@@ -119,15 +120,18 @@ impl Sandbox {
         ]
     }
 
-    /// Every file this sandbox did not create itself: the project and npm's
-    /// own cache. Anything else found under `root` would be a file sluis
-    /// wrote outside the XDG directories.
+    /// Every file outside the project, npm's own cache and the XDG
+    /// directories: anything found there is a file sluis wrote outside XDG.
     fn unexpected_files(&self) -> Vec<PathBuf> {
         let mut found = Vec::new();
         walk(&self.root, &mut found);
         found
             .into_iter()
-            .filter(|p| !p.starts_with(&self.project) && !p.starts_with(&self.npm_cache))
+            .filter(|p| {
+                !p.starts_with(&self.project)
+                    && !p.starts_with(&self.npm_cache)
+                    && !in_xdg_dirs(&self.root, p)
+            })
             .collect()
     }
 }

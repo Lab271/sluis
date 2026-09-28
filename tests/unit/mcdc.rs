@@ -10,9 +10,7 @@ use sluis_core::http::Limits;
 use sluis_core::http::chunked::decode_chunked;
 use sluis_core::http::request::{HeadError, parse_request_head, read_request_head};
 use sluis_core::json::{self, JsonError, Value};
-use sluis_core::model::NativeHash;
 use sluis_core::protocol::LayerAddr;
-use sluis_core::registry::cargo::version_cksum;
 use sluis_core::setup::{Edit, revert_ini_key, set_ini_key};
 use sluis_core::upstream::Origin;
 use std::io::{BufReader, Cursor};
@@ -500,47 +498,4 @@ fn mcdc__hash_from_integrity_dd43c962__v3_88_chars_not_all_base64() {
         Sha512::from_integrity(&format!("sha512-{bad}")),
         Err(HashError::BadBase64(_))
     ));
-}
-
-// == registry_cargo_version_cksum_bd6c4da2: found.is_none() && vers matches ==
-
-fn index_line(vers: &str, cksum: &str) -> String {
-    format!("{{\"name\":\"x\",\"vers\":\"{vers}\",\"cksum\":\"{cksum}\"}}\n")
-}
-
-#[test]
-#[allow(
-    non_snake_case,
-    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
-)]
-fn mcdc__registry_cargo_version_cksum_bd6c4da2__v1_first_matching_line() {
-    let file = index_line("1.0.0", HEX64);
-    let native = ok(version_cksum(file.as_bytes(), "1.0.0"));
-    assert_eq!(native, Some(NativeHash::Cargo(ok(Sha256::from_hex(HEX64)))));
-}
-
-#[test]
-#[allow(
-    non_snake_case,
-    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
-)]
-fn mcdc__registry_cargo_version_cksum_bd6c4da2__v2_other_version() {
-    let file = index_line("0.1.0", HEX64);
-    assert_eq!(ok(version_cksum(file.as_bytes(), "1.0.0")), None);
-}
-
-#[test]
-#[allow(
-    non_snake_case,
-    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
-)]
-fn mcdc__registry_cargo_version_cksum_bd6c4da2__v3_a_later_duplicate_is_ignored() {
-    let other = HEX64.replacen('b', "c", 1);
-    let file = format!(
-        "{}{}",
-        index_line("1.0.0", HEX64),
-        index_line("1.0.0", &other)
-    );
-    let native = ok(version_cksum(file.as_bytes(), "1.0.0"));
-    assert_eq!(native, Some(NativeHash::Cargo(ok(Sha256::from_hex(HEX64)))));
 }

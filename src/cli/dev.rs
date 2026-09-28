@@ -2,13 +2,15 @@
 //! listen on free loopback ports and talk to each other over the same protocol
 //! they use across machines; layer 3 listens on `--port` for package managers.
 
-use sluis_core::downstream::Downstream;
+use sluis_core::dirs;
+use sluis_core::downstream::{CACHE_HEADER, Downstream};
 use sluis_core::gate::Gate;
 use sluis_core::http::Limits;
 use sluis_core::http::server::serve;
 use sluis_core::http::tls::TlsClient;
 use sluis_core::protocol::LayerAddr;
 use sluis_core::registry::Registry;
+use sluis_core::store::Store;
 use sluis_core::upstream::{Origin, Upstream};
 use std::io::Write;
 use std::net::TcpListener;
@@ -110,6 +112,10 @@ fn start(options: &Options) -> Result<(), String> {
         }
     }
     let limits = Limits::standard();
+    let store_root =
+        dirs::store_dir().ok_or_else(|| "$HOME is not set; no place for the cache".to_string())?;
+    let store = Store::open(store_root.clone())
+        .map_err(|e| format!("cannot open the cache at {}: {e}", store_root.display()))?;
     let tls = TlsClient::with_mozilla_roots()?;
     let upstream = options
         .origins
@@ -149,11 +155,16 @@ fn start(options: &Options) -> Result<(), String> {
         host: "127.0.0.1".to_string(),
         port: options.port,
     };
-    let downstream = Downstream::in_front_of(layer2_addr, layer3_addr, gate_limits.in_front());
+    let downstream =
+        Downstream::in_front_of(layer2_addr, layer3_addr, gate_limits.in_front()).with_store(store);
     serve(layer3, limits, move |req| {
         let path = req.path.clone();
         let response = downstream.handle(req);
-        println!("GET {path} -> {}", response.status);
+        match response.header(CACHE_HEADER) {
+            Some("hit") => println!("GET {path} -> {} from cache", response.status),
+            Some(_) => println!("GET {path} -> {} fetched", response.status),
+            None => println!("GET {path} -> {}", response.status),
+        }
         response
     });
     Ok(())

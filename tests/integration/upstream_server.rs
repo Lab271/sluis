@@ -74,11 +74,19 @@ pub enum Scenario {
     Truncated,
 }
 
+/// What the accept loop and every connection share.
+#[derive(Default)]
+struct Shared {
+    scenarios: Mutex<HashMap<String, Scenario>>,
+    /// How many requests each path has had: how tests see what sluis fetched.
+    requests: Mutex<HashMap<String, usize>>,
+    stop: AtomicBool,
+}
+
 /// The server: listens on an ephemeral loopback port until dropped.
 pub struct UpstreamServer {
     port: u16,
-    scenarios: Arc<Mutex<HashMap<String, Scenario>>>,
-    stop: Arc<AtomicBool>,
+    shared: Arc<Shared>,
 }
 
 impl UpstreamServer {
@@ -92,24 +100,29 @@ impl UpstreamServer {
             Ok(a) => a.port(),
             Err(e) => unreachable!("test server has no address: {e}"),
         };
-        let scenarios: Arc<Mutex<HashMap<String, Scenario>>> = Arc::default();
-        let stop = Arc::new(AtomicBool::new(false));
-        let (accept_scenarios, accept_stop) = (Arc::clone(&scenarios), Arc::clone(&stop));
+        let shared = Arc::new(Shared::default());
+        let accept = Arc::clone(&shared);
         std::thread::spawn(move || {
             for stream in listener.incoming() {
-                if accept_stop.load(Ordering::SeqCst) {
+                if accept.stop.load(Ordering::SeqCst) {
                     return;
                 }
                 let Ok(stream) = stream else { continue };
-                let (scenarios, stop) = (Arc::clone(&accept_scenarios), Arc::clone(&accept_stop));
-                std::thread::spawn(move || answer(stream, &scenarios, &stop));
+                let shared = Arc::clone(&accept);
+                std::thread::spawn(move || answer(stream, &shared));
             }
         });
-        UpstreamServer {
-            port,
-            scenarios,
-            stop,
-        }
+        UpstreamServer { port, shared }
+    }
+
+    /// How many requests `path` has had so far.
+    pub fn requests(&self, path: &str) -> usize {
+        self.shared
+            .requests
+            .lock()
+            .ok()
+            .and_then(|r| r.get(path).copied())
+            .unwrap_or(0)
     }
 
     /// The loopback port it listens on.
@@ -124,7 +137,7 @@ impl UpstreamServer {
 
     /// Answer `path` according to `scenario` from now on.
     pub fn set(&self, path: &str, scenario: Scenario) {
-        if let Ok(mut s) = self.scenarios.lock() {
+        if let Ok(mut s) = self.shared.scenarios.lock() {
             s.insert(path.to_string(), scenario);
         }
     }
@@ -132,13 +145,13 @@ impl UpstreamServer {
 
 impl Drop for UpstreamServer {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::SeqCst);
+        self.shared.stop.store(true, Ordering::SeqCst);
         // Wake the accept loop so it sees the flag and exits.
         if TcpStream::connect(("127.0.0.1", self.port)).is_err() {}
     }
 }
 
-fn answer(mut stream: TcpStream, scenarios: &Mutex<HashMap<String, Scenario>>, stop: &AtomicBool) {
+fn answer(mut stream: TcpStream, shared: &Shared) {
     let limits = Limits::standard();
     let head = {
         let mut reader = BufReader::new(&stream);
@@ -147,7 +160,13 @@ fn answer(mut stream: TcpStream, scenarios: &Mutex<HashMap<String, Scenario>>, s
     let Ok(request) = head.and_then(|h| parse_request_head(&h, &limits)) else {
         return;
     };
-    let scenario = scenarios
+    if let Ok(mut r) = shared.requests.lock() {
+        let count = r.entry(request.path.clone()).or_insert(0);
+        *count = count.saturating_add(1);
+    }
+    let stop = &shared.stop;
+    let scenario = shared
+        .scenarios
         .lock()
         .ok()
         .and_then(|s| s.get(&request.path).copied())

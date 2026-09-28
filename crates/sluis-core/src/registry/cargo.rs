@@ -26,23 +26,57 @@ pub enum IndexError {
 /// index.
 #[mvl::total]
 pub fn version_cksum(index_file: &[u8], version: &str) -> Result<Option<NativeHash>, IndexError> {
-    let mut found: Option<Value> = None;
+    Ok(index_cksums(index_file)?
+        .into_iter()
+        .find(|(v, _)| v == version)
+        .map(|(_, h)| h))
+}
+
+/// Every version's native hash in a sparse index file, in file order: what
+/// layer 3 records as the references a crate download may be served from.
+/// Lines without `vers` or `cksum` are skipped; a non-JSON line or a bad
+/// `cksum` fails the whole file.
+#[mvl::total]
+pub fn index_cksums(index_file: &[u8]) -> Result<Vec<(String, NativeHash)>, IndexError> {
+    let mut out = Vec::new();
     for line in index_file.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
         let entry = json::parse(line).map_err(IndexError::Json)?;
-        if found.is_none() && entry.get("vers").and_then(Value::as_str) == Some(version) {
-            found = Some(entry);
+        let vers = entry.get("vers").and_then(Value::as_str);
+        let cksum = entry.get("cksum").and_then(Value::as_str);
+        if let (Some(vers), Some(cksum)) = (vers, cksum) {
+            let hash = Sha256::from_hex(cksum).map_err(IndexError::Hash)?;
+            out.push((vers.to_string(), NativeHash::Cargo(hash)));
         }
     }
-    found
-        .as_ref()
-        .and_then(|entry| entry.get("cksum"))
-        .and_then(Value::as_str)
-        .map(|c| {
-            Sha256::from_hex(c)
-                .map(NativeHash::Cargo)
-                .map_err(IndexError::Hash)
-        })
-        .transpose()
+    Ok(out)
+}
+
+/// A crate's sparse index path (after `/index`), per cargo's layout: `/1/a`,
+/// `/2/ab`, `/3/a/abc`, `/ab/cd/abcd…`, lower case.
+#[mvl::total]
+pub fn index_path(name: &str) -> String {
+    let lower = name.to_ascii_lowercase();
+    match lower.len() {
+        1 => format!("/1/{lower}"),
+        2 => format!("/2/{lower}"),
+        3 => format!("/3/{}/{lower}", lower.get(..1).unwrap_or("")),
+        _ => format!(
+            "/{}/{}/{lower}",
+            lower.get(..2).unwrap_or(""),
+            lower.get(2..4).unwrap_or("")
+        ),
+    }
+}
+
+/// The crate name and version of a download path (after `/cargo`), if it is
+/// one [`route`] accepts.
+#[mvl::total]
+pub fn download_target(rest: &str) -> Option<(String, String)> {
+    if !matches!(route(rest), Some(Route::Download(_))) {
+        return None;
+    }
+    let mut segments = rest.strip_prefix("/dl/")?.split('/');
+    Some((segments.next()?.to_string(), segments.next()?.to_string()))
 }
 
 /// The registry's short name.

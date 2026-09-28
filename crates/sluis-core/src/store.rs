@@ -1,1 +1,207 @@
-//! The content-addressed store (spec 001, Req 3). Filled in by E2.
+//! The content-addressed store (spec 001, Req 3), under `$XDG_CACHE_HOME/sluis`.
+//!
+//! Blobs are keyed by sluis's own SHA-256 (`sha256/<aa>/<hex>`). A native hash
+//! that isn't a SHA-256 (npm's SHA-512) gets an alias file naming its blob.
+//! Every read re-hashes the blob against both, so neither a modified blob nor
+//! a forged alias is ever served: a mismatch deletes the entry and reads as a
+//! miss. Writes go to `tmp/` first, then fsync and rename, so a crash never
+//! leaves a servable partial entry. Everything is user-only (0600 / 0700).
+//!
+//! The store never decides *which* digest to serve: callers pass the native
+//! hash from current metadata (layer 3's reference rule), so an extra entry
+//! in a restored cache is simply never asked for.
+
+use crate::hash::Sha256;
+use crate::model::NativeHash;
+use std::fs::{self, DirBuilder, File, OpenOptions};
+use std::io::{self, Write};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+/// Distinguishes temp files written by one process at the same instant.
+static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// The store, rooted at a directory (normally [`crate::dirs::store_dir`]).
+#[derive(Debug, Clone)]
+pub struct Store {
+    root: PathBuf,
+}
+
+impl Store {
+    /// Open (creating if needed) a store at `root`, with its directories
+    /// user-only.
+    #[mvl::partial]
+    pub fn open(root: PathBuf) -> io::Result<Store> {
+        for dir in ["sha256", "alias", "tmp"] {
+            create_private_dir(&root.join(dir))?;
+        }
+        Ok(Store { root })
+    }
+
+    /// Where the store lives.
+    #[mvl::total]
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// The bytes for `native`, if a verified entry exists. An entry that no
+    /// longer matches its hashes is deleted and reads as `None`.
+    #[mvl::partial]
+    pub fn get(&self, native: &NativeHash) -> io::Result<Option<Vec<u8>>> {
+        let Some(digest) = self.digest_for(native)? else {
+            return Ok(None);
+        };
+        let blob = self.blob_path(&digest);
+        let bytes = match fs::read(&blob) {
+            Ok(b) => b,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        if Sha256::of(&bytes) != digest {
+            remove_if_present(&blob)?;
+            self.remove_alias(native)?;
+            return Ok(None);
+        }
+        if !native.verify(&bytes) {
+            // The blob is intact but isn't this artifact: the alias lies.
+            self.remove_alias(native)?;
+            return Ok(None);
+        }
+        Ok(Some(bytes))
+    }
+
+    /// Store `bytes` for `native`. Refuses bytes that don't match `native`, so
+    /// only verified artifacts ever enter the store. Returns the sluis digest.
+    #[mvl::partial]
+    pub fn put(&self, native: &NativeHash, bytes: &[u8]) -> io::Result<Sha256> {
+        if !native.verify(bytes) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "bytes don't match their native hash; not stored",
+            ));
+        }
+        let digest = Sha256::of(bytes);
+        self.write_atomic(&self.blob_path(&digest), bytes)?;
+        if let Some(alias) = self.alias_path(native) {
+            self.write_atomic(&alias, digest.hex().as_bytes())?;
+        }
+        Ok(digest)
+    }
+
+    /// The blob digest `native` points at: the hash itself for SHA-256
+    /// natives, the alias file's content otherwise. A missing or unreadable
+    /// alias is a miss.
+    #[mvl::partial]
+    fn digest_for(&self, native: &NativeHash) -> io::Result<Option<Sha256>> {
+        match native {
+            NativeHash::Cargo(d) | NativeHash::Pypi(d) => Ok(Some(d.clone())),
+            NativeHash::Npm(_) => {
+                let Some(alias) = self.alias_path(native) else {
+                    return Ok(None);
+                };
+                match fs::read_to_string(&alias) {
+                    Ok(hex) => Ok(Sha256::from_hex(hex.trim()).ok()),
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+                    Err(e) => Err(e),
+                }
+            }
+        }
+    }
+
+    #[mvl::total]
+    fn blob_path(&self, digest: &Sha256) -> PathBuf {
+        let hex = digest.hex();
+        self.root
+            .join("sha256")
+            .join(hex.get(..2).unwrap_or("00"))
+            .join(hex)
+    }
+
+    /// The alias file for a native hash that isn't a SHA-256, named by its
+    /// digest in URL-safe base64 (no `/` in a file name).
+    #[mvl::total]
+    fn alias_path(&self, native: &NativeHash) -> Option<PathBuf> {
+        match native {
+            NativeHash::Npm(sha512) => {
+                let name: String = sha512
+                    .integrity()
+                    .chars()
+                    .map(|c| match c {
+                        '/' => '_',
+                        '+' => '-',
+                        c => c,
+                    })
+                    .collect();
+                Some(self.root.join("alias").join(name))
+            }
+            NativeHash::Cargo(_) | NativeHash::Pypi(_) => None,
+        }
+    }
+
+    #[mvl::partial]
+    fn remove_alias(&self, native: &NativeHash) -> io::Result<()> {
+        match self.alias_path(native) {
+            Some(alias) => remove_if_present(&alias),
+            None => Ok(()),
+        }
+    }
+
+    /// Write `bytes` to `path` so that `path` either doesn't exist or holds
+    /// all of them: a user-only temp file, fsync, rename, fsync the directory.
+    #[mvl::partial]
+    fn write_atomic(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
+        let parent = path
+            .parent()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no parent directory"))?;
+        create_private_dir(parent)?;
+        let temp = self.temp_path();
+        let written = write_synced(&temp, bytes).and_then(|()| fs::rename(&temp, path));
+        if written.is_err() {
+            // Best effort: a leftover temp file is never read, only wasted.
+            match remove_if_present(&temp) {
+                Ok(()) | Err(_) => {}
+            }
+            return written;
+        }
+        File::open(parent)?.sync_all()
+    }
+
+    #[mvl::total]
+    fn temp_path(&self) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let n = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        self.root
+            .join("tmp")
+            .join(format!("{}-{nanos}-{n}", std::process::id()))
+    }
+}
+
+#[mvl::partial]
+fn write_synced(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)?;
+    file.write_all(bytes)?;
+    file.sync_all()
+}
+
+#[mvl::partial]
+fn create_private_dir(path: &Path) -> io::Result<()> {
+    DirBuilder::new().recursive(true).mode(0o700).create(path)
+}
+
+#[mvl::partial]
+fn remove_if_present(path: &Path) -> io::Result<()> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+    }
+}

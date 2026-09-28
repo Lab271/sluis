@@ -73,3 +73,28 @@ fn the_npm_adapter_reads_integrity_from_a_real_packument() {
     assert!(matches!(native, Ok(Some(h)) if h.verify(MS_TARBALL)));
     assert_eq!(version_integrity(&packument, "0.0.1"), Ok(None));
 }
+
+#[test]
+fn a_version_s_cksum_comes_from_its_first_line_only() {
+    use sluis_core::hash::Sha256;
+    use sluis_core::model::NativeHash;
+    use sluis_core::registry::cargo::version_cksum;
+    let a = "baf1de4339761588bc0619e3cbc0120ee582ebb74b53b4efbf79117bd2da40fd";
+    let b = a.replacen('b', "c", 1);
+    let line = |vers: &str, cksum: &str| {
+        format!("{{\"name\":\"x\",\"vers\":\"{vers}\",\"cksum\":\"{cksum}\"}}\n")
+    };
+    let file = format!(
+        "{}{}{}",
+        line("0.1.0", &b),
+        line("1.0.0", a),
+        line("1.0.0", &b)
+    );
+    let expected = Sha256::from_hex(a).map(NativeHash::Cargo).ok();
+    assert_eq!(
+        version_cksum(file.as_bytes(), "1.0.0"),
+        Ok(expected),
+        "a later duplicate is ignored"
+    );
+    assert_eq!(version_cksum(file.as_bytes(), "2.0.0"), Ok(None));
+}

@@ -7,6 +7,7 @@ use sluis_core::http::request::RequestHead;
 use sluis_core::http::server::{serve, text};
 use sluis_core::protocol::PROTOCOL_HEADER;
 use std::net::{TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -27,6 +28,63 @@ impl Drop for Running {
             // Reap it, so no zombie outlives the test.
             if self.0.wait().is_err() {}
         }
+    }
+}
+
+/// The XDG directory names every sandbox uses under its root.
+const XDG_DIRS: [(&str, &str); 5] = [
+    ("XDG_CONFIG_HOME", "xdg-config"),
+    ("XDG_CACHE_HOME", "xdg-cache"),
+    ("XDG_STATE_HOME", "xdg-state"),
+    ("XDG_DATA_HOME", "xdg-data"),
+    ("XDG_RUNTIME_DIR", "xdg-runtime"),
+];
+
+/// Whether `p` lies in one of the sandbox's XDG directories: the only places
+/// sluis may write (spec 001, Req 13).
+pub(crate) fn in_xdg_dirs(root: &Path, p: &Path) -> bool {
+    XDG_DIRS
+        .iter()
+        .any(|(_, dir)| p.starts_with(root.join(dir)))
+}
+
+/// A temporary `HOME` and XDG directories for a `sluis dev` process, so no
+/// test touches the real `~/.cache`. Removed on drop.
+pub(crate) struct XdgSandbox {
+    pub(crate) root: PathBuf,
+}
+
+impl XdgSandbox {
+    pub(crate) fn new(tag: &str) -> XdgSandbox {
+        let root = ok(std::env::temp_dir().canonicalize()).join(format!(
+            "sluis-{tag}-{}-{}",
+            std::process::id(),
+            free_port()
+        ));
+        ok(std::fs::create_dir_all(root.join("home")));
+        XdgSandbox { root }
+    }
+
+    /// Env vars for `sluis dev`: `HOME` and every XDG variable inside the sandbox.
+    pub(crate) fn env(&self) -> Vec<(&'static str, PathBuf)> {
+        let mut env = vec![("HOME", self.root.join("home"))];
+        env.extend(
+            XDG_DIRS
+                .iter()
+                .map(|(var, dir)| (*var, self.root.join(dir))),
+        );
+        env
+    }
+
+    /// Where sluis's store lives in this sandbox.
+    pub(crate) fn store(&self) -> PathBuf {
+        self.root.join("xdg-cache").join("sluis")
+    }
+}
+
+impl Drop for XdgSandbox {
+    fn drop(&mut self) {
+        if std::fs::remove_dir_all(&self.root).is_err() {}
     }
 }
 
@@ -62,6 +120,7 @@ fn sluis_dev_forwards_through_all_three_layers() {
     });
 
     let port = free_port();
+    let xdg = XdgSandbox::new("dev");
     let _dev = Running(ok(Command::new(env!("CARGO_BIN_EXE_sluis"))
         .args([
             "dev",
@@ -70,6 +129,7 @@ fn sluis_dev_forwards_through_all_three_layers() {
             "--upstream",
             &format!("cargo=http://127.0.0.1:{origin_port}"),
         ])
+        .envs(xdg.env())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()));

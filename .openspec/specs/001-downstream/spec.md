@@ -73,7 +73,7 @@ The downstream SHALL serve the cargo sparse index, the PyPI simple API (PEP 503 
 
 The downstream SHALL cache artifacts by SHA-256 digest under `$XDG_CACHE_HOME/sluis` and SHALL re-verify the digest on every read. It SHALL serve a cached digest only when the current metadata or lockfile references it. A cache entry that fails verification SHALL be discarded and never served.
 
-**Implementation:** `crates/sluis-core/src/store/`
+**Implementation:** `crates/sluis-core/src/store.rs`, `crates/sluis-core/src/downstream.rs`
 
 #### Scenario: a tampered cache entry is not served
 
@@ -81,7 +81,7 @@ The downstream SHALL cache artifacts by SHA-256 digest under `$XDG_CACHE_HOME/sl
 - WHEN a client requests it
 - THEN the downstream discards the entry, fetches it again from the layer above, and serves the verified bytes
 
-**Tests:** `tests/e2e/cache.rs::tampered_entry_refetched`
+**Tests:** `tests/integration/cache.rs::tampered_entry_refetched`
 
 #### Scenario: a restored CI cache with a poisoned entry
 
@@ -89,7 +89,7 @@ The downstream SHALL cache artifacts by SHA-256 digest under `$XDG_CACHE_HOME/sl
 - WHEN a build runs
 - THEN neither entry is ever served
 
-**Tests:** `tests/e2e/cache.rs::poisoned_restore_ignored`
+**Tests:** `tests/integration/cache.rs::poisoned_restore_ignored`
 
 ### Requirement 4: Offline mode [MUST]
 

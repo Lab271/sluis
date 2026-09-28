@@ -2,6 +2,7 @@
 //! `cargo fetch` and `cargo build` of a small project through `sluis dev`,
 //! against real crates.io, with a temporary `HOME` and `XDG_*` directories.
 
+use crate::dev::in_xdg_dirs;
 use sluis_core::http::Limits;
 use sluis_core::http::client::fetch_plain;
 use std::fs;
@@ -115,15 +116,18 @@ impl Sandbox {
         ]
     }
 
-    /// Every file this sandbox did not create itself: the project, its
-    /// cargo config, and cargo's own home. Anything else found under `root`
-    /// would be a file sluis wrote outside the XDG directories.
+    /// Every file outside the project, cargo's own home and the XDG
+    /// directories: anything found there is a file sluis wrote outside XDG.
     fn unexpected_files(&self) -> Vec<PathBuf> {
         let mut found = Vec::new();
         walk(&self.root, &mut found);
         found
             .into_iter()
-            .filter(|p| !p.starts_with(&self.project) && !p.starts_with(&self.cargo_home))
+            .filter(|p| {
+                !p.starts_with(&self.project)
+                    && !p.starts_with(&self.cargo_home)
+                    && !in_xdg_dirs(&self.root, p)
+            })
             .collect()
     }
 }

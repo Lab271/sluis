@@ -70,6 +70,65 @@ pub fn version_integrity(
         .transpose()
 }
 
+/// Every version's native hash in a packument, keyed by its tarball's file
+/// name (`ms-2.1.3.tgz`): what a tarball request names, and what layer 3
+/// records as the references a tarball may be served from. Versions without
+/// a tarball or integrity are skipped; a malformed integrity fails.
+#[mvl::total]
+pub fn tarball_integrities(packument: &Value) -> Result<Vec<(String, NativeHash)>, HashError> {
+    let Some(Value::Object(versions)) = packument.get("versions") else {
+        return Ok(Vec::new());
+    };
+    let mut out = Vec::new();
+    for (_, entry) in versions {
+        let dist = entry.get("dist");
+        let tarball = dist.and_then(|d| d.get("tarball")).and_then(Value::as_str);
+        let integrity = dist
+            .and_then(|d| d.get("integrity"))
+            .and_then(Value::as_str);
+        if let (Some(tarball), Some(integrity)) = (tarball, integrity) {
+            let file = tarball.rsplit('/').next().unwrap_or(tarball);
+            out.push((
+                file.to_string(),
+                NativeHash::Npm(Sha512::from_integrity(integrity)?),
+            ));
+        }
+    }
+    Ok(out)
+}
+
+/// The package name (`ms`, `@scope/name`) and tarball file name of a
+/// tarball path (after `/npm`), if it is one [`route`] accepts.
+#[mvl::total]
+pub fn tarball_target(rest: &str) -> Option<(String, String)> {
+    let Some(Route::Tarball(path)) = route(rest) else {
+        return None;
+    };
+    let (package, file) = path.strip_prefix('/')?.split_once("/-/")?;
+    Some((package.to_string(), file.to_string()))
+}
+
+/// The package name of a packument path (after `/npm`): `/@scope%2fname`
+/// becomes `@scope/name`.
+#[mvl::total]
+pub fn packument_name(rest: &str) -> Option<String> {
+    let Some(Route::Packument(path)) = route(rest) else {
+        return None;
+    };
+    Some(
+        path.strip_prefix('/')?
+            .replace("%2f", "/")
+            .replace("%2F", "/"),
+    )
+}
+
+/// The downstream packument path for a package name: the inverse of
+/// [`packument_name`], with a scope's slash encoded as npm sends it.
+#[mvl::total]
+pub fn packument_path(name: &str) -> String {
+    format!("/{}", name.replace('/', "%2f"))
+}
+
 /// A version's publish time, as the raw RFC 3339 string from the full
 /// packument's `time` map (spike 002, finding 5): only the full packument
 /// carries it, never the abbreviated metadata.
