@@ -117,4 +117,5 @@ jobs:
           workspaces: |
             tests/spike/001_proxy_rust
             tests/spike/002_proxy_npm
+            tests/spike/004_proxy_python
       - run: tests/spike/run_all.sh
