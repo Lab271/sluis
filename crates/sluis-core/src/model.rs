@@ -5,11 +5,11 @@
 //! first-seen time, facts, release state and IFC labels, and lockfile entries.
 //! Registry adapters translate between this model and each native protocol.
 
+use crate::hash::{Sha256, Sha512};
 use crate::registry::Registry;
 
-/// A single artifact version's identity, per spec 001, Req 14: which
-/// registry it came from, its package name and version, and sluis's own
-/// SHA-256 of its bytes.
+/// A single artifact version's identity: which registry it came from, and
+/// its package name and version.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ArtifactId {
     pub registry: Registry,
@@ -17,15 +17,42 @@ pub struct ArtifactId {
     pub version: String,
 }
 
-/// A native hash, alongside the sluis hash: cargo's `cksum` (SHA-256), npm's
-/// `integrity` (SHA-512), PyPI's file SHA-256, or Go's `h1:` hash. Adapters
-/// verify artifacts against this; the store key uses the sluis hash instead.
+/// An artifact as sluis records it (spec 001, Req 14): its identity, sluis's
+/// own SHA-256 of its bytes (the store key), and the registry's native hash
+/// it was verified against.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArtifactRecord {
+    pub id: ArtifactId,
+    pub sluis_sha256: Sha256,
+    pub native: NativeHash,
+}
+
+/// A registry's native hash, typed per ecosystem (ADR-0010: enum dispatch, no
+/// `dyn`). Adapters read it from metadata; verification and the lockfile
+/// audit use it, while the store key uses the sluis hash. Go's `h1:`, which is
+/// computed over a module zip's contents, joins with E6.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NativeHash {
-    /// cargo's `cksum`.
-    Sha256Hex(String),
-    /// npm's `integrity`, e.g. `sha512-<base64>`.
-    Integrity(String),
+    /// cargo's `cksum` from the sparse index: SHA-256 of the `.crate` file.
+    Cargo(Sha256),
+    /// npm's `dist.integrity` from the packument: SHA-512 of the tarball.
+    Npm(Sha512),
+    /// PyPI's `hashes.sha256` from the Simple API (PEP 691): SHA-256 of the
+    /// wheel or sdist.
+    Pypi(Sha256),
+}
+
+impl NativeHash {
+    /// Whether `bytes` are the artifact this hash was published for.
+    #[mvl::total]
+    pub fn verify(&self, bytes: &[u8]) -> bool {
+        match self {
+            NativeHash::Cargo(expected) | NativeHash::Pypi(expected) => {
+                Sha256::of(bytes) == *expected
+            }
+            NativeHash::Npm(expected) => Sha512::of(bytes) == *expected,
+        }
+    }
 }
 
 /// When an artifact was published upstream, and when the gate first saw it
@@ -82,9 +109,8 @@ mod tests {
 
     #[test]
     #[mvl::total]
-    fn native_hash_variants_are_distinct() {
-        let a = NativeHash::Integrity("sha512-abc".to_string());
-        let b = NativeHash::Sha256Hex("abc".to_string());
-        assert_ne!(a, b);
+    fn the_same_sha256_is_distinct_per_ecosystem() {
+        let digest = Sha256::of(b"x");
+        assert_ne!(NativeHash::Cargo(digest.clone()), NativeHash::Pypi(digest));
     }
 }

@@ -1,17 +1,32 @@
 //! Universal and native hashes (spec 001, Req 14): sluis's own SHA-256 as
 //! identity, and each ecosystem's native hash alongside. Store keys use the
-//! sluis hash; verification and the lockfile audit use each ecosystem's own.
+//! sluis hash; verification and the lockfile audit use each ecosystem's own
+//! (see [`crate::model::NativeHash`]).
+//!
+//! Digests parsed from registry metadata are validated here, so a malformed
+//! `cksum` or `integrity` is a typed error, never a panic or a silent miss.
 
-use crate::model::NativeHash;
 use ring::digest::{Context, SHA256, SHA512};
 
-/// sluis's own identity for an artifact: the SHA-256 of its bytes, as
-/// lower-case hex.
+/// Why a hash from registry metadata was refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HashError {
+    /// A hex digest that isn't 64 hex characters.
+    BadHex(String),
+    /// An npm `integrity` without a `sha512-` entry, e.g. only `sha1-`.
+    UnsupportedAlgorithm(String),
+    /// A `sha512-` entry whose payload isn't 88 characters of base64.
+    BadBase64(String),
+}
+
+/// A SHA-256 digest, as lower-case hex: sluis's own identity for an
+/// artifact, and the native hash of cargo (`cksum`) and PyPI
+/// (`hashes.sha256`).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Sha256(String);
 
 impl Sha256 {
-    /// The SHA-256 of `bytes`, as sluis's own identity.
+    /// The SHA-256 of `bytes`.
     #[mvl::total]
     pub fn of(bytes: &[u8]) -> Sha256 {
         let mut context = Context::new(&SHA256);
@@ -19,48 +34,63 @@ impl Sha256 {
         Sha256(hex(context.finish().as_ref()))
     }
 
-    /// The hash as lower-case hex.
+    /// A digest from registry metadata: exactly 64 hex characters, in either
+    /// case (normalized to lower case).
+    #[mvl::total]
+    pub fn from_hex(s: &str) -> Result<Sha256, HashError> {
+        if s.len() == 64 && s.chars().all(|c| c.is_ascii_hexdigit()) {
+            Ok(Sha256(s.to_ascii_lowercase()))
+        } else {
+            Err(HashError::BadHex(s.to_string()))
+        }
+    }
+
+    /// The digest as lower-case hex.
     #[mvl::total]
     pub fn hex(&self) -> &str {
         &self.0
     }
 }
 
-/// cargo's `cksum`, computed over `bytes` (spike 001, finding 7): the same
-/// SHA-256 as sluis's own identity, carried as a [`NativeHash`].
-#[mvl::total]
-pub fn cargo_cksum(bytes: &[u8]) -> NativeHash {
-    NativeHash::Sha256Hex(Sha256::of(bytes).hex().to_string())
-}
+/// A SHA-512 digest, in npm's Subresource Integrity form (`sha512-<base64>`):
+/// the native hash of npm (`dist.integrity`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Sha512(String);
 
-/// Whether `bytes` matches a cargo `cksum`.
-#[mvl::total]
-pub fn verify_cargo_cksum(native: &NativeHash, bytes: &[u8]) -> bool {
-    match native {
-        NativeHash::Sha256Hex(cksum) => Sha256::of(bytes).hex() == cksum,
-        NativeHash::Integrity(_) => false,
+/// The base64 length of a SHA-512 digest: 64 bytes, padded.
+const SHA512_BASE64_LEN: usize = 88;
+
+impl Sha512 {
+    /// The SHA-512 of `bytes`.
+    #[mvl::total]
+    pub fn of(bytes: &[u8]) -> Sha512 {
+        let mut context = Context::new(&SHA512);
+        context.update(bytes);
+        Sha512(base64_standard(context.finish().as_ref()))
     }
-}
 
-/// npm's `integrity`, computed over `bytes` (spike 002): SHA-512, base64
-/// encoded, in Subresource Integrity form (`sha512-<base64>`).
-#[mvl::total]
-pub fn npm_integrity(bytes: &[u8]) -> NativeHash {
-    let mut context = Context::new(&SHA512);
-    context.update(bytes);
-    NativeHash::Integrity(format!(
-        "sha512-{}",
-        base64_standard(context.finish().as_ref())
-    ))
-}
+    /// The `sha512-` entry of an npm `integrity` string. An integrity may list
+    /// several space-separated entries (SRI); only SHA-512 is accepted
+    /// (spike 002), so one without it is [`HashError::UnsupportedAlgorithm`].
+    #[mvl::total]
+    pub fn from_integrity(integrity: &str) -> Result<Sha512, HashError> {
+        let Some(payload) = integrity
+            .split_ascii_whitespace()
+            .find_map(|entry| entry.strip_prefix("sha512-"))
+        else {
+            return Err(HashError::UnsupportedAlgorithm(integrity.to_string()));
+        };
+        if payload.len() == SHA512_BASE64_LEN && payload.chars().all(is_base64_char) {
+            Ok(Sha512(payload.to_string()))
+        } else {
+            Err(HashError::BadBase64(payload.to_string()))
+        }
+    }
 
-/// Whether `bytes` matches an npm `integrity` string. Only the `sha512-`
-/// algorithm is checked (spike 002); other algorithms never match.
-#[mvl::total]
-pub fn verify_npm_integrity(native: &NativeHash, bytes: &[u8]) -> bool {
-    match native {
-        NativeHash::Integrity(_) => npm_integrity(bytes) == *native,
-        NativeHash::Sha256Hex(_) => false,
+    /// The digest in npm's integrity form, `sha512-<base64>`.
+    #[mvl::total]
+    pub fn integrity(&self) -> String {
+        format!("sha512-{}", self.0)
     }
 }
 
@@ -72,6 +102,11 @@ fn hex(bytes: &[u8]) -> String {
 
 const BASE64_ALPHABET: &[u8; 64] =
     b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+#[mvl::total]
+fn is_base64_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '=')
+}
 
 /// Standard (RFC 4648), padded base64: what Subresource Integrity strings
 /// use. No external crate (ADR-0001); implemented over `chunks`, so no

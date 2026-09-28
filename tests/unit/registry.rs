@@ -20,3 +20,56 @@ fn downstream_paths_map_to_registries() {
     assert_eq!(Registry::from_name("npm"), Some(Registry::Npm));
     assert_eq!(Registry::from_name("pypi"), None);
 }
+
+// == native hashes from real metadata (E2-S1) ===============================
+
+const CFG_IF_INDEX: &[u8] = include_bytes!("../fixtures/registry/cargo/cfg-if.index");
+const CFG_IF_CRATE: &[u8] = include_bytes!("../fixtures/registry/cargo/cfg-if-1.0.0.crate");
+const MS_PACKUMENT: &[u8] = include_bytes!("../fixtures/registry/npm/ms.json");
+const MS_TARBALL: &[u8] = include_bytes!("../fixtures/registry/npm/ms-2.1.3.tgz");
+
+#[test]
+fn the_cargo_adapter_reads_cksum_from_a_real_index_line() {
+    use sluis_core::model::NativeHash;
+    use sluis_core::registry::cargo::version_cksum;
+    let native = version_cksum(CFG_IF_INDEX, "1.0.0");
+    assert!(
+        matches!(&native, Ok(Some(NativeHash::Cargo(_)))),
+        "{native:?}"
+    );
+    assert!(matches!(native, Ok(Some(h)) if h.verify(CFG_IF_CRATE)));
+    assert_eq!(version_cksum(CFG_IF_INDEX, "9.9.9"), Ok(None));
+}
+
+#[test]
+fn the_cargo_adapter_refuses_a_corrupt_index() {
+    use sluis_core::registry::cargo::{IndexError, version_cksum};
+    let mut corrupt = CFG_IF_INDEX.to_vec();
+    corrupt.extend_from_slice(b"{not json\n");
+    assert!(matches!(
+        version_cksum(&corrupt, "1.0.0"),
+        Err(IndexError::Json(_))
+    ));
+    let bad_cksum = br#"{"name":"x","vers":"1.0.0","cksum":"abc"}"#;
+    assert!(matches!(
+        version_cksum(bad_cksum, "1.0.0"),
+        Err(IndexError::Hash(_))
+    ));
+}
+
+#[test]
+fn the_npm_adapter_reads_integrity_from_a_real_packument() {
+    use sluis_core::model::NativeHash;
+    use sluis_core::registry::npm::version_integrity;
+    let packument = match sluis_core::json::parse(MS_PACKUMENT) {
+        Ok(p) => p,
+        Err(e) => unreachable!("fixture packument doesn't parse: {e:?}"),
+    };
+    let native = version_integrity(&packument, "2.1.3");
+    assert!(
+        matches!(&native, Ok(Some(NativeHash::Npm(_)))),
+        "{native:?}"
+    );
+    assert!(matches!(native, Ok(Some(h)) if h.verify(MS_TARBALL)));
+    assert_eq!(version_integrity(&packument, "0.0.1"), Ok(None));
+}

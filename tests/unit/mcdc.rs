@@ -5,11 +5,14 @@
 //! have no tagged tests here.
 
 use sluis_core::downstream::Downstream;
+use sluis_core::hash::{HashError, Sha256, Sha512};
 use sluis_core::http::Limits;
 use sluis_core::http::chunked::decode_chunked;
 use sluis_core::http::request::{HeadError, parse_request_head, read_request_head};
 use sluis_core::json::{self, JsonError, Value};
+use sluis_core::model::NativeHash;
 use sluis_core::protocol::LayerAddr;
+use sluis_core::registry::cargo::version_cksum;
 use sluis_core::setup::{Edit, revert_ini_key, set_ini_key};
 use sluis_core::upstream::Origin;
 use std::io::{BufReader, Cursor};
@@ -414,4 +417,130 @@ fn mcdc__upstream_parse_ec753646__v2_a_path_after_the_host() {
 )]
 fn mcdc__upstream_parse_ec753646__v3_a_bare_host_is_accepted() {
     assert!(Origin::parse("https://example.com").is_ok());
+}
+
+// == hash_from_hex_5729630d: len == 64 && all hex digits ======================
+
+const HEX64: &str = "baf1de4339761588bc0619e3cbc0120ee582ebb74b53b4efbf79117bd2da40fd";
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__hash_from_hex_5729630d__v1_64_hex_digits() {
+    assert_eq!(ok(Sha256::from_hex(HEX64)).hex(), HEX64);
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__hash_from_hex_5729630d__v2_wrong_length() {
+    assert!(matches!(
+        Sha256::from_hex("baf1"),
+        Err(HashError::BadHex(_))
+    ));
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__hash_from_hex_5729630d__v3_64_chars_not_all_hex() {
+    let not_hex = HEX64.replacen('b', "z", 1);
+    assert_eq!(not_hex.len(), 64);
+    assert!(matches!(
+        Sha256::from_hex(&not_hex),
+        Err(HashError::BadHex(_))
+    ));
+}
+
+// == hash_from_integrity_dd43c962: len == 88 && all base64 ===================
+
+const B64_88: &str =
+    "6FlzubTLZG3J2a/NVCAleEhjzq5oxgHyaCU9yYXvcLsvoVaHJq/s5xXI6/XXP6tz7R9xAOtHnSO/tXtF3WRTlA==";
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__hash_from_integrity_dd43c962__v1_88_base64_chars() {
+    let integrity = format!("sha512-{B64_88}");
+    assert_eq!(
+        ok(Sha512::from_integrity(&integrity)).integrity(),
+        integrity
+    );
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__hash_from_integrity_dd43c962__v2_wrong_length() {
+    assert!(matches!(
+        Sha512::from_integrity("sha512-6Flz"),
+        Err(HashError::BadBase64(_))
+    ));
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__hash_from_integrity_dd43c962__v3_88_chars_not_all_base64() {
+    let bad = B64_88.replacen('6', "!", 1);
+    assert_eq!(bad.len(), 88);
+    assert!(matches!(
+        Sha512::from_integrity(&format!("sha512-{bad}")),
+        Err(HashError::BadBase64(_))
+    ));
+}
+
+// == registry_cargo_version_cksum_bd6c4da2: found.is_none() && vers matches ==
+
+fn index_line(vers: &str, cksum: &str) -> String {
+    format!("{{\"name\":\"x\",\"vers\":\"{vers}\",\"cksum\":\"{cksum}\"}}\n")
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__registry_cargo_version_cksum_bd6c4da2__v1_first_matching_line() {
+    let file = index_line("1.0.0", HEX64);
+    let native = ok(version_cksum(file.as_bytes(), "1.0.0"));
+    assert_eq!(native, Some(NativeHash::Cargo(ok(Sha256::from_hex(HEX64)))));
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__registry_cargo_version_cksum_bd6c4da2__v2_other_version() {
+    let file = index_line("0.1.0", HEX64);
+    assert_eq!(ok(version_cksum(file.as_bytes(), "1.0.0")), None);
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__registry_cargo_version_cksum_bd6c4da2__v3_a_later_duplicate_is_ignored() {
+    let other = HEX64.replacen('b', "c", 1);
+    let file = format!(
+        "{}{}",
+        index_line("1.0.0", HEX64),
+        index_line("1.0.0", &other)
+    );
+    let native = ok(version_cksum(file.as_bytes(), "1.0.0"));
+    assert_eq!(native, Some(NativeHash::Cargo(ok(Sha256::from_hex(HEX64)))));
 }

@@ -5,7 +5,45 @@
 //! straight-through path a package manager needs: `config.json`, the index,
 //! and downloads.
 
+use crate::hash::{HashError, Sha256};
+use crate::json::{self, JsonError, Value};
+use crate::model::NativeHash;
 use crate::protocol::LayerAddr;
+
+/// Why a sparse index file couldn't yield a version's native hash.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum IndexError {
+    /// A line of the index file isn't valid JSON.
+    Json(JsonError),
+    /// The version's `cksum` isn't a valid SHA-256.
+    Hash(HashError),
+}
+
+/// A version's native hash, from its line in a sparse index file: one JSON
+/// object per line, each with `vers` and `cksum` (spike 001, finding 7).
+/// `Ok(None)` if the version isn't listed or has no `cksum`. Any line that
+/// isn't JSON fails the whole file: sluis never guesses around a corrupt
+/// index.
+#[mvl::total]
+pub fn version_cksum(index_file: &[u8], version: &str) -> Result<Option<NativeHash>, IndexError> {
+    let mut found: Option<Value> = None;
+    for line in index_file.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
+        let entry = json::parse(line).map_err(IndexError::Json)?;
+        if found.is_none() && entry.get("vers").and_then(Value::as_str) == Some(version) {
+            found = Some(entry);
+        }
+    }
+    found
+        .as_ref()
+        .and_then(|entry| entry.get("cksum"))
+        .and_then(Value::as_str)
+        .map(|c| {
+            Sha256::from_hex(c)
+                .map(NativeHash::Cargo)
+                .map_err(IndexError::Hash)
+        })
+        .transpose()
+}
 
 /// The registry's short name.
 pub const NAME: &str = "cargo";

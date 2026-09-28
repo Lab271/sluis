@@ -17,6 +17,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - A local test server for adversarial upstreams (E2-S4, #36): committed
   cargo and npm fixtures with their genuine hashes, served genuine,
   tampered, with a forced status, stalled or truncated, per path.
+- Universal hashes in the generic model (E2-S1, #37): `ArtifactRecord`
+  carries sluis's SHA-256 and a typed `NativeHash` (`Cargo`, `Npm`, `Pypi`)
+  with one `verify`. The cargo and npm adapters read `cksum` and
+  `dist.integrity` from metadata, and a malformed or non-SHA-512 hash is a
+  typed error. Verification is still not wired into the fetch path; that is
+  E2-S3 (#39).
 
 ### Fixed
 

@@ -90,29 +90,29 @@
     "wildcard_risk": false
   },
   {
-    "id": "hash_verify_cargo_cksum_8c36c627",
+    "id": "hash_from_hex_5729630d",
     "file": "crates/sluis-core/src/hash.rs",
-    "line": 39,
-    "decision": "match native {\n        NativeHash::Sha256Hex(cksum) => Sha256::of(bytes).hex() == cksum,\n        NativeHash::Integrity(_) => false,\n    }",
-    "conditions": 0,
-    "vectors_required": 0,
-    "compiler_void": true,
+    "line": 41,
+    "decision": "s.len() == 64 && s.chars().all(|c| c.is_ascii_hexdigit())",
+    "conditions": 2,
+    "vectors_required": 3,
+    "compiler_void": false,
     "wildcard_risk": false
   },
   {
-    "id": "hash_verify_npm_integrity_92b3bba6",
+    "id": "hash_from_integrity_dd43c962",
     "file": "crates/sluis-core/src/hash.rs",
-    "line": 61,
-    "decision": "match native {\n        NativeHash::Integrity(_) => npm_integrity(bytes) == *native,\n        NativeHash::Sha256Hex(_) => false,\n    }",
-    "conditions": 0,
-    "vectors_required": 0,
-    "compiler_void": true,
+    "line": 83,
+    "decision": "payload.len() == SHA512_BASE64_LEN && payload.chars().all(is_base64_char)",
+    "conditions": 2,
+    "vectors_required": 3,
+    "compiler_void": false,
     "wildcard_risk": false
   },
   {
     "id": "hash_base64_standard_9357b248",
     "file": "crates/sluis-core/src/hash.rs",
-    "line": 93,
+    "line": 128,
     "decision": "chunk.len() > 1",
     "conditions": 1,
     "vectors_required": 2,
@@ -122,7 +122,7 @@
   {
     "id": "hash_base64_standard_9357b451",
     "file": "crates/sluis-core/src/hash.rs",
-    "line": 94,
+    "line": 129,
     "decision": "chunk.len() > 2",
     "conditions": 1,
     "vectors_required": 2,
@@ -790,6 +790,16 @@
     "wildcard_risk": false
   },
   {
+    "id": "model_verify_196ba429",
+    "file": "crates/sluis-core/src/model.rs",
+    "line": 49,
+    "decision": "match self {\n            NativeHash::Cargo(expected) | NativeHash::Pypi(expected) => {\n                Sha256::of(bytes) == *expected\n            }\n            NativeHash::Npm(expected) => Sha512::of(bytes) == *expected,\n        }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
     "id": "protocol_check_version_354fca8d",
     "file": "crates/sluis-core/src/protocol.rs",
     "line": 32,
@@ -890,9 +900,19 @@
     "wildcard_risk": false
   },
   {
+    "id": "registry_cargo_version_cksum_bd6c4da2",
+    "file": "crates/sluis-core/src/registry/cargo.rs",
+    "line": 32,
+    "decision": "found.is_none() && entry.get(\"vers\").and_then(Value::as_str) == Some(version)",
+    "conditions": 2,
+    "vectors_required": 3,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
     "id": "registry_cargo_route_1d2fc52e",
     "file": "crates/sluis-core/src/registry/cargo.rs",
-    "line": 38,
+    "line": 76,
     "decision": "rest == \"/index/config.json\"",
     "conditions": 1,
     "vectors_required": 2,
@@ -902,7 +922,7 @@
   {
     "id": "registry_cargo_route_1d17eda2",
     "file": "crates/sluis-core/src/registry/cargo.rs",
-    "line": 41,
+    "line": 79,
     "decision": "let Some(index) = rest.strip_prefix(\"/index/\")",
     "conditions": 1,
     "vectors_required": 2,
@@ -912,7 +932,7 @@
   {
     "id": "registry_cargo_route_0935e96f",
     "file": "crates/sluis-core/src/registry/cargo.rs",
-    "line": 47,
+    "line": 85,
     "decision": "let Some(download) = rest.strip_prefix(\"/dl/\")",
     "conditions": 1,
     "vectors_required": 2,
@@ -922,7 +942,7 @@
   {
     "id": "registry_cargo_route_407bc346",
     "file": "crates/sluis-core/src/registry/cargo.rs",
-    "line": 49,
+    "line": 87,
     "decision": "let [name, version, \"download\"] = segments.as_slice()",
     "conditions": 1,
     "vectors_required": 2,
@@ -932,7 +952,7 @@
   {
     "id": "registry_cargo_route_4c059e25",
     "file": "crates/sluis-core/src/registry/cargo.rs",
-    "line": 55,
+    "line": 93,
     "decision": "valid",
     "conditions": 1,
     "vectors_required": 2,
@@ -942,7 +962,7 @@
   {
     "id": "registry_npm_route_0eaf6758",
     "file": "crates/sluis-core/src/registry/npm.rs",
-    "line": 35,
+    "line": 36,
     "decision": "!valid",
     "conditions": 1,
     "vectors_required": 2,
@@ -952,7 +972,7 @@
   {
     "id": "registry_npm_route_c0756fd1",
     "file": "crates/sluis-core/src/registry/npm.rs",
-    "line": 38,
+    "line": 39,
     "decision": "path.contains(\"/-/\")",
     "conditions": 1,
     "vectors_required": 2,
@@ -962,7 +982,7 @@
   {
     "id": "registry_npm_route_f5dba8c5",
     "file": "crates/sluis-core/src/registry/npm.rs",
-    "line": 40,
+    "line": 41,
     "decision": "!path.contains('/')",
     "conditions": 1,
     "vectors_required": 2,

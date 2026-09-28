@@ -4,6 +4,7 @@
 //! `replace-registry-host` keeps lockfiles portable and this adapter never
 //! rewrites a body.
 
+use crate::hash::{HashError, Sha512};
 use crate::json::Value;
 use crate::model::NativeHash;
 
@@ -51,16 +52,22 @@ fn is_path_char(c: char) -> bool {
 
 /// A version's native hash, from its packument entry's `dist.integrity`
 /// (spike 002, finding 6): the SHA-512 the lockfile and npm itself verify
-/// against.
+/// against. `Ok(None)` if the version or its integrity is absent; an error if
+/// it's present but not a valid `sha512-` digest.
 #[mvl::total]
-pub fn version_integrity(packument: &Value, version: &str) -> Option<NativeHash> {
-    packument
-        .get("versions")?
-        .get(version)?
-        .get("dist")?
-        .get("integrity")?
-        .as_str()
-        .map(|s| NativeHash::Integrity(s.to_string()))
+pub fn version_integrity(
+    packument: &Value,
+    version: &str,
+) -> Result<Option<NativeHash>, HashError> {
+    let integrity = packument
+        .get("versions")
+        .and_then(|v| v.get(version))
+        .and_then(|v| v.get("dist"))
+        .and_then(|d| d.get("integrity"))
+        .and_then(Value::as_str);
+    integrity
+        .map(|s| Sha512::from_integrity(s).map(NativeHash::Npm))
+        .transpose()
 }
 
 /// A version's publish time, as the raw RFC 3339 string from the full
@@ -121,12 +128,13 @@ mod tests {
         let packument = doc.unwrap_or(Value::Null);
         assert_eq!(
             version_integrity(&packument, "1.3.0"),
-            Some(NativeHash::Integrity("sha512-abc".to_string()))
+            Err(HashError::BadBase64("abc".to_string())),
+            "a truncated digest is refused, not recorded"
         );
         assert_eq!(
             version_published_at(&packument, "1.3.0"),
             Some("2015-02-24T16:54:33.291Z".to_string())
         );
-        assert_eq!(version_integrity(&packument, "9.9.9"), None);
+        assert_eq!(version_integrity(&packument, "9.9.9"), Ok(None));
     }
 }
