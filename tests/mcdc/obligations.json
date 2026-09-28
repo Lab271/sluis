@@ -820,20 +820,20 @@
     "wildcard_risk": false
   },
   {
-    "id": "refusal_status_2479083a",
+    "id": "refusal_status_c2e176cc",
     "file": "crates/sluis-core/src/refusal.rs",
-    "line": 32,
-    "decision": "match self {\n            Reason::Unreachable | Reason::Timeout => 502,\n            Reason::NotFound => 404,\n            Reason::ProtocolVersionMismatch => 400,\n            Reason::MethodNotAllowed => 405,\n        }",
+    "line": 34,
+    "decision": "match self {\n            Reason::Unreachable | Reason::Timeout | Reason::UpstreamError => 502,\n            Reason::NotFound => 404,\n            Reason::ProtocolVersionMismatch => 400,\n            Reason::MethodNotAllowed => 405,\n        }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
     "wildcard_risk": false
   },
   {
-    "id": "refusal_reason_phrase_1273b003",
+    "id": "refusal_reason_phrase_eee29615",
     "file": "crates/sluis-core/src/refusal.rs",
-    "line": 43,
-    "decision": "match self {\n            Reason::Unreachable | Reason::Timeout => \"Bad Gateway\",\n            Reason::NotFound => \"Not Found\",\n            Reason::ProtocolVersionMismatch => \"Bad Request\",\n            Reason::MethodNotAllowed => \"Method Not Allowed\",\n        }",
+    "line": 45,
+    "decision": "match self {\n            Reason::Unreachable | Reason::Timeout | Reason::UpstreamError => \"Bad Gateway\",\n            Reason::NotFound => \"Not Found\",\n            Reason::ProtocolVersionMismatch => \"Bad Request\",\n            Reason::MethodNotAllowed => \"Method Not Allowed\",\n        }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
@@ -842,7 +842,7 @@
   {
     "id": "refusal_unreachable_9e63d493",
     "file": "crates/sluis-core/src/refusal.rs",
-    "line": 72,
+    "line": 74,
     "decision": "match error {\n            FetchError::Timeout => (Reason::Timeout, \"it didn't answer in time\".to_string()),\n            FetchError::Resolve(e) => (\n                Reason::Unreachable,\n                format!(\"its name didn't resolve ({e})\"),\n            ),\n            FetchError::Connect(e) => (Reason::Unreachable, format!(\"the connection failed ({e})\")),\n            FetchError::Tls(e) => (Reason::Unreachable, format!(\"TLS failed ({e})\")),\n            FetchError::Io(e) => (Reason::Unreachable, format!(\"the exchange failed ({e})\")),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -852,7 +852,7 @@
   {
     "id": "refusal_into_response_for_1903f4f0",
     "file": "crates/sluis-core/src/refusal.rs",
-    "line": 122,
+    "line": 140,
     "decision": "match registry {\n            Some(Registry::Npm) => json_error(\n                self.reason.status(),\n                self.reason.reason_phrase(),\n                &self.message,\n            ),\n            _ => self.into_response(),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -862,7 +862,7 @@
   {
     "id": "refusal_json_error_c1402984",
     "file": "crates/sluis-core/src/refusal.rs",
-    "line": 139,
+    "line": 157,
     "decision": "match c {\n            '\"' => body.push_str(\"\\\\\\\"\"),\n            '\\\\' => body.push_str(\"\\\\\\\\\"),\n            '\\n' => body.push_str(\"\\\\n\"),\n            '\\r' => body.push_str(\"\\\\r\"),\n            '\\t' => body.push_str(\"\\\\t\"),\n            c if (c as u32) < 0x20 => body.push_str(&format!(\"\\\\u{:04x}\", c as u32)),\n            c => body.push(c),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -872,7 +872,7 @@
   {
     "id": "refusal_json_error_8b755d63",
     "file": "crates/sluis-core/src/refusal.rs",
-    "line": 145,
+    "line": 163,
     "decision": "(c as u32) < 0x20",
     "conditions": 1,
     "vectors_required": 2,
@@ -1260,9 +1260,19 @@
     "wildcard_risk": false
   },
   {
+    "id": "upstream_cargo_download_origin_d0871247",
+    "file": "crates/sluis-core/src/upstream.rs",
+    "line": 153,
+    "decision": "origin == Origin::default_for(Registry::Cargo)",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
     "id": "upstream_handle_5d264d83",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 150,
+    "line": 167,
     "decision": "let Err(refusal) = require_get(&request).and_then(|()| check_version(&request))",
     "conditions": 1,
     "vectors_required": 2,
@@ -1270,20 +1280,20 @@
     "wildcard_risk": false
   },
   {
-    "id": "upstream_handle_0496cc73",
+    "id": "upstream_handle_69c22a89",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 157,
-    "decision": "match registry {\n            Registry::Cargo => match cargo::route(rest) {\n                Some(cargo::Route::Index(path)) => {\n                    self.fetch_from(registry, &self.origin(registry), &path, &request)\n                }\n                Some(cargo::Route::Download(path)) => {\n                    let origin = Origin {\n                        tls: true,\n                        host: cargo::DOWNLOAD_HOST.to_string(),\n                        port: 443,\n                    };\n                    self.fetch_from(registry, &origin, &path, &request)\n                }\n                // `config.json` is answered by the downstream layer, which\n                // knows its own address; it never reaches layer 1.\n                Some(cargo::Route::Config) | None => {\n                    Refusal::not_found(\"sluis upstream: not a cargo path\\n\".to_string())\n                        .into_response_for(Some(registry))\n                }\n            },\n            Registry::Npm => match npm::route(rest) {\n                Some(npm::Route::Packument(path) | npm::Route::Tarball(path)) => {\n                    self.fetch_from(registry, &self.origin(registry), &path, &request)\n                }\n                None => Refusal::not_found(\"sluis upstream: not an npm path\\n\".to_string())\n                    .into_response_for(Some(registry)),\n            },\n        }",
+    "line": 174,
+    "decision": "match registry {\n            Registry::Cargo => match cargo::route(rest) {\n                Some(cargo::Route::Index(path)) => {\n                    self.fetch_from(registry, &self.origin(registry), &path, &request)\n                }\n                Some(cargo::Route::Download(path)) => {\n                    self.fetch_from(registry, &self.cargo_download_origin(), &path, &request)\n                }\n                // `config.json` is answered by the downstream layer, which\n                // knows its own address; it never reaches layer 1.\n                Some(cargo::Route::Config) | None => {\n                    Refusal::not_found(\"sluis upstream: not a cargo path\\n\".to_string())\n                        .into_response_for(Some(registry))\n                }\n            },\n            Registry::Npm => match npm::route(rest) {\n                Some(npm::Route::Packument(path) | npm::Route::Tarball(path)) => {\n                    self.fetch_from(registry, &self.origin(registry), &path, &request)\n                }\n                None => Refusal::not_found(\"sluis upstream: not an npm path\\n\".to_string())\n                    .into_response_for(Some(registry)),\n            },\n        }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
     "wildcard_risk": false
   },
   {
-    "id": "upstream_handle_b907c39b",
+    "id": "upstream_handle_c2b29830",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 158,
-    "decision": "match cargo::route(rest) {\n                Some(cargo::Route::Index(path)) => {\n                    self.fetch_from(registry, &self.origin(registry), &path, &request)\n                }\n                Some(cargo::Route::Download(path)) => {\n                    let origin = Origin {\n                        tls: true,\n                        host: cargo::DOWNLOAD_HOST.to_string(),\n                        port: 443,\n                    };\n                    self.fetch_from(registry, &origin, &path, &request)\n                }\n                // `config.json` is answered by the downstream layer, which\n                // knows its own address; it never reaches layer 1.\n                Some(cargo::Route::Config) | None => {\n                    Refusal::not_found(\"sluis upstream: not a cargo path\\n\".to_string())\n                        .into_response_for(Some(registry))\n                }\n            }",
+    "line": 175,
+    "decision": "match cargo::route(rest) {\n                Some(cargo::Route::Index(path)) => {\n                    self.fetch_from(registry, &self.origin(registry), &path, &request)\n                }\n                Some(cargo::Route::Download(path)) => {\n                    self.fetch_from(registry, &self.cargo_download_origin(), &path, &request)\n                }\n                // `config.json` is answered by the downstream layer, which\n                // knows its own address; it never reaches layer 1.\n                Some(cargo::Route::Config) | None => {\n                    Refusal::not_found(\"sluis upstream: not a cargo path\\n\".to_string())\n                        .into_response_for(Some(registry))\n                }\n            }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
@@ -1292,7 +1302,7 @@
   {
     "id": "upstream_handle_3d9b20eb",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 177,
+    "line": 189,
     "decision": "match npm::route(rest) {\n                Some(npm::Route::Packument(path) | npm::Route::Tarball(path)) => {\n                    self.fetch_from(registry, &self.origin(registry), &path, &request)\n                }\n                None => Refusal::not_found(\"sluis upstream: not an npm path\\n\".to_string())\n                    .into_response_for(Some(registry)),\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -1302,7 +1312,7 @@
   {
     "id": "upstream_fetch_from_c3dac83d",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 197,
+    "line": 209,
     "decision": "origin.tls",
     "conditions": 1,
     "vectors_required": 2,
@@ -1310,13 +1320,23 @@
     "wildcard_risk": false
   },
   {
-    "id": "upstream_fetch_from_10aca367",
+    "id": "upstream_fetch_from_9d1703b7",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 209,
-    "decision": "match result {\n            Ok(response) => {\n                let mut response = pass_back(response);\n                response\n                    .headers\n                    .push((PROTOCOL_HEADER.to_string(), PROTOCOL_VERSION.to_string()));\n                response\n            }\n            Err(e) => Refusal::unreachable(\n                \"sluis upstream\",\n                &format!(\"the {} registry\", registry.name()),\n                &origin.url(),\n                &e,\n            )\n            .into_response_for(Some(registry)),\n        }",
+    "line": 221,
+    "decision": "match result {\n            Ok(response) if response.status >= 500 => Refusal::upstream_error(\n                \"sluis upstream\",\n                &format!(\"the {} registry\", registry.name()),\n                &origin.url(),\n                response.status,\n                &response.reason,\n            )\n            .into_response_for(Some(registry)),\n            Ok(response) => {\n                let mut response = pass_back(response);\n                response\n                    .headers\n                    .push((PROTOCOL_HEADER.to_string(), PROTOCOL_VERSION.to_string()));\n                response\n            }\n            Err(e) => Refusal::unreachable(\n                \"sluis upstream\",\n                &format!(\"the {} registry\", registry.name()),\n                &origin.url(),\n                &e,\n            )\n            .into_response_for(Some(registry)),\n        }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "upstream_fetch_from_cad72daa",
+    "file": "crates/sluis-core/src/upstream.rs",
+    "line": 222,
+    "decision": "response.status >= 500",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
     "wildcard_risk": false
   },
   {

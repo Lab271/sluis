@@ -14,6 +14,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `uv.lock` canonical while routing through the proxy. The choice between a
   stable sluis index URL in the lockfile and an `HTTPS_PROXY`-style mode goes
   to an ADR before E5.
+- A local test server for adversarial upstreams (E2-S4, #36): committed
+  cargo and npm fixtures with their genuine hashes, served genuine,
+  tampered, with a forced status, stalled or truncated, per path.
+
+### Fixed
+
+- `--upstream cargo=…` now moves crate downloads too, not only the index;
+  before, downloads always went to static.crates.io (#36).
+- A registry's 5xx is now an explaining refusal ("the cargo registry at …
+  answered 502 Bad Gateway") instead of its own error page (#36).
+- A stalled registry's refusal now reaches the package manager: each layer
+  waits 5s longer than the one behind it, so layer 1 times out first instead
+  of every layer at once (#36).
 
 ## [0.1.0] - 2026-09-28
 

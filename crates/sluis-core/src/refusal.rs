@@ -17,6 +17,8 @@ pub enum Reason {
     Unreachable,
     /// A neighbour didn't answer within the timeouts.
     Timeout,
+    /// A registry answered, but with a server error (5xx).
+    UpstreamError,
     /// The requested path isn't served by any registry sluis knows.
     NotFound,
     /// The request's inter-layer protocol version doesn't match this layer's.
@@ -30,7 +32,7 @@ impl Reason {
     #[mvl::total]
     pub fn status(&self) -> u16 {
         match self {
-            Reason::Unreachable | Reason::Timeout => 502,
+            Reason::Unreachable | Reason::Timeout | Reason::UpstreamError => 502,
             Reason::NotFound => 404,
             Reason::ProtocolVersionMismatch => 400,
             Reason::MethodNotAllowed => 405,
@@ -41,7 +43,7 @@ impl Reason {
     #[mvl::total]
     fn reason_phrase(&self) -> &'static str {
         match self {
-            Reason::Unreachable | Reason::Timeout => "Bad Gateway",
+            Reason::Unreachable | Reason::Timeout | Reason::UpstreamError => "Bad Gateway",
             Reason::NotFound => "Not Found",
             Reason::ProtocolVersionMismatch => "Bad Request",
             Reason::MethodNotAllowed => "Method Not Allowed",
@@ -82,6 +84,22 @@ impl Refusal {
         Refusal::new(
             reason,
             format!("{prefix}: {who} at {where_} is unreachable: {why}\n"),
+        )
+    }
+
+    /// A registry `who` at `where_` answered with a server error. Its own body
+    /// is dropped: the developer reads which registry failed and how.
+    #[mvl::total]
+    pub fn upstream_error(
+        prefix: &str,
+        who: &str,
+        where_: &str,
+        status: u16,
+        phrase: &str,
+    ) -> Refusal {
+        Refusal::new(
+            Reason::UpstreamError,
+            format!("{prefix}: {who} at {where_} answered {status} {phrase}\n"),
         )
     }
 
@@ -164,6 +182,7 @@ mod tests {
     fn each_reason_gets_its_status() {
         assert_eq!(Reason::Unreachable.status(), 502);
         assert_eq!(Reason::Timeout.status(), 502);
+        assert_eq!(Reason::UpstreamError.status(), 502);
         assert_eq!(Reason::NotFound.status(), 404);
         assert_eq!(Reason::ProtocolVersionMismatch.status(), 400);
         assert_eq!(Reason::MethodNotAllowed.status(), 405);

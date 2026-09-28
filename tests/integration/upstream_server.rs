@@ -1,0 +1,222 @@
+//! A local stand-in for crates.io and the npm registry (E2-S4, ADR-0005), for
+//! the cases the real registries can't produce on demand: tampered bytes
+//! behind genuine metadata, forced errors, stalls and truncated bodies.
+//! Test-only; `sluis dev --upstream cargo=… --upstream npm=…` points at it.
+//!
+//! It serves committed fixtures (real crates and packages with their genuine
+//! hashes) at the paths layer 1 asks for, and a [`Scenario`] per path decides
+//! how each is answered.
+
+use sluis_core::http::Limits;
+use sluis_core::http::request::{parse_request_head, read_request_head};
+use std::collections::HashMap;
+use std::io::{BufReader, Write};
+use std::net::{Shutdown, TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+/// cfg-if 1.0.0's sparse index file, as layer 1 asks for it.
+pub const CARGO_INDEX: &str = "/cf/g-/cfg-if";
+/// The cfg-if 1.0.0 crate, as layer 1 asks for it.
+pub const CARGO_CRATE: &str = "/crates/cfg-if/cfg-if-1.0.0.crate";
+/// The ms packument, trimmed to 2.1.3.
+pub const NPM_PACKUMENT: &str = "/ms";
+/// The ms 2.1.3 tarball.
+pub const NPM_TARBALL: &str = "/ms/-/ms-2.1.3.tgz";
+
+/// Each fixture: its path, content type and the real bytes, whose hashes are
+/// the ones in the committed index line and packument.
+const FIXTURES: [(&str, &str, &[u8]); 4] = [
+    (
+        CARGO_INDEX,
+        "text/plain",
+        include_bytes!("../fixtures/registry/cargo/cfg-if.index"),
+    ),
+    (
+        CARGO_CRATE,
+        "application/octet-stream",
+        include_bytes!("../fixtures/registry/cargo/cfg-if-1.0.0.crate"),
+    ),
+    (
+        NPM_PACKUMENT,
+        "application/json",
+        include_bytes!("../fixtures/registry/npm/ms.json"),
+    ),
+    (
+        NPM_TARBALL,
+        "application/octet-stream",
+        include_bytes!("../fixtures/registry/npm/ms-2.1.3.tgz"),
+    ),
+];
+
+/// The genuine bytes of a fixture, for assertions.
+pub fn fixture(path: &str) -> &'static [u8] {
+    FIXTURES
+        .iter()
+        .find(|(p, _, _)| *p == path)
+        .map(|(_, _, bytes)| *bytes)
+        .unwrap_or_default()
+}
+
+/// How the server answers one path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scenario {
+    /// The fixture as it is.
+    Genuine,
+    /// The fixture with its last byte flipped: same length, wrong hash.
+    Tampered,
+    /// This status and a short body, instead of the fixture.
+    Status(u16),
+    /// Accepts the request and never answers, until the server stops.
+    Stall,
+    /// The full `Content-Length`, half the body, then the connection closes.
+    Truncated,
+}
+
+/// The server: listens on an ephemeral loopback port until dropped.
+pub struct UpstreamServer {
+    port: u16,
+    scenarios: Arc<Mutex<HashMap<String, Scenario>>>,
+    stop: Arc<AtomicBool>,
+}
+
+impl UpstreamServer {
+    /// Start serving every fixture genuinely.
+    pub fn start() -> UpstreamServer {
+        let listener = match TcpListener::bind("127.0.0.1:0") {
+            Ok(l) => l,
+            Err(e) => unreachable!("test server can't bind: {e}"),
+        };
+        let port = match listener.local_addr() {
+            Ok(a) => a.port(),
+            Err(e) => unreachable!("test server has no address: {e}"),
+        };
+        let scenarios: Arc<Mutex<HashMap<String, Scenario>>> = Arc::default();
+        let stop = Arc::new(AtomicBool::new(false));
+        let (accept_scenarios, accept_stop) = (Arc::clone(&scenarios), Arc::clone(&stop));
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                if accept_stop.load(Ordering::SeqCst) {
+                    return;
+                }
+                let Ok(stream) = stream else { continue };
+                let (scenarios, stop) = (Arc::clone(&accept_scenarios), Arc::clone(&accept_stop));
+                std::thread::spawn(move || answer(stream, &scenarios, &stop));
+            }
+        });
+        UpstreamServer {
+            port,
+            scenarios,
+            stop,
+        }
+    }
+
+    /// The loopback port it listens on.
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+
+    /// The origin to pass to `--upstream`.
+    pub fn origin(&self) -> String {
+        format!("http://127.0.0.1:{}", self.port)
+    }
+
+    /// Answer `path` according to `scenario` from now on.
+    pub fn set(&self, path: &str, scenario: Scenario) {
+        if let Ok(mut s) = self.scenarios.lock() {
+            s.insert(path.to_string(), scenario);
+        }
+    }
+}
+
+impl Drop for UpstreamServer {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        // Wake the accept loop so it sees the flag and exits.
+        if TcpStream::connect(("127.0.0.1", self.port)).is_err() {}
+    }
+}
+
+fn answer(mut stream: TcpStream, scenarios: &Mutex<HashMap<String, Scenario>>, stop: &AtomicBool) {
+    let limits = Limits::standard();
+    let head = {
+        let mut reader = BufReader::new(&stream);
+        read_request_head(&mut reader, &limits)
+    };
+    let Ok(request) = head.and_then(|h| parse_request_head(&h, &limits)) else {
+        return;
+    };
+    let scenario = scenarios
+        .lock()
+        .ok()
+        .and_then(|s| s.get(&request.path).copied())
+        .unwrap_or(Scenario::Genuine);
+    let Some((_, content_type, bytes)) = FIXTURES.iter().find(|(p, _, _)| *p == request.path)
+    else {
+        write(
+            &mut stream,
+            404,
+            "text/plain",
+            b"test server: no such fixture\n",
+            None,
+        );
+        return;
+    };
+    match scenario {
+        Scenario::Genuine => write(&mut stream, 200, content_type, bytes, None),
+        Scenario::Tampered => {
+            let mut tampered = bytes.to_vec();
+            if let Some(last) = tampered.last_mut() {
+                *last ^= 0xff;
+            }
+            write(&mut stream, 200, content_type, &tampered, None);
+        }
+        Scenario::Status(status) => write(
+            &mut stream,
+            status,
+            "text/plain",
+            b"test server: forced status\n",
+            None,
+        ),
+        Scenario::Stall => {
+            while !stop.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+        Scenario::Truncated => {
+            let half = bytes.get(..bytes.len() / 2).unwrap_or_default();
+            write(&mut stream, 200, content_type, half, Some(bytes.len()));
+            if stream.shutdown(Shutdown::Both).is_err() {}
+        }
+    }
+}
+
+/// Write a response; `claimed_length` overrides the `Content-Length` sent.
+fn write(
+    stream: &mut TcpStream,
+    status: u16,
+    content_type: &str,
+    body: &[u8],
+    claimed_length: Option<usize>,
+) {
+    let reason = match status {
+        200 => "OK",
+        404 => "Not Found",
+        502 => "Bad Gateway",
+        503 => "Service Unavailable",
+        _ => "Test Status",
+    };
+    let head = format!(
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        claimed_length.unwrap_or(body.len())
+    );
+    if stream
+        .write_all(head.as_bytes())
+        .and_then(|()| stream.write_all(body))
+        .and_then(|()| stream.flush())
+        .is_err()
+    {
+        // The client went away; nothing left to do.
+    }
+}

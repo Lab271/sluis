@@ -319,3 +319,26 @@ fn an_unreachable_upstream_fails_to_connect() {
         "got {result:?}"
     );
 }
+
+#[test]
+fn each_layer_in_front_waits_longer_than_the_one_behind() {
+    let inner = Limits::standard();
+    let outer = inner.in_front();
+    assert!(outer.io_timeout > inner.io_timeout);
+    assert!(outer.total_timeout > inner.total_timeout);
+    assert_eq!(
+        (
+            outer.max_head_bytes,
+            outer.max_headers,
+            outer.max_body_bytes,
+            outer.connect_timeout
+        ),
+        (
+            inner.max_head_bytes,
+            inner.max_headers,
+            inner.max_body_bytes,
+            inner.connect_timeout
+        ),
+        "only the waiting changes"
+    );
+}

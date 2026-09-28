@@ -144,6 +144,23 @@ impl Upstream {
             .unwrap_or_else(|| Origin::default_for(registry))
     }
 
+    /// Where crate files are fetched from: static.crates.io, unless cargo was
+    /// pointed at another origin, which then serves downloads as well as the
+    /// index (a test server, or an internal registry).
+    #[mvl::total]
+    fn cargo_download_origin(&self) -> Origin {
+        let origin = self.origin(Registry::Cargo);
+        if origin == Origin::default_for(Registry::Cargo) {
+            Origin {
+                tls: true,
+                host: cargo::DOWNLOAD_HOST.to_string(),
+                port: 443,
+            }
+        } else {
+            origin
+        }
+    }
+
     /// Answer a request from layer 2.
     #[mvl::partial]
     pub fn handle(&self, request: RequestHead) -> Response {
@@ -160,12 +177,7 @@ impl Upstream {
                     self.fetch_from(registry, &self.origin(registry), &path, &request)
                 }
                 Some(cargo::Route::Download(path)) => {
-                    let origin = Origin {
-                        tls: true,
-                        host: cargo::DOWNLOAD_HOST.to_string(),
-                        port: 443,
-                    };
-                    self.fetch_from(registry, &origin, &path, &request)
+                    self.fetch_from(registry, &self.cargo_download_origin(), &path, &request)
                 }
                 // `config.json` is answered by the downstream layer, which
                 // knows its own address; it never reaches layer 1.
@@ -207,6 +219,14 @@ impl Upstream {
             fetch_plain(&origin.host, origin.port, path, &headers, &self.limits)
         };
         match result {
+            Ok(response) if response.status >= 500 => Refusal::upstream_error(
+                "sluis upstream",
+                &format!("the {} registry", registry.name()),
+                &origin.url(),
+                response.status,
+                &response.reason,
+            )
+            .into_response_for(Some(registry)),
             Ok(response) => {
                 let mut response = pass_back(response);
                 response
