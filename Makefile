@@ -32,6 +32,13 @@ test-integration: ## Integration tests
 	cargo test --locked --test integration
 test-slow: ## Slow adversarial tests (macOS only, ~60s each)
 	cargo test --locked --test integration -- --ignored
+test-mcdc: ## MC/DC discharge report (VERBOSE=1 for detail)
+	@command -v cargo-mvl-mcdc >/dev/null 2>&1 || { \
+		echo "cargo-mvl-mcdc not found — install with: make tools"; \
+		exit 1; \
+	}
+	cargo-mvl-mcdc harvest --obligations=tests/mcdc/obligations.json --run-dir=. 2>/dev/null \
+		| python3 tools/mcdc_report.py $(if $(filter 1,$(VERBOSE)),--verbose,)
 
 ##@ Code quality
 
@@ -45,9 +52,9 @@ mvl-check: ## mvl-rust gate
 
 ##@ MC/DC coverage
 
-# Every product source file, same set mvl-check gates (ADR-0011). Prep jobs
-# (regenerate, freshness check) are separate from test-mcdc's discharge
-# report, which reads the committed snapshot as-is and runs as part of test.
+# Every product source file, same set mvl-check gates (ADR-0011). These are
+# prep jobs (regenerate, freshness check); the discharge report itself
+# (test-mcdc) lives in the Tests section and runs as part of make test.
 mcdc-obligations: ## Regenerate the MC/DC obligations snapshot
 	@command -v cargo-mvl-mcdc >/dev/null 2>&1 || { \
 		echo "cargo-mvl-mcdc not found — install with: make tools"; \
@@ -62,14 +69,6 @@ check-mcdc-fresh: ## Obligations snapshot matches a fresh scan
 		&& cmp -s target/obligations.fresh.json tests/mcdc/obligations.json \
 		&& echo "check-mcdc-fresh: snapshot is current" \
 		|| { echo "check-mcdc-fresh: tests/mcdc/obligations.json is stale — run make mcdc-obligations and commit it"; exit 1; }
-
-test-mcdc: ## MC/DC discharge report (VERBOSE=1 for detail)
-	@command -v cargo-mvl-mcdc >/dev/null 2>&1 || { \
-		echo "cargo-mvl-mcdc not found — install with: make tools"; \
-		exit 1; \
-	}
-	cargo-mvl-mcdc harvest --obligations=tests/mcdc/obligations.json --run-dir=. 2>/dev/null \
-		| python3 tools/mcdc_report.py $(if $(filter 1,$(VERBOSE)),--verbose,)
 
 ##@ Supply chain
 
