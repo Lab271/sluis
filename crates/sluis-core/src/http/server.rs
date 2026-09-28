@@ -45,6 +45,9 @@ where
     if stream.set_read_timeout(Some(limits.io_timeout)).is_err() {
         return;
     }
+    if stream.set_write_timeout(Some(limits.io_timeout)).is_err() {
+        return;
+    }
     let head = {
         let mut reader = BufReader::new(&stream);
         read_request_head(&mut reader, limits)

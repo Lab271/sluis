@@ -54,9 +54,15 @@ pub fn read_response<R: BufRead>(
     head_only: bool,
 ) -> io::Result<Response> {
     let mut status_line = String::new();
-    reader.read_line(&mut status_line)?;
+    if reader.read_line(&mut status_line)? == 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::UnexpectedEof,
+            "eof before status line",
+        ));
+    }
     let (status, reason) = parse_status_line(&status_line)?;
     let headers = read_headers(reader, limits)?;
+    reject_smuggling(&headers)?;
     let response = Response {
         status,
         reason,
@@ -87,6 +93,34 @@ pub fn read_response<R: BufRead>(
         read_to_close(reader, limits.max_body_bytes)?
     };
     Ok(Response { body, ..response })
+}
+
+/// Reject a response smuggling attempt (RFC 9112 section 6.3): both
+/// `Content-Length` and `Transfer-Encoding` present, or multiple
+/// `Content-Length` headers with different values.
+#[mvl::total]
+fn reject_smuggling(headers: &[(String, String)]) -> io::Result<()> {
+    let has_transfer_encoding = headers
+        .iter()
+        .any(|(k, _)| k.eq_ignore_ascii_case("transfer-encoding"));
+    let mut content_lengths = headers
+        .iter()
+        .filter(|(k, _)| k.eq_ignore_ascii_case("content-length"))
+        .map(|(_, v)| v.trim());
+    let Some(first) = content_lengths.next() else {
+        return Ok(());
+    };
+    if has_transfer_encoding {
+        return Err(invalid(
+            "response carries both Content-Length and Transfer-Encoding".to_string(),
+        ));
+    }
+    if content_lengths.any(|v| v != first) {
+        return Err(invalid(
+            "response carries multiple different Content-Length values".to_string(),
+        ));
+    }
+    Ok(())
 }
 
 /// Read header lines up to the blank line, within the head limits.

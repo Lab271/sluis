@@ -42,6 +42,10 @@ pub enum HeadError {
     MalformedHeader(String),
     /// The head exceeded the size limit.
     TooLarge,
+    /// Both `Content-Length` and `Transfer-Encoding` were present, or
+    /// `Content-Length` was repeated with different values (RFC 9112 section
+    /// 6.3): a request smuggling attempt.
+    Smuggling,
     /// The peer closed the connection before the head ended.
     Closed,
     /// A read failed.
@@ -89,11 +93,33 @@ pub fn parse_request_head(head: &str, limits: &Limits) -> Result<RequestHead, He
         }
         headers.push((name.to_string(), value.trim().to_string()));
     }
+    reject_smuggling(&headers)?;
     Ok(RequestHead {
         method: method.to_string(),
         path: path.to_string(),
         headers,
     })
+}
+
+/// Reject a request smuggling attempt (RFC 9112 section 6.3): both
+/// `Content-Length` and `Transfer-Encoding` present, or multiple
+/// `Content-Length` headers with different values.
+#[mvl::total]
+fn reject_smuggling(headers: &[(String, String)]) -> Result<(), HeadError> {
+    let has_transfer_encoding = headers
+        .iter()
+        .any(|(k, _)| k.eq_ignore_ascii_case("transfer-encoding"));
+    let mut content_lengths = headers
+        .iter()
+        .filter(|(k, _)| k.eq_ignore_ascii_case("content-length"))
+        .map(|(_, v)| v.trim());
+    let Some(first) = content_lengths.next() else {
+        return Ok(());
+    };
+    if has_transfer_encoding || content_lengths.any(|v| v != first) {
+        return Err(HeadError::Smuggling);
+    }
+    Ok(())
 }
 
 /// Read a request head from a client, up to and excluding the blank line that

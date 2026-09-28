@@ -40,6 +40,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - The README's cargo quick-start example pointed the sparse registry at
   `/cargo/` instead of `/cargo/index/`, so `cargo build` couldn't resolve
   `config.json` through a real `sluis dev`.
+- Pre-release review (#33): HTTP request/response smuggling guard (reject
+  `Content-Length` + `Transfer-Encoding` together, or differing duplicate
+  `Content-Length` values); a write timeout on server sockets, alongside
+  the existing read timeout; a length cap on chunk-size and trailer lines,
+  and a bound on trailer count; `read_response` now classifies EOF before
+  the status line the same way `read_request_head` already did; `--upstream`
+  now warns to stderr when pointed at a non-loopback plaintext origin;
+  `Origin::parse` now handles bracketed IPv6 literals (`https://[::1]:8443`).
+
+### Known limitations
+
+- Universal-hash verification (`hash.rs`) is implemented and unit-tested but
+  not yet wired into the fetch path: the content-addressed store (`store.rs`)
+  is a stub for a later milestone (#33). `sluis dev` forwards bytes from
+  upstream to client without checking them against the registry's native
+  hash. Track in #33.
 
 ### Changed
 

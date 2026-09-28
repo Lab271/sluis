@@ -132,8 +132,18 @@
   {
     "id": "http_chunked_decode_chunked_d23069e7",
     "file": "crates/sluis-core/src/http/chunked.rs",
-    "line": 12,
+    "line": 22,
     "decision": "reader.read_line(&mut size_line)? == 0",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "http_chunked_decode_chunked_528e95ef",
+    "file": "crates/sluis-core/src/http/chunked.rs",
+    "line": 28,
+    "decision": "size_line.len() > MAX_SIZE_LINE_BYTES",
     "conditions": 1,
     "vectors_required": 2,
     "compiler_void": false,
@@ -142,7 +152,7 @@
   {
     "id": "http_chunked_decode_chunked_35d003ad",
     "file": "crates/sluis-core/src/http/chunked.rs",
-    "line": 25,
+    "line": 41,
     "decision": "size == 0",
     "conditions": 1,
     "vectors_required": 2,
@@ -152,7 +162,7 @@
   {
     "id": "http_chunked_decode_chunked_5c27a2c8",
     "file": "crates/sluis-core/src/http/chunked.rs",
-    "line": 37,
+    "line": 53,
     "decision": "body.len() != new_len",
     "conditions": 1,
     "vectors_required": 2,
@@ -162,7 +172,7 @@
   {
     "id": "http_chunked_decode_chunked_a5c795e9",
     "file": "crates/sluis-core/src/http/chunked.rs",
-    "line": 42,
+    "line": 58,
     "decision": "&crlf != b\"\\r\\n\"",
     "conditions": 1,
     "vectors_required": 2,
@@ -172,10 +182,20 @@
   {
     "id": "http_chunked_skip_trailers_ec7a73bd",
     "file": "crates/sluis-core/src/http/chunked.rs",
-    "line": 56,
+    "line": 73,
     "decision": "reader.read_line(&mut trailer)? == 0 || trailer.trim_end().is_empty()",
     "conditions": 2,
     "vectors_required": 3,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "http_chunked_skip_trailers_a7585fe6",
+    "file": "crates/sluis-core/src/http/chunked.rs",
+    "line": 76,
+    "decision": "trailer.len() > MAX_TRAILER_LINE_BYTES",
+    "conditions": 1,
+    "vectors_required": 2,
     "compiler_void": false,
     "wildcard_risk": false
   },
@@ -212,7 +232,7 @@
   {
     "id": "http_request_parse_request_head_24e1813d",
     "file": "crates/sluis-core/src/http/request.rs",
-    "line": 76,
+    "line": 80,
     "decision": "parts.next().is_some() || !(version == \"HTTP/1.1\" || version == \"HTTP/1.0\")",
     "conditions": 2,
     "vectors_required": 3,
@@ -222,7 +242,7 @@
   {
     "id": "http_request_parse_request_head_4f09753a",
     "file": "crates/sluis-core/src/http/request.rs",
-    "line": 81,
+    "line": 85,
     "decision": "headers.len() >= limits.max_headers",
     "conditions": 1,
     "vectors_required": 2,
@@ -232,8 +252,18 @@
   {
     "id": "http_request_parse_request_head_a9cae84d",
     "file": "crates/sluis-core/src/http/request.rs",
-    "line": 87,
+    "line": 91,
     "decision": "name.is_empty() || !name.chars().all(is_token_char)",
+    "conditions": 2,
+    "vectors_required": 3,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "http_request_reject_smuggling_9ef0b4b3",
+    "file": "crates/sluis-core/src/http/request.rs",
+    "line": 119,
+    "decision": "has_transfer_encoding || content_lengths.any(|v| v != first)",
     "conditions": 2,
     "vectors_required": 3,
     "compiler_void": false,
@@ -242,7 +272,7 @@
   {
     "id": "http_request_read_request_head_01b7c5b2",
     "file": "crates/sluis-core/src/http/request.rs",
-    "line": 109,
+    "line": 135,
     "decision": "n == 0",
     "conditions": 1,
     "vectors_required": 2,
@@ -252,7 +282,7 @@
   {
     "id": "http_request_read_request_head_ef219db7",
     "file": "crates/sluis-core/src/http/request.rs",
-    "line": 116,
+    "line": 142,
     "decision": "total > limits.max_head_bytes",
     "conditions": 1,
     "vectors_required": 2,
@@ -262,7 +292,7 @@
   {
     "id": "http_request_read_request_head_74a25cd7",
     "file": "crates/sluis-core/src/http/request.rs",
-    "line": 119,
+    "line": 145,
     "decision": "line == \"\\r\\n\" || line == \"\\n\"",
     "conditions": 2,
     "vectors_required": 3,
@@ -280,9 +310,19 @@
     "wildcard_risk": false
   },
   {
+    "id": "http_response_read_response_733f1ace",
+    "file": "crates/sluis-core/src/http/response.rs",
+    "line": 57,
+    "decision": "reader.read_line(&mut status_line)? == 0",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
     "id": "http_response_read_response_ac8998f4",
     "file": "crates/sluis-core/src/http/response.rs",
-    "line": 67,
+    "line": 73,
     "decision": "no_body",
     "conditions": 1,
     "vectors_required": 2,
@@ -292,7 +332,7 @@
   {
     "id": "http_response_read_response_7c0ad676",
     "file": "crates/sluis-core/src/http/response.rs",
-    "line": 70,
+    "line": 76,
     "decision": "response\n        .header(\"transfer-encoding\")\n        .is_some_and(|v| v.eq_ignore_ascii_case(\"chunked\"))",
     "conditions": 1,
     "vectors_required": 2,
@@ -302,7 +342,7 @@
   {
     "id": "http_response_read_response_60638544",
     "file": "crates/sluis-core/src/http/response.rs",
-    "line": 75,
+    "line": 81,
     "decision": "let Some(len) = response.header(\"content-length\")",
     "conditions": 1,
     "vectors_required": 2,
@@ -312,8 +352,28 @@
   {
     "id": "http_response_read_response_dc7b094d",
     "file": "crates/sluis-core/src/http/response.rs",
-    "line": 80,
+    "line": 86,
     "decision": "len > limits.max_body_bytes",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "http_response_reject_smuggling_82ab0dda",
+    "file": "crates/sluis-core/src/http/response.rs",
+    "line": 113,
+    "decision": "has_transfer_encoding",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "http_response_reject_smuggling_a4d25223",
+    "file": "crates/sluis-core/src/http/response.rs",
+    "line": 118,
+    "decision": "content_lengths.any(|v| v != first)",
     "conditions": 1,
     "vectors_required": 2,
     "compiler_void": false,
@@ -322,7 +382,7 @@
   {
     "id": "http_response_read_headers_53e09ac0",
     "file": "crates/sluis-core/src/http/response.rs",
-    "line": 99,
+    "line": 133,
     "decision": "reader.read_line(&mut line)? == 0",
     "conditions": 1,
     "vectors_required": 2,
@@ -332,7 +392,7 @@
   {
     "id": "http_response_read_headers_16a8a58a",
     "file": "crates/sluis-core/src/http/response.rs",
-    "line": 110,
+    "line": 144,
     "decision": "line.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -342,7 +402,7 @@
   {
     "id": "http_response_read_headers_4f09753a",
     "file": "crates/sluis-core/src/http/response.rs",
-    "line": 113,
+    "line": 147,
     "decision": "headers.len() >= limits.max_headers",
     "conditions": 1,
     "vectors_required": 2,
@@ -352,7 +412,7 @@
   {
     "id": "http_response_read_headers_e90d6e36",
     "file": "crates/sluis-core/src/http/response.rs",
-    "line": 116,
+    "line": 150,
     "decision": "let Some((k, v)) = line.split_once(':')",
     "conditions": 1,
     "vectors_required": 2,
@@ -362,7 +422,7 @@
   {
     "id": "http_response_read_to_close_07a15527",
     "file": "crates/sluis-core/src/http/response.rs",
-    "line": 131,
+    "line": 165,
     "decision": "match reader.take(limit).read_to_end(&mut body) {\n        Ok(_) => {}\n        Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => {}\n        Err(e) => return Err(e),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -372,7 +432,7 @@
   {
     "id": "http_response_read_to_close_c7eaff2d",
     "file": "crates/sluis-core/src/http/response.rs",
-    "line": 133,
+    "line": 167,
     "decision": "e.kind() == io::ErrorKind::UnexpectedEof",
     "conditions": 1,
     "vectors_required": 2,
@@ -382,7 +442,7 @@
   {
     "id": "http_response_read_to_close_6ceb46ca",
     "file": "crates/sluis-core/src/http/response.rs",
-    "line": 136,
+    "line": 170,
     "decision": "body.len() > max_body_bytes",
     "conditions": 1,
     "vectors_required": 2,
@@ -400,9 +460,19 @@
     "wildcard_risk": false
   },
   {
+    "id": "http_server_handle_f916e2c8",
+    "file": "crates/sluis-core/src/http/server.rs",
+    "line": 48,
+    "decision": "stream.set_write_timeout(Some(limits.io_timeout)).is_err()",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
     "id": "http_server_handle_f21961c9",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 52,
+    "line": 55,
     "decision": "match head.and_then(|h| parse_request_head(&h, limits)) {\n        Ok(request) => handler(request),\n        Err(HeadError::TooLarge | HeadError::TooManyHeaders) => text(\n            431,\n            \"Request Header Fields Too Large\",\n            \"request head too large\\n\",\n        ),\n        Err(HeadError::Closed | HeadError::Io(_)) => return,\n        Err(e) => text(400, \"Bad Request\", &format!(\"bad request: {e:?}\\n\")),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -412,7 +482,7 @@
   {
     "id": "http_server_handle_baa9b4a3",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 62,
+    "line": 65,
     "decision": "write_response(&mut stream, &response).is_err()",
     "conditions": 1,
     "vectors_required": 2,
@@ -720,20 +790,20 @@
     "wildcard_risk": false
   },
   {
-    "id": "protocol_check_version_22307960",
+    "id": "protocol_check_version_354fca8d",
     "file": "crates/sluis-core/src/protocol.rs",
     "line": 32,
-    "decision": "match request.header(PROTOCOL_HEADER) {\n        Some(v) if v.trim() == PROTOCOL_VERSION.to_string() => Ok(()),\n        Some(v) => Err(Refusal::protocol_version_mismatch(format!(\n            \"sluis: protocol version mismatch: this layer speaks {PROTOCOL_HEADER}: {PROTOCOL_VERSION}, the request says {}; upgrade the older side\\n\",\n            v.trim()\n        ))\n        .into_response()),\n        None => Err(Refusal::protocol_version_mismatch(format!(\n            \"sluis: missing {PROTOCOL_HEADER} header; this endpoint only serves another sluis layer\\n\"\n        ))\n        .into_response()),\n    }",
+    "decision": "match request.header(PROTOCOL_HEADER) {\n        Some(v) if v.trim().parse::<u32>() == Ok(PROTOCOL_VERSION) => Ok(()),\n        Some(v) => Err(Refusal::protocol_version_mismatch(format!(\n            \"sluis: protocol version mismatch: this layer speaks {PROTOCOL_HEADER}: {PROTOCOL_VERSION}, the request says {}; upgrade the older side\\n\",\n            v.trim()\n        ))\n        .into_response()),\n        None => Err(Refusal::protocol_version_mismatch(format!(\n            \"sluis: missing {PROTOCOL_HEADER} header; this endpoint only serves another sluis layer\\n\"\n        ))\n        .into_response()),\n    }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
     "wildcard_risk": false
   },
   {
-    "id": "protocol_check_version_4a023f8d",
+    "id": "protocol_check_version_469863b3",
     "file": "crates/sluis-core/src/protocol.rs",
     "line": 33,
-    "decision": "v.trim() == PROTOCOL_VERSION.to_string()",
+    "decision": "v.trim().parse::<u32>() == Ok(PROTOCOL_VERSION)",
     "conditions": 1,
     "vectors_required": 2,
     "compiler_void": false,
@@ -1110,10 +1180,40 @@
     "wildcard_risk": false
   },
   {
-    "id": "upstream_parse_d84b62bb",
+    "id": "upstream_parse_924e3bac",
     "file": "crates/sluis-core/src/upstream.rs",
     "line": 48,
-    "decision": "match rest.rsplit_once(':') {\n            Some((host, port)) => (\n                host,\n                port.parse::<u16>()\n                    .map_err(|_| format!(\"invalid port in origin: {url}\"))?,\n            ),\n            None => (rest, default_port),\n        }",
+    "decision": "let Some(bracketed) = rest.strip_prefix('[')",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "upstream_parse_fbb96be9",
+    "file": "crates/sluis-core/src/upstream.rs",
+    "line": 52,
+    "decision": "match after.strip_prefix(':') {\n                Some(port) => port\n                    .parse::<u16>()\n                    .map_err(|_| format!(\"invalid port in origin: {url}\"))?,\n                None if after.is_empty() => default_port,\n                None => return Err(format!(\"invalid origin: {url}\")),\n            }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "upstream_parse_c5c183cd",
+    "file": "crates/sluis-core/src/upstream.rs",
+    "line": 56,
+    "decision": "after.is_empty()",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "upstream_parse_d84b62bb",
+    "file": "crates/sluis-core/src/upstream.rs",
+    "line": 61,
+    "decision": "match rest.rsplit_once(':') {\n                Some((host, port)) => (\n                    host,\n                    port.parse::<u16>()\n                        .map_err(|_| format!(\"invalid port in origin: {url}\"))?,\n                ),\n                None => (rest, default_port),\n            }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
@@ -1122,7 +1222,7 @@
   {
     "id": "upstream_parse_bde4869f",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 56,
+    "line": 70,
     "decision": "host.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -1132,7 +1232,7 @@
   {
     "id": "upstream_default_for_bf6a0b3b",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 69,
+    "line": 83,
     "decision": "match registry {\n            Registry::Cargo => \"index.crates.io\",\n            Registry::Npm => \"registry.npmjs.org\",\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -1142,8 +1242,18 @@
   {
     "id": "upstream_url_c7fa036c",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 83,
+    "line": 97,
     "decision": "self.tls",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "upstream_url_4160573d",
+    "file": "crates/sluis-core/src/upstream.rs",
+    "line": 98,
+    "decision": "self.host.contains(':')",
     "conditions": 1,
     "vectors_required": 2,
     "compiler_void": false,
@@ -1152,7 +1262,7 @@
   {
     "id": "upstream_handle_5d264d83",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 132,
+    "line": 150,
     "decision": "let Err(refusal) = require_get(&request).and_then(|()| check_version(&request))",
     "conditions": 1,
     "vectors_required": 2,
@@ -1162,7 +1272,7 @@
   {
     "id": "upstream_handle_0496cc73",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 139,
+    "line": 157,
     "decision": "match registry {\n            Registry::Cargo => match cargo::route(rest) {\n                Some(cargo::Route::Index(path)) => {\n                    self.fetch_from(registry, &self.origin(registry), &path, &request)\n                }\n                Some(cargo::Route::Download(path)) => {\n                    let origin = Origin {\n                        tls: true,\n                        host: cargo::DOWNLOAD_HOST.to_string(),\n                        port: 443,\n                    };\n                    self.fetch_from(registry, &origin, &path, &request)\n                }\n                // `config.json` is answered by the downstream layer, which\n                // knows its own address; it never reaches layer 1.\n                Some(cargo::Route::Config) | None => {\n                    Refusal::not_found(\"sluis upstream: not a cargo path\\n\".to_string())\n                        .into_response_for(Some(registry))\n                }\n            },\n            Registry::Npm => match npm::route(rest) {\n                Some(npm::Route::Packument(path) | npm::Route::Tarball(path)) => {\n                    self.fetch_from(registry, &self.origin(registry), &path, &request)\n                }\n                None => Refusal::not_found(\"sluis upstream: not an npm path\\n\".to_string())\n                    .into_response_for(Some(registry)),\n            },\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -1172,7 +1282,7 @@
   {
     "id": "upstream_handle_b907c39b",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 140,
+    "line": 158,
     "decision": "match cargo::route(rest) {\n                Some(cargo::Route::Index(path)) => {\n                    self.fetch_from(registry, &self.origin(registry), &path, &request)\n                }\n                Some(cargo::Route::Download(path)) => {\n                    let origin = Origin {\n                        tls: true,\n                        host: cargo::DOWNLOAD_HOST.to_string(),\n                        port: 443,\n                    };\n                    self.fetch_from(registry, &origin, &path, &request)\n                }\n                // `config.json` is answered by the downstream layer, which\n                // knows its own address; it never reaches layer 1.\n                Some(cargo::Route::Config) | None => {\n                    Refusal::not_found(\"sluis upstream: not a cargo path\\n\".to_string())\n                        .into_response_for(Some(registry))\n                }\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -1182,7 +1292,7 @@
   {
     "id": "upstream_handle_3d9b20eb",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 159,
+    "line": 177,
     "decision": "match npm::route(rest) {\n                Some(npm::Route::Packument(path) | npm::Route::Tarball(path)) => {\n                    self.fetch_from(registry, &self.origin(registry), &path, &request)\n                }\n                None => Refusal::not_found(\"sluis upstream: not an npm path\\n\".to_string())\n                    .into_response_for(Some(registry)),\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -1192,7 +1302,7 @@
   {
     "id": "upstream_fetch_from_c3dac83d",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 179,
+    "line": 197,
     "decision": "origin.tls",
     "conditions": 1,
     "vectors_required": 2,
@@ -1202,7 +1312,7 @@
   {
     "id": "upstream_fetch_from_10aca367",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 191,
+    "line": 209,
     "decision": "match result {\n            Ok(response) => {\n                let mut response = pass_back(response);\n                response\n                    .headers\n                    .push((PROTOCOL_HEADER.to_string(), PROTOCOL_VERSION.to_string()));\n                response\n            }\n            Err(e) => Refusal::unreachable(\n                \"sluis upstream\",\n                &format!(\"the {} registry\", registry.name()),\n                &origin.url(),\n                &e,\n            )\n            .into_response_for(Some(registry)),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -1260,43 +1370,53 @@
     "wildcard_risk": false
   },
   {
-    "id": "cli_dev_command_a043a5b6",
+    "id": "cli_dev_command_02e89505",
     "file": "src/cli/dev.rs",
     "line": 67,
-    "decision": "match parse_options(args) {\n        Ok(o) => o,\n        Err(e) => {\n            if writeln!(stderr, \"sluis dev: {e}\").is_err() {\n                return 2;\n            }\n            return 2;\n        }\n    }",
+    "decision": "match parse_options(args) {\n        Ok(o) => o,\n        Err(e) => return fail(&mut stderr, \"sluis dev\", &e, 2),\n    }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
     "wildcard_risk": false
   },
   {
-    "id": "cli_dev_command_202011ee",
+    "id": "cli_dev_command_02c76ab0",
     "file": "src/cli/dev.rs",
-    "line": 70,
-    "decision": "writeln!(stderr, \"sluis dev: {e}\").is_err()",
-    "conditions": 1,
-    "vectors_required": 2,
-    "compiler_void": false,
-    "wildcard_risk": false
-  },
-  {
-    "id": "cli_dev_command_b358a370",
-    "file": "src/cli/dev.rs",
-    "line": 76,
-    "decision": "match start(&options) {\n        Ok(()) => 0,\n        Err(e) => {\n            if writeln!(stderr, \"sluis dev: {e}\").is_err() {\n                return 1;\n            }\n            1\n        }\n    }",
+    "line": 71,
+    "decision": "match start(&options) {\n        Ok(()) => 0,\n        Err(e) => fail(&mut stderr, \"sluis dev\", &e, 1),\n    }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
     "wildcard_risk": false
   },
   {
-    "id": "cli_dev_command_202011ee_2",
+    "id": "cli_dev_fail_e1aa6501",
     "file": "src/cli/dev.rs",
-    "line": 79,
-    "decision": "writeln!(stderr, \"sluis dev: {e}\").is_err()",
+    "line": 82,
+    "decision": "match writeln!(stderr, \"{prefix}: {message}\") {\n        Ok(()) | Err(_) => {}\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_dev_start_ab7d8486",
+    "file": "src/cli/dev.rs",
+    "line": 101,
+    "decision": "warrants_plaintext_warning(origin)",
     "conditions": 1,
     "vectors_required": 2,
     "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_dev_start_ae1c313a",
+    "file": "src/cli/dev.rs",
+    "line": 102,
+    "decision": "match writeln!(\n                stderr,\n                \"sluis dev: warning: {} is pointed at a plaintext (http://) upstream: {}\",\n                registry.name(),\n                origin.url()\n            ) {\n                Ok(()) | Err(_) => {}\n            }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
     "wildcard_risk": false
   },
   {
@@ -1330,49 +1450,39 @@
     "wildcard_risk": false
   },
   {
-    "id": "cli_setup_command_740fa5d8",
+    "id": "cli_setup_command_aa67566f",
     "file": "src/cli/setup.rs",
     "line": 49,
-    "decision": "match parse_options(args) {\n        Ok(o) => o,\n        Err(e) => {\n            if writeln!(stderr, \"sluis setup: {e}\").is_err() {\n                return 2;\n            }\n            return 2;\n        }\n    }",
+    "decision": "match parse_options(args) {\n        Ok(o) => o,\n        Err(e) => return fail(&mut stderr, \"sluis setup\", &e, 2),\n    }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
     "wildcard_risk": false
   },
   {
-    "id": "cli_setup_command_185e37cb",
+    "id": "cli_setup_command_bdec0d36",
     "file": "src/cli/setup.rs",
-    "line": 52,
-    "decision": "writeln!(stderr, \"sluis setup: {e}\").is_err()",
-    "conditions": 1,
-    "vectors_required": 2,
-    "compiler_void": false,
-    "wildcard_risk": false
-  },
-  {
-    "id": "cli_setup_command_85d384ec",
-    "file": "src/cli/setup.rs",
-    "line": 58,
-    "decision": "match run(&options) {\n        Ok(()) => 0,\n        Err(e) => {\n            if writeln!(stderr, \"sluis setup: {e}\").is_err() {\n                return 1;\n            }\n            1\n        }\n    }",
+    "line": 53,
+    "decision": "match run(&options) {\n        Ok(()) => 0,\n        Err(e) => fail(&mut stderr, \"sluis setup\", &e, 1),\n    }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
     "wildcard_risk": false
   },
   {
-    "id": "cli_setup_command_185e37cb_2",
+    "id": "cli_setup_fail_e1aa6501",
     "file": "src/cli/setup.rs",
-    "line": 61,
-    "decision": "writeln!(stderr, \"sluis setup: {e}\").is_err()",
-    "conditions": 1,
-    "vectors_required": 2,
-    "compiler_void": false,
+    "line": 64,
+    "decision": "match writeln!(stderr, \"{prefix}: {message}\") {\n        Ok(()) | Err(_) => {}\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
     "wildcard_risk": false
   },
   {
     "id": "cli_setup_run_ea7cfd34",
     "file": "src/cli/setup.rs",
-    "line": 120,
+    "line": 121,
     "decision": "options.undo",
     "conditions": 1,
     "vectors_required": 2,
@@ -1382,7 +1492,7 @@
   {
     "id": "cli_setup_apply_target_1a832a02",
     "file": "src/cli/setup.rs",
-    "line": 132,
+    "line": 133,
     "decision": "log_path.exists()",
     "conditions": 1,
     "vectors_required": 2,
@@ -1392,7 +1502,7 @@
   {
     "id": "cli_setup_apply_target_3b283201",
     "file": "src/cli/setup.rs",
-    "line": 140,
+    "line": 141,
     "decision": "match table {\n            Some(t) => setup::set_toml_key(&content, t, key, value),\n            None => setup::set_ini_key(&content, key, value),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -1402,7 +1512,7 @@
   {
     "id": "cli_setup_undo_target_0dc673cc",
     "file": "src/cli/setup.rs",
-    "line": 174,
+    "line": 175,
     "decision": "match table {\n            Some(_) => setup::revert_toml_key(&content, edit),\n            None => setup::revert_ini_key(&content, edit),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -1412,7 +1522,7 @@
   {
     "id": "cli_setup_undo_target_1516acb0",
     "file": "src/cli/setup.rs",
-    "line": 179,
+    "line": 180,
     "decision": "existed",
     "conditions": 1,
     "vectors_required": 2,
@@ -1422,7 +1532,7 @@
   {
     "id": "cli_setup_read_or_empty_f5dee4ae",
     "file": "src/cli/setup.rs",
-    "line": 192,
+    "line": 193,
     "decision": "match std::fs::read_to_string(path) {\n        Ok(s) => Ok(s),\n        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),\n        Err(e) => Err(format!(\"cannot read {}: {e}\", path.display())),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -1432,7 +1542,7 @@
   {
     "id": "cli_setup_read_or_empty_c89b1440",
     "file": "src/cli/setup.rs",
-    "line": 194,
+    "line": 195,
     "decision": "e.kind() == std::io::ErrorKind::NotFound",
     "conditions": 1,
     "vectors_required": 2,
@@ -1442,7 +1552,7 @@
   {
     "id": "cli_setup_write_file_c47834fc",
     "file": "src/cli/setup.rs",
-    "line": 202,
+    "line": 203,
     "decision": "let Some(parent) = path.parent()",
     "conditions": 1,
     "vectors_required": 2,
@@ -1452,7 +1562,7 @@
   {
     "id": "cli_setup_serialize_log_1516acb0",
     "file": "src/cli/setup.rs",
-    "line": 212,
+    "line": 213,
     "decision": "existed",
     "conditions": 1,
     "vectors_required": 2,
@@ -1462,7 +1572,7 @@
   {
     "id": "cli_setup_parse_log_a14c2d5c",
     "file": "src/cli/setup.rs",
-    "line": 251,
+    "line": 252,
     "decision": "match lines.next()? {\n        \"existed=1\" => true,\n        \"existed=0\" => false,\n        _ => return None,\n    }",
     "conditions": 0,
     "vectors_required": 0,

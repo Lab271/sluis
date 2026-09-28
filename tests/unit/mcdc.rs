@@ -198,6 +198,47 @@ fn mcdc__http_request_parse_request_head_a9cae84d__v3_valid_header_name() {
     assert_eq!(r.header("host"), Some("h"));
 }
 
+// == http_request_reject_smuggling_9ef0b4b3: has_transfer_encoding || content_lengths.any(...) =
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__http_request_reject_smuggling_9ef0b4b3__v1_content_length_and_transfer_encoding() {
+    let e = err(parse_request_head(
+        "GET / HTTP/1.1\r\nContent-Length: 5\r\nTransfer-Encoding: chunked",
+        &Limits::standard(),
+    ));
+    assert_eq!(e, HeadError::Smuggling);
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__http_request_reject_smuggling_9ef0b4b3__v2_duplicate_differing_content_length() {
+    let e = err(parse_request_head(
+        "GET / HTTP/1.1\r\nContent-Length: 5\r\nContent-Length: 6",
+        &Limits::standard(),
+    ));
+    assert_eq!(e, HeadError::Smuggling);
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__http_request_reject_smuggling_9ef0b4b3__v3_a_single_content_length_is_accepted() {
+    let r = ok(parse_request_head(
+        "GET / HTTP/1.1\r\nContent-Length: 5",
+        &Limits::standard(),
+    ));
+    assert_eq!(r.header("content-length"), Some("5"));
+}
+
 // == http_request_read_request_head_74a25cd7: line == "\r\n" || line == "\n" ==
 
 #[test]
