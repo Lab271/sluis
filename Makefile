@@ -6,7 +6,7 @@
 
 .DEFAULT_GOAL := help
 
-.PHONY: help check test test-unit test-integration test-slow lint fmt deny vet mvl-check tools mcdc-obligations check-mcdc-fresh test-mcdc
+.PHONY: help check test test-unit test-integration test-slow lint fmt version deny vet mvl-check tools mcdc-obligations check-mcdc-fresh test-mcdc
 
 # mvl-rust tools are not on crates.io: installed from the commit Cargo.toml pins.
 MVL_RUST_REV := $(shell sed -n 's/.*mvl-rust", rev = "\([0-9a-f]*\)".*/\1/p' Cargo.toml)
@@ -22,6 +22,8 @@ MVL_FILES    := $(shell find src crates -name '*.rs' | LC_ALL=C sort)
 check: lint deny vet mvl-check test ## Run all CI gates
 fmt: ## Format the code
 	cargo fmt
+version: ## Print the workspace version
+	@sed -n 's/^version *= *"\([^"]*\)".*/\1/p' Cargo.toml | head -1
 
 ##@ Tests
 
