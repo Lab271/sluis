@@ -179,21 +179,93 @@ fn run(options: &Options) -> Result<(), String> {
         .unwrap_or_else(|| home_dir.join(".npmrc"));
     for target in targets(options.port, &cargo_home, &npmrc, &token) {
         let log_path = state_dir.join(format!("{}.edits", target.name));
+        let legacy = legacy_path(target.name, &home_dir);
         if options.undo {
-            undo_target(&target, &log_path)?;
+            undo_target(target.name, &log_path, &legacy)?;
         } else {
-            apply_target(&target, &log_path, &state_dir)?;
+            apply_target(&target, &log_path, &state_dir, &legacy)?;
         }
     }
     Ok(())
 }
 
+/// Where sluis 0.1.0 wrote each target: it always used `$HOME`'s defaults,
+/// and its undo logs don't name the file.
+#[mvl::total]
+fn legacy_path(name: &str, home: &Path) -> PathBuf {
+    match name {
+        "cargo-config" => home.join(".cargo").join("config.toml"),
+        "cargo-credentials" => home.join(".cargo").join("credentials.toml"),
+        _ => home.join(".npmrc"),
+    }
+}
+
+/// One file `sluis setup` edited, as its undo log records it.
+struct Recorded {
+    path: PathBuf,
+    existed: bool,
+    edits: Vec<Edit>,
+}
+
+/// The undo log at `log_path`, if there is one. A log without a `path=`
+/// line (sluis 0.1.0) is for `legacy`.
+#[mvl::total]
+#[mvl::effect(Fs)]
+fn read_log(log_path: &Path, legacy: &Path) -> Result<Option<Recorded>, String> {
+    let Some(log) = std::fs::read_to_string(log_path).ok() else {
+        return Ok(None);
+    };
+    let (path, existed, edits) =
+        parse_log(&log).ok_or_else(|| format!("corrupt undo log: {}", log_path.display()))?;
+    Ok(Some(Recorded {
+        path: path.unwrap_or_else(|| legacy.to_path_buf()),
+        existed,
+        edits,
+    }))
+}
+
+/// Take a recorded set of edits back out of the file they were made in,
+/// leaving it as it was before `sluis setup` (or gone, if setup created it).
+#[mvl::total]
+#[mvl::effect(Fs)]
+fn revert(recorded: &Recorded) -> Result<(), String> {
+    let mut content = read_or_empty(&recorded.path)?;
+    for edit in recorded.edits.iter().rev() {
+        content = match edit.table {
+            Some(_) => setup::revert_toml_key(&content, edit),
+            None => setup::revert_ini_key(&content, edit),
+        };
+    }
+    if recorded.existed {
+        write_file(&recorded.path, &content)
+    } else if recorded.path.exists() {
+        std::fs::remove_file(&recorded.path).map_err(|e| e.to_string())
+    } else {
+        Ok(())
+    }
+}
+
+/// Configure one target. An earlier setup (possibly by an older sluis, in
+/// another file) is taken back first, so the result is always today's
+/// configuration in the file the tool reads, with the original backed up.
 #[mvl::total]
 #[mvl::effect(Console, Fs)]
-fn apply_target(target: &Target, log_path: &Path, state_dir: &Path) -> Result<(), String> {
-    if log_path.exists() {
-        println!("sluis setup: {} already configured", target.name);
-        return Ok(());
+fn apply_target(
+    target: &Target,
+    log_path: &Path,
+    state_dir: &Path,
+    legacy: &Path,
+) -> Result<(), String> {
+    if let Some(recorded) = read_log(log_path, legacy)? {
+        revert(&recorded)?;
+        std::fs::remove_file(log_path).map_err(|e| e.to_string())?;
+        if recorded.path != target.path {
+            println!(
+                "sluis setup: {}: removed the earlier configuration from {}",
+                target.name,
+                recorded.path.display()
+            );
+        }
     }
     let existed = target.path.exists();
     let mut content = read_or_empty(&target.path)?;
@@ -212,43 +284,23 @@ fn apply_target(target: &Target, log_path: &Path, state_dir: &Path) -> Result<()
         write_file(&target.path, &content)?;
     }
     std::fs::create_dir_all(state_dir).map_err(|e| e.to_string())?;
-    write_file(log_path, &serialize_log(existed, &edits))?;
+    write_file(log_path, &serialize_log(&target.path, existed, &edits))?;
     println!("sluis setup: {} -> {}", target.name, target.path.display());
     Ok(())
 }
 
+/// Undo one target, in the file its log names: never a path recomputed from
+/// today's environment, which may point somewhere setup never wrote.
 #[mvl::total]
 #[mvl::effect(Console, Fs)]
-fn undo_target(target: &Target, log_path: &Path) -> Result<(), String> {
-    let Some(log) = std::fs::read_to_string(log_path).ok() else {
-        println!("sluis setup --undo: {} was not configured", target.name);
+fn undo_target(name: &str, log_path: &Path, legacy: &Path) -> Result<(), String> {
+    let Some(recorded) = read_log(log_path, legacy)? else {
+        println!("sluis setup --undo: {name} was not configured");
         return Ok(());
     };
-    let Some((existed, edits)) = parse_log(&log) else {
-        return Err(format!("corrupt undo log: {}", log_path.display()));
-    };
-    let mut content = read_or_empty(&target.path)?;
-    for (table, edit) in target
-        .edits
-        .iter()
-        .map(|(t, _, _)| *t)
-        .zip(edits.iter())
-        .collect::<Vec<_>>()
-        .into_iter()
-        .rev()
-    {
-        content = match table {
-            Some(_) => setup::revert_toml_key(&content, edit),
-            None => setup::revert_ini_key(&content, edit),
-        };
-    }
-    if existed {
-        write_file(&target.path, &content)?;
-    } else {
-        std::fs::remove_file(&target.path).map_err(|e| e.to_string())?;
-    }
+    revert(&recorded)?;
     std::fs::remove_file(log_path).map_err(|e| e.to_string())?;
-    println!("sluis setup --undo: restored {}", target.path.display());
+    println!("sluis setup --undo: restored {}", recorded.path.display());
     Ok(())
 }
 
@@ -295,10 +347,10 @@ fn write_file(path: &Path, content: &str) -> Result<(), String> {
     std::fs::write(path, content).map_err(|e| format!("cannot write {}: {e}", path.display()))
 }
 
-/// One line, then 7 lines per edit; see `parse_log`.
+/// The edited file's path, one line, then 7 lines per edit; see `parse_log`.
 #[mvl::total]
-fn serialize_log(existed: bool, edits: &[Edit]) -> String {
-    let mut out = String::new();
+fn serialize_log(path: &Path, existed: bool, edits: &[Edit]) -> String {
+    let mut out = format!("path={}\n", path.display());
     out.push_str(if existed {
         "existed=1\n"
     } else {
@@ -334,10 +386,18 @@ fn serialize_log(existed: bool, edits: &[Edit]) -> String {
     out
 }
 
-/// The inverse of `serialize_log`.
+/// The inverse of `serialize_log`: the edited file's path (`None` in a
+/// sluis 0.1.0 log, which starts at `existed=`), and its edits.
 #[mvl::total]
-fn parse_log(content: &str) -> Option<(bool, Vec<Edit>)> {
-    let mut lines = content.lines();
+fn parse_log(content: &str) -> Option<(Option<PathBuf>, bool, Vec<Edit>)> {
+    let mut lines = content.lines().peekable();
+    let path = lines
+        .peek()
+        .and_then(|l| l.strip_prefix("path="))
+        .map(PathBuf::from);
+    if path.is_some() {
+        lines.next();
+    }
     let existed = match lines.next()? {
         "existed=1" => true,
         "existed=0" => false,
@@ -362,5 +422,5 @@ fn parse_log(content: &str) -> Option<(bool, Vec<Edit>)> {
             had_trailing_newline: trailing,
         });
     }
-    Some((existed, edits))
+    Some((path, existed, edits))
 }

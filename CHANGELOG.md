@@ -44,6 +44,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   integration tests start it that way and read the port from their own
   child, instead of picking a port first, which let parallel tests talk to
   each other's `sluis dev` and fail at random (#71).
+- `sluis setup` couldn't upgrade an earlier configuration, and `--undo` could
+  edit the wrong file (#64). Re-running `setup` over a 0.1.0 install did
+  nothing ("already configured"), so it never got the token or the fixed
+  cargo index path. And undo logs didn't record which file they edited, so
+  with `$CARGO_HOME` or `$NPM_CONFIG_USERCONFIG` set (or changed since
+  setup), `--undo` could revert or delete a file setup never wrote. Undo
+  logs now record the file's path; a 0.1.0 log means 0.1.0's `$HOME`
+  defaults. `sluis setup` over an existing configuration takes it back out
+  of the file it was written to, then applies today's configuration where
+  the tools read, so upgrading is just `sluis setup`.
 
 ## [0.2.0] - 2026-09-28
 
