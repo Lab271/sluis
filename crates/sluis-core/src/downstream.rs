@@ -8,7 +8,7 @@
 //! restored cache is never asked for. Bytes from the gate are `Tainted` too
 //! (ADR-0004): they are verified here again before they're stored or served.
 
-use crate::guard::Guard;
+use crate::guard::{Guard, with_authorization};
 use crate::http::Limits;
 use crate::http::client::fetch_plain;
 use crate::http::request::RequestHead;
@@ -19,12 +19,17 @@ use crate::references::{ArtifactKey, References, artifact_key, describe};
 use crate::refusal::Refusal;
 use crate::registry::Registry;
 use crate::registry::cargo;
-use crate::store::Store;
+use crate::store::{PutError, Store};
 use crate::verified::{VerifiedBytes, into_served, received, verify};
 
 /// The response header that tells the log whether an artifact came from the
 /// store (`hit`) or through the gate (`miss`). Package managers ignore it.
 pub const CACHE_HEADER: &str = "Sluis-Cache";
+
+/// The header on a response whose bytes couldn't be kept in the store (a
+/// full disk, a permission problem), so `sluis dev` can log it. The response
+/// itself is still good. Stripped before it reaches a package manager.
+pub const STORE_ERROR_HEADER: &str = "Sluis-Store-Error";
 
 /// Layer 3.
 #[derive(Debug, Clone)]
@@ -135,22 +140,28 @@ impl Downstream {
     /// publishes, and kept in the store for offline mode.
     #[mvl::partial]
     fn metadata(&self, registry: Registry, rest: &str, request: &RequestHead) -> Response {
-        let response = self.through_gate(registry, &request.path, &forward_headers(request));
+        let mut response = self.through_gate(registry, &request.path, &forward_headers(request));
         if response.status == 200 {
-            self.keep_metadata(registry, rest, &request.path, &response.body);
+            self.references.observe(registry, rest, &response.body);
+            if let Some(error) = self.keep_offline_copy(&request.path, &response.body) {
+                response
+                    .headers
+                    .push((STORE_ERROR_HEADER.to_string(), error));
+            }
         }
         response
     }
 
+    /// Keep a metadata body for offline mode. A failed write only costs
+    /// offline coverage, so it doesn't fail the request; it's returned so
+    /// the log can show it.
     #[mvl::partial]
-    fn keep_metadata(&self, registry: Registry, rest: &str, path: &str, body: &[u8]) {
-        self.references.observe(registry, rest, body);
-        if let Some(store) = &self.store {
-            // Losing a metadata copy only costs offline coverage.
-            match store.put_metadata(path, body) {
-                Ok(()) | Err(_) => {}
-            }
-        }
+    fn keep_offline_copy(&self, path: &str, body: &[u8]) -> Option<String> {
+        let store = self.store.as_ref()?;
+        store
+            .put_metadata(path, body)
+            .err()
+            .map(|e| format!("{path}: {e}"))
     }
 
     /// Offline metadata: the last copy kept, or a refusal with the way out.
@@ -194,16 +205,14 @@ impl Downstream {
     /// entry, else through the gate, verified here and then stored.
     #[mvl::partial]
     fn artifact(&self, registry: Registry, key: &ArtifactKey, request: &RequestHead) -> Response {
+        let mut store_error: Option<String> = None;
         let expected = self.references.expected(key, |path| {
             let metadata = self.through_gate(registry, path, &forward_headers(&get(path)));
-            if metadata.status == 200 {
-                if let Some(store) = &self.store {
-                    match store.put_metadata(path, &metadata.body) {
-                        Ok(()) | Err(_) => {}
-                    }
-                }
+            if metadata.status != 200 {
+                return None;
             }
-            (metadata.status == 200).then_some(metadata.body)
+            store_error = self.keep_offline_copy(path, &metadata.body);
+            Some(metadata.body)
         });
         if let (Some(store), Some(native)) = (&self.store, &expected) {
             if let Ok(Some(bytes)) = store.get(native) {
@@ -214,18 +223,29 @@ impl Downstream {
             Ok(verified) => verified,
             Err(response) => return response,
         };
-        match (&self.store, &expected) {
+        let mut response = match (&self.store, &expected) {
             (Some(store), Some(native)) => match store.put(native, verified) {
                 Ok(stored) => artifact_response(stored, "miss"),
-                // A failed write costs one more verified fetch, never a wrong
-                // answer: the bytes went into the attempt, so fetch them again.
-                Err(_) => match self.fetch_verified(registry, key, Some(native), request) {
-                    Ok(verified) => artifact_response(verified, "miss"),
-                    Err(response) => response,
-                },
+                // A failed write costs a refetch next time, never this answer:
+                // the bytes come back still verified, and are served.
+                Err(PutError::NotWritten(error, verified)) => {
+                    store_error = Some(format!("{}: {error}", describe(key)));
+                    artifact_response(verified, "miss")
+                }
+                // Can't happen: `fetch_verified` verified against this hash.
+                Err(PutError::WrongHash) => {
+                    return Refusal::unverifiable("sluis", &describe(key))
+                        .into_response_for(Some(registry));
+                }
             },
             _ => artifact_response(verified, "miss"),
+        };
+        if let Some(error) = store_error {
+            response
+                .headers
+                .push((STORE_ERROR_HEADER.to_string(), error));
         }
+        response
     }
 
     /// The artifact through the gate, verified against `expected`; or the
@@ -265,7 +285,16 @@ impl Downstream {
         path: &str,
         headers: &[(String, String)],
     ) -> Response {
-        match fetch_plain(&self.gate.host, self.gate.port, path, headers, &self.limits) {
+        // The gate requires the same per-user token layer 3 does.
+        let token = self.guard.as_ref().map(Guard::token);
+        let headers = with_authorization(headers, token);
+        match fetch_plain(
+            &self.gate.host,
+            self.gate.port,
+            path,
+            &headers,
+            &self.limits,
+        ) {
             Ok(response) => for_client(response),
             Err(e) => Refusal::unreachable(
                 "sluis",

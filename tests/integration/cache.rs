@@ -15,7 +15,7 @@ const CRATE_PATH: &str = "/cargo/dl/cfg-if/1.0.0/download";
 const TARBALL_PATH: &str = "/npm/ms/-/ms-2.1.3.tgz";
 
 /// A blob's path in the store, by its sluis SHA-256.
-fn blob(store: &Path, digest: &Sha256) -> PathBuf {
+pub(crate) fn blob(store: &Path, digest: &Sha256) -> PathBuf {
     let hex = digest.hex();
     store
         .join("sha256")

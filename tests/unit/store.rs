@@ -155,3 +155,62 @@ fn files_and_directories_are_user_only() {
         assert_eq!(mode(&t.dir.join(dir)), 0o700, "{dir}");
     }
 }
+
+#[test]
+fn metadata_reads_back_and_a_torn_copy_is_discarded() {
+    let t = TempStore::new("metadata");
+    let path = "/cargo/index/cf/g-/cfg-if";
+    assert_eq!(ok(t.store.get_metadata(path)), None);
+    ok(t.store.put_metadata(path, b"{\"vers\":\"1.0.0\"}\n"));
+    assert_eq!(
+        ok(t.store.get_metadata(path)).as_deref(),
+        Some(b"{\"vers\":\"1.0.0\"}\n".as_slice())
+    );
+    // A newer copy replaces the older one for the same path.
+    ok(t.store.put_metadata(path, b"{\"vers\":\"1.0.1\"}\n"));
+    assert_eq!(
+        ok(t.store.get_metadata(path)).as_deref(),
+        Some(b"{\"vers\":\"1.0.1\"}\n".as_slice())
+    );
+    // A blob changed on disk no longer matches its digest: gone, not served.
+    let blob = t.blob(b"{\"vers\":\"1.0.1\"}\n");
+    ok(fs::write(&blob, b"{\"vers\":\"6.6.6\"}\n"));
+    assert_eq!(ok(t.store.get_metadata(path)), None);
+    assert!(!blob.exists());
+    assert_eq!(ok(t.store.get_metadata("/npm/never-kept")), None);
+}
+
+#[test]
+fn a_zero_length_artifact_round_trips() {
+    let t = TempStore::new("empty");
+    let native = NativeHash::Npm(Sha512::of(b""));
+    put(&t, &native, b"");
+    assert_eq!(read(&t, &native).as_deref(), Some(b"".as_slice()));
+}
+
+#[test]
+fn a_failed_write_hands_the_verified_bytes_back() {
+    let t = TempStore::new("unwritable");
+    // The blob directory can't be written: the write fails, but the caller
+    // still gets the verified bytes to serve.
+    let sha256_dir = t.dir.join("sha256");
+    ok(fs::set_permissions(
+        &sha256_dir,
+        fs::Permissions::from_mode(0o500),
+    ));
+    let result = t
+        .store
+        .put(&cargo_native(), verified(&cargo_native(), CRATE));
+    ok(fs::set_permissions(
+        &sha256_dir,
+        fs::Permissions::from_mode(0o700),
+    ));
+    match result {
+        Err(sluis_core::store::PutError::NotWritten(_, bytes)) => {
+            assert_eq!(into_served(bytes), CRATE);
+        }
+        Err(other) => unreachable!("expected NotWritten, got {other:?}"),
+        Ok(_) => unreachable!("the write can't succeed into a read-only directory"),
+    }
+    assert_eq!(read(&t, &cargo_native()), None, "and nothing was stored");
+}

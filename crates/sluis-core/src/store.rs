@@ -24,6 +24,27 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// Distinguishes temp files written by one process at the same instant.
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
+/// Why [`Store::put`] didn't store an artifact.
+pub enum PutError {
+    /// The bytes don't match the hash they were offered under: nothing
+    /// written, and nothing to hand back under that hash.
+    WrongHash,
+    /// The write failed (a full disk, a permission problem). The bytes are
+    /// still verified and come back, so they can be served anyway.
+    NotWritten(io::Error, VerifiedBytes),
+}
+
+impl std::fmt::Debug for PutError {
+    // Never prints the bytes; only which failure it was.
+    #[mvl::total]
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            PutError::WrongHash => f.write_str("WrongHash"),
+            PutError::NotWritten(e, _) => write!(f, "NotWritten({e})"),
+        }
+    }
+}
+
 /// The store, rooted at a directory (normally [`crate::dirs::store_dir`]).
 #[derive(Debug, Clone)]
 pub struct Store {
@@ -78,23 +99,37 @@ impl Store {
 
     /// Store verified bytes for `native`, and hand them back, still verified.
     /// Only `Verified` bytes can be stored (ADR-0004), and only for the hash
-    /// they match, so no alias ever points at the wrong artifact.
+    /// they match, so no alias ever points at the wrong artifact. If the write
+    /// fails, the bytes come back with the error, so a caller can still serve
+    /// them rather than fetch them again.
     #[mvl::partial]
-    pub fn put(&self, native: &NativeHash, bytes: VerifiedBytes) -> io::Result<VerifiedBytes> {
+    pub fn put(
+        &self,
+        native: &NativeHash,
+        bytes: VerifiedBytes,
+    ) -> Result<VerifiedBytes, PutError> {
         let raw = into_served(bytes);
         if !native.verify(&raw) {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "bytes don't match this native hash; not stored",
-            ));
+            return Err(PutError::WrongHash);
         }
-        let digest = Sha256::of(&raw);
-        self.write_atomic(&self.blob_path(&digest), &raw)?;
+        let written = self.write_blob(native, &raw);
+        // The bytes matched `native` a moment ago, so this relabel succeeds;
+        // it keeps them `Verified` without any other way to rebuild the label.
+        let verified = verify(received(raw), native).map_err(|_| PutError::WrongHash)?;
+        match written {
+            Ok(()) => Ok(verified),
+            Err(error) => Err(PutError::NotWritten(error, verified)),
+        }
+    }
+
+    #[mvl::partial]
+    fn write_blob(&self, native: &NativeHash, raw: &[u8]) -> io::Result<()> {
+        let digest = Sha256::of(raw);
+        self.write_atomic(&self.blob_path(&digest), raw)?;
         if let Some(alias) = self.alias_path(native) {
             self.write_atomic(&alias, digest.hex().as_bytes())?;
         }
-        verify(received(raw), native)
-            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "stored bytes changed"))
+        Ok(())
     }
 
     /// Keep a metadata body (an index file or packument) as the last one

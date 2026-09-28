@@ -39,9 +39,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `sluis prefetch`. The retro-check after reconnecting moves to E3/E4.
 - Local protection (E2-S6, #41). `sluis dev` answers only on loopback, and
   every layer refuses a `Host` other than `127.0.0.1` or `localhost` with 421,
-  which stops DNS rebinding. Layer 3 also requires the per-user token (32
-  random bytes, 0600, in `$XDG_DATA_HOME/sluis/token`) on every request
-  except cargo's `config.json`, and answers 401 without it. `sluis setup`
+  which stops DNS rebinding. Every layer also requires the per-user token (32
+  random bytes, 0600, in `$XDG_DATA_HOME/sluis/token`) and answers 401
+  without it: layer 3 on every request except cargo's `config.json`, and
+  layers 2 and 1 from the layer in front of them, so another local process
+  can't use sluis through any of its ports. `sluis setup`
   gives the token to cargo (`auth-required` plus the `cargo:token` provider)
   and to npm (`_authToken`), and `--undo` takes it back. The token is never
   logged or echoed.

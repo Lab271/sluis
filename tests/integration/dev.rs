@@ -210,13 +210,17 @@ fn sluis_dev_forwards_through_all_three_layers() {
     assert_eq!(r.header(PROTOCOL_HEADER), None);
 
     let got = ok(seen.lock()).clone();
-    let first = got
-        .first()
-        .map(|g| (g.path.as_str(), g.header(PROTOCOL_HEADER)));
+    let first = got.first().map(|g| {
+        (
+            g.path.as_str(),
+            g.header(PROTOCOL_HEADER),
+            g.header("authorization"),
+        )
+    });
     assert_eq!(
         first,
-        Some(("/it/oa/itoa", None)),
-        "layer 1 maps the cargo adapter's index path and drops sluis's headers"
+        Some(("/it/oa/itoa", None, None)),
+        "layer 1 maps the cargo adapter's index path and drops sluis's headers, token included"
     );
 }
 

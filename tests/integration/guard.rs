@@ -112,14 +112,32 @@ fn foreign_host_refused() {
         let r = raw_get(dev.port, "/npm/ms", host, Some(TEST_TOKEN));
         assert_eq!(r.status, 421, "Host: {host}");
     }
-    // Layers 1 and 2 listen on loopback too, and refuse a rebinding page alike.
+    // Layers 1 and 2 listen on loopback too: they refuse a rebinding page,
+    // and a local process that found their port but has no token.
     let inner = inner_ports(&dev);
     assert_eq!(inner.len(), 2, "{inner:?}");
     for port in inner {
         assert_eq!(
-            raw_get(port, "/npm/ms", "attacker.example", None).status,
+            raw_get(port, "/npm/ms", "attacker.example", Some(TEST_TOKEN)).status,
             421,
             "layer on {port}"
+        );
+        assert_eq!(
+            raw_get(port, "/npm/ms", "127.0.0.1", None).status,
+            401,
+            "layer on {port} without the token"
+        );
+        assert_eq!(
+            raw_get(port, "/npm/ms", "127.0.0.1", Some("not-the-token")).status,
+            401,
+            "layer on {port} with a wrong token"
+        );
+        // With the token it gets past the guard (and on to the layer's own
+        // protocol check, which this raw request doesn't satisfy).
+        assert_ne!(
+            raw_get(port, "/npm/ms", "127.0.0.1", Some(TEST_TOKEN)).status,
+            401,
+            "layer on {port} with the token"
         );
     }
     assert_eq!(server.total_requests(), 0);

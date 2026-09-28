@@ -1,7 +1,8 @@
-//! Local protection for the downstream (spec 001, Req 5; E2-S6): on a
-//! developer's machine, other local processes and web pages must not use
-//! sluis. Layer 3 requires a per-user token on every request, and every layer
-//! refuses a `Host` other than loopback, which stops DNS rebinding.
+//! Local protection (spec 001, Req 5; E2-S6): on a developer's machine, other
+//! local processes and web pages must not use sluis. Every layer refuses a
+//! `Host` other than loopback, which stops DNS rebinding, and requires the
+//! per-user token: layer 3 from cargo and npm, layers 2 and 1 from the layer
+//! in front of them, so no layer's loopback port is a way around it.
 //!
 //! The token is 32 random bytes as hex, kept user-only under
 //! `$XDG_DATA_HOME/sluis`. cargo sends it raw (`auth-required` in
@@ -134,6 +135,12 @@ impl Guard {
         Err(refusal.into_response_for(registry))
     }
 
+    /// The token, for a layer that presents it to the layer above.
+    #[mvl::total]
+    pub fn token(&self) -> &str {
+        &self.token
+    }
+
     /// Whether the request carries the token: raw (cargo) or `Bearer` (npm).
     #[mvl::total]
     fn presented(&self, request: &RequestHead) -> bool {
@@ -144,6 +151,21 @@ impl Guard {
         let offered = value.strip_prefix("Bearer ").unwrap_or(value).trim();
         constant_time_eq(offered.as_bytes(), self.token.as_bytes())
     }
+}
+
+/// `headers` plus `Authorization: <token>` when there is a token: how one
+/// sluis layer presents the per-user token to the next. Only inter-layer
+/// requests carry it; layer 1 never forwards it to a registry.
+#[mvl::total]
+pub fn with_authorization(
+    headers: &[(String, String)],
+    token: Option<&str>,
+) -> Vec<(String, String)> {
+    let mut out = headers.to_vec();
+    if let Some(token) = token {
+        out.push(("Authorization".to_string(), token.to_string()));
+    }
+    out
 }
 
 /// Byte equality whose time doesn't depend on where the inputs differ.

@@ -7,7 +7,7 @@
 use sluis_core::guard;
 use sluis_core::setup::{self, Edit};
 use std::io::Write;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 /// Options for `sluis setup`.
@@ -206,10 +206,10 @@ fn apply_target(target: &Target, log_path: &Path, state_dir: &Path) -> Result<()
         content = new_content;
         edits.push(edit);
     }
-    write_file(&target.path, &content)?;
     if target.secret {
-        std::fs::set_permissions(&target.path, std::fs::Permissions::from_mode(0o600))
-            .map_err(|e| format!("cannot make {} user-only: {e}", target.path.display()))?;
+        write_secret_file(&target.path, &content)?;
+    } else {
+        write_file(&target.path, &content)?;
     }
     std::fs::create_dir_all(state_dir).map_err(|e| e.to_string())?;
     write_file(log_path, &serialize_log(existed, &edits))?;
@@ -260,6 +260,30 @@ fn read_or_empty(path: &Path) -> Result<String, String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
         Err(e) => Err(format!("cannot read {}: {e}", path.display())),
     }
+}
+
+/// Write a file that will hold the token so that no other user can ever
+/// read it: an existing file is made user-only before its content changes,
+/// and a new one is created user-only (never written first and chmod-ed
+/// after).
+#[mvl::total]
+#[mvl::effect(Fs)]
+fn write_secret_file(path: &Path, content: &str) -> Result<(), String> {
+    let describe = |e: std::io::Error| format!("cannot write {} user-only: {e}", path.display());
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    if path.exists() {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).map_err(describe)?;
+    }
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(path)
+        .map_err(describe)?;
+    file.write_all(content.as_bytes()).map_err(describe)
 }
 
 #[mvl::total]

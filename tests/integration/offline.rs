@@ -3,9 +3,13 @@
 //! it with real cargo and npm while sluis runs offline and upstream is gone.
 
 use crate::adversarial::{body, dev_against, dev_with, get};
-use crate::cache::write;
+use crate::cache::{blob, write};
 use crate::dev::{XdgSandbox, npmrc, ok, with_token};
-use crate::upstream_server::UpstreamServer;
+use crate::upstream_server::{CARGO_CRATE, NPM_TARBALL, Scenario, UpstreamServer, fixture};
+use sluis_core::hash::{Sha256, Sha512};
+use sluis_core::model::NativeHash;
+use sluis_core::references::References;
+use sluis_core::registry::Registry;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -195,4 +199,86 @@ fn uncached_fails_with_hint() {
         0,
         "offline, nothing reached upstream"
     );
+}
+
+#[test]
+fn offline_a_tampered_cached_artifact_is_discarded_not_served() {
+    // Online: cache ms's tarball, and reference it as a lockfile would.
+    let server = UpstreamServer::start();
+    let dev = dev_against(&server, XdgSandbox::new("offline-tampered"));
+    assert_eq!(
+        get(dev.port, "/npm/ms/-/ms-2.1.3.tgz").body,
+        fixture(NPM_TARBALL)
+    );
+    let references = References::default();
+    references.insert(
+        (Registry::Npm, "ms".to_string(), "ms-2.1.3.tgz".to_string()),
+        NativeHash::Npm(Sha512::of(fixture(NPM_TARBALL))),
+    );
+    ok(references.save(&dev.xdg.root.join("xdg-state/sluis/references")));
+
+    // The cached file is changed on disk, then sluis restarts offline.
+    let xdg = dev.stop();
+    let entry = blob(&xdg.store(), &Sha256::of(fixture(NPM_TARBALL)));
+    let mut tampered = fixture(NPM_TARBALL).to_vec();
+    if let Some(last) = tampered.last_mut() {
+        *last ^= 0xff;
+    }
+    write(&entry, &tampered);
+    let offline = dev_with(&server, xdg, &["--offline"]);
+
+    let r = get(offline.port, "/npm/ms/-/ms-2.1.3.tgz");
+    assert_eq!(r.status, 503, "not served: {}", body(&r));
+    assert!(body(&r).contains("not in the cache"), "{}", body(&r));
+    assert!(!entry.exists(), "the tampered entry was discarded");
+    assert_eq!(
+        server.requests(NPM_TARBALL),
+        1,
+        "offline, nothing was fetched"
+    );
+}
+
+#[test]
+fn prefetch_reports_a_failed_artifact_and_keeps_the_rest() {
+    let server = UpstreamServer::start();
+    server.set(CARGO_CRATE, Scenario::Tampered);
+    let dev = dev_against(&server, XdgSandbox::new("offline-partial"));
+    let root = dev.xdg.root.clone();
+    let project = root.join("project");
+    write(
+        &project.join("Cargo.lock"),
+        b"version = 4\n\n[[package]]\nname = \"cfg-if\"\nversion = \"1.0.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"baf1de4339761588bc0619e3cbc0120ee582ebb74b53b4efbf79117bd2da40fd\"\n",
+    );
+    write(
+        &project.join("package-lock.json"),
+        format!(
+            r#"{{"lockfileVersion":3,"packages":{{"node_modules/ms":{{"version":"2.1.3","resolved":"https://registry.npmjs.org/ms/-/ms-2.1.3.tgz","integrity":"{}"}}}}}}"#,
+            Sha512::of(fixture(NPM_TARBALL)).integrity()
+        )
+        .as_bytes(),
+    );
+    let prefetch = ok(Command::new(env!("CARGO_BIN_EXE_sluis"))
+        .args(["prefetch", "--port", &dev.port.to_string()])
+        .arg(&project)
+        .envs(dev.xdg.env())
+        .output());
+    let stdout = String::from_utf8_lossy(&prefetch.stdout);
+    let stderr = String::from_utf8_lossy(&prefetch.stderr);
+    assert_eq!(prefetch.status.code(), Some(1), "{stdout}{stderr}");
+    assert!(
+        stdout.contains("1 of 2 locked artifacts cached"),
+        "{stdout}"
+    );
+    assert!(
+        stderr.contains("cfg-if 1.0.0"),
+        "the failure names the crate: {stderr}"
+    );
+
+    // The good one is cached and referenced; the tampered one is neither.
+    let saved = ok(std::fs::read_to_string(
+        root.join("xdg-state/sluis/references"),
+    ));
+    assert!(saved.contains("npm\tms\tms-2.1.3.tgz"), "{saved}");
+    assert!(!saved.contains("cfg-if"), "{saved}");
+    assert!(blob(&dev.xdg.store(), &Sha256::of(fixture(NPM_TARBALL))).exists());
 }

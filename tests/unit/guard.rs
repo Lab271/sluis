@@ -123,3 +123,17 @@ fn the_token_is_created_once_user_only_and_reused() {
     assert_eq!(ok(std::fs::read_to_string(&path)), "not a token");
     ok(std::fs::remove_dir_all(&dir));
 }
+
+#[test]
+fn the_token_free_path_is_exactly_cargo_s_config_json_route() {
+    use sluis_core::registry::cargo::{Route, route};
+    let Some((registry, rest)) = Registry::from_path(TOKEN_FREE_PATH) else {
+        unreachable!("{TOKEN_FREE_PATH} must be a registry path");
+    };
+    assert_eq!(registry, Registry::Cargo);
+    assert_eq!(
+        route(rest),
+        Some(Route::Config),
+        "only config.json goes without a token"
+    );
+}

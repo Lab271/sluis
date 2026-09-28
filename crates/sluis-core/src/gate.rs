@@ -5,6 +5,7 @@
 //! explanation and flagged as an integrity incident. Everything verified is
 //! released; the quarantine, facts and baseline arrive in E3 and E4.
 
+use crate::guard::with_authorization;
 use crate::http::Limits;
 use crate::http::client::fetch_plain;
 use crate::http::request::RequestHead;
@@ -25,6 +26,8 @@ pub struct Gate {
     upstream: LayerAddr,
     limits: Limits,
     references: References,
+    /// The per-user token, presented to layer 1 (spec 001, Req 5).
+    token: Option<String>,
 }
 
 impl Gate {
@@ -35,6 +38,16 @@ impl Gate {
             upstream,
             limits,
             references: References::default(),
+            token: None,
+        }
+    }
+
+    /// The same gate, presenting `token` to layer 1, which requires it.
+    #[mvl::total]
+    pub fn with_token(self, token: String) -> Gate {
+        Gate {
+            token: Some(token),
+            ..self
         }
     }
 
@@ -107,11 +120,12 @@ impl Gate {
     /// GET `path` from layer 1, or the refusal explaining why it failed.
     #[mvl::partial]
     fn fetch(&self, path: &str, headers: &[(String, String)]) -> Result<Response, Response> {
+        let headers = with_authorization(headers, self.token.as_deref());
         fetch_plain(
             &self.upstream.host,
             self.upstream.port,
             path,
-            headers,
+            &headers,
             &self.limits,
         )
         .map_err(|e| {
