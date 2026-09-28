@@ -6,7 +6,7 @@
 
 .DEFAULT_GOAL := help
 
-.PHONY: help check test test-unit test-integration lint fmt deny vet mvl-check tools mcdc-obligations check-mcdc-fresh test-mcdc
+.PHONY: help check test test-unit test-integration test-slow lint fmt deny vet mvl-check tools mcdc-obligations check-mcdc-fresh test-mcdc
 
 # mvl-rust tools are not on crates.io: installed from the commit Cargo.toml pins.
 MVL_RUST_REV := $(shell sed -n 's/.*mvl-rust", rev = "\([0-9a-f]*\)".*/\1/p' Cargo.toml)
@@ -25,11 +25,13 @@ fmt: ## Format the code
 
 ##@ Tests
 
-test: test-unit test-integration ## Unit + integration tests
+test: test-unit test-integration test-mcdc ## Unit + integration tests, MC/DC discharge
 test-unit: ## Unit tests (offline)
 	cargo test --locked --test unit
 test-integration: ## Integration tests
 	cargo test --locked --test integration
+test-slow: ## Slow adversarial tests (macOS only, ~60s each)
+	cargo test --locked --test integration -- --ignored
 
 ##@ Code quality
 
@@ -43,8 +45,10 @@ mvl-check: ## mvl-rust gate
 
 ##@ MC/DC coverage
 
-# Every product source file, same set mvl-check gates (ADR-0011).
-mcdc-obligations: ## Regenerate the committed MC/DC obligations snapshot (tests/mcdc/obligations.json)
+# Every product source file, same set mvl-check gates (ADR-0011). Prep jobs
+# (regenerate, freshness check) are separate from test-mcdc's discharge
+# report, which reads the committed snapshot as-is and runs as part of test.
+mcdc-obligations: ## Regenerate the MC/DC obligations snapshot
 	@command -v cargo-mvl-mcdc >/dev/null 2>&1 || { \
 		echo "cargo-mvl-mcdc not found — install with: make tools"; \
 		exit 1; \
@@ -53,13 +57,17 @@ mcdc-obligations: ## Regenerate the committed MC/DC obligations snapshot (tests/
 	@cargo-mvl-mcdc scan -o tests/mcdc/obligations.json $(MVL_FILES)
 	@echo "wrote tests/mcdc/obligations.json — commit it alongside the source change that added or edited a decision"
 
-check-mcdc-fresh: ## tests/mcdc/obligations.json matches a fresh scan of crates/*/src
+check-mcdc-fresh: ## Obligations snapshot matches a fresh scan
 	@cargo-mvl-mcdc scan -o target/obligations.fresh.json $(MVL_FILES) \
 		&& cmp -s target/obligations.fresh.json tests/mcdc/obligations.json \
 		&& echo "check-mcdc-fresh: snapshot is current" \
 		|| { echo "check-mcdc-fresh: tests/mcdc/obligations.json is stale — run make mcdc-obligations and commit it"; exit 1; }
 
-test-mcdc: mcdc-obligations ## MC/DC dashboard; fails if any multi-leaf obligation is undischarged (VERBOSE=1 for per-obligation detail); not part of make test
+test-mcdc: ## MC/DC discharge report (VERBOSE=1 for detail)
+	@command -v cargo-mvl-mcdc >/dev/null 2>&1 || { \
+		echo "cargo-mvl-mcdc not found — install with: make tools"; \
+		exit 1; \
+	}
 	cargo-mvl-mcdc harvest --obligations=tests/mcdc/obligations.json --run-dir=. 2>/dev/null \
 		| python3 tools/mcdc_report.py $(if $(filter 1,$(VERBOSE)),--verbose,)
 

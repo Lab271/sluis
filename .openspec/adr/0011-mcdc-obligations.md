@@ -1,4 +1,4 @@
-# 0011: MC/DC obligations, discharged by tagged tests, checked separately from `make test`
+# 0011: MC/DC obligations, discharged by tagged tests, the report gates `make test`
 
 **Status:** Accepted · **Date:** 2026-09-27
 
@@ -10,17 +10,17 @@ ADR-0005 lists unit tests, the e2e/adversarial suite, and (later) mutation testi
 
 ## Decision
 
-**The tool determines the obligations; tests discharge them; a report calculates the result — three separate steps, none of which trusts the others' judgment:**
+**The tool determines the obligations; tests discharge them; a report calculates the result.** Regenerating the obligations is prep work, separate from running the tests; the discharge report itself is a test-suite result:
 
-1. `make mcdc-obligations` runs `cargo-mvl-mcdc scan` over every `.rs` file under `crates/*/src`, writing `tests/mcdc/obligations.json`, committed like any other generated-but-reviewed artifact (the same pattern as a lockfile).
-2. `make check-mcdc-fresh` reruns the scan to a scratch file and diffs it byte-for-byte against the committed snapshot, failing if a source change added or edited a decision without regenerating it. Not wired into `check` or `test` (see below), but run in CI as its own gate.
+1. `make mcdc-obligations` (prep, manual) runs `cargo-mvl-mcdc scan` over every `.rs` file under `crates/*/src`, writing `tests/mcdc/obligations.json`, committed like any other generated-but-reviewed artifact (the same pattern as a lockfile).
+2. `make check-mcdc-fresh` (prep, CI gate) reruns the scan to a scratch file and diffs it byte-for-byte against the committed snapshot, failing if a source change added or edited a decision without regenerating it.
 3. Tests that discharge an obligation are ordinary `#[test]` functions under `tests/unit/`, named `mcdc__<obligation-id>__v<N>`. Nothing about how they're written is special; the tag is just how `harvest` finds them.
-4. `make test-mcdc` runs `cargo-mvl-mcdc harvest` (which reruns `cargo test` itself) and pipes its output through `tools/mcdc_report.py`, which fails if any **multi-leaf** obligation (a real `&&`/`||` decision, `vectors_required >= 3`) is undischarged. Single-leaf branches and compiler-void `match` arms are reported but not gated — they're plain branch coverage, not what MC/DC is for.
+4. `make test-mcdc` reads the committed `tests/mcdc/obligations.json` as-is (it does not regenerate it) and runs `cargo-mvl-mcdc harvest` (which reruns `cargo test` itself) through `tools/mcdc_report.py`, which fails if any **multi-leaf** obligation (a real `&&`/`||` decision, `vectors_required >= 3`) is undischarged. Single-leaf branches and compiler-void `match` arms are reported but not gated — they're plain branch coverage, not what MC/DC is for.
 
-**`test-mcdc` is a coverage *view* on top of the unit tests, not a separate test run and not part of `make test`.** It re-executes the same `#[test]` functions `make test` already runs; the only thing it adds is the obligation/vector accounting. Keeping it out of `test` and `check` means a red `test-mcdc` never blocks a build — it's a visibility tool for closing coverage gaps, brought in as its own CI job.
+**`test-mcdc` is part of `make test`.** It's slower than the unit/integration suite because `harvest` reruns `cargo test` itself, but the discharge result belongs with the other test-suite gates, not off to the side where it's easy to forget. `check-mcdc-fresh` stays out of `test`/`check`: it's a snapshot-freshness gate, not a test result, and runs as its own CI step instead.
 
 ## Consequences
 
 - `tests/mcdc/obligations.json` needs regenerating (and the regeneration committed) whenever a decision is added, removed, or restructured; `check-mcdc-fresh` in CI catches a missed regeneration, not a missed test.
-- Every multi-leaf decision in MVP 1 code needs its tagged vectors before `make test-mcdc` passes; net-new decisions after MVP 1 add to that obligation set incrementally.
-- `cargo-mvl-mcdc` is git-only (not on crates.io), same as the rest of `MVL_TOOLS`; already covered by `make tools`.
+- Every multi-leaf decision in MVP 1 code needs its tagged vectors before `make test`/`test-mcdc` passes; net-new decisions after MVP 1 add to that obligation set incrementally.
+- `cargo-mvl-mcdc` is git-only (not on crates.io), same as the rest of `MVL_TOOLS`; CI's `test` job installs it directly (cached by the pinned rev) rather than depending on the `mvl` job.
