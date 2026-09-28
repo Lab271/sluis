@@ -73,7 +73,7 @@ The downstream SHALL serve the cargo sparse index, the PyPI simple API (PEP 503 
 
 The downstream SHALL cache artifacts by SHA-256 digest under `$XDG_CACHE_HOME/sluis` and SHALL re-verify the digest on every read. It SHALL serve a cached digest only when the current metadata or lockfile references it. A cache entry that fails verification SHALL be discarded and never served.
 
-**Implementation:** `crates/sluis-core/src/store/`
+**Implementation:** `crates/sluis-core/src/store.rs`, `crates/sluis-core/src/downstream.rs`
 
 #### Scenario: a tampered cache entry is not served
 
@@ -81,7 +81,7 @@ The downstream SHALL cache artifacts by SHA-256 digest under `$XDG_CACHE_HOME/sl
 - WHEN a client requests it
 - THEN the downstream discards the entry, fetches it again from the layer above, and serves the verified bytes
 
-**Tests:** `tests/e2e/cache.rs::tampered_entry_refetched`
+**Tests:** `tests/integration/cache.rs::tampered_entry_refetched`
 
 #### Scenario: a restored CI cache with a poisoned entry
 
@@ -89,13 +89,13 @@ The downstream SHALL cache artifacts by SHA-256 digest under `$XDG_CACHE_HOME/sl
 - WHEN a build runs
 - THEN neither entry is ever served
 
-**Tests:** `tests/e2e/cache.rs::poisoned_restore_ignored`
+**Tests:** `tests/integration/cache.rs::poisoned_restore_ignored`
 
 ### Requirement 4: Offline mode [MUST]
 
 In offline mode (`sluis offline`) the downstream SHALL serve only cached, verified, released artifacts and SHALL NOT resolve anything new. `sluis prefetch` SHALL warm the cache from a project's lockfiles while online. Builds made offline SHALL be recorded as offline together with the snapshot version in force. On reconnect, every artifact served while offline SHALL be checked against the latest snapshots (ADR-0002).
 
-**Implementation:** `crates/sluis/src/offline.rs`, `crates/sluis/src/prefetch.rs`
+**Implementation:** `src/cli/prefetch.rs`, `crates/sluis-core/src/lockfile.rs`, `crates/sluis-core/src/downstream.rs` (offline mode); the retro-check is planned for E3/E4
 
 #### Scenario: a prefetched build works on a plane
 
@@ -103,7 +103,7 @@ In offline mode (`sluis offline`) the downstream SHALL serve only cached, verifi
 - WHEN offline mode is on and the network is unavailable
 - THEN `cargo build`, `uv sync` and `npm ci` succeed from the cache
 
-**Tests:** `tests/e2e/offline.rs::prefetched_build_offline`
+**Tests:** `tests/integration/offline.rs::prefetched_build_offline`
 
 #### Scenario: an uncached artifact fails clearly
 
@@ -111,7 +111,7 @@ In offline mode (`sluis offline`) the downstream SHALL serve only cached, verifi
 - WHEN a client requests an artifact that isn't cached
 - THEN the downstream returns an error naming the artifact and suggesting `sluis prefetch`
 
-**Tests:** `tests/e2e/offline.rs::uncached_fails_with_hint`
+**Tests:** `tests/integration/offline.rs::uncached_fails_with_hint`
 
 #### Scenario: retro-check after reconnect
 
@@ -125,7 +125,7 @@ In offline mode (`sluis offline`) the downstream SHALL serve only cached, verifi
 
 The downstream SHALL listen on loopback only, SHALL require a per-user token on every request, and SHALL reject any request whose `Host` header is not `127.0.0.1` or `localhost` (DNS rebinding).
 
-**Implementation:** `crates/sluis/src/guard.rs`
+**Implementation:** `crates/sluis-core/src/guard.rs`, `src/cli/setup.rs` (client configuration)
 
 #### Scenario: a request without a token is refused
 
@@ -133,7 +133,7 @@ The downstream SHALL listen on loopback only, SHALL require a per-user token on 
 - WHEN a request arrives without the token
 - THEN the downstream responds 401 and serves nothing
 
-**Tests:** `tests/e2e/guard.rs::no_token_refused`
+**Tests:** `tests/integration/guard.rs::no_token_refused`
 
 #### Scenario: a DNS-rebinding request is refused
 
@@ -141,7 +141,7 @@ The downstream SHALL listen on loopback only, SHALL require a per-user token on 
 - WHEN a request arrives with `Host: attacker.example`
 - THEN the downstream responds 421 and serves nothing
 
-**Tests:** `tests/e2e/guard.rs::foreign_host_refused`
+**Tests:** `tests/integration/guard.rs::foreign_host_refused`
 
 ### Requirement 6: Only the layer above [MUST]
 

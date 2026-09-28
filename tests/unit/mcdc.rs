@@ -5,6 +5,7 @@
 //! have no tagged tests here.
 
 use sluis_core::downstream::Downstream;
+use sluis_core::hash::{HashError, Sha256, Sha512};
 use sluis_core::http::Limits;
 use sluis_core::http::chunked::decode_chunked;
 use sluis_core::http::request::{HeadError, parse_request_head, read_request_head};
@@ -414,4 +415,132 @@ fn mcdc__upstream_parse_ec753646__v2_a_path_after_the_host() {
 )]
 fn mcdc__upstream_parse_ec753646__v3_a_bare_host_is_accepted() {
     assert!(Origin::parse("https://example.com").is_ok());
+}
+
+// == hash_from_hex_5729630d: len == 64 && all hex digits ======================
+
+const HEX64: &str = "baf1de4339761588bc0619e3cbc0120ee582ebb74b53b4efbf79117bd2da40fd";
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__hash_from_hex_5729630d__v1_64_hex_digits() {
+    assert_eq!(ok(Sha256::from_hex(HEX64)).hex(), HEX64);
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__hash_from_hex_5729630d__v2_wrong_length() {
+    assert!(matches!(
+        Sha256::from_hex("baf1"),
+        Err(HashError::BadHex(_))
+    ));
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__hash_from_hex_5729630d__v3_64_chars_not_all_hex() {
+    let not_hex = HEX64.replacen('b', "z", 1);
+    assert_eq!(not_hex.len(), 64);
+    assert!(matches!(
+        Sha256::from_hex(&not_hex),
+        Err(HashError::BadHex(_))
+    ));
+}
+
+// == hash_from_integrity_dd43c962: len == 88 && all base64 ===================
+
+const B64_88: &str =
+    "6FlzubTLZG3J2a/NVCAleEhjzq5oxgHyaCU9yYXvcLsvoVaHJq/s5xXI6/XXP6tz7R9xAOtHnSO/tXtF3WRTlA==";
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__hash_from_integrity_dd43c962__v1_88_base64_chars() {
+    let integrity = format!("sha512-{B64_88}");
+    assert_eq!(
+        ok(Sha512::from_integrity(&integrity)).integrity(),
+        integrity
+    );
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__hash_from_integrity_dd43c962__v2_wrong_length() {
+    assert!(matches!(
+        Sha512::from_integrity("sha512-6Flz"),
+        Err(HashError::BadBase64(_))
+    ));
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__hash_from_integrity_dd43c962__v3_88_chars_not_all_base64() {
+    let bad = B64_88.replacen('6', "!", 1);
+    assert_eq!(bad.len(), 88);
+    assert!(matches!(
+        Sha512::from_integrity(&format!("sha512-{bad}")),
+        Err(HashError::BadBase64(_))
+    ));
+}
+
+// == guard_check_22faa6fd: path is config.json || token presented ============
+
+fn guarded(path: &str, auth: Option<&str>) -> Result<(), u16> {
+    let token = "5e11755e11755e11755e11755e11755e11755e11755e11755e11755e11755e11";
+    let mut headers = vec![("Host".to_string(), "127.0.0.1".to_string())];
+    if let Some(a) = auth {
+        headers.push(("Authorization".to_string(), a.replace("TOKEN", token)));
+    }
+    let request = sluis_core::http::request::RequestHead {
+        method: "GET".to_string(),
+        path: path.to_string(),
+        headers,
+    };
+    sluis_core::guard::Guard::new(token.to_string())
+        .check(&request, None)
+        .map_err(|r| r.status)
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__guard_check_22faa6fd__v1_config_json_without_a_token() {
+    assert_eq!(guarded("/cargo/index/config.json", None), Ok(()));
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__guard_check_22faa6fd__v2_another_path_with_the_token() {
+    assert_eq!(guarded("/npm/ms", Some("TOKEN")), Ok(()));
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__guard_check_22faa6fd__v3_another_path_without_it() {
+    assert_eq!(guarded("/npm/ms", None), Err(401));
 }

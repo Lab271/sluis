@@ -4,8 +4,10 @@
 //! previous state byte for byte. The merge itself (`sluis_core::setup`) is
 //! pure; this module only does the reading, writing and undo-log bookkeeping.
 
+use sluis_core::guard;
 use sluis_core::setup::{self, Edit};
 use std::io::Write;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 /// Options for `sluis setup`.
@@ -71,7 +73,19 @@ fn fail(stderr: &mut impl Write, prefix: &str, message: &str, code: i32) -> i32 
 struct Target {
     name: &'static str,
     path: PathBuf,
-    edits: Vec<(Option<&'static str>, &'static str, String)>,
+    edits: Vec<(Option<&'static str>, String, String)>,
+    /// Holds the token: written user-only (0600).
+    secret: bool,
+}
+
+/// A path from an environment variable, if it is set and not empty.
+#[mvl::total]
+#[mvl::effect(Env)]
+fn env_path(var: &str) -> Option<PathBuf> {
+    std::env::var(var)
+        .ok()
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
 }
 
 /// The user's home directory, from `$HOME`. `None` if unset.
@@ -83,28 +97,56 @@ fn home() -> Option<PathBuf> {
 
 #[mvl::total]
 #[mvl::effect(Env)]
-fn targets(port: u16, home: &Path) -> Vec<Target> {
+fn targets(port: u16, cargo_home: &Path, npmrc: &Path, token: &str) -> Vec<Target> {
+    let index = format!("sparse+http://127.0.0.1:{port}/cargo/index/");
     vec![
         Target {
             name: "cargo-config",
-            path: home.join(".cargo").join("config.toml"),
+            path: cargo_home.join("config.toml"),
             edits: vec![
                 (
                     Some("source.crates-io"),
-                    "replace-with",
+                    "replace-with".to_string(),
                     "sluis".to_string(),
                 ),
+                (Some("source.sluis"), "registry".to_string(), index.clone()),
+                // The same index as a registry, so cargo sends it the token
+                // (sluis's config.json sets `auth-required`, E2-S6).
+                (Some("registries.sluis"), "index".to_string(), index),
                 (
-                    Some("source.sluis"),
-                    "registry",
-                    format!("sparse+http://127.0.0.1:{port}/cargo/"),
+                    Some("registries.sluis"),
+                    "credential-provider".to_string(),
+                    "cargo:token".to_string(),
                 ),
             ],
+            secret: false,
+        },
+        Target {
+            name: "cargo-credentials",
+            path: cargo_home.join("credentials.toml"),
+            edits: vec![(
+                Some("registries.sluis"),
+                "token".to_string(),
+                token.to_string(),
+            )],
+            secret: true,
         },
         Target {
             name: "npmrc",
-            path: home.join(".npmrc"),
-            edits: vec![(None, "registry", format!("http://127.0.0.1:{port}/npm/"))],
+            path: npmrc.to_path_buf(),
+            edits: vec![
+                (
+                    None,
+                    "registry".to_string(),
+                    format!("http://127.0.0.1:{port}/npm/"),
+                ),
+                (
+                    None,
+                    format!("//127.0.0.1:{port}/npm/:_authToken"),
+                    token.to_string(),
+                ),
+            ],
+            secret: true,
         },
     ]
 }
@@ -116,7 +158,26 @@ fn run(options: &Options) -> Result<(), String> {
     let state_dir = sluis_core::dirs::state_dir()
         .ok_or_else(|| "$HOME is not set".to_string())?
         .join("setup");
-    for target in targets(options.port, &home_dir) {
+    // `--undo` only reverts recorded edits, so it never creates a token.
+    let token_path = super::dev::token_path()?;
+    let token = if options.undo {
+        String::new()
+    } else {
+        guard::load_or_create(&token_path).map_err(|e| {
+            format!(
+                "cannot read or create the token at {}: {e}",
+                token_path.display()
+            )
+        })?
+    };
+    // Where each tool really reads its user config: many developers move
+    // them out of $HOME (XDG-style dotfiles), and writing the default path
+    // then would leave cargo and npm going around sluis.
+    let cargo_home = env_path("CARGO_HOME").unwrap_or_else(|| home_dir.join(".cargo"));
+    let npmrc = env_path("npm_config_userconfig")
+        .or_else(|| env_path("NPM_CONFIG_USERCONFIG"))
+        .unwrap_or_else(|| home_dir.join(".npmrc"));
+    for target in targets(options.port, &cargo_home, &npmrc, &token) {
         let log_path = state_dir.join(format!("{}.edits", target.name));
         if options.undo {
             undo_target(&target, &log_path)?;
@@ -145,7 +206,11 @@ fn apply_target(target: &Target, log_path: &Path, state_dir: &Path) -> Result<()
         content = new_content;
         edits.push(edit);
     }
-    write_file(&target.path, &content)?;
+    if target.secret {
+        write_secret_file(&target.path, &content)?;
+    } else {
+        write_file(&target.path, &content)?;
+    }
     std::fs::create_dir_all(state_dir).map_err(|e| e.to_string())?;
     write_file(log_path, &serialize_log(existed, &edits))?;
     println!("sluis setup: {} -> {}", target.name, target.path.display());
@@ -195,6 +260,30 @@ fn read_or_empty(path: &Path) -> Result<String, String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
         Err(e) => Err(format!("cannot read {}: {e}", path.display())),
     }
+}
+
+/// Write a file that will hold the token so that no other user can ever
+/// read it: an existing file is made user-only before its content changes,
+/// and a new one is created user-only (never written first and chmod-ed
+/// after).
+#[mvl::total]
+#[mvl::effect(Fs)]
+fn write_secret_file(path: &Path, content: &str) -> Result<(), String> {
+    let describe = |e: std::io::Error| format!("cannot write {} user-only: {e}", path.display());
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    if path.exists() {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).map_err(describe)?;
+    }
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(path)
+        .map_err(describe)?;
+    file.write_all(content.as_bytes()).map_err(describe)
 }
 
 #[mvl::total]

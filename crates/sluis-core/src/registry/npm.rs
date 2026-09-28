@@ -4,6 +4,7 @@
 //! `replace-registry-host` keeps lockfiles portable and this adapter never
 //! rewrites a body.
 
+use crate::hash::{HashError, Sha512};
 use crate::json::Value;
 use crate::model::NativeHash;
 
@@ -51,16 +52,81 @@ fn is_path_char(c: char) -> bool {
 
 /// A version's native hash, from its packument entry's `dist.integrity`
 /// (spike 002, finding 6): the SHA-512 the lockfile and npm itself verify
-/// against.
+/// against. `Ok(None)` if the version or its integrity is absent; an error if
+/// it's present but not a valid `sha512-` digest.
 #[mvl::total]
-pub fn version_integrity(packument: &Value, version: &str) -> Option<NativeHash> {
-    packument
-        .get("versions")?
-        .get(version)?
-        .get("dist")?
-        .get("integrity")?
-        .as_str()
-        .map(|s| NativeHash::Integrity(s.to_string()))
+pub fn version_integrity(
+    packument: &Value,
+    version: &str,
+) -> Result<Option<NativeHash>, HashError> {
+    let integrity = packument
+        .get("versions")
+        .and_then(|v| v.get(version))
+        .and_then(|v| v.get("dist"))
+        .and_then(|d| d.get("integrity"))
+        .and_then(Value::as_str);
+    integrity
+        .map(|s| Sha512::from_integrity(s).map(NativeHash::Npm))
+        .transpose()
+}
+
+/// Every version's native hash in a packument, keyed by its tarball's file
+/// name (`ms-2.1.3.tgz`): what a tarball request names, and what layer 3
+/// records as the references a tarball may be served from. Versions without
+/// a tarball or integrity are skipped; a malformed integrity fails.
+#[mvl::total]
+pub fn tarball_integrities(packument: &Value) -> Result<Vec<(String, NativeHash)>, HashError> {
+    let Some(Value::Object(versions)) = packument.get("versions") else {
+        return Ok(Vec::new());
+    };
+    let mut out = Vec::new();
+    for (_, entry) in versions {
+        let dist = entry.get("dist");
+        let tarball = dist.and_then(|d| d.get("tarball")).and_then(Value::as_str);
+        let integrity = dist
+            .and_then(|d| d.get("integrity"))
+            .and_then(Value::as_str);
+        if let (Some(tarball), Some(integrity)) = (tarball, integrity) {
+            let file = tarball.rsplit('/').next().unwrap_or(tarball);
+            out.push((
+                file.to_string(),
+                NativeHash::Npm(Sha512::from_integrity(integrity)?),
+            ));
+        }
+    }
+    Ok(out)
+}
+
+/// The package name (`ms`, `@scope/name`) and tarball file name of a
+/// tarball path (after `/npm`), if it is one [`route`] accepts.
+#[mvl::total]
+pub fn tarball_target(rest: &str) -> Option<(String, String)> {
+    let Some(Route::Tarball(path)) = route(rest) else {
+        return None;
+    };
+    let (package, file) = path.strip_prefix('/')?.split_once("/-/")?;
+    Some((package.to_string(), file.to_string()))
+}
+
+/// The package name of a packument path (after `/npm`): `/@scope%2fname`
+/// becomes `@scope/name`.
+#[mvl::total]
+pub fn packument_name(rest: &str) -> Option<String> {
+    let Some(Route::Packument(path)) = route(rest) else {
+        return None;
+    };
+    Some(
+        path.strip_prefix('/')?
+            .replace("%2f", "/")
+            .replace("%2F", "/"),
+    )
+}
+
+/// The downstream packument path for a package name: the inverse of
+/// [`packument_name`], with a scope's slash encoded as npm sends it.
+#[mvl::total]
+pub fn packument_path(name: &str) -> String {
+    format!("/{}", name.replace('/', "%2f"))
 }
 
 /// A version's publish time, as the raw RFC 3339 string from the full
@@ -121,12 +187,13 @@ mod tests {
         let packument = doc.unwrap_or(Value::Null);
         assert_eq!(
             version_integrity(&packument, "1.3.0"),
-            Some(NativeHash::Integrity("sha512-abc".to_string()))
+            Err(HashError::BadBase64("abc".to_string())),
+            "a truncated digest is refused, not recorded"
         );
         assert_eq!(
             version_published_at(&packument, "1.3.0"),
             Some("2015-02-24T16:54:33.291Z".to_string())
         );
-        assert_eq!(version_integrity(&packument, "9.9.9"), None);
+        assert_eq!(version_integrity(&packument, "9.9.9"), Ok(None));
     }
 }

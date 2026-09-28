@@ -144,6 +144,56 @@ fn layer1_explains_an_unreachable_origin() {
 }
 
 #[test]
+fn layer1_sends_cargo_downloads_to_an_overridden_origin() {
+    let (origin, seen) = stand_in("crate bytes");
+    let r = layer1_with_origin(&origin)
+        .handle(request("/cargo/dl/itoa/1.0.15/download", &[protocol()]));
+    assert_eq!((r.status, body(&r).as_str()), (200, "crate bytes"));
+    let got = seen_requests(&seen);
+    assert_eq!(
+        got.first().map(|g| g.path.as_str()),
+        Some("/crates/itoa/itoa-1.0.15.crate")
+    );
+}
+
+/// A stand-in registry that answers every request with `status`.
+fn stand_in_status(status: u16) -> LayerAddr {
+    let listener = ok(TcpListener::bind("127.0.0.1:0"));
+    let port = ok(listener.local_addr()).port();
+    std::thread::spawn(move || {
+        serve(listener, Limits::standard(), move |_| {
+            text(status, "Upstream Says", "the registry's own error page")
+        })
+    });
+    LayerAddr {
+        host: "127.0.0.1".to_string(),
+        port,
+    }
+}
+
+#[test]
+fn layer1_explains_an_upstream_server_error_and_passes_a_404_through() {
+    let failing = stand_in_status(503);
+    let r = layer1_with_origin(&failing).handle(request("/cargo/index/it/oa/itoa", &[protocol()]));
+    assert_eq!(r.status, 502);
+    assert!(body(&r).contains(&format!(
+        "the cargo registry at http://127.0.0.1:{} answered 503 Upstream Says",
+        failing.port
+    )));
+    assert!(
+        !body(&r).contains("error page"),
+        "the registry's own body is dropped"
+    );
+
+    let missing = stand_in_status(404);
+    let r = layer1_with_origin(&missing).handle(request("/cargo/index/it/oa/itoa", &[protocol()]));
+    assert_eq!(
+        (r.status, body(&r).as_str()),
+        (404, "the registry's own error page")
+    );
+}
+
+#[test]
 fn layer1_origins_parse_and_default() {
     assert_eq!(
         ok(Origin::parse("https://index.crates.io")).url(),

@@ -1,0 +1,196 @@
+//! Which native hash current metadata gives an artifact (spec 001, Req 3 and
+//! 14). A layer records every version's hash from the index files and
+//! packuments it passes with a 200, and asks for the metadata itself when it
+//! hasn't seen it. The records live in memory only, so nothing restored from
+//! disk can forge them.
+
+use crate::json;
+use crate::model::NativeHash;
+use crate::registry::Registry;
+use crate::registry::cargo;
+use crate::registry::npm;
+use std::collections::HashMap;
+use std::fs::{self, DirBuilder, OpenOptions};
+use std::io::{self, Write};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+/// One artifact as a request names it: registry, package, and the version
+/// (cargo) or tarball file name (npm).
+pub type ArtifactKey = (Registry, String, String);
+
+/// The artifact a registry path (after `/cargo` or `/npm`) names, if it names
+/// one: a crate download or an npm tarball.
+#[mvl::total]
+pub fn artifact_key(registry: Registry, rest: &str) -> Option<ArtifactKey> {
+    match registry {
+        Registry::Cargo => cargo::download_target(rest)
+            .map(|(name, version)| (registry, name.to_ascii_lowercase(), version)),
+        Registry::Npm => npm::tarball_target(rest).map(|(package, file)| (registry, package, file)),
+    }
+}
+
+/// The full path of the metadata that gives `key` its hash: the crate's
+/// sparse index file, or the package's packument.
+#[mvl::total]
+pub fn metadata_path(key: &ArtifactKey) -> String {
+    let (registry, package, _) = key;
+    let rest = match registry {
+        Registry::Cargo => format!("/index{}", cargo::index_path(package)),
+        Registry::Npm => npm::packument_path(package),
+    };
+    format!("/{}{rest}", registry.name())
+}
+
+/// The artifact's name as a developer reads it, for refusals and the log.
+#[mvl::total]
+pub fn describe(key: &ArtifactKey) -> String {
+    let (registry, package, artifact) = key;
+    format!("{package} {artifact} from the {} registry", registry.name())
+}
+
+/// The hashes current metadata gives each artifact, shared by one layer's
+/// request threads.
+#[derive(Debug, Clone, Default)]
+pub struct References(Arc<Mutex<HashMap<ArtifactKey, NativeHash>>>);
+
+impl References {
+    /// The recorded hash for `key`, if metadata that named it has been seen.
+    #[mvl::total]
+    pub fn lookup(&self, key: &ArtifactKey) -> Option<NativeHash> {
+        self.0.lock().ok()?.get(key).cloned()
+    }
+
+    /// The hash for `key`: recorded, or read from the metadata `fetch`
+    /// returns for [`metadata_path`] (a 200 body, or `None`).
+    #[mvl::partial]
+    pub fn expected<F>(&self, key: &ArtifactKey, fetch: F) -> Option<NativeHash>
+    where
+        F: FnOnce(&str) -> Option<Vec<u8>>,
+    {
+        if let Some(native) = self.lookup(key) {
+            return Some(native);
+        }
+        let path = metadata_path(key);
+        let body = fetch(&path)?;
+        let rest = path
+            .strip_prefix(&format!("/{}", key.0.name()))
+            .unwrap_or(&path)
+            .to_string();
+        self.observe(key.0, &rest, &body);
+        self.lookup(key)
+    }
+
+    /// Record one reference directly: from a lockfile, for offline mode.
+    #[mvl::total]
+    pub fn insert(&self, key: ArtifactKey, native: NativeHash) {
+        if let Ok(mut map) = self.0.lock() {
+            map.insert(key, native);
+        }
+    }
+
+    /// Every recorded reference, sorted, for writing out.
+    #[mvl::total]
+    pub fn entries(&self) -> Vec<(ArtifactKey, NativeHash)> {
+        let mut out: Vec<_> = self
+            .0
+            .lock()
+            .map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+            .unwrap_or_default();
+        out.sort_by(|a, b| (a.0.0.name(), &a.0.1, &a.0.2).cmp(&(b.0.0.name(), &b.0.1, &b.0.2)));
+        out
+    }
+
+    /// References saved by [`References::save`], or none if the file is
+    /// missing; lines that don't parse are skipped. The file lives in the
+    /// state directory, never in the cache, so a restored CI cache can't bring
+    /// references (and with them, permission to serve a blob) along.
+    #[mvl::partial]
+    pub fn load(path: &Path) -> io::Result<References> {
+        let refs = References::default();
+        let text = match fs::read_to_string(path) {
+            Ok(t) => t,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(refs),
+            Err(e) => return Err(e),
+        };
+        for line in text.lines() {
+            let mut fields = line.split('\t');
+            let (Some(registry), Some(package), Some(artifact), Some(hash)) =
+                (fields.next(), fields.next(), fields.next(), fields.next())
+            else {
+                continue;
+            };
+            let (Some(registry), Some(native)) = (
+                Registry::from_name(registry),
+                NativeHash::from_description(hash),
+            ) else {
+                continue;
+            };
+            refs.insert(
+                (registry, package.to_string(), artifact.to_string()),
+                native,
+            );
+        }
+        Ok(refs)
+    }
+
+    /// Write every reference to `path` (user-only), replacing it atomically.
+    #[mvl::partial]
+    pub fn save(&self, path: &Path) -> io::Result<()> {
+        let mut text = String::new();
+        for ((registry, package, artifact), native) in self.entries() {
+            text.push_str(&format!(
+                "{}\t{package}\t{artifact}\t{}\n",
+                registry.name(),
+                native.describe()
+            ));
+        }
+        let parent = path
+            .parent()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no parent directory"))?;
+        DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(parent)?;
+        let temp = path.with_extension(format!("tmp-{}", std::process::id()));
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&temp)?;
+        file.write_all(text.as_bytes())?;
+        file.sync_all()?;
+        fs::rename(&temp, path)
+    }
+
+    /// Record every version's hash from a metadata body at `rest` (the path
+    /// after `/cargo` or `/npm`). Metadata that doesn't parse records nothing.
+    #[mvl::total]
+    pub fn observe(&self, registry: Registry, rest: &str, body: &[u8]) {
+        let entries = match registry {
+            Registry::Cargo => match cargo::route(rest) {
+                Some(cargo::Route::Index(path)) => {
+                    let package = path.rsplit('/').next().unwrap_or("").to_string();
+                    cargo::index_cksums(body).ok().map(|e| (package, e))
+                }
+                _ => None,
+            },
+            Registry::Npm => npm::packument_name(rest).and_then(|package| {
+                json::parse(body)
+                    .ok()
+                    .and_then(|doc| npm::tarball_integrities(&doc).ok())
+                    .map(|e| (package, e))
+            }),
+        };
+        let Some((package, entries)) = entries else {
+            return;
+        };
+        if let Ok(mut map) = self.0.lock() {
+            for (artifact, native) in entries {
+                map.insert((registry, package.clone(), artifact), native);
+            }
+        }
+    }
+}

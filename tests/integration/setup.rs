@@ -34,10 +34,16 @@ impl Home {
 
     fn sluis(&self, args: &[&str]) -> std::process::Output {
         let state = self.path().join("state");
+        // The developer's own CARGO_HOME and npm userconfig must never be
+        // touched by a test: without them, setup uses $HOME's defaults.
         ok(Command::new(env!("CARGO_BIN_EXE_sluis"))
             .args(args)
             .env("HOME", self.path())
             .env("XDG_STATE_HOME", &state)
+            .env("XDG_DATA_HOME", self.path().join("data"))
+            .env_remove("CARGO_HOME")
+            .env_remove("NPM_CONFIG_USERCONFIG")
+            .env_remove("npm_config_userconfig")
             .output())
     }
 }

@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-09-28
+
 ### Added
 
 - Spike 004 (#43): a PyPI pass-through proxy for uv and pip, with file URLs
@@ -14,6 +16,65 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `uv.lock` canonical while routing through the proxy. The choice between a
   stable sluis index URL in the lockfile and an `HTTPS_PROXY`-style mode goes
   to an ADR before E5.
+- A local test server for adversarial upstreams (E2-S4, #36): committed
+  cargo and npm fixtures with their genuine hashes, served genuine,
+  tampered, with a forced status, stalled or truncated, per path.
+- Universal hashes in the generic model (E2-S1, #37): `ArtifactRecord`
+  carries sluis's SHA-256 and a typed `NativeHash` (`Cargo`, `Npm`, `Pypi`)
+  with one `verify`. The cargo and npm adapters read `cksum` and
+  `dist.integrity` from metadata, and a malformed or non-SHA-512 hash is a
+  typed error.
+- The content-addressed store in `$XDG_CACHE_HOME/sluis` (E2-S2, #38): blobs
+  keyed by sluis's SHA-256, re-hashed on every read, and written atomically
+  and user-only. Layer 3 serves a crate or tarball from it only for the hash
+  current metadata gives it, so a poisoned or extra entry in a restored
+  cache is never served. A warm second `cargo fetch` or `npm ci` downloads
+  nothing from upstream, and the log marks those requests `from cache`.
+- Offline mode and `sluis prefetch` (E2-S5, #40). `sluis prefetch [DIR]`
+  reads `Cargo.lock` and `package-lock.json` and fetches every locked
+  artifact through a running `sluis dev`, along with the index files cargo
+  needs. Each is verified and cached, and the lockfile hashes are recorded
+  in `$XDG_STATE_HOME/sluis/references`. `sluis dev --offline` then serves
+  only the cache: artifacts only for a lockfile hash, and metadata as last
+  seen. It never contacts layers 2 or 1, and every request is logged
+  `(offline)`. Anything uncached fails fast with a hint to run
+  `sluis prefetch`. The retro-check after reconnecting moves to E3/E4.
+- Local protection (E2-S6, #41). `sluis dev` answers only on loopback, and
+  every layer refuses a `Host` other than `127.0.0.1` or `localhost` with 421,
+  which stops DNS rebinding. Every layer also requires the per-user token (32
+  random bytes, 0600, in `$XDG_DATA_HOME/sluis/token`) and answers 401
+  without it: layer 3 on every request except cargo's `config.json`, and
+  layers 2 and 1 from the layer in front of them, so another local process
+  can't use sluis through any of its ports. `sluis setup`
+  gives the token to cargo (`auth-required` plus the `cargo:token` provider)
+  and to npm (`_authToken`), and `--undo` takes it back. The token is never
+  logged or echoed.
+
+### Fixed
+
+- `sluis setup` (0.1.0) wrote cargo's registry as `…/cargo/` instead of
+  `…/cargo/index/`, so cargo configured by it couldn't find `config.json`.
+- `sluis setup` (0.1.0) always wrote `~/.cargo/config.toml` and `~/.npmrc`,
+  even when `$CARGO_HOME` or `$NPM_CONFIG_USERCONFIG` points elsewhere
+  (common with XDG-style dotfiles). Neither tool then read the config, so
+  both went around sluis without any warning. It now writes where each
+  tool reads (#41).
+- **Every artifact is verified before it is stored or served** (E2-S3, #39),
+  resolving 0.1.0's known limitation (#33). The gate checks each crate and
+  tarball against the hash its registry publishes. A mismatch, or no
+  published hash at all, is refused with a message cargo and npm show ("…
+  doesn't match its published hash (expected …, got …); refused, nothing
+  stored"), and `sluis dev` logs it as an integrity incident. Bytes are
+  `Tainted` until `verify` relabels them `Verified`, and only `Verified`
+  bytes reach the store or a response. `cargo mvl check` (rust-ifc) rejects
+  any other path at build time (ADR-0004).
+- `--upstream cargo=…` now moves crate downloads too, not only the index;
+  before, downloads always went to static.crates.io (#36).
+- A registry's 5xx is now an explaining refusal ("the cargo registry at …
+  answered 502 Bad Gateway") instead of its own error page (#36).
+- A stalled registry's refusal now reaches the package manager: each layer
+  waits 5s longer than the one behind it, so layer 1 times out first instead
+  of every layer at once (#36).
 
 ## [0.1.0] - 2026-09-28
 
@@ -65,7 +126,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   not yet wired into the fetch path: the content-addressed store (`store.rs`)
   is a stub for a later milestone (#33). `sluis dev` forwards bytes from
   upstream to client without checking them against the registry's native
-  hash. Track in #33.
+  hash. Track in #33. **Resolved after 0.1.0 by #39** (see Unreleased).
 
 ### Changed
 

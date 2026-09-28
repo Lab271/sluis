@@ -35,6 +35,24 @@ impl Limits {
     }
 }
 
+/// How much longer a layer waits than the layer behind it.
+const LAYER_MARGIN: Duration = Duration::from_secs(5);
+
+impl Limits {
+    /// The limits for a layer in front of one using `self`: the same bounds,
+    /// with timeouts [`LAYER_MARGIN`] longer, so the inner layer times out
+    /// first and its explaining refusal reaches the client instead of the
+    /// outer layer's own (E2-S4).
+    #[mvl::total]
+    pub fn in_front(&self) -> Limits {
+        Limits {
+            io_timeout: self.io_timeout.saturating_add(LAYER_MARGIN),
+            total_timeout: self.total_timeout.saturating_add(LAYER_MARGIN),
+            ..*self
+        }
+    }
+}
+
 impl Default for Limits {
     #[mvl::total]
     fn default() -> Limits {

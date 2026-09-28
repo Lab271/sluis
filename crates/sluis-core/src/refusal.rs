@@ -17,6 +17,15 @@ pub enum Reason {
     Unreachable,
     /// A neighbour didn't answer within the timeouts.
     Timeout,
+    /// A registry answered, but with a server error (5xx).
+    UpstreamError,
+    /// An artifact didn't match the hash its registry publishes, or there was
+    /// no published hash to check it against (ADR-0004).
+    Integrity,
+    /// Offline, and the requested metadata or artifact isn't in the cache.
+    Offline,
+    /// A request to layer 3 without the per-user token (spec 001, Req 5).
+    Unauthorized,
     /// The requested path isn't served by any registry sluis knows.
     NotFound,
     /// The request's inter-layer protocol version doesn't match this layer's.
@@ -30,7 +39,11 @@ impl Reason {
     #[mvl::total]
     pub fn status(&self) -> u16 {
         match self {
-            Reason::Unreachable | Reason::Timeout => 502,
+            Reason::Unreachable | Reason::Timeout | Reason::UpstreamError | Reason::Integrity => {
+                502
+            }
+            Reason::Offline => 503,
+            Reason::Unauthorized => 401,
             Reason::NotFound => 404,
             Reason::ProtocolVersionMismatch => 400,
             Reason::MethodNotAllowed => 405,
@@ -41,7 +54,11 @@ impl Reason {
     #[mvl::total]
     fn reason_phrase(&self) -> &'static str {
         match self {
-            Reason::Unreachable | Reason::Timeout => "Bad Gateway",
+            Reason::Unreachable | Reason::Timeout | Reason::UpstreamError | Reason::Integrity => {
+                "Bad Gateway"
+            }
+            Reason::Offline => "Service Unavailable",
+            Reason::Unauthorized => "Unauthorized",
             Reason::NotFound => "Not Found",
             Reason::ProtocolVersionMismatch => "Bad Request",
             Reason::MethodNotAllowed => "Method Not Allowed",
@@ -82,6 +99,64 @@ impl Refusal {
         Refusal::new(
             reason,
             format!("{prefix}: {who} at {where_} is unreachable: {why}\n"),
+        )
+    }
+
+    /// A registry `who` at `where_` answered with a server error. Its own body
+    /// is dropped: the developer reads which registry failed and how.
+    #[mvl::total]
+    pub fn upstream_error(
+        prefix: &str,
+        who: &str,
+        where_: &str,
+        status: u16,
+        phrase: &str,
+    ) -> Refusal {
+        Refusal::new(
+            Reason::UpstreamError,
+            format!("{prefix}: {who} at {where_} answered {status} {phrase}\n"),
+        )
+    }
+
+    /// An artifact `what` arrived with bytes that don't match the hash its
+    /// registry publishes: refused, and nothing stored.
+    #[mvl::total]
+    pub fn integrity_mismatch(prefix: &str, what: &str, expected: &str, actual: &str) -> Refusal {
+        Refusal::new(
+            Reason::Integrity,
+            format!(
+                "{prefix}: {what} doesn't match its published hash (expected {expected}, got {actual}); refused, nothing stored\n"
+            ),
+        )
+    }
+
+    /// A request without the per-user token. The message never includes a
+    /// token, offered or expected.
+    #[mvl::total]
+    pub fn unauthorized(message: String) -> Refusal {
+        Refusal::new(Reason::Unauthorized, message)
+    }
+
+    /// Offline, `what` isn't in the cache: fail fast, and say how to fix it.
+    #[mvl::total]
+    pub fn offline_uncached(what: &str) -> Refusal {
+        Refusal::new(
+            Reason::Offline,
+            format!(
+                "sluis (offline): {what} is not in the cache; run `sluis prefetch` in the project while online\n"
+            ),
+        )
+    }
+
+    /// An artifact `what` has no published hash sluis could check it against,
+    /// so it isn't served at all.
+    #[mvl::total]
+    pub fn unverifiable(prefix: &str, what: &str) -> Refusal {
+        Refusal::new(
+            Reason::Integrity,
+            format!(
+                "{prefix}: {what} has no published hash to verify it against; refused, nothing stored\n"
+            ),
         )
     }
 
@@ -164,6 +239,10 @@ mod tests {
     fn each_reason_gets_its_status() {
         assert_eq!(Reason::Unreachable.status(), 502);
         assert_eq!(Reason::Timeout.status(), 502);
+        assert_eq!(Reason::UpstreamError.status(), 502);
+        assert_eq!(Reason::Integrity.status(), 502);
+        assert_eq!(Reason::Offline.status(), 503);
+        assert_eq!(Reason::Unauthorized.status(), 401);
         assert_eq!(Reason::NotFound.status(), 404);
         assert_eq!(Reason::ProtocolVersionMismatch.status(), 400);
         assert_eq!(Reason::MethodNotAllowed.status(), 405);

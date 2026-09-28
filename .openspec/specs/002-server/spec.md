@@ -13,7 +13,7 @@ The server is layer 1 (upstream) and layer 2 (gate) of sluis (ADR-0003), run as 
 
 On the first request for an artifact on the data plane, layer 1 SHALL fetch it from upstream and layer 2 SHALL place it in quarantine. The bytes SHALL be verified against the upstream-published hash (cargo index `cksum`, npm `dist.integrity`, PyPI file hashes, the Go checksum database) before they're stored; a mismatch is never stored. Metadata served downward SHALL be built from the released set only.
 
-**Implementation:** `crates/sluis-core/src/gate/quarantine.rs`, `crates/sluis-core/src/upstream/fetch.rs`
+**Implementation:** `crates/sluis-core/src/gate.rs`, `crates/sluis-core/src/verified.rs` (integrity, E2-S3); `crates/sluis-core/src/gate/quarantine.rs` (quarantine, planned for E3)
 
 #### Scenario: hash mismatch is never stored
 
@@ -21,7 +21,7 @@ On the first request for an artifact on the data plane, layer 1 SHALL fetch it f
 - WHEN a downstream requests the crate
 - THEN nothing is stored, the request is refused with an integrity error, and an integrity incident is recorded
 
-**Tests:** `tests/e2e/gate.rs::hash_mismatch_refused`
+**Tests:** `tests/integration/gate.rs::hash_mismatch_refused`
 
 #### Scenario: fetched once
 

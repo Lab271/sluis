@@ -5,7 +5,79 @@
 //! straight-through path a package manager needs: `config.json`, the index,
 //! and downloads.
 
+use crate::hash::{HashError, Sha256};
+use crate::json::{self, JsonError, Value};
+use crate::model::NativeHash;
 use crate::protocol::LayerAddr;
+
+/// Why a sparse index file couldn't yield a version's native hash.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum IndexError {
+    /// A line of the index file isn't valid JSON.
+    Json(JsonError),
+    /// The version's `cksum` isn't a valid SHA-256.
+    Hash(HashError),
+}
+
+/// A version's native hash, from its line in a sparse index file: one JSON
+/// object per line, each with `vers` and `cksum` (spike 001, finding 7).
+/// `Ok(None)` if the version isn't listed or has no `cksum`. Any line that
+/// isn't JSON fails the whole file: sluis never guesses around a corrupt
+/// index.
+#[mvl::total]
+pub fn version_cksum(index_file: &[u8], version: &str) -> Result<Option<NativeHash>, IndexError> {
+    Ok(index_cksums(index_file)?
+        .into_iter()
+        .find(|(v, _)| v == version)
+        .map(|(_, h)| h))
+}
+
+/// Every version's native hash in a sparse index file, in file order: what
+/// layer 3 records as the references a crate download may be served from.
+/// Lines without `vers` or `cksum` are skipped; a non-JSON line or a bad
+/// `cksum` fails the whole file.
+#[mvl::total]
+pub fn index_cksums(index_file: &[u8]) -> Result<Vec<(String, NativeHash)>, IndexError> {
+    let mut out = Vec::new();
+    for line in index_file.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
+        let entry = json::parse(line).map_err(IndexError::Json)?;
+        let vers = entry.get("vers").and_then(Value::as_str);
+        let cksum = entry.get("cksum").and_then(Value::as_str);
+        if let (Some(vers), Some(cksum)) = (vers, cksum) {
+            let hash = Sha256::from_hex(cksum).map_err(IndexError::Hash)?;
+            out.push((vers.to_string(), NativeHash::Cargo(hash)));
+        }
+    }
+    Ok(out)
+}
+
+/// A crate's sparse index path (after `/index`), per cargo's layout: `/1/a`,
+/// `/2/ab`, `/3/a/abc`, `/ab/cd/abcd…`, lower case.
+#[mvl::total]
+pub fn index_path(name: &str) -> String {
+    let lower = name.to_ascii_lowercase();
+    match lower.len() {
+        1 => format!("/1/{lower}"),
+        2 => format!("/2/{lower}"),
+        3 => format!("/3/{}/{lower}", lower.get(..1).unwrap_or("")),
+        _ => format!(
+            "/{}/{}/{lower}",
+            lower.get(..2).unwrap_or(""),
+            lower.get(2..4).unwrap_or("")
+        ),
+    }
+}
+
+/// The crate name and version of a download path (after `/cargo`), if it is
+/// one [`route`] accepts.
+#[mvl::total]
+pub fn download_target(rest: &str) -> Option<(String, String)> {
+    if !matches!(route(rest), Some(Route::Download(_))) {
+        return None;
+    }
+    let mut segments = rest.strip_prefix("/dl/")?.split('/');
+    Some((segments.next()?.to_string(), segments.next()?.to_string()))
+}
 
 /// The registry's short name.
 pub const NAME: &str = "cargo";
@@ -81,9 +153,17 @@ fn is_version_char(c: char) -> bool {
 /// `/cargo/dl`, which [`route`] maps to crate downloads; no `api` field,
 /// since publishing is out of scope (issue #9).
 #[mvl::total]
-pub fn config_json(downstream: &LayerAddr) -> String {
+pub fn config_json(downstream: &LayerAddr, auth_required: bool) -> String {
+    // `auth-required` makes cargo send its registry token on every index and
+    // download request (verified on cargo 1.98, E2-S6), though not on this
+    // `config.json` request itself.
+    let auth = if auth_required {
+        r#","auth-required":true"#
+    } else {
+        ""
+    };
     format!(
-        r#"{{"dl":"http://{}:{}/cargo/dl"}}"#,
+        r#"{{"dl":"http://{}:{}/cargo/dl"{auth}}}"#,
         downstream.host, downstream.port
     )
 }
@@ -119,11 +199,16 @@ mod tests {
     #[test]
     #[mvl::total]
     fn config_json_has_no_api_field() {
-        let json = config_json(&LayerAddr {
+        let addr = LayerAddr {
             host: "127.0.0.1".to_string(),
             port: 7271,
-        });
+        };
+        let json = config_json(&addr, false);
         assert_eq!(json, r#"{"dl":"http://127.0.0.1:7271/cargo/dl"}"#);
         assert!(!json.contains("api"));
+        assert_eq!(
+            config_json(&addr, true),
+            r#"{"dl":"http://127.0.0.1:7271/cargo/dl","auth-required":true}"#
+        );
     }
 }
