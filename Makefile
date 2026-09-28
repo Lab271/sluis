@@ -37,7 +37,7 @@ test-mcdc: ## MC/DC discharge report (VERBOSE=1 for detail)
 		echo "cargo-mvl-mcdc not found — install with: make tools"; \
 		exit 1; \
 	}
-	cargo-mvl-mcdc harvest --obligations=tests/mcdc/obligations.json --run-dir=. 2>/dev/null \
+	tools/cargo-test-mcdc-only.sh cargo-mvl-mcdc harvest --obligations=tests/mcdc/obligations.json --run-dir=. 2>/dev/null \
 		| python3 tools/mcdc_report.py $(if $(filter 1,$(VERBOSE)),--verbose,)
 
 ##@ Code quality
