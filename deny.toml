@@ -35,6 +35,14 @@ confidence-threshold = 0.8
 multiple-versions = "warn"
 wildcards = "deny"
 
+[[bans.skip]]
+# Transitive via the pinned mvl-rust rev, not something sluis's own Cargo.toml
+# pulls in: mvl-macros/schemars_derive need syn v2, schemars's ref-cast and
+# serde_derive need syn v3. Not ours to converge; skip the older one so the
+# pair stops flagging until mvl-rust's own tree does.
+name = "syn"
+version = "2.0.119"
+
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
