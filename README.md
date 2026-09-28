@@ -4,7 +4,7 @@
 
 A *sluis* is a Dutch canal lock: boats get in, but only through a chamber where the water level is checked and set before the next gate opens. sluis does that for packages. Every crate, npm package, wheel or Go module reaches your build through a quarantine where it's verified, then kept, before it's released downstream.
 
-> **Status: early.** MVP 2 is under way. `sluis dev` passes cargo and npm traffic through all three layers to the real registries, verifies every crate and tarball against the hash its registry publishes before storing or serving it, and keeps a content-addressed cache that works offline after `sluis prefetch`. It answers only loopback requests that carry your per-user token. The quarantine rules and the other languages come next. See the [roadmap](#roadmap).
+> **Status: early.** MVP 2 is done (v0.2.0). `sluis dev` passes cargo and npm traffic through all three layers to the real registries, verifies every crate and tarball against the hash its registry publishes before storing or serving it, and keeps a content-addressed cache that works offline after `sluis prefetch`. It answers only loopback requests that carry your per-user token. Next is M2, the gate: quarantine, the delay rule and the lockfile audit. See the [roadmap](#roadmap).
 
 ## Why
 
@@ -27,7 +27,7 @@ Pinning and lockfiles don't protect you from something that was already bad when
 
 1. **Compromised packages don't get in.** They are held in quarantine until they're old enough and verified. Recalled versions are pulled back from every cache, and every lockfile that pins one fails the audit.
 2. **Builds keep working when upstream doesn't.** What you use is kept, and there's an offline mode and a kill switch per registry.
-3. **Developers barely notice.** Native protocols, your usual `cargo`, `npm`, `uv` and `go` commands, and no rewritten lockfiles.
+3. **Developers barely notice.** Native protocols, your usual `cargo`, `npm`, `uv` and `go` commands, and no rewritten lockfiles. (For Python this still needs a design decision, see [spike 004](tests/spike/004_proxy_python/FINDINGS.md).)
 
 ## How it works
 
@@ -86,6 +86,8 @@ cargo build --release
 ```
 
 `sluis setup` points cargo and npm at `sluis dev` and gives them your per-user token, which sluis requires on every request (other local processes and web pages can't use it). It writes where each tool reads its user config: `$CARGO_HOME` (or `~/.cargo`) and `$NPM_CONFIG_USERCONFIG` (or `~/.npmrc`). `sluis setup --undo` restores those files byte for byte. The token lives user-only in `$XDG_DATA_HOME/sluis/token`.
+
+**Upgrading from 0.1.0:** run `sluis setup` with 0.2.1 or later. It takes 0.1.0's configuration back out of `$HOME` and writes today's where the tools read. (With 0.2.0 itself, follow the manual steps in its [release notes](https://github.com/iheitlager/sluis/releases/tag/v0.2.0).)
 
 What `sluis setup` writes, if you'd rather do it by hand:
 
@@ -162,7 +164,7 @@ make          # list all targets
 ### Engineering rules
 
 - **Minimal dependencies** ([ADR-0001](.openspec/adr/0001-dependency-policy.md)):
-  - `rustls` (with `ring`), `webpki-roots` and `mvl` only.
+  - `rustls`, `ring` (hashes and the token's randomness), `webpki-roots` and `mvl` only.
   - HTTP and JSON are written in-tree.
   - Every dependency is licence-checked (`deny.toml`) and vetted (`supply-chain/`).
   - A supply chain proxy should practise what it preaches.
@@ -186,7 +188,13 @@ crates/sluis-core/src/
   upstream.rs gate.rs downstream.rs   the three layers
   protocol.rs            the Sluis-Protocol header between layers
   http.rs http/          in-tree HTTP/1.1 client and server, TLS through rustls
-  hash.rs store.rs refusal.rs dirs.rs json.rs
+  hash.rs                sluis's SHA-256 and the typed native hashes
+  verified.rs            the Tainted -> Verified relabel, checked by rust-ifc
+  store.rs               the content-addressed store in the XDG cache
+  references.rs          which hash current metadata or a lockfile gives an artifact
+  lockfile.rs            Cargo.lock and package-lock.json, for sluis prefetch
+  guard.rs               the per-user token and the loopback Host check
+  refusal.rs dirs.rs json.rs setup.rs
 tests/unit/              offline unit tests      (make test-unit)
 tests/integration/       end to end through the binary (make test-integration)
 tests/spike/             spikes, each with its own Makefile and FINDINGS.md
@@ -202,6 +210,7 @@ Spikes are experiments that answer one question, and they're kept as evidence:
 | [001_proxy_rust](tests/spike/001_proxy_rust/FINDINGS.md) | Can cargo go through a local proxy transparently? | Yes, through source replacement. crates.io is on AWS S3 behind Fastly. |
 | [002_proxy_npm](tests/spike/002_proxy_npm/FINDINGS.md) | And npm? | Yes. Don't rewrite `dist.tarball`, which keeps lockfiles portable. |
 | [003_publish_time](tests/spike/003_publish_time/FINDINGS.md) | Where does the delay rule get a publish time for crates? | From the sparse index: every entry carries `pubtime`, so no extra request is needed. |
+| [004_proxy_python](tests/spike/004_proxy_python/FINDINGS.md) | Can uv and pip go through a local proxy? | Yes, but only with the file URLs rewritten, which puts the proxy into `uv.lock`. Keeping lockfiles portable needs an ADR before E5. |
 
 `tests/spike/run_all.sh` runs every spike's offline check. Step into a spike's folder to run it in full.
 
@@ -211,7 +220,7 @@ sluis is built **from working to working**: every MVP works end to end against t
 
 | Milestone | MVPs |
 |---|---|
-| **M1 Local, Rust + JS** | **MVP 1** cargo and npm through sluis *(in progress)* · **MVP 2** cached, verified, offline |
+| **M1 Local, Rust + JS** | **MVP 1** cargo and npm through sluis ✓ (v0.1.0) · **MVP 2** cached, verified, offline ✓ (v0.2.0) |
 | **M2 The gate** | **MVP 3** the gate verifies and keeps · **MVP 4** compromised versions stay out, on laptops and in CI |
 | **M3 More languages** | **MVP 5** Rust, JavaScript, Python and Go protected |
 | **M4 Shared** | **MVP 6** one server for the organization · **MVP 7** public, with SSO |

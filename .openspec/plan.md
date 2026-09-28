@@ -18,12 +18,12 @@ Rust (cargo) and JavaScript (npm) go first, together: Rust because its protocol 
 
 ## Topology from day one
 
-sluis is three layers: upstream, gate, downstream (ADR-0003), in one binary (ADR-0006). From the first commit, a native tool talks to layer 3 on loopback, layer 3 talks to layer 2, and only layer 1 talks to the registry: `cargo → downstream → gate → upstream → crates.io`. In M1 all three run in one `sluis dev` process with the gate as a pass-through; in M2 the gate becomes real and the layers split into `sluis server` and `sluis proxy`, still on one machine; in M4 the server is shared, first on the organization's own network, then publicly.
+sluis is three layers: upstream, gate, downstream (ADR-0003), in one binary (ADR-0006). From the first commit, a native tool talks to layer 3 on loopback, layer 3 talks to layer 2, and only layer 1 talks to the registry: `cargo → downstream → gate → upstream → crates.io`. In M1 all three run in one `sluis dev` process, with the gate verifying every artifact but releasing everything (the quarantine arrives in E3); in M2 the gate becomes real and the layers split into `sluis server` and `sluis proxy`, still on one machine; in M4 the server is shared, first on the organization's own network, then publicly.
 
 ## Assumptions to confirm
 
 - **Publishing is out of scope for v1.** The `api` field in cargo's `config.json` stays empty (spike 001, finding 8); internal packages come from an internal upstream (E4).
-- **Plain HTTP between the layers until M4.** They run on loopback until the server leaves the machine. The control plane starts minimal in E3 (machine calls only) and becomes complete in E7; mTLS arrives in E8, human access over the network in E9, the OIDC exchange for CI jobs in E11.
+- **Plain HTTP between the layers until M4.** They run on loopback until the server leaves the machine, and every request between them carries the per-user token (E2, story 6). The control plane starts minimal in E3 (machine calls only) and becomes complete in E7; mTLS arrives in E8, human access over the network in E9, the OIDC exchange for CI jobs in E11.
 
 ---
 
@@ -31,10 +31,12 @@ sluis is three layers: upstream, gate, downstream (ADR-0003), in one binary (ADR
 
 ### E1: Straight through
 
+**Done:** epic #15, released as v0.1.0.
+
 *Stories:*
 
 1. **Workspace, binary and folder structure.** The root package `sluis` (binary) and `crates/sluis-core` (library), with the layers as cargo features `upstream`, `gate`, `downstream` (ADR-0006), and the structure of ADR-0010: the generic `model`, a `registry` section with one entry per registry (`cargo`, `npm`), the layers, and `tests/unit` and `tests/integration`. Rust 2018 module style, no `mod.rs`, enforced by clippy's `mod_module_files` lint. Makefile gates and CI: `test`, `lint`, `fmt`, `deny`, `vet`, `mvl-check`.
-2. **HTTP core.** The spike's server, client, parsers and chunked decoding carried into `sluis-core`, with `#[mvl::total]` parsers, header and body limits, **fail-fast timeouts** (a stall must never hang a build, finding 11) and a first fuzz target. Internet-grade hardening follows in E8.
+2. **HTTP core.** The spike's server, client, parsers and chunked decoding carried into `sluis-core`, with `#[mvl::total]` parsers, header and body limits, **fail-fast timeouts** (a stall must never hang a build, finding 11). Fuzz targets follow separately (#13), and internet-grade hardening in E8.
 3. **Cargo in layer 3,** as the `registry/cargo` adapter (ADR-0010). The sparse index and downloads on loopback, a local `config.json` (`dl` back to sluis, no `api`), conditional requests passed through.
 4. **npm in layer 3,** as the `registry/npm` adapter. Packuments served unchanged for `registry.npmjs.org` tarballs, so npm's `replace-registry-host` routes them through sluis and lockfiles stay portable (spike 002, finding 3); scoped packages; the full packument fetched upstream, since only it carries publish times. A small in-tree JSON parser, `#[mvl::total]`.
 5. **Layers 1 and 2 as pass-through.** `sluis dev` runs all three layers in one process; layer 1 fetches from crates.io and the npm registry, layer 2 releases everything for now. The layers talk through the same protocol they'll use across machines.
@@ -47,17 +49,27 @@ sluis is three layers: upstream, gate, downstream (ADR-0003), in one binary (ADR
 
 ### E2: Cache, universal hashes and offline
 
+**Done:** epic #35, released as v0.2.0.
+
 *Stories:*
 
-1. **Universal hashes.** Every artifact is identified by sluis's own SHA-256 of its bytes, and every native hash is recorded alongside: cargo's SHA-256 `cksum`, npm's SHA-512 `integrity`, later PyPI's SHA-256 and Go's `h1:` (computed over the module zip's contents). One identity across languages; each lockfile checked with its own hash.
-2. **Content-addressed store** in `$XDG_CACHE_HOME/sluis`, digest re-checked on every read; a digest is served only when current metadata or a lockfile references it.
-3. **Verification against the upstream-published hash** before anything is stored or served; `Tainted` becomes `Verified` only there (ADR-0004, finding 7).
-4. **Test server for adversarial cases.** A temporary local server, started by tests, that serves genuine metadata with a tampered artifact, a forced 404 or 502, or a stall (ADR-0005).
-5. **Offline mode and `sluis prefetch`.** Finding 12 makes this natural: with a lockfile and a warm cache, the package manager needs nothing.
-6. **Local protection.** Per-user token and `Host` header check (spec 001, Req 5).
+1. **Universal hashes** (#37). Every artifact is identified by sluis's own SHA-256 of its bytes, and every native hash is recorded alongside: cargo's SHA-256 `cksum`, npm's SHA-512 `integrity`, later PyPI's SHA-256 and Go's `h1:` (computed over the module zip's contents). One identity across languages; each lockfile checked with its own hash.
+2. **Content-addressed store** (#38) in `$XDG_CACHE_HOME/sluis`, digest re-checked on every read; a digest is served only when current metadata or a lockfile references it.
+3. **Verification against the upstream-published hash** (#39) before anything is stored or served; `Tainted` becomes `Verified` only there (ADR-0004, finding 7).
+4. **Test server for adversarial cases** (#36). A temporary local server, started by tests, that serves genuine metadata with a tampered artifact, a forced 404 or 502, or a stall (ADR-0005).
+5. **Offline mode and `sluis prefetch`** (#40). Finding 12 makes this natural: with a lockfile and a warm cache, the package manager needs nothing.
+6. **Local protection** (#41). Per-user token and `Host` header check (spec 001, Req 5).
 
 > **MVP 2: cached, verified, offline.** A project builds on a plane after `sluis prefetch`, and a tampered artifact from the test server is refused before the package manager sees it.
 > *Value signal:* builds that succeed offline; artifacts refused for integrity.
+
+Decisions made along the way, which later epics build on:
+
+- **Each layer waits 5 s longer than the one behind it**, so a stalled registry's explanation from layer 1 reaches the package manager instead of a timeout from an outer layer.
+- **Offline, the lockfile is the trust anchor.** `sluis prefetch` records each locked artifact's hash in `$XDG_STATE_HOME/sluis`, never in the cache, so a restored CI cache can't bring its own permission to serve a blob. Layer 3 keeps a copy of the metadata it serves, for cargo, which reads index files even with a lockfile.
+- **The per-user token is required on every layer**, not only layer 3, so no layer's loopback port is a way around it.
+
+E2 ends with the optimisation spike (#17): every optimisation technique for cargo and npm, measured now that there's a cache. Adopted items become stories.
 
 ## M2: The gate, for Rust and JavaScript
 
@@ -68,7 +80,7 @@ Both ecosystems carry publish times in the metadata the gate fetches anyway: car
 *Stories:*
 
 1. **Split the layers.** `sluis server` (layers 1 and 2) and `sluis proxy` (layer 3) as separate processes on one machine, over plain HTTP on loopback. `sluis dev` keeps working.
-2. **Protocol versioning** between the layers: every request carries the protocol version; a downstream and a server of adjacent versions keep working together, and an incompatible pair refuses with an explanation.
+2. **Protocol compatibility** between the layers. Every request has carried the protocol version since E1 (`Sluis-Protocol`); now a downstream and a server of adjacent versions keep working together, and an incompatible pair refuses with an explanation.
 3. **A minimal control plane** next to the read-only data plane (ADR-0008): only machine calls for now, starting with audit-log upload. E7 completes it.
 4. **Layer 1 mirror.** Fetch once, keep a raw mirror, upstream keep-alive (finding 9). **Keep what's used**, and an upstream deletion is a signal, not a delete (spec 002, Req 7). **Recall overrides retention:** a recalled or blocked artifact is kept but never served (the Go module mirror kept a backdoor available for three years).
 5. **Quarantine.** Every artifact enters quarantine on first fetch and is released when integrity checks out against the upstream-published hash. Metadata served downward is built from the released set only.
@@ -105,7 +117,9 @@ Each language arrives with M1 and M2 already in place. What each epic adds is th
 
 ### E5: Python (uv, pip)
 
-*Stories:* PEP 503 and PEP 691 simple API, PEP 658/714 metadata files, file URL rewriting, file hashes as the native hash, delay rule by filtering files by `upload_time`, build hooks and **`.pth` files** recorded as install-time code (the LiteLLM case), `uv.lock` and hash-pinned requirements in the audit, `sluis setup` for uv and pip.
+*First:* an ADR on keeping `uv.lock` portable. File URLs must be rewritten, which puts sluis's address into the lockfile; the choice is a fixed sluis index URL or `HTTPS_PROXY`-style interception (spike 004, finding 1).
+
+*Stories:* PEP 503 and PEP 691 simple API, PEP 658/714 metadata files, file URL rewriting, file hashes as the native hash, delay rule by filtering files by `upload-time` (always present, so no fallback: spike 004), build hooks and **`.pth` files** recorded as install-time code (the LiteLLM case), `uv.lock` and hash-pinned requirements in the audit, `sluis setup` for uv and pip.
 
 ### E6: Go
 
@@ -228,8 +242,9 @@ OCI images are content-addressed by nature, carry the same mutable-reference ris
 - **The Nix binary cache**, whose cache.nixos.org lives in one AWS region behind a US CDN on a sponsorship renewed year to year.
 - Toolchains (`rustup`, `nvm`, Python builds) and other large binary downloads.
 
+Also later:
 
-- Wider mirror scope: CI actions, git sources of direct dependencies, the Nix binary cache (spec 002, Req 11).
+- Wider mirror scope: CI actions and git sources of direct dependencies (spec 002, Req 11).
 - Maintainer and publisher change detection between versions.
 - Sandboxed behavioral analysis of packages.
 - Maven and NuGet.
