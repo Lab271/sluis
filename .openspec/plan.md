@@ -6,11 +6,11 @@ sluis is **a developer tool first**. A developer resolves through sluis; the loc
 
 Rust (cargo) and JavaScript (npm) go first, together: Rust because its protocol is the cleanest to get the architecture right, JavaScript because that's where the big attacks happen, and because two ecosystems from the start keep the gate from being shaped around one.
 
-**Five milestones, thirteen epics, ten MVPs.** Epics become GitHub issues with the `epic` label; their stories become sub-issues that cite spec requirements (`Refs: 001/Req-3`). Every MVP names a **value signal**: the thing to measure to know it's delivering.
+**Five milestones, fourteen epics, eleven MVPs.** Epics become GitHub issues with the `epic` label; their stories become sub-issues that cite spec requirements (`Refs: 001/Req-3`). Every MVP names a **value signal**: the thing to measure to know it's delivering.
 
 | Milestone | Epics | MVPs |
 |---|---|---|
-| **M1: Local, for Rust and JavaScript** | E1 Straight through, E2 Cache, universal hashes and offline | **MVP 1** cargo and npm through sluis · **MVP 2** cached, verified, offline |
+| **M1: Local, for Rust and JavaScript** | E1 Straight through, E2 Cache, universal hashes and offline, E2b Standalone audit | **MVP 1** cargo and npm through sluis · **MVP 2** cached, verified, offline · **MVP 2b** every CI job audits its lockfile |
 | **M2: The gate, for Rust and JavaScript** | E3 Quarantine core, E4 Protection and audit | **MVP 3** the gate verifies and keeps · **MVP 4** compromised versions stay out, on laptops and in CI |
 | **M3: More languages** | E5 Python, E6 Go | **MVP 5** four languages protected |
 | **M4: Shared** | E7 Control plane and management, E8 Shared server, E9 Human access and SSO | **MVP 6** one server for the organization, on its own network · **MVP 7** public, with SSO |
@@ -69,13 +69,31 @@ Decisions made along the way, which later epics build on:
 - **Offline, the lockfile is the trust anchor.** `sluis prefetch` records each locked artifact's hash in `$XDG_STATE_HOME/sluis`, never in the cache, so a restored CI cache can't bring its own permission to serve a blob. Layer 3 keeps a copy of the metadata it serves, for cargo, which reads index files even with a lockfile.
 - **The per-user token is required on every layer**, not only layer 3, so no layer's loopback port is a way around it.
 
-E2 ends with the optimisation spike (#17): every optimisation technique for cargo and npm, measured now that there's a cache. Adopted items become stories.
+### E2b: Standalone audit (pulled forward from E4)
+
+**Done:** epic #56, released as v0.3.0.
+
+The standalone half of E4's stories 10 and 11, pulled forward on 28 Sep 2026 (epic #56). It protects every CI job right away, including teams that don't run sluis yet, and needs no quarantine, server or signing. E4 reuses its policy format and its OSV code.
+
+*Stories:*
+
+1. **Lockfile readers** for `Cargo.lock` and `package-lock.json`, in the registry adapters. Non-registry sources (cargo git and path, npm git and file) are flagged, not skipped.
+2. **A minimal policy file** in git: delay, exclusion list, CVE threshold, and an allowlist for non-registry sources with reasons. E4's baseline and exclusion list reuse this format.
+3. **OSV advisories**, online (batch query, then details per ID) or from the offline bulk data. The offline mode sends no dependency list to anyone. `MAL-` always fails.
+4. **Publish age and hash cross-check** against the registries: cargo's `pubtime` and `cksum`, npm's `time` and `integrity`.
+5. **The `sluis audit` CLI**: every failure explains itself, one summary line on success, JSON for machines, and exit codes that separate findings from "couldn't run".
+6. **In CI**: sluis's own CI runs it first (ADR-0007); snippets for GitHub and Forgejo Actions.
+
+> **MVP 2b: every CI job audits its lockfile.** `sluis audit --standalone` fails a pull request that brings in a version younger than the delay, an excluded package, a package with a malware advisory, or a locked hash that differs from the registry's; sluis's own CI runs it first.
+> *Value signal:* CI jobs that fail the audit; young or malicious versions caught before merge.
 
 ## M2: The gate, for Rust and JavaScript
 
 Both ecosystems carry publish times in the metadata the gate fetches anyway: cargo's sparse index has a `pubtime` per version (spike 003, #4), npm's full packument a `time` map (spike 002). So the delay rule needs no extra source.
 
 ### E3: Quarantine core
+
+Before the stories: ADR-0012 on where the artifact record lives (#46, done: the signed sidecar is the record, no database), and the optimisation spike (#17), moved here from the end of E2 because it informs the layer-1 mirror.
 
 *Stories:*
 
@@ -104,7 +122,7 @@ Both ecosystems carry publish times in the metadata the gate fetches anyway: car
 7. **Rescans and recall.** Stored artifacts are re-queried when advisories change; a new advisory recalls an artifact that was already released and cached. Recall is the answer to malware that stays undetected for months, which the delay rule can't catch (faster_log: 4 months on crates.io; event-stream: about 2.5 months on npm).
 8. **Kill switch** per upstream, host and jurisdiction (spec 002, Req 8): known versions keep resolving from the mirror, new ones aren't fetched. **Exit drill** in the test suite: everything already used still builds with every upstream cut.
 9. **Signed snapshots** of policy and release state, pulled by every downstream with conditional GET; fail closed after 10 minutes; rollback rejected (ADR-0002). **Retro-check after offline use** against the latest snapshot on reconnect.
-10. **Lockfile audit.** `sluis audit` checks every locked name, version and hash in `Cargo.lock` and `package-lock.json` (plus pnpm and yarn lockfiles) and fails on anything recalled, excluded, blocked, younger than the delay, or not known to the gate. It flags cargo git dependencies, which bypass every registry, and container image references without a digest in Dockerfiles, compose files and Kubernetes manifests. **Standalone mode** works without a server: against OSV, publish age and the exclusion list from the policy repository.
+10. **Lockfile audit, server mode.** The standalone mode arrives earlier, in E2b. `sluis audit` checks every locked name, version and hash in `Cargo.lock` and `package-lock.json` (plus pnpm and yarn lockfiles) and fails on anything recalled, excluded, blocked, younger than the delay, or not known to the gate. It flags cargo git dependencies, which bypass every registry, and container image references without a digest in Dockerfiles, compose files and Kubernetes manifests. **Standalone mode** works without a server: against OSV, publish age and the exclusion list from the policy repository.
 11. **CI protected through the audit.** `sluis audit` as a CI step for every team. Pinned lockfiles mean CI installs exactly what developers resolved through sluis; the audit catches what was recalled since, and what a pull request or a dependency bot brought in without sluis (ADR-0007). sluis's own CI runs it first.
 12. **Developer onboarding.** Install, `sluis setup`, what a refusal means and what to do about it, in a short guide.
 
