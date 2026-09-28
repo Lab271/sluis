@@ -21,7 +21,7 @@ The downstream SHALL serve the cargo sparse index, the PyPI simple API (PEP 503 
 - WHEN `cargo fetch` runs for a real project
 - THEN it succeeds and every request went through the downstream and the gate
 
-**Tests:** `tests/e2e/cargo.rs::fetch_through_sluis`
+**Tests:** `tests/integration/cargo.rs::fetch_through_sluis`
 
 #### Scenario: uv and pip install through sluis
 
@@ -29,7 +29,7 @@ The downstream SHALL serve the cargo sparse index, the PyPI simple API (PEP 503 
 - WHEN `uv sync` and `pip install` run for a real project
 - THEN both succeed, and every file URL they fetched pointed at the downstream
 
-**Tests:** `tests/e2e/pypi.rs::uv_sync_through_sluis`, `tests/e2e/pypi.rs::pip_install_through_sluis`
+**Tests:** `tests/integration/pypi.rs::uv_sync_through_sluis`, `tests/integration/pypi.rs::pip_install_through_sluis`
 
 #### Scenario: npm installs a scoped package
 
@@ -45,7 +45,7 @@ The downstream SHALL serve the cargo sparse index, the PyPI simple API (PEP 503 
 
 **Tests:** `tests/integration/npm.rs::lockfile_portable_without_sluis`
 
-**Tests:** `tests/e2e/npm.rs::scoped_package_install`
+**Tests:** `tests/integration/npm.rs::scoped_package_install`
 
 #### Scenario: go downloads a module and verifies its checksum through sluis
 
@@ -53,13 +53,13 @@ The downstream SHALL serve the cargo sparse index, the PyPI simple API (PEP 503 
 - WHEN `go mod download` runs
 - THEN module and checksum-database requests both go through sluis, with none to `sum.golang.org`
 
-**Tests:** `tests/e2e/go.rs::download_with_sumdb_proxy`
+**Tests:** `tests/integration/go.rs::download_with_sumdb_proxy`
 
 ### Requirement 2: Minimal client configuration [MUST]
 
 `sluis setup` SHALL write the configuration for cargo, uv, pip, npm and go where each tool looks for it, and SHALL record what it changed under `$XDG_STATE_HOME/sluis`. `sluis setup --undo` SHALL restore the previous state exactly.
 
-**Implementation:** `crates/sluis/src/setup.rs`
+**Implementation:** `src/cli/setup.rs`
 
 #### Scenario: setup and undo round-trip
 
@@ -67,7 +67,7 @@ The downstream SHALL serve the cargo sparse index, the PyPI simple API (PEP 503 
 - WHEN `sluis setup` and then `sluis setup --undo` run
 - THEN every configuration file is byte-identical to its original
 
-**Tests:** `tests/e2e/setup.rs::setup_undo_round_trip`
+**Tests:** `tests/integration/setup.rs::setup_undo_round_trip`
 
 ### Requirement 3: Content-addressed cache [MUST]
 
@@ -119,7 +119,7 @@ In offline mode (`sluis offline`) the downstream SHALL serve only cached, verifi
 - WHEN the downstream reconnects and pulls the latest snapshot
 - THEN it reports the artifact and the affected builds, and uploads the report to the server
 
-**Tests:** `tests/e2e/offline.rs::retro_check_on_reconnect`
+**Tests:** `tests/integration/offline.rs::retro_check_on_reconnect`
 
 ### Requirement 5: Local protection [MUST]
 
@@ -169,7 +169,7 @@ The downstream SHALL poll the layer above for policy, release-state and fact sna
 - WHEN the downstream receives it
 - THEN it keeps the previous snapshot and logs the rejection
 
-**Tests:** `tests/e2e/snapshot.rs::bad_signature_rejected`
+**Tests:** `tests/integration/snapshot.rs::bad_signature_rejected`
 
 #### Scenario: rollback is rejected
 
@@ -177,7 +177,7 @@ The downstream SHALL poll the layer above for policy, release-state and fact sna
 - WHEN it receives a validly signed snapshot with sequence 41
 - THEN it rejects it
 
-**Tests:** `tests/e2e/snapshot.rs::rollback_rejected`
+**Tests:** `tests/integration/snapshot.rs::rollback_rejected`
 
 #### Scenario: stale policy fails closed
 
@@ -185,13 +185,13 @@ The downstream SHALL poll the layer above for policy, release-state and fact sna
 - WHEN a client requests an artifact that isn't cached
 - THEN the downstream refuses it with a staleness error, while cached artifacts are still served
 
-**Tests:** `tests/e2e/snapshot.rs::stale_fails_closed`
+**Tests:** `tests/integration/snapshot.rs::stale_fails_closed`
 
 ### Requirement 8: Audit log upload [SHOULD]
 
 The downstream SHOULD record every artifact it serves (who, what, when, which snapshot, and for CI the OIDC claims) as append-only JSON lines in `$XDG_STATE_HOME/sluis/log/served.jsonl`, and upload it to the server's control plane in batches by tailing that file (ADR-0012).
 
-**Implementation:** `crates/sluis/src/audit_log.rs`
+**Implementation:** `src/audit_log.rs`
 
 #### Scenario: logs survive an outage
 
@@ -199,7 +199,7 @@ The downstream SHOULD record every artifact it serves (who, what, when, which sn
 - WHEN it becomes reachable again
 - THEN all log entries from that hour are uploaded, in order, without duplicates
 
-**Tests:** `tests/e2e/audit_log.rs::upload_after_outage`
+**Tests:** `tests/integration/audit_log.rs::upload_after_outage`
 
 ### Requirement 9: Team rules, stricter only [MUST]
 
@@ -221,13 +221,13 @@ The downstream SHALL apply its team's rules on top of what the gate released, as
 - WHEN both resolve a version that is 5 days old
 - THEN team A's downstream hides it and team B's serves it
 
-**Tests:** `tests/e2e/team_rules.rs::stricter_team_rule`
+**Tests:** `tests/integration/team_rules.rs::stricter_team_rule`
 
 ### Requirement 10: Lockfile audit [MUST]
 
 `sluis audit` SHALL check every locked name, version and hash (`Cargo.lock`, `package-lock.json`, pnpm and yarn lockfiles, later `uv.lock`, hash-pinned requirements and `go.sum`) and SHALL fail on any entry that is recalled, excluded, blocked, younger than the delay, or not known to the gate, even when every artifact is already cached. It SHALL flag cargo git dependencies, which bypass every registry, and container image references without a digest in Dockerfiles, compose files and Kubernetes manifests. It SHALL work in two modes: against the latest snapshot from the server, and **standalone**, without a server, against OSV advisories, publish age and the exclusion list from the policy repository. It SHALL download no package: it reads lockfiles and asks only for metadata, so it can run as a CI step with no cache and no proxy (ADR-0007). Standalone advisories come from OSV.dev either online (`querybatch`, which sends the dependency list to api.osv.dev) or offline from bulk data that `sluis audit update-db` fetched earlier into the cache, which sends nothing; the audit itself never downloads the bulk data, and an ecosystem with no verified data fails the audit rather than pass it.
 
-**Implementation:** `crates/sluis/src/audit.rs`
+**Implementation:** `src/cli/audit.rs`
 
 #### Scenario: a recalled crate in a warm cache fails the audit
 
@@ -235,7 +235,7 @@ The downstream SHALL apply its team's rules on top of what the gate released, as
 - WHEN `sluis audit` runs
 - THEN it fails, naming the crate, the version and the advisory
 
-**Tests:** `tests/e2e/audit.rs::recalled_crate_fails_audit`
+**Tests:** `tests/integration/audit.rs::recalled_crate_fails_audit`
 
 #### Scenario: a dependency bot's lockfile change
 
@@ -243,7 +243,7 @@ The downstream SHALL apply its team's rules on top of what the gate released, as
 - WHEN `sluis audit` runs in CI
 - THEN it fails, naming the version as younger than the delay and not known to the gate
 
-**Tests:** `tests/e2e/audit.rs::bot_update_fails_audit`
+**Tests:** `tests/integration/audit.rs::bot_update_fails_audit`
 
 #### Scenario: standalone audit without a server
 
@@ -251,7 +251,7 @@ The downstream SHALL apply its team's rules on top of what the gate released, as
 - WHEN `sluis audit --standalone` runs
 - THEN it fails, naming the package and the advisory
 
-**Tests:** `tests/e2e/audit.rs::standalone_mode`
+**Tests:** `tests/integration/audit.rs::standalone_mode`
 
 #### Scenario: bypasses are flagged
 
@@ -259,13 +259,13 @@ The downstream SHALL apply its team's rules on top of what the gate released, as
 - WHEN `sluis audit` runs
 - THEN both are reported, the git dependency as bypassing every registry and the image as not pinned by digest
 
-**Tests:** `tests/e2e/audit.rs::bypasses_flagged`
+**Tests:** `tests/integration/audit.rs::bypasses_flagged`
 
 ### Requirement 11: sluis in CI [SHOULD]
 
 The lockfile audit (Req 10) is what protects CI; `sluis ci` adds survival when upstream is gone, speed and one identity per job (ADR-0007). `sluis ci` SHALL, in one step: verify its own binary digest and signature; exchange the job's OIDC token for a short-lived server token on the control plane; restore its store from the CI platform's cache; start the downstream on loopback and configure the job's tools; run the lockfile audit; and return only when the downstream answers. It SHALL save its store to the CI cache only from trusted branches.
 
-**Implementation:** `crates/sluis/src/ci.rs`
+**Implementation:** `src/ci.rs`
 
 #### Scenario: a job fails fast on a recalled dependency
 
@@ -273,7 +273,7 @@ The lockfile audit (Req 10) is what protects CI; `sluis ci` adds survival when u
 - WHEN `sluis ci` runs as the job's first step
 - THEN the job fails before the build starts, with the audit's explanation
 
-**Tests:** `tests/e2e/ci.rs::recalled_dependency_fails_job`
+**Tests:** `tests/integration/ci.rs::recalled_dependency_fails_job`
 
 #### Scenario: no cache is saved from an untrusted branch
 
@@ -281,7 +281,7 @@ The lockfile audit (Req 10) is what protects CI; `sluis ci` adds survival when u
 - WHEN the job finishes
 - THEN `sluis ci` has restored the store but not saved it
 
-**Tests:** `tests/e2e/ci.rs::no_save_on_untrusted_branch`
+**Tests:** `tests/integration/ci.rs::no_save_on_untrusted_branch`
 
 ### Requirement 12: Fail fast, explain every refusal [MUST]
 
@@ -295,7 +295,7 @@ The downstream SHALL NOT let a client hang: every call to the layer above has a 
 - WHEN cargo resolves a new crate
 - THEN it fails within 10 seconds with an error naming the stalled layer, not after cargo's own retries
 
-**Tests:** `tests/e2e/fail_fast.rs::stalled_layer_above`
+**Tests:** `tests/integration/fail_fast.rs::stalled_layer_above`
 
 ### Requirement 13: XDG file locations [MUST]
 
@@ -309,7 +309,7 @@ The downstream SHALL keep its files where the XDG Base Directory specification s
 - WHEN setup, a fetch, offline mode and an audit run
 - THEN every file sluis created itself lies under those directories; only the tools' own configuration files are written elsewhere, and all of them are recorded for undo
 
-**Tests:** `tests/e2e/dirs.rs::only_xdg_directories`
+**Tests:** `tests/integration/dirs.rs::only_xdg_directories`
 
 ### Requirement 14: Universal hashes [MUST]
 
