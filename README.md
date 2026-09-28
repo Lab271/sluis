@@ -140,7 +140,9 @@ make          # list all targets
 | | `check-mcdc-fresh` | Obligations snapshot is fresh |
 | Supply chain | `deny` | cargo-deny: licences, advisories, sources |
 | | `vet` | cargo-vet audits |
-| Setup | `tools` | Install the pinned dev tools |
+| Support | `tools` | Install the pinned dev tools |
+| | `stop` | Stop any running `sluis dev` processes |
+| | `clean` | Remove build artifacts (`target/`, `.sandbox/`) |
 
 **CI** (`.github/workflows/ci.yml`) runs `lint`, `test`, `deny` + `vet`, `mvl-check` and the spikes' offline checks. Every action is pinned by commit SHA, never by tag.
 

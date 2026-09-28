@@ -6,7 +6,7 @@
 
 .DEFAULT_GOAL := help
 
-.PHONY: help check test test-unit test-integration test-slow lint fmt version deny vet mvl-check tools mcdc-obligations check-mcdc-fresh test-mcdc
+.PHONY: help check test test-unit test-integration test-slow lint fmt version stop clean deny vet mvl-check tools mcdc-obligations check-mcdc-fresh test-mcdc
 
 # mvl-rust tools are not on crates.io: installed from the commit Cargo.toml pins.
 MVL_RUST_REV := $(shell sed -n 's/.*mvl-rust", rev = "\([0-9a-f]*\)".*/\1/p' Cargo.toml)
@@ -49,7 +49,11 @@ lint: ## clippy, fmt check, no mod.rs
 	if [ -n "$$found" ]; then echo "mod.rs is not allowed (ADR-0010); use name.rs next to name/:"; echo "$$found"; exit 1; fi
 	cargo clippy --locked --workspace --all-targets -- -D warnings
 	cargo fmt -- --check
-mvl-check: ## mvl-rust gate
+# Five checks (ADR-0004): rust-limit (qualified subset), rust-total (every
+# parser errors, never panics), rust-refine (precondition proofs),
+# rust-effect (no network/fs/clock in policy code), rust-ifc (Tainted ->
+# Verified -> Released, checked at compile time).
+mvl-check: ## mvl-rust gate (limit, total, refine, effect, ifc)
 	cargo mvl check $(MVL_FILES)
 
 ##@ MC/DC coverage
@@ -79,14 +83,15 @@ deny: ## cargo-deny checks
 vet: ## cargo-vet audits
 	cargo vet --locked
 
-##@ Setup
+##@ Support
 
 tools: ## Install the pinned dev tools
 	cargo install --locked --git https://github.com/mvl-lang/mvl-rust --rev $(MVL_RUST_REV) $(MVL_TOOLS)
 	cargo install --locked cargo-deny@$(CARGO_DENY_VERSION) cargo-vet@$(CARGO_VET_VERSION)
-
-##@ Help
-
+stop: ## Stop any running `sluis dev` processes
+	@pkill -f 'sluis dev' 2>/dev/null && echo "stopped sluis dev" || echo "no sluis dev process running"
+clean: stop ## Remove build artifacts (target/, .sandbox/)
+	rm -rf target .sandbox
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*## "; printf "Usage: make \033[36m<target>\033[0m\n"} \
 		/^##@/ {printf "\n\033[1m%s\033[0m\n", substr($$0, 5); next} \
