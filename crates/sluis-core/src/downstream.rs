@@ -4,10 +4,9 @@
 //!
 //! It keeps the content-addressed cache (spec 001, Req 3). An artifact is
 //! served from the store only for the native hash that *current* metadata
-//! gives it: layer 3 records each version's hash from the index files and
-//! packuments it passes through with a 200, and fetches the metadata from the
-//! gate itself when it hasn't seen it. Those references live in memory only,
-//! so a poisoned or extra entry in a restored cache is never asked for.
+//! gives it (see [`crate::references`]), so a poisoned or extra entry in a
+//! restored cache is never asked for. Bytes from the gate are `Tainted` too
+//! (ADR-0004): they are verified here again before they're stored or served.
 
 use crate::http::Limits;
 use crate::http::client::fetch_plain;
@@ -15,21 +14,16 @@ use crate::http::request::RequestHead;
 use crate::http::response::Response;
 use crate::model::NativeHash;
 use crate::protocol::{LayerAddr, for_client, forward_headers, require_get};
+use crate::references::{ArtifactKey, References, artifact_key, describe};
 use crate::refusal::Refusal;
 use crate::registry::Registry;
 use crate::registry::cargo;
-use crate::registry::npm;
 use crate::store::Store;
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use crate::verified::{VerifiedBytes, into_served, received, verify};
 
 /// The response header that tells the log whether an artifact came from the
 /// store (`hit`) or through the gate (`miss`). Package managers ignore it.
 pub const CACHE_HEADER: &str = "Sluis-Cache";
-
-/// One artifact as a request names it: registry, package, and the version
-/// (cargo) or tarball file name (npm).
-type ArtifactKey = (Registry, String, String);
 
 /// Layer 3.
 #[derive(Debug, Clone)]
@@ -39,12 +33,12 @@ pub struct Downstream {
     public: LayerAddr,
     limits: Limits,
     store: Option<Store>,
-    references: Arc<Mutex<HashMap<ArtifactKey, NativeHash>>>,
+    references: References,
 }
 
 impl Downstream {
     /// A downstream at `public`, in front of the gate at `gate`, without a
-    /// store: everything goes through the gate.
+    /// store: every artifact comes through the gate.
     #[mvl::total]
     pub fn in_front_of(gate: LayerAddr, public: LayerAddr, limits: Limits) -> Downstream {
         Downstream {
@@ -52,7 +46,7 @@ impl Downstream {
             public,
             limits,
             store: None,
-            references: Arc::default(),
+            references: References::default(),
         }
     }
 
@@ -66,8 +60,8 @@ impl Downstream {
     }
 
     /// Answer a package manager: `config.json` locally for cargo, artifacts
-    /// from the store when current metadata references them, everything else
-    /// through the gate.
+    /// verified (from the store when current metadata references them),
+    /// everything else through the gate.
     #[mvl::partial]
     pub fn handle(&self, request: RequestHead) -> Response {
         if let Err(refusal) = require_get(&request) {
@@ -96,9 +90,10 @@ impl Downstream {
         match artifact_key(registry, rest) {
             Some(key) => self.artifact(registry, &key, &request),
             None => {
-                let response = self.through_gate(registry, &request);
+                let response =
+                    self.through_gate(registry, &request.path, &forward_headers(&request));
                 if response.status == 200 {
-                    self.observe(registry, rest, &response.body);
+                    self.references.observe(registry, rest, &response.body);
                 }
                 response
             }
@@ -106,117 +101,74 @@ impl Downstream {
     }
 
     /// An artifact: from the store if current metadata references a verified
-    /// entry, else through the gate, storing it when it matches that
-    /// reference.
+    /// entry, else through the gate, verified here and then stored.
     #[mvl::partial]
     fn artifact(&self, registry: Registry, key: &ArtifactKey, request: &RequestHead) -> Response {
-        let expected = self.expected(key);
+        let expected = self.references.expected(key, |path| {
+            let metadata = self.through_gate(registry, path, &forward_headers(&get(path)));
+            (metadata.status == 200).then_some(metadata.body)
+        });
         if let (Some(store), Some(native)) = (&self.store, &expected) {
             if let Ok(Some(bytes)) = store.get(native) {
-                return Response {
-                    status: 200,
-                    reason: "OK".to_string(),
-                    headers: vec![
-                        (
-                            "Content-Type".to_string(),
-                            "application/octet-stream".to_string(),
-                        ),
-                        (CACHE_HEADER.to_string(), "hit".to_string()),
-                    ],
-                    body: bytes,
-                };
+                return artifact_response(bytes, "hit");
             }
         }
-        let mut response = self.through_gate(registry, request);
-        if response.status == 200 {
-            if let (Some(store), Some(native)) = (&self.store, &expected) {
-                // Only bytes matching the reference are stored; a failed write
-                // costs a refetch next time, never a wrong answer.
-                match store.put(native, &response.body) {
-                    Ok(_) | Err(_) => {}
-                }
-            }
-            response
-                .headers
-                .push((CACHE_HEADER.to_string(), "miss".to_string()));
-        }
-        response
-    }
-
-    /// The native hash current metadata gives `key`: recorded from metadata
-    /// that passed through, or fetched from the gate now.
-    #[mvl::partial]
-    fn expected(&self, key: &ArtifactKey) -> Option<NativeHash> {
-        if let Some(native) = self.lookup(key) {
-            return Some(native);
-        }
-        let (registry, package, _) = key;
-        let rest = match registry {
-            Registry::Cargo => format!("/index{}", cargo::index_path(package)),
-            Registry::Npm => npm::packument_path(package),
+        let verified = match self.fetch_verified(registry, key, expected.as_ref(), request) {
+            Ok(verified) => verified,
+            Err(response) => return response,
         };
-        let path = format!("/{}{rest}", registry.name());
-        let metadata = fetch_plain(
-            &self.gate.host,
-            self.gate.port,
-            &path,
-            &forward_headers(&RequestHead {
-                method: "GET".to_string(),
-                path: path.clone(),
-                headers: Vec::new(),
-            }),
-            &self.limits,
-        )
-        .ok()
-        .filter(|r| r.status == 200)?;
-        self.observe(*registry, &rest, &metadata.body);
-        self.lookup(key)
-    }
-
-    #[mvl::total]
-    fn lookup(&self, key: &ArtifactKey) -> Option<NativeHash> {
-        self.references.lock().ok()?.get(key).cloned()
-    }
-
-    /// Record the references a metadata body gives: every version's hash.
-    /// Metadata that doesn't parse records nothing, so its artifacts are
-    /// simply not cached.
-    #[mvl::total]
-    fn observe(&self, registry: Registry, rest: &str, body: &[u8]) {
-        let entries = match registry {
-            Registry::Cargo => match cargo::route(rest) {
-                Some(cargo::Route::Index(path)) => {
-                    let package = path.rsplit('/').next().unwrap_or("").to_string();
-                    cargo::index_cksums(body).map(|e| (package, e)).ok()
-                }
-                _ => None,
+        match (&self.store, &expected) {
+            (Some(store), Some(native)) => match store.put(native, verified) {
+                Ok(stored) => artifact_response(stored, "miss"),
+                // A failed write costs one more verified fetch, never a wrong
+                // answer: the bytes went into the attempt, so fetch them again.
+                Err(_) => match self.fetch_verified(registry, key, Some(native), request) {
+                    Ok(verified) => artifact_response(verified, "miss"),
+                    Err(response) => response,
+                },
             },
-            Registry::Npm => npm::packument_name(rest).and_then(|package| {
-                crate::json::parse(body)
-                    .ok()
-                    .and_then(|doc| npm::tarball_integrities(&doc).ok())
-                    .map(|e| (package, e))
-            }),
-        };
-        let Some((package, entries)) = entries else {
-            return;
-        };
-        if let Ok(mut references) = self.references.lock() {
-            for (artifact, native) in entries {
-                references.insert((registry, package.clone(), artifact), native);
-            }
+            _ => artifact_response(verified, "miss"),
         }
     }
 
+    /// The artifact through the gate, verified against `expected`; or the
+    /// response to send instead (the gate's own error, or a refusal).
     #[mvl::partial]
-    fn through_gate(&self, registry: Registry, request: &RequestHead) -> Response {
-        match fetch_plain(
-            &self.gate.host,
-            self.gate.port,
-            &request.path,
-            &forward_headers(request),
-            &self.limits,
-        ) {
+    fn fetch_verified(
+        &self,
+        registry: Registry,
+        key: &ArtifactKey,
+        expected: Option<&NativeHash>,
+        request: &RequestHead,
+    ) -> Result<VerifiedBytes, Response> {
+        let response = self.through_gate(registry, &request.path, &forward_headers(request));
+        if response.status != 200 {
+            return Err(response);
+        }
+        let Some(native) = expected else {
+            return Err(
+                Refusal::unverifiable("sluis", &describe(key)).into_response_for(Some(registry))
+            );
+        };
+        verify(received(response.body), native).map_err(|mismatch| {
+            Refusal::integrity_mismatch(
+                "sluis",
+                &describe(key),
+                &mismatch.expected.describe(),
+                &mismatch.actual.describe(),
+            )
+            .into_response_for(Some(registry))
+        })
+    }
+
+    #[mvl::partial]
+    fn through_gate(
+        &self,
+        registry: Registry,
+        path: &str,
+        headers: &[(String, String)],
+    ) -> Response {
+        match fetch_plain(&self.gate.host, self.gate.port, path, headers, &self.limits) {
             Ok(response) => for_client(response),
             Err(e) => Refusal::unreachable(
                 "sluis",
@@ -229,13 +181,30 @@ impl Downstream {
     }
 }
 
-/// The artifact a request names, if it names one: a crate download or an npm
-/// tarball.
+/// A 200 with verified artifact bytes: the only way layer 3 writes an
+/// artifact body.
 #[mvl::total]
-fn artifact_key(registry: Registry, rest: &str) -> Option<ArtifactKey> {
-    match registry {
-        Registry::Cargo => cargo::download_target(rest)
-            .map(|(name, version)| (registry, name.to_ascii_lowercase(), version)),
-        Registry::Npm => npm::tarball_target(rest).map(|(package, file)| (registry, package, file)),
+fn artifact_response(bytes: VerifiedBytes, cache: &str) -> Response {
+    Response {
+        status: 200,
+        reason: "OK".to_string(),
+        headers: vec![
+            (
+                "Content-Type".to_string(),
+                "application/octet-stream".to_string(),
+            ),
+            (CACHE_HEADER.to_string(), cache.to_string()),
+        ],
+        body: into_served(bytes),
+    }
+}
+
+/// A plain GET for `path`.
+#[mvl::total]
+fn get(path: &str) -> RequestHead {
+    RequestHead {
+        method: "GET".to_string(),
+        path: path.to_string(),
+        headers: Vec::new(),
     }
 }

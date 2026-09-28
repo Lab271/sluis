@@ -19,6 +19,9 @@ pub enum Reason {
     Timeout,
     /// A registry answered, but with a server error (5xx).
     UpstreamError,
+    /// An artifact didn't match the hash its registry publishes, or there was
+    /// no published hash to check it against (ADR-0004).
+    Integrity,
     /// The requested path isn't served by any registry sluis knows.
     NotFound,
     /// The request's inter-layer protocol version doesn't match this layer's.
@@ -32,7 +35,9 @@ impl Reason {
     #[mvl::total]
     pub fn status(&self) -> u16 {
         match self {
-            Reason::Unreachable | Reason::Timeout | Reason::UpstreamError => 502,
+            Reason::Unreachable | Reason::Timeout | Reason::UpstreamError | Reason::Integrity => {
+                502
+            }
             Reason::NotFound => 404,
             Reason::ProtocolVersionMismatch => 400,
             Reason::MethodNotAllowed => 405,
@@ -43,7 +48,9 @@ impl Reason {
     #[mvl::total]
     fn reason_phrase(&self) -> &'static str {
         match self {
-            Reason::Unreachable | Reason::Timeout | Reason::UpstreamError => "Bad Gateway",
+            Reason::Unreachable | Reason::Timeout | Reason::UpstreamError | Reason::Integrity => {
+                "Bad Gateway"
+            }
             Reason::NotFound => "Not Found",
             Reason::ProtocolVersionMismatch => "Bad Request",
             Reason::MethodNotAllowed => "Method Not Allowed",
@@ -100,6 +107,30 @@ impl Refusal {
         Refusal::new(
             Reason::UpstreamError,
             format!("{prefix}: {who} at {where_} answered {status} {phrase}\n"),
+        )
+    }
+
+    /// An artifact `what` arrived with bytes that don't match the hash its
+    /// registry publishes: refused, and nothing stored.
+    #[mvl::total]
+    pub fn integrity_mismatch(prefix: &str, what: &str, expected: &str, actual: &str) -> Refusal {
+        Refusal::new(
+            Reason::Integrity,
+            format!(
+                "{prefix}: {what} doesn't match its published hash (expected {expected}, got {actual}); refused, nothing stored\n"
+            ),
+        )
+    }
+
+    /// An artifact `what` has no published hash sluis could check it against,
+    /// so it isn't served at all.
+    #[mvl::total]
+    pub fn unverifiable(prefix: &str, what: &str) -> Refusal {
+        Refusal::new(
+            Reason::Integrity,
+            format!(
+                "{prefix}: {what} has no published hash to verify it against; refused, nothing stored\n"
+            ),
         )
     }
 
@@ -183,6 +214,7 @@ mod tests {
         assert_eq!(Reason::Unreachable.status(), 502);
         assert_eq!(Reason::Timeout.status(), 502);
         assert_eq!(Reason::UpstreamError.status(), 502);
+        assert_eq!(Reason::Integrity.status(), 502);
         assert_eq!(Reason::NotFound.status(), 404);
         assert_eq!(Reason::ProtocolVersionMismatch.status(), 400);
         assert_eq!(Reason::MethodNotAllowed.status(), 405);

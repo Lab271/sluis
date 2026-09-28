@@ -5,6 +5,7 @@
 use sluis_core::hash::{Sha256, Sha512};
 use sluis_core::model::NativeHash;
 use sluis_core::store::Store;
+use sluis_core::verified::{VerifiedBytes, into_served, received, verify};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -64,46 +65,61 @@ fn mode(path: &Path) -> u32 {
     ok(fs::metadata(path)).permissions().mode() & 0o777
 }
 
-#[test]
-fn a_stored_artifact_reads_back_verified() {
-    let t = TempStore::new("roundtrip");
-    assert_eq!(ok(t.store.get(&cargo_native())), None);
-    ok(t.store.put(&cargo_native(), CRATE));
-    ok(t.store.put(&npm_native(), TARBALL));
-    assert_eq!(ok(t.store.get(&cargo_native())).as_deref(), Some(CRATE));
-    assert_eq!(ok(t.store.get(&npm_native())).as_deref(), Some(TARBALL));
+/// Bytes verified the only way there is: against their native hash.
+fn verified(native: &NativeHash, bytes: &[u8]) -> VerifiedBytes {
+    ok(verify(received(bytes.to_vec()), native))
+}
+
+/// Store bytes that match `native`.
+fn put(t: &TempStore, native: &NativeHash, bytes: &[u8]) {
+    ok(t.store.put(native, verified(native, bytes)));
+}
+
+/// What the store serves for `native`, as plain bytes.
+fn read(t: &TempStore, native: &NativeHash) -> Option<Vec<u8>> {
+    ok(t.store.get(native)).map(into_served)
 }
 
 #[test]
-fn only_bytes_matching_their_native_hash_are_stored() {
+fn a_stored_artifact_reads_back_verified() {
+    let t = TempStore::new("roundtrip");
+    assert_eq!(read(&t, &cargo_native()), None);
+    put(&t, &cargo_native(), CRATE);
+    put(&t, &npm_native(), TARBALL);
+    assert_eq!(read(&t, &cargo_native()).as_deref(), Some(CRATE));
+    assert_eq!(read(&t, &npm_native()).as_deref(), Some(TARBALL));
+}
+
+#[test]
+fn verified_bytes_are_stored_only_under_the_hash_they_match() {
     let t = TempStore::new("refuse");
-    assert!(t.store.put(&cargo_native(), TARBALL).is_err());
-    assert!(!t.blob(TARBALL).exists(), "nothing was written");
-    assert_eq!(ok(t.store.get(&cargo_native())), None);
+    // Verified as the crate, offered as ms's tarball: refused, nothing written.
+    assert!(
+        t.store
+            .put(&npm_native(), verified(&cargo_native(), CRATE))
+            .is_err()
+    );
+    assert!(!t.blob(CRATE).exists(), "nothing was written");
+    assert_eq!(read(&t, &npm_native()), None);
 }
 
 #[test]
 fn a_crash_mid_write_leaves_nothing_servable() {
     let t = TempStore::new("crash");
+    let half = CRATE.get(..CRATE.len() / 2).unwrap_or_default();
     // A crash before the rename leaves only a temp file: it is never read.
-    ok(fs::write(
-        t.dir.join("tmp").join("12345-0-0"),
-        CRATE.get(..CRATE.len() / 2).unwrap_or_default(),
-    ));
-    assert_eq!(ok(t.store.get(&cargo_native())), None);
+    ok(fs::write(t.dir.join("tmp").join("12345-0-0"), half));
+    assert_eq!(read(&t, &cargo_native()), None);
     // A torn file at the final path (a writer that wasn't atomic, or a disk
     // that lost the tail) fails its digest, is deleted, and reads as a miss.
     let blob = t.blob(CRATE);
     ok(fs::create_dir_all(ok(blob.parent().ok_or("no parent"))));
-    ok(fs::write(
-        &blob,
-        CRATE.get(..CRATE.len() / 2).unwrap_or_default(),
-    ));
-    assert_eq!(ok(t.store.get(&cargo_native())), None);
+    ok(fs::write(&blob, half));
+    assert_eq!(read(&t, &cargo_native()), None);
     assert!(!blob.exists(), "the torn entry was discarded");
     // A successful write leaves no temp file behind.
     ok(fs::remove_file(t.dir.join("tmp").join("12345-0-0")));
-    ok(t.store.put(&cargo_native(), CRATE));
+    put(&t, &cargo_native(), CRATE);
     assert_eq!(ok(fs::read_dir(t.dir.join("tmp"))).count(), 0);
 }
 
@@ -111,7 +127,7 @@ fn a_crash_mid_write_leaves_nothing_servable() {
 fn a_forged_alias_is_dropped_and_its_blob_kept() {
     let t = TempStore::new("alias");
     // A genuine crate blob, and an alias claiming it is ms's tarball.
-    ok(t.store.put(&cargo_native(), CRATE));
+    put(&t, &cargo_native(), CRATE);
     let alias = t.dir.join("alias").join(
         Sha512::of(TARBALL)
             .integrity()
@@ -119,10 +135,10 @@ fn a_forged_alias_is_dropped_and_its_blob_kept() {
             .replace('+', "-"),
     );
     ok(fs::write(&alias, Sha256::of(CRATE).hex()));
-    assert_eq!(ok(t.store.get(&npm_native())), None);
+    assert_eq!(read(&t, &npm_native()), None);
     assert!(!alias.exists(), "the lying alias is gone");
     assert_eq!(
-        ok(t.store.get(&cargo_native())).as_deref(),
+        read(&t, &cargo_native()).as_deref(),
         Some(CRATE),
         "the blob is still good"
     );
@@ -131,7 +147,7 @@ fn a_forged_alias_is_dropped_and_its_blob_kept() {
 #[test]
 fn files_and_directories_are_user_only() {
     let t = TempStore::new("modes");
-    ok(t.store.put(&npm_native(), TARBALL));
+    put(&t, &npm_native(), TARBALL);
     let blob = t.blob(TARBALL);
     assert_eq!(mode(&blob), 0o600);
     assert_eq!(mode(ok(blob.parent().ok_or("no parent"))), 0o700);

@@ -8,6 +8,7 @@ mod cache;
 mod cargo;
 mod cli;
 mod dev;
+mod gate;
 mod npm;
 mod setup;
 mod upstream_server;

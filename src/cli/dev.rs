@@ -4,7 +4,7 @@
 
 use sluis_core::dirs;
 use sluis_core::downstream::{CACHE_HEADER, Downstream};
-use sluis_core::gate::Gate;
+use sluis_core::gate::{Gate, INCIDENT_HEADER};
 use sluis_core::http::Limits;
 use sluis_core::http::server::serve;
 use sluis_core::http::tls::TlsClient;
@@ -150,7 +150,15 @@ fn start(options: &Options) -> Result<(), String> {
     // refusal from layer 1 reaches the client instead of a layer-2 timeout.
     let gate_limits = limits.in_front();
     let gate = Gate::in_front_of(layer1_addr, gate_limits);
-    std::thread::spawn(move || serve(layer2, limits, move |req| gate.handle(req)));
+    std::thread::spawn(move || {
+        serve(layer2, limits, move |req| {
+            let response = gate.handle(req);
+            if let Some(incident) = response.header(INCIDENT_HEADER) {
+                println!("INTEGRITY INCIDENT: {incident}");
+            }
+            response
+        })
+    });
     let layer3_addr = LayerAddr {
         host: "127.0.0.1".to_string(),
         port: options.port,

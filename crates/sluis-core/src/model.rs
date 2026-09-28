@@ -53,6 +53,17 @@ impl NativeHash {
             NativeHash::Npm(expected) => Sha512::of(bytes) == *expected,
         }
     }
+
+    /// The hash as its ecosystem writes it, for messages: `cksum <hex>`,
+    /// `sha512-<base64>`, `sha256:<hex>`.
+    #[mvl::total]
+    pub fn describe(&self) -> String {
+        match self {
+            NativeHash::Cargo(d) => format!("cksum {}", d.hex()),
+            NativeHash::Npm(d) => d.integrity(),
+            NativeHash::Pypi(d) => format!("sha256:{}", d.hex()),
+        }
+    }
 }
 
 /// When an artifact was published upstream, and when the gate first saw it

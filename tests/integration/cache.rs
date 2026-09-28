@@ -30,7 +30,7 @@ fn alias(store: &Path, integrity: &str) -> PathBuf {
         .join(integrity.replace('/', "_").replace('+', "-"))
 }
 
-fn write(path: &Path, bytes: &[u8]) {
+pub(crate) fn write(path: &Path, bytes: &[u8]) {
     if let Some(parent) = path.parent() {
         ok(fs::create_dir_all(parent));
     }

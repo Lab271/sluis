@@ -21,8 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   carries sluis's SHA-256 and a typed `NativeHash` (`Cargo`, `Npm`, `Pypi`)
   with one `verify`. The cargo and npm adapters read `cksum` and
   `dist.integrity` from metadata, and a malformed or non-SHA-512 hash is a
-  typed error. Verification is still not wired into the fetch path; that is
-  E2-S3 (#39).
+  typed error.
 - The content-addressed store in `$XDG_CACHE_HOME/sluis` (E2-S2, #38): blobs
   keyed by sluis's SHA-256, re-hashed on every read, and written atomically
   and user-only. Layer 3 serves a crate or tarball from it only for the hash
@@ -32,6 +31,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **Every artifact is verified before it is stored or served** (E2-S3, #39),
+  resolving 0.1.0's known limitation (#33). The gate checks each crate and
+  tarball against the hash its registry publishes. A mismatch, or no
+  published hash at all, is refused with a message cargo and npm show ("…
+  doesn't match its published hash (expected …, got …); refused, nothing
+  stored"), and `sluis dev` logs it as an integrity incident. Bytes are
+  `Tainted` until `verify` relabels them `Verified`, and only `Verified`
+  bytes reach the store or a response. `cargo mvl check` (rust-ifc) rejects
+  any other path at build time (ADR-0004).
 - `--upstream cargo=…` now moves crate downloads too, not only the index;
   before, downloads always went to static.crates.io (#36).
 - A registry's 5xx is now an explaining refusal ("the cargo registry at …
@@ -90,7 +98,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   not yet wired into the fetch path: the content-addressed store (`store.rs`)
   is a stub for a later milestone (#33). `sluis dev` forwards bytes from
   upstream to client without checking them against the registry's native
-  hash. Track in #33.
+  hash. Track in #33. **Resolved after 0.1.0 by #39** (see Unreleased).
 
 ### Changed
 

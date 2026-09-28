@@ -106,3 +106,22 @@ fn sha512_matches_a_known_vector() {
         "sha512-z4PhNX7vuL3xVChQ1m2AB9Yg5AULVxXcg/SpIdNs6c5H0NE8XYXysP+DGNKHfuwvY7kxvUdBeoGlODJ6+SfaPg=="
     );
 }
+
+#[test]
+fn verify_relabels_only_matching_bytes_and_reports_a_mismatch() {
+    use sluis_core::verified::{into_served, received, verify};
+    let native = NativeHash::Npm(ok(Sha512::from_integrity(MS_INTEGRITY)));
+    let verified = ok(verify(received(TARBALL.to_vec()), &native));
+    assert_eq!(into_served(verified), TARBALL);
+
+    let mismatch = match verify(received(CRATE.to_vec()), &native) {
+        Ok(_) => unreachable!("the crate isn't ms's tarball"),
+        Err(m) => m,
+    };
+    assert_eq!(mismatch.expected, native);
+    assert_eq!(mismatch.actual.describe(), Sha512::of(CRATE).integrity());
+    assert_eq!(
+        NativeHash::Cargo(ok(Sha256::from_hex(CFG_IF_CKSUM))).describe(),
+        format!("cksum {CFG_IF_CKSUM}")
+    );
+}

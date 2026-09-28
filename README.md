@@ -4,7 +4,7 @@
 
 A *sluis* is a Dutch canal lock: boats get in, but only through a chamber where the water level is checked and set before the next gate opens. sluis does that for packages. Every crate, npm package, wheel or Go module reaches your build through a quarantine where it's verified, then kept, before it's released downstream.
 
-> **Status: early.** MVP 1 is under way. `sluis dev` passes cargo and npm traffic through all three layers to the real registries; caching, the quarantine rules and the other languages come next. **Universal-hash verification is not wired in yet** — bytes are forwarded from upstream to client unverified in this build (the content-addressed store lands in a later milestone). Don't rely on this build for integrity guarantees. See the [roadmap](#roadmap).
+> **Status: early.** MVP 2 is under way. `sluis dev` passes cargo and npm traffic through all three layers to the real registries, verifies every crate and tarball against the hash its registry publishes before storing or serving it, and keeps a content-addressed cache. Offline mode, the quarantine rules and the other languages come next. See the [roadmap](#roadmap).
 
 ## Why
 

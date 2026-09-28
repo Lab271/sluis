@@ -13,6 +13,7 @@
 
 use crate::hash::Sha256;
 use crate::model::NativeHash;
+use crate::verified::{VerifiedBytes, into_served, received, verify};
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{self, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
@@ -46,10 +47,11 @@ impl Store {
         &self.root
     }
 
-    /// The bytes for `native`, if a verified entry exists. An entry that no
-    /// longer matches its hashes is deleted and reads as `None`.
+    /// The bytes for `native`, if a verified entry exists. What's on disk is
+    /// `Tainted` (a cache can be restored from anywhere) and is verified again
+    /// here; an entry that no longer matches is deleted and reads as `None`.
     #[mvl::partial]
-    pub fn get(&self, native: &NativeHash) -> io::Result<Option<Vec<u8>>> {
+    pub fn get(&self, native: &NativeHash) -> io::Result<Option<VerifiedBytes>> {
         let Some(digest) = self.digest_for(native)? else {
             return Ok(None);
         };
@@ -64,30 +66,35 @@ impl Store {
             self.remove_alias(native)?;
             return Ok(None);
         }
-        if !native.verify(&bytes) {
-            // The blob is intact but isn't this artifact: the alias lies.
-            self.remove_alias(native)?;
-            return Ok(None);
+        match verify(received(bytes), native) {
+            Ok(verified) => Ok(Some(verified)),
+            Err(_) => {
+                // The blob is intact but isn't this artifact: the alias lies.
+                self.remove_alias(native)?;
+                Ok(None)
+            }
         }
-        Ok(Some(bytes))
     }
 
-    /// Store `bytes` for `native`. Refuses bytes that don't match `native`, so
-    /// only verified artifacts ever enter the store. Returns the sluis digest.
+    /// Store verified bytes for `native`, and hand them back, still verified.
+    /// Only `Verified` bytes can be stored (ADR-0004), and only for the hash
+    /// they match, so no alias ever points at the wrong artifact.
     #[mvl::partial]
-    pub fn put(&self, native: &NativeHash, bytes: &[u8]) -> io::Result<Sha256> {
-        if !native.verify(bytes) {
+    pub fn put(&self, native: &NativeHash, bytes: VerifiedBytes) -> io::Result<VerifiedBytes> {
+        let raw = into_served(bytes);
+        if !native.verify(&raw) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
-                "bytes don't match their native hash; not stored",
+                "bytes don't match this native hash; not stored",
             ));
         }
-        let digest = Sha256::of(bytes);
-        self.write_atomic(&self.blob_path(&digest), bytes)?;
+        let digest = Sha256::of(&raw);
+        self.write_atomic(&self.blob_path(&digest), &raw)?;
         if let Some(alias) = self.alias_path(native) {
             self.write_atomic(&alias, digest.hex().as_bytes())?;
         }
-        Ok(digest)
+        verify(received(raw), native)
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "stored bytes changed"))
     }
 
     /// The blob digest `native` points at: the hash itself for SHA-256
