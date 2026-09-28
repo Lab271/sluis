@@ -2,6 +2,16 @@
 
 use std::io::{self, BufRead};
 
+/// Longest a chunk-size line (including any chunk extension) may be, so a
+/// hostile peer can't force unbounded buffering with one `read_line` call.
+const MAX_SIZE_LINE_BYTES: usize = 2 * 1024;
+
+/// Longest a single trailer line may be, for the same reason.
+const MAX_TRAILER_LINE_BYTES: usize = 2 * 1024;
+
+/// Most trailer lines a chunked body may carry.
+const MAX_TRAILERS: usize = 100;
+
 /// Decode a chunked body. Chunk extensions and trailers are read and ignored.
 /// Fails if the body would exceed `max_body_bytes`.
 #[mvl::partial]
@@ -13,6 +23,12 @@ pub fn decode_chunked<R: BufRead>(reader: &mut R, max_body_bytes: usize) -> io::
             return Err(io::Error::new(
                 io::ErrorKind::UnexpectedEof,
                 "eof in chunk size",
+            ));
+        }
+        if size_line.len() > MAX_SIZE_LINE_BYTES {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "chunk size line too large",
             ));
         }
         let size_hex = size_line.trim_end().split(';').next().unwrap_or("").trim();
@@ -48,13 +64,24 @@ pub fn decode_chunked<R: BufRead>(reader: &mut R, max_body_bytes: usize) -> io::
     }
 }
 
-/// Read trailer lines until the empty line that ends the message.
+/// Read trailer lines until the empty line that ends the message, bounded in
+/// both count and per-line length.
 #[mvl::partial]
 fn skip_trailers<R: BufRead>(reader: &mut R) -> io::Result<()> {
-    loop {
+    for _ in 0..MAX_TRAILERS {
         let mut trailer = String::new();
         if reader.read_line(&mut trailer)? == 0 || trailer.trim_end().is_empty() {
             return Ok(());
         }
+        if trailer.len() > MAX_TRAILER_LINE_BYTES {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "trailer line too large",
+            ));
+        }
     }
+    Err(io::Error::new(
+        io::ErrorKind::InvalidData,
+        "too many trailer lines",
+    ))
 }

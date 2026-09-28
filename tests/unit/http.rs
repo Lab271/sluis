@@ -109,6 +109,20 @@ fn rejects_bad_and_oversized_chunks() {
     assert!(decode_chunked(&mut Cursor::new(&b"ffffffffffffffffff\r\n"[..]), 1024).is_err());
 }
 
+#[test]
+fn rejects_an_overlong_chunk_size_line_and_too_many_trailers() {
+    let huge_extension = ";".to_string() + &"a".repeat(4096);
+    let overlong_size_line = format!("4{huge_extension}\r\nWiki\r\n0\r\n\r\n");
+    assert!(decode_chunked(&mut Cursor::new(overlong_size_line.as_bytes()), 1024).is_err());
+
+    let mut too_many_trailers = "0\r\n".to_string();
+    for i in 0..200 {
+        too_many_trailers.push_str(&format!("X-Trailer-{i}: v\r\n"));
+    }
+    too_many_trailers.push_str("\r\n");
+    assert!(decode_chunked(&mut Cursor::new(too_many_trailers.as_bytes()), 1024).is_err());
+}
+
 // == responses ==============================================================
 
 #[test]
@@ -172,6 +186,29 @@ fn reads_responses_by_length_chunked_close_and_304() {
         false,
     ));
     assert_eq!((r.status, r.body.len()), (304, 0));
+}
+
+#[test]
+fn rejects_response_smuggling() {
+    let limits = Limits::standard();
+    let cl_and_te =
+        b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nTransfer-Encoding: chunked\r\n\r\nhello";
+    assert!(read_response(&mut Cursor::new(&cl_and_te[..]), &limits, false).is_err());
+
+    let duplicate_cl = b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nContent-Length: 6\r\n\r\nhello!";
+    assert!(read_response(&mut Cursor::new(&duplicate_cl[..]), &limits, false).is_err());
+
+    let repeated_same_cl =
+        b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nContent-Length: 5\r\n\r\nhello";
+    assert_eq!(
+        ok(read_response(
+            &mut Cursor::new(&repeated_same_cl[..]),
+            &limits,
+            false
+        ))
+        .body,
+        b"hello"
+    );
 }
 
 #[test]

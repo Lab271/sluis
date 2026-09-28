@@ -166,6 +166,17 @@ fn layer1_origins_parse_and_default() {
         );
     }
     assert_eq!(
+        ok(Origin::parse("https://[::1]:8443")).url(),
+        "https://[::1]:8443"
+    );
+    assert_eq!(ok(Origin::parse("http://[::1]")).url(), "http://[::1]:80");
+    for bad in ["https://[::1", "https://[::1]:notaport"] {
+        assert!(
+            Origin::parse(bad).is_err(),
+            "origin {bad:?} should be rejected"
+        );
+    }
+    assert_eq!(
         Origin::default_for(Registry::Npm).url(),
         "https://registry.npmjs.org:443"
     );

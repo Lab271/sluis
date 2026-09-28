@@ -30,7 +30,7 @@ pub const FORWARDED_RESPONSE_HEADERS: [&str; 5] = [
 #[mvl::total]
 pub fn check_version(request: &RequestHead) -> Result<(), Response> {
     match request.header(PROTOCOL_HEADER) {
-        Some(v) if v.trim() == PROTOCOL_VERSION.to_string() => Ok(()),
+        Some(v) if v.trim().parse::<u32>() == Ok(PROTOCOL_VERSION) => Ok(()),
         Some(v) => Err(Refusal::protocol_version_mismatch(format!(
             "sluis: protocol version mismatch: this layer speaks {PROTOCOL_HEADER}: {PROTOCOL_VERSION}, the request says {}; upgrade the older side\n",
             v.trim()

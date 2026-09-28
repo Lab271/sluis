@@ -45,13 +45,27 @@ impl Origin {
                 "origin must be scheme://host[:port] without a path: {url}"
             ));
         }
-        let (host, port) = match rest.rsplit_once(':') {
-            Some((host, port)) => (
-                host,
-                port.parse::<u16>()
+        let (host, port) = if let Some(bracketed) = rest.strip_prefix('[') {
+            let (host, after) = bracketed
+                .split_once(']')
+                .ok_or_else(|| format!("unterminated IPv6 literal in origin: {url}"))?;
+            let port = match after.strip_prefix(':') {
+                Some(port) => port
+                    .parse::<u16>()
                     .map_err(|_| format!("invalid port in origin: {url}"))?,
-            ),
-            None => (rest, default_port),
+                None if after.is_empty() => default_port,
+                None => return Err(format!("invalid origin: {url}")),
+            };
+            (host, port)
+        } else {
+            match rest.rsplit_once(':') {
+                Some((host, port)) => (
+                    host,
+                    port.parse::<u16>()
+                        .map_err(|_| format!("invalid port in origin: {url}"))?,
+                ),
+                None => (rest, default_port),
+            }
         };
         if host.is_empty() {
             return Err(format!("origin without a host: {url}"));
@@ -81,7 +95,11 @@ impl Origin {
     #[mvl::total]
     pub fn url(&self) -> String {
         let scheme = if self.tls { "https" } else { "http" };
-        format!("{scheme}://{}:{}", self.host, self.port)
+        if self.host.contains(':') {
+            format!("{scheme}://[{}]:{}", self.host, self.port)
+        } else {
+            format!("{scheme}://{}:{}", self.host, self.port)
+        }
     }
 }
 

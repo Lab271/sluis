@@ -66,28 +66,49 @@ pub fn command(args: &[String]) -> i32 {
     let mut stderr = std::io::stderr();
     let options = match parse_options(args) {
         Ok(o) => o,
-        Err(e) => {
-            if writeln!(stderr, "sluis dev: {e}").is_err() {
-                return 2;
-            }
-            return 2;
-        }
+        Err(e) => return fail(&mut stderr, "sluis dev", &e, 2),
     };
     match start(&options) {
         Ok(()) => 0,
-        Err(e) => {
-            if writeln!(stderr, "sluis dev: {e}").is_err() {
-                return 1;
-            }
-            1
-        }
+        Err(e) => fail(&mut stderr, "sluis dev", &e, 1),
     }
+}
+
+/// Print `{prefix}: {message}` to `stderr` and return `code` regardless of
+/// whether the write itself succeeded.
+#[mvl::total]
+#[mvl::effect(Console)]
+fn fail(stderr: &mut impl Write, prefix: &str, message: &str, code: i32) -> i32 {
+    match writeln!(stderr, "{prefix}: {message}") {
+        Ok(()) | Err(_) => {}
+    }
+    code
+}
+
+/// Whether an `--upstream` origin is plaintext and not loopback, and so
+/// deserves a warning before `sluis dev` starts.
+#[mvl::total]
+fn warrants_plaintext_warning(origin: &Origin) -> bool {
+    !origin.tls && origin.host != "127.0.0.1" && origin.host != "localhost"
 }
 
 /// Bind the three layers and serve until stopped.
 #[mvl::partial]
 #[mvl::effect(Console)]
 fn start(options: &Options) -> Result<(), String> {
+    let mut stderr = std::io::stderr();
+    for (registry, origin) in &options.origins {
+        if warrants_plaintext_warning(origin) {
+            match writeln!(
+                stderr,
+                "sluis dev: warning: {} is pointed at a plaintext (http://) upstream: {}",
+                registry.name(),
+                origin.url()
+            ) {
+                Ok(()) | Err(_) => {}
+            }
+        }
+    }
     let limits = Limits::standard();
     let tls = TlsClient::with_mozilla_roots()?;
     let upstream = options

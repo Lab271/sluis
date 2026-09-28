@@ -48,22 +48,23 @@ pub fn command(args: &[String]) -> i32 {
     let mut stderr = std::io::stderr();
     let options = match parse_options(args) {
         Ok(o) => o,
-        Err(e) => {
-            if writeln!(stderr, "sluis setup: {e}").is_err() {
-                return 2;
-            }
-            return 2;
-        }
+        Err(e) => return fail(&mut stderr, "sluis setup", &e, 2),
     };
     match run(&options) {
         Ok(()) => 0,
-        Err(e) => {
-            if writeln!(stderr, "sluis setup: {e}").is_err() {
-                return 1;
-            }
-            1
-        }
+        Err(e) => fail(&mut stderr, "sluis setup", &e, 1),
     }
+}
+
+/// Print `{prefix}: {message}` to `stderr` and return `code` regardless of
+/// whether the write itself succeeded.
+#[mvl::total]
+#[mvl::effect(Console)]
+fn fail(stderr: &mut impl Write, prefix: &str, message: &str, code: i32) -> i32 {
+    match writeln!(stderr, "{prefix}: {message}") {
+        Ok(()) | Err(_) => {}
+    }
+    code
 }
 
 /// One tool's config file and the edits `sluis setup` makes to it.
