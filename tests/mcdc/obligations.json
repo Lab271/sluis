@@ -362,7 +362,7 @@
   {
     "id": "http_response_reject_smuggling_82ab0dda",
     "file": "crates/sluis-core/src/http/response.rs",
-    "line": 111,
+    "line": 113,
     "decision": "has_transfer_encoding",
     "conditions": 1,
     "vectors_required": 2,
@@ -372,7 +372,7 @@
   {
     "id": "http_response_reject_smuggling_a4d25223",
     "file": "crates/sluis-core/src/http/response.rs",
-    "line": 116,
+    "line": 118,
     "decision": "content_lengths.any(|v| v != first)",
     "conditions": 1,
     "vectors_required": 2,
@@ -382,7 +382,7 @@
   {
     "id": "http_response_read_headers_53e09ac0",
     "file": "crates/sluis-core/src/http/response.rs",
-    "line": 131,
+    "line": 133,
     "decision": "reader.read_line(&mut line)? == 0",
     "conditions": 1,
     "vectors_required": 2,
@@ -392,7 +392,7 @@
   {
     "id": "http_response_read_headers_16a8a58a",
     "file": "crates/sluis-core/src/http/response.rs",
-    "line": 142,
+    "line": 144,
     "decision": "line.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -402,7 +402,7 @@
   {
     "id": "http_response_read_headers_4f09753a",
     "file": "crates/sluis-core/src/http/response.rs",
-    "line": 145,
+    "line": 147,
     "decision": "headers.len() >= limits.max_headers",
     "conditions": 1,
     "vectors_required": 2,
@@ -412,7 +412,7 @@
   {
     "id": "http_response_read_headers_e90d6e36",
     "file": "crates/sluis-core/src/http/response.rs",
-    "line": 148,
+    "line": 150,
     "decision": "let Some((k, v)) = line.split_once(':')",
     "conditions": 1,
     "vectors_required": 2,
@@ -422,7 +422,7 @@
   {
     "id": "http_response_read_to_close_07a15527",
     "file": "crates/sluis-core/src/http/response.rs",
-    "line": 163,
+    "line": 165,
     "decision": "match reader.take(limit).read_to_end(&mut body) {\n        Ok(_) => {}\n        Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => {}\n        Err(e) => return Err(e),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -432,7 +432,7 @@
   {
     "id": "http_response_read_to_close_c7eaff2d",
     "file": "crates/sluis-core/src/http/response.rs",
-    "line": 165,
+    "line": 167,
     "decision": "e.kind() == io::ErrorKind::UnexpectedEof",
     "conditions": 1,
     "vectors_required": 2,
@@ -442,7 +442,7 @@
   {
     "id": "http_response_read_to_close_6ceb46ca",
     "file": "crates/sluis-core/src/http/response.rs",
-    "line": 168,
+    "line": 170,
     "decision": "body.len() > max_body_bytes",
     "conditions": 1,
     "vectors_required": 2,
@@ -1250,9 +1250,19 @@
     "wildcard_risk": false
   },
   {
+    "id": "upstream_url_4160573d",
+    "file": "crates/sluis-core/src/upstream.rs",
+    "line": 98,
+    "decision": "self.host.contains(':')",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
     "id": "upstream_handle_5d264d83",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 146,
+    "line": 150,
     "decision": "let Err(refusal) = require_get(&request).and_then(|()| check_version(&request))",
     "conditions": 1,
     "vectors_required": 2,
@@ -1262,7 +1272,7 @@
   {
     "id": "upstream_handle_0496cc73",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 153,
+    "line": 157,
     "decision": "match registry {\n            Registry::Cargo => match cargo::route(rest) {\n                Some(cargo::Route::Index(path)) => {\n                    self.fetch_from(registry, &self.origin(registry), &path, &request)\n                }\n                Some(cargo::Route::Download(path)) => {\n                    let origin = Origin {\n                        tls: true,\n                        host: cargo::DOWNLOAD_HOST.to_string(),\n                        port: 443,\n                    };\n                    self.fetch_from(registry, &origin, &path, &request)\n                }\n                // `config.json` is answered by the downstream layer, which\n                // knows its own address; it never reaches layer 1.\n                Some(cargo::Route::Config) | None => {\n                    Refusal::not_found(\"sluis upstream: not a cargo path\\n\".to_string())\n                        .into_response_for(Some(registry))\n                }\n            },\n            Registry::Npm => match npm::route(rest) {\n                Some(npm::Route::Packument(path) | npm::Route::Tarball(path)) => {\n                    self.fetch_from(registry, &self.origin(registry), &path, &request)\n                }\n                None => Refusal::not_found(\"sluis upstream: not an npm path\\n\".to_string())\n                    .into_response_for(Some(registry)),\n            },\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -1272,7 +1282,7 @@
   {
     "id": "upstream_handle_b907c39b",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 154,
+    "line": 158,
     "decision": "match cargo::route(rest) {\n                Some(cargo::Route::Index(path)) => {\n                    self.fetch_from(registry, &self.origin(registry), &path, &request)\n                }\n                Some(cargo::Route::Download(path)) => {\n                    let origin = Origin {\n                        tls: true,\n                        host: cargo::DOWNLOAD_HOST.to_string(),\n                        port: 443,\n                    };\n                    self.fetch_from(registry, &origin, &path, &request)\n                }\n                // `config.json` is answered by the downstream layer, which\n                // knows its own address; it never reaches layer 1.\n                Some(cargo::Route::Config) | None => {\n                    Refusal::not_found(\"sluis upstream: not a cargo path\\n\".to_string())\n                        .into_response_for(Some(registry))\n                }\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -1282,7 +1292,7 @@
   {
     "id": "upstream_handle_3d9b20eb",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 173,
+    "line": 177,
     "decision": "match npm::route(rest) {\n                Some(npm::Route::Packument(path) | npm::Route::Tarball(path)) => {\n                    self.fetch_from(registry, &self.origin(registry), &path, &request)\n                }\n                None => Refusal::not_found(\"sluis upstream: not an npm path\\n\".to_string())\n                    .into_response_for(Some(registry)),\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -1292,7 +1302,7 @@
   {
     "id": "upstream_fetch_from_c3dac83d",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 193,
+    "line": 197,
     "decision": "origin.tls",
     "conditions": 1,
     "vectors_required": 2,
@@ -1302,7 +1312,7 @@
   {
     "id": "upstream_fetch_from_10aca367",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 205,
+    "line": 209,
     "decision": "match result {\n            Ok(response) => {\n                let mut response = pass_back(response);\n                response\n                    .headers\n                    .push((PROTOCOL_HEADER.to_string(), PROTOCOL_VERSION.to_string()));\n                response\n            }\n            Err(e) => Refusal::unreachable(\n                \"sluis upstream\",\n                &format!(\"the {} registry\", registry.name()),\n                &origin.url(),\n                &e,\n            )\n            .into_response_for(Some(registry)),\n        }",
     "conditions": 0,
     "vectors_required": 0,
