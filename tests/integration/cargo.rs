@@ -2,7 +2,7 @@
 //! `cargo fetch` and `cargo build` of a small project through `sluis dev`,
 //! against real crates.io, with a temporary `HOME` and `XDG_*` directories.
 
-use crate::dev::in_xdg_dirs;
+use crate::dev::{cargo_token_env, in_xdg_dirs, install_test_token};
 use sluis_core::http::Limits;
 use sluis_core::http::client::fetch_plain;
 use std::fs;
@@ -50,6 +50,7 @@ struct Sandbox {
     root: PathBuf,
     project: PathBuf,
     cargo_home: PathBuf,
+    port: u16,
 }
 
 impl Sandbox {
@@ -88,10 +89,12 @@ impl Sandbox {
                 "[source.crates-io]\nreplace-with = \"sluis\"\n\n[source.sluis]\nregistry = \"sparse+http://127.0.0.1:{port}/cargo/index/\"\n"
             ),
         ));
+        install_test_token(&root.join("xdg-data"));
         Sandbox {
             root,
             project,
             cargo_home,
+            port,
         }
     }
 
@@ -110,10 +113,12 @@ impl Sandbox {
 
     /// Env vars for the `cargo` process: its own home, away from the real one.
     fn cargo_env(&self) -> Vec<(&'static str, String)> {
-        vec![
+        let mut env = vec![
             ("HOME", path(&self.root.join("home"))),
             ("CARGO_HOME", path(&self.cargo_home)),
-        ]
+        ];
+        env.extend(cargo_token_env(self.port));
+        env
     }
 
     /// Every file outside the project, cargo's own home and the XDG

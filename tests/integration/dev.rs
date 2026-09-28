@@ -31,6 +31,66 @@ impl Drop for Running {
     }
 }
 
+/// The per-user token every test sandbox gets before sluis starts (sluis
+/// reads it instead of generating one), so test clients can present it.
+pub(crate) const TEST_TOKEN: &str =
+    "5e11755e11755e11755e11755e11755e11755e11755e11755e11755e11755e11";
+
+/// Put [`TEST_TOKEN`] where sluis looks for it under `xdg_data`, user-only.
+pub(crate) fn install_test_token(xdg_data: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = xdg_data.join("sluis");
+    ok(std::fs::create_dir_all(&dir));
+    let token = dir.join("token");
+    ok(std::fs::write(&token, TEST_TOKEN));
+    ok(std::fs::set_permissions(
+        &token,
+        std::fs::Permissions::from_mode(0o600),
+    ));
+}
+
+/// The header a test client sends to layer 3.
+pub(crate) fn auth() -> Vec<(String, String)> {
+    vec![("Authorization".to_string(), TEST_TOKEN.to_string())]
+}
+
+/// Env vars that make cargo send [`TEST_TOKEN`] to sluis on `port`: the
+/// replaced source's index as a registry, with the `cargo:token` provider.
+pub(crate) fn cargo_token_env(port: u16) -> Vec<(&'static str, String)> {
+    vec![
+        (
+            "CARGO_REGISTRIES_SLUIS_INDEX",
+            format!("sparse+http://127.0.0.1:{port}/cargo/index/"),
+        ),
+        (
+            "CARGO_REGISTRIES_SLUIS_CREDENTIAL_PROVIDER",
+            "cargo:token".to_string(),
+        ),
+        ("CARGO_REGISTRIES_SLUIS_TOKEN", TEST_TOKEN.to_string()),
+    ]
+}
+
+/// `env` for a cargo run, plus [`cargo_token_env`] for sluis on `port`.
+pub(crate) fn with_token(
+    port: u16,
+    env: Vec<(&'static str, PathBuf)>,
+) -> Vec<(&'static str, PathBuf)> {
+    let mut env = env;
+    env.extend(
+        cargo_token_env(port)
+            .into_iter()
+            .map(|(k, v)| (k, PathBuf::from(v))),
+    );
+    env
+}
+
+/// A project `.npmrc` for sluis on `port`, with [`TEST_TOKEN`].
+pub(crate) fn npmrc(port: u16) -> String {
+    format!(
+        "registry=http://127.0.0.1:{port}/npm/\n//127.0.0.1:{port}/npm/:_authToken={TEST_TOKEN}\naudit=false\nfund=false\nupdate-notifier=false\nfetch-retries=0\n"
+    )
+}
+
 /// The XDG directory names every sandbox uses under its root.
 const XDG_DIRS: [(&str, &str); 5] = [
     ("XDG_CONFIG_HOME", "xdg-config"),
@@ -62,6 +122,7 @@ impl XdgSandbox {
             free_port()
         ));
         ok(std::fs::create_dir_all(root.join("home")));
+        install_test_token(&root.join("xdg-data"));
         XdgSandbox { root }
     }
 
@@ -139,7 +200,7 @@ fn sluis_dev_forwards_through_all_three_layers() {
         "127.0.0.1",
         port,
         "/cargo/index/it/oa/itoa",
-        &[],
+        &auth(),
         &Limits::standard(),
     ));
     assert_eq!(

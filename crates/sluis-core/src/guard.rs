@@ -1,0 +1,153 @@
+//! Local protection for the downstream (spec 001, Req 5; E2-S6): on a
+//! developer's machine, other local processes and web pages must not use
+//! sluis. Layer 3 requires a per-user token on every request, and every layer
+//! refuses a `Host` other than loopback, which stops DNS rebinding.
+//!
+//! The token is 32 random bytes as hex, kept user-only under
+//! `$XDG_DATA_HOME/sluis`. cargo sends it raw (`auth-required` in
+//! `config.json`, with the `cargo:token` provider), npm as a bearer token
+//! (`_authToken`). It is never logged or echoed in a refusal.
+
+use crate::http::request::RequestHead;
+use crate::http::response::Response;
+use crate::refusal::Refusal;
+use crate::registry::Registry;
+use ring::rand::{SecureRandom, SystemRandom};
+use std::fs::{self, DirBuilder, OpenOptions};
+use std::io::{self, Write};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::path::Path;
+
+/// The one path layer 3 answers without a token: cargo fetches its sparse
+/// registry's `config.json` before it knows a token is needed. It reveals
+/// only the download URL and that a token is required.
+pub const TOKEN_FREE_PATH: &str = "/cargo/index/config.json";
+
+/// The per-user token, read from `path`, or created there (user-only) if
+/// there is none yet. `sluis setup` and `sluis dev` both call this, so they
+/// agree whichever runs first.
+#[mvl::partial]
+pub fn load_or_create(path: &Path) -> io::Result<String> {
+    if let Some(token) = read_token(path)? {
+        return Ok(token);
+    }
+    let mut bytes = [0u8; 32];
+    SystemRandom::new()
+        .fill(&mut bytes)
+        .map_err(|_| io::Error::other("no system randomness for the token"))?;
+    let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    let parent = path
+        .parent()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no parent directory"))?;
+    DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(parent)?;
+    match OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)
+    {
+        Ok(mut file) => {
+            file.write_all(token.as_bytes())?;
+            file.sync_all()?;
+            Ok(token)
+        }
+        // Another sluis process created it first: use that one.
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+            read_token(path)?.ok_or_else(|| io::Error::other("token file is not a valid token"))
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// The token in `path`, if it holds a valid one.
+#[mvl::partial]
+pub fn read_token(path: &Path) -> io::Result<Option<String>> {
+    match fs::read_to_string(path) {
+        Ok(text) => {
+            let token = text.trim();
+            let valid = token.len() == 64 && token.chars().all(|c| c.is_ascii_hexdigit());
+            Ok(valid.then(|| token.to_string()))
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// Whether a request's `Host` names loopback: `127.0.0.1` or `localhost`,
+/// with or without a port. Anything else (a rebinding attacker's domain, a
+/// LAN address) or no `Host` at all is refused.
+#[mvl::total]
+pub fn host_is_loopback(request: &RequestHead) -> bool {
+    let Some(host) = request.header("host") else {
+        return false;
+    };
+    let name = match host.rsplit_once(':') {
+        Some((name, port)) if port.chars().all(|c| c.is_ascii_digit()) => name,
+        _ => host,
+    };
+    name == "127.0.0.1" || name.eq_ignore_ascii_case("localhost")
+}
+
+/// The refusal for a foreign `Host`: 421 Misdirected Request.
+#[mvl::total]
+pub fn misdirected() -> Response {
+    Response {
+        status: 421,
+        reason: "Misdirected Request".to_string(),
+        headers: vec![(
+            "Content-Type".to_string(),
+            "text/plain; charset=utf-8".to_string(),
+        )],
+        body: b"sluis: this server only answers requests for 127.0.0.1 or localhost\n".to_vec(),
+    }
+}
+
+/// Layer 3's guard: the Host check, then the token.
+#[derive(Debug, Clone)]
+pub struct Guard {
+    token: String,
+}
+
+impl Guard {
+    /// A guard that accepts `token`.
+    #[mvl::total]
+    pub fn new(token: String) -> Guard {
+        Guard { token }
+    }
+
+    /// `Ok` if the request may be answered, else the refusal to send.
+    #[mvl::total]
+    pub fn check(&self, request: &RequestHead, registry: Option<Registry>) -> Result<(), Response> {
+        if !host_is_loopback(request) {
+            return Err(misdirected());
+        }
+        if request.path == TOKEN_FREE_PATH || self.presented(request) {
+            return Ok(());
+        }
+        let refusal = Refusal::unauthorized(
+            "sluis: this request has no valid sluis token; run `sluis setup` to configure cargo and npm\n"
+                .to_string(),
+        );
+        Err(refusal.into_response_for(registry))
+    }
+
+    /// Whether the request carries the token: raw (cargo) or `Bearer` (npm).
+    #[mvl::total]
+    fn presented(&self, request: &RequestHead) -> bool {
+        let Some(value) = request.header("authorization") else {
+            return false;
+        };
+        let value = value.trim();
+        let offered = value.strip_prefix("Bearer ").unwrap_or(value).trim();
+        constant_time_eq(offered.as_bytes(), self.token.as_bytes())
+    }
+}
+
+/// Byte equality whose time doesn't depend on where the inputs differ.
+#[mvl::total]
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}

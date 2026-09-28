@@ -3,7 +3,7 @@
 //! against the real npm registry, with a temporary `HOME` and `XDG_*`
 //! directories.
 
-use crate::dev::in_xdg_dirs;
+use crate::dev::{TEST_TOKEN, in_xdg_dirs, install_test_token};
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::net::{TcpListener, TcpStream};
@@ -88,9 +88,10 @@ impl Sandbox {
         ok(fs::write(
             project.join(".npmrc"),
             format!(
-                "registry=http://127.0.0.1:{port}/npm/\naudit=false\nfund=false\nupdate-notifier=false\n"
+                "registry=http://127.0.0.1:{port}/npm/\n//127.0.0.1:{port}/npm/:_authToken={TEST_TOKEN}\naudit=false\nfund=false\nupdate-notifier=false\n"
             ),
         ));
+        install_test_token(&root.join("xdg-data"));
         Sandbox {
             root,
             project,

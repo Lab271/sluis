@@ -125,7 +125,7 @@ In offline mode (`sluis offline`) the downstream SHALL serve only cached, verifi
 
 The downstream SHALL listen on loopback only, SHALL require a per-user token on every request, and SHALL reject any request whose `Host` header is not `127.0.0.1` or `localhost` (DNS rebinding).
 
-**Implementation:** `crates/sluis/src/guard.rs`
+**Implementation:** `crates/sluis-core/src/guard.rs`, `src/cli/setup.rs` (client configuration)
 
 #### Scenario: a request without a token is refused
 
@@ -133,7 +133,7 @@ The downstream SHALL listen on loopback only, SHALL require a per-user token on 
 - WHEN a request arrives without the token
 - THEN the downstream responds 401 and serves nothing
 
-**Tests:** `tests/e2e/guard.rs::no_token_refused`
+**Tests:** `tests/integration/guard.rs::no_token_refused`
 
 #### Scenario: a DNS-rebinding request is refused
 
@@ -141,7 +141,7 @@ The downstream SHALL listen on loopback only, SHALL require a per-user token on 
 - WHEN a request arrives with `Host: attacker.example`
 - THEN the downstream responds 421 and serves nothing
 
-**Tests:** `tests/e2e/guard.rs::foreign_host_refused`
+**Tests:** `tests/integration/guard.rs::foreign_host_refused`
 
 ### Requirement 6: Only the layer above [MUST]
 

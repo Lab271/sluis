@@ -8,6 +8,7 @@
 //! restored cache is never asked for. Bytes from the gate are `Tainted` too
 //! (ADR-0004): they are verified here again before they're stored or served.
 
+use crate::guard::Guard;
 use crate::http::Limits;
 use crate::http::client::fetch_plain;
 use crate::http::request::RequestHead;
@@ -36,6 +37,8 @@ pub struct Downstream {
     references: References,
     /// Offline (spec 001, Req 4): answer only from the store, never the gate.
     offline: bool,
+    /// Local protection (spec 001, Req 5): the Host check and the token.
+    guard: Option<Guard>,
 }
 
 impl Downstream {
@@ -50,6 +53,17 @@ impl Downstream {
             store: None,
             references: References::default(),
             offline: false,
+            guard: None,
+        }
+    }
+
+    /// The same downstream, answering only loopback requests that carry the
+    /// per-user token (and cargo's `config.json`, which asks for it).
+    #[mvl::total]
+    pub fn with_guard(self, guard: Guard) -> Downstream {
+        Downstream {
+            guard: Some(guard),
+            ..self
         }
     }
 
@@ -80,6 +94,12 @@ impl Downstream {
     /// everything else through the gate.
     #[mvl::partial]
     pub fn handle(&self, request: RequestHead) -> Response {
+        if let Some(guard) = &self.guard {
+            let registry = Registry::from_path(&request.path).map(|(r, _)| r);
+            if let Err(refusal) = guard.check(&request, registry) {
+                return refusal;
+            }
+        }
         if let Err(refusal) = require_get(&request) {
             return refusal;
         }
@@ -100,7 +120,7 @@ impl Downstream {
                 status: 200,
                 reason: "OK".to_string(),
                 headers: vec![("Content-Type".to_string(), "application/json".to_string())],
-                body: cargo::config_json(&self.public).into_bytes(),
+                body: cargo::config_json(&self.public, self.guard.is_some()).into_bytes(),
             };
         }
         match (artifact_key(registry, rest), self.offline) {

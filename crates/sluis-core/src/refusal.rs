@@ -24,6 +24,8 @@ pub enum Reason {
     Integrity,
     /// Offline, and the requested metadata or artifact isn't in the cache.
     Offline,
+    /// A request to layer 3 without the per-user token (spec 001, Req 5).
+    Unauthorized,
     /// The requested path isn't served by any registry sluis knows.
     NotFound,
     /// The request's inter-layer protocol version doesn't match this layer's.
@@ -41,6 +43,7 @@ impl Reason {
                 502
             }
             Reason::Offline => 503,
+            Reason::Unauthorized => 401,
             Reason::NotFound => 404,
             Reason::ProtocolVersionMismatch => 400,
             Reason::MethodNotAllowed => 405,
@@ -55,6 +58,7 @@ impl Reason {
                 "Bad Gateway"
             }
             Reason::Offline => "Service Unavailable",
+            Reason::Unauthorized => "Unauthorized",
             Reason::NotFound => "Not Found",
             Reason::ProtocolVersionMismatch => "Bad Request",
             Reason::MethodNotAllowed => "Method Not Allowed",
@@ -124,6 +128,13 @@ impl Refusal {
                 "{prefix}: {what} doesn't match its published hash (expected {expected}, got {actual}); refused, nothing stored\n"
             ),
         )
+    }
+
+    /// A request without the per-user token. The message never includes a
+    /// token, offered or expected.
+    #[mvl::total]
+    pub fn unauthorized(message: String) -> Refusal {
+        Refusal::new(Reason::Unauthorized, message)
     }
 
     /// Offline, `what` isn't in the cache: fail fast, and say how to fix it.
@@ -231,6 +242,7 @@ mod tests {
         assert_eq!(Reason::UpstreamError.status(), 502);
         assert_eq!(Reason::Integrity.status(), 502);
         assert_eq!(Reason::Offline.status(), 503);
+        assert_eq!(Reason::Unauthorized.status(), 401);
         assert_eq!(Reason::NotFound.status(), 404);
         assert_eq!(Reason::ProtocolVersionMismatch.status(), 400);
         assert_eq!(Reason::MethodNotAllowed.status(), 405);

@@ -499,3 +499,48 @@ fn mcdc__hash_from_integrity_dd43c962__v3_88_chars_not_all_base64() {
         Err(HashError::BadBase64(_))
     ));
 }
+
+// == guard_check_22faa6fd: path is config.json || token presented ============
+
+fn guarded(path: &str, auth: Option<&str>) -> Result<(), u16> {
+    let token = "5e11755e11755e11755e11755e11755e11755e11755e11755e11755e11755e11";
+    let mut headers = vec![("Host".to_string(), "127.0.0.1".to_string())];
+    if let Some(a) = auth {
+        headers.push(("Authorization".to_string(), a.replace("TOKEN", token)));
+    }
+    let request = sluis_core::http::request::RequestHead {
+        method: "GET".to_string(),
+        path: path.to_string(),
+        headers,
+    };
+    sluis_core::guard::Guard::new(token.to_string())
+        .check(&request, None)
+        .map_err(|r| r.status)
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__guard_check_22faa6fd__v1_config_json_without_a_token() {
+    assert_eq!(guarded("/cargo/index/config.json", None), Ok(()));
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__guard_check_22faa6fd__v2_another_path_with_the_token() {
+    assert_eq!(guarded("/npm/ms", Some("TOKEN")), Ok(()));
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__guard_check_22faa6fd__v3_another_path_without_it() {
+    assert_eq!(guarded("/npm/ms", None), Err(401));
+}

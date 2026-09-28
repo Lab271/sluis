@@ -4,7 +4,7 @@
 //! cargo and npm downloads nothing from upstream. Loopback only.
 
 use crate::adversarial::{body, dev_against, get};
-use crate::dev::{XdgSandbox, ok};
+use crate::dev::{XdgSandbox, npmrc, ok, with_token};
 use crate::upstream_server::{CARGO_CRATE, NPM_PACKUMENT, NPM_TARBALL, UpstreamServer, fixture};
 use sluis_core::hash::{Sha256, Sha512};
 use std::fs;
@@ -176,10 +176,13 @@ fn a_warm_second_cargo_fetch_downloads_nothing_from_upstream() {
             "cargo",
             &["fetch"],
             &project,
-            &[
-                ("HOME", home.clone()),
-                ("CARGO_HOME", root.join(cargo_home)),
-            ],
+            &with_token(
+                dev.port,
+                vec![
+                    ("HOME", home.clone()),
+                    ("CARGO_HOME", root.join(cargo_home)),
+                ],
+            ),
         );
         assert_eq!(server.requests(CARGO_CRATE), 1, "after run {run_number}");
     }
@@ -202,14 +205,7 @@ fn a_warm_second_npm_ci_downloads_nothing_from_upstream() {
         &project.join("package.json"),
         br#"{"name":"e2-s2-demo","version":"1.0.0","private":true,"dependencies":{"ms":"2.1.3"}}"#,
     );
-    write(
-        &project.join(".npmrc"),
-        format!(
-            "registry=http://127.0.0.1:{}/npm/\naudit=false\nfund=false\nupdate-notifier=false\n",
-            dev.port
-        )
-        .as_bytes(),
-    );
+    write(&project.join(".npmrc"), npmrc(dev.port).as_bytes());
     write(&root.join("npmrc"), b"");
     let env = |cache: &str| {
         vec![

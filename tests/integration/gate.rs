@@ -5,7 +5,7 @@
 
 use crate::adversarial::{body, dev_against, get};
 use crate::cache::write;
-use crate::dev::{XdgSandbox, ok};
+use crate::dev::{XdgSandbox, npmrc, ok, with_token};
 use crate::upstream_server::{CARGO_CRATE, NPM_TARBALL, Scenario, UpstreamServer, fixture};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -69,12 +69,15 @@ fn hash_mismatch_refused() {
         "cargo",
         &["build"],
         &crate_project,
-        &[
-            ("HOME", root.join("home")),
-            ("CARGO_HOME", root.join("cargo-home")),
-            // A refusal is final; cargo's retries would only slow the test.
-            ("CARGO_NET_RETRY", PathBuf::from("0")),
-        ],
+        &with_token(
+            dev.port,
+            vec![
+                ("HOME", root.join("home")),
+                ("CARGO_HOME", root.join("cargo-home")),
+                // A refusal is final; cargo's retries would only slow the test.
+                ("CARGO_NET_RETRY", PathBuf::from("0")),
+            ],
+        ),
     );
     let cargo_err = String::from_utf8_lossy(&cargo.stderr);
     assert!(
@@ -99,14 +102,7 @@ fn hash_mismatch_refused() {
         )
         .as_bytes(),
     );
-    write(
-        &npm_project.join(".npmrc"),
-        format!(
-            "registry=http://127.0.0.1:{}/npm/\naudit=false\nfund=false\nupdate-notifier=false\nfetch-retries=0\n",
-            dev.port
-        )
-        .as_bytes(),
-    );
+    write(&npm_project.join(".npmrc"), npmrc(dev.port).as_bytes());
     write(&root.join("npmrc"), b"");
     let npm = run(
         "npm",

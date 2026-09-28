@@ -7,7 +7,8 @@
 //! build. Each lockfile hash is then recorded as a reference in the state
 //! directory, which is what `sluis dev --offline` serves from.
 
-use super::dev::references_path;
+use super::dev::{references_path, token_path};
+use sluis_core::guard;
 use sluis_core::http::Limits;
 use sluis_core::http::client::fetch_plain;
 use sluis_core::lockfile::{self, LockError};
@@ -93,13 +94,22 @@ fn run(options: &Options) -> Result<Vec<String>, String> {
             options.dir.display()
         ));
     }
+    let token_file = token_path()?;
+    let token = guard::read_token(&token_file)
+        .map_err(|e| format!("cannot read {}: {e}", token_file.display()))?
+        .ok_or_else(|| {
+            format!(
+                "no sluis token at {}; start `sluis dev` or run `sluis setup` first",
+                token_file.display()
+            )
+        })?;
     let path = references_path()?;
     let references =
         References::load(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
     let mut failures = Vec::new();
     let mut cached = 0usize;
     for (registry, entry) in &locked {
-        match prefetch_one(options.port, *registry, entry) {
+        match prefetch_one(options.port, &token, *registry, entry) {
             Ok(()) => {
                 if let Some((key, native)) = lockfile::reference(*registry, entry) {
                     references.insert(key, native);
@@ -158,11 +168,17 @@ fn read_if_present(path: &Path) -> Result<Option<Vec<u8>>, String> {
 /// file cargo will ask for offline), checking it against the lockfile's hash.
 #[mvl::partial]
 #[mvl::effect(Net)]
-fn prefetch_one(port: u16, registry: Registry, entry: &LockfileEntry) -> Result<(), String> {
+fn prefetch_one(
+    port: u16,
+    token: &str,
+    registry: Registry,
+    entry: &LockfileEntry,
+) -> Result<(), String> {
     let artifact_path = match registry {
         Registry::Cargo => {
             get(
                 port,
+                token,
                 &format!("/cargo/index{}", cargo::index_path(&entry.name)),
             )?;
             format!("/cargo/dl/{}/{}/download", entry.name, entry.version)
@@ -172,7 +188,7 @@ fn prefetch_one(port: u16, registry: Registry, entry: &LockfileEntry) -> Result<
             format!("/npm/{}/-/{file}", entry.name)
         }
     };
-    let body = get(port, &artifact_path)?;
+    let body = get(port, token, &artifact_path)?;
     match &entry.native_hash {
         Some(native) if native.verify(&body) => Ok(()),
         _ => Err("sluis served bytes that don't match the lockfile's hash".to_string()),
@@ -183,9 +199,10 @@ fn prefetch_one(port: u16, registry: Registry, entry: &LockfileEntry) -> Result<
 /// only a 200 counts.
 #[mvl::partial]
 #[mvl::effect(Net)]
-fn get(port: u16, path: &str) -> Result<Vec<u8>, String> {
+fn get(port: u16, token: &str, path: &str) -> Result<Vec<u8>, String> {
     let patient = Limits::standard().in_front().in_front().in_front();
-    let response = fetch_plain("127.0.0.1", port, path, &[], &patient).map_err(|e| {
+    let auth = [("Authorization".to_string(), token.to_string())];
+    let response = fetch_plain("127.0.0.1", port, path, &auth, &patient).map_err(|e| {
         format!("sluis dev isn't answering on 127.0.0.1:{port} ({e:?}); start it with `sluis dev`")
     })?;
     if response.status == 200 {

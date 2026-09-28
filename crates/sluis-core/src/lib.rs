@@ -7,6 +7,7 @@
 #![forbid(unsafe_code)]
 
 pub mod dirs;
+pub mod guard;
 pub mod hash;
 pub mod http;
 pub mod json;

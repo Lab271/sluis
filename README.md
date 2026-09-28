@@ -4,7 +4,7 @@
 
 A *sluis* is a Dutch canal lock: boats get in, but only through a chamber where the water level is checked and set before the next gate opens. sluis does that for packages. Every crate, npm package, wheel or Go module reaches your build through a quarantine where it's verified, then kept, before it's released downstream.
 
-> **Status: early.** MVP 2 is under way. `sluis dev` passes cargo and npm traffic through all three layers to the real registries, verifies every crate and tarball against the hash its registry publishes before storing or serving it, and keeps a content-addressed cache that works offline after `sluis prefetch`. Local protection, the quarantine rules and the other languages come next. See the [roadmap](#roadmap).
+> **Status: early.** MVP 2 is under way. `sluis dev` passes cargo and npm traffic through all three layers to the real registries, verifies every crate and tarball against the hash its registry publishes before storing or serving it, and keeps a content-addressed cache that works offline after `sluis prefetch`. It answers only loopback requests that carry your per-user token. The quarantine rules and the other languages come next. See the [roadmap](#roadmap).
 
 ## Why
 
@@ -77,20 +77,19 @@ This is the design; M1 builds the skeleton of all three layers and M2 fills in t
 
 ## Quick start
 
-For now you build from source; `sluis setup` comes later in E1. You need a Rust toolchain; the version is pinned in `rust-toolchain.toml`.
+For now you build from source. You need a Rust toolchain; the version is pinned in `rust-toolchain.toml`.
 
 ```sh
 cargo build --release
+./target/release/sluis setup          # configure cargo and npm for sluis
 ./target/release/sluis dev            # default port 7271
 ```
 
-```
-sluis dev 0.1.0
-  cargo  http://127.0.0.1:7271/cargo/  ->  https://index.crates.io:443
-  npm    http://127.0.0.1:7271/npm/  ->  https://registry.npmjs.org:443
-```
+`sluis setup` points cargo and npm at `sluis dev` and gives them your per-user token, which sluis requires on every request (other local processes and web pages can't use it). It writes where each tool reads its user config: `$CARGO_HOME` (or `~/.cargo`) and `$NPM_CONFIG_USERCONFIG` (or `~/.npmrc`). `sluis setup --undo` restores those files byte for byte. The token lives user-only in `$XDG_DATA_HOME/sluis/token`.
 
-**cargo:** add to `.cargo/config.toml` in a project, or in `$CARGO_HOME`:
+What `sluis setup` writes, if you'd rather do it by hand:
+
+**cargo:** `config.toml`, and the token in `credentials.toml`:
 
 ```toml
 [source.crates-io]
@@ -98,12 +97,17 @@ replace-with = "sluis"
 
 [source.sluis]
 registry = "sparse+http://127.0.0.1:7271/cargo/index/"
+
+[registries.sluis]
+index = "sparse+http://127.0.0.1:7271/cargo/index/"
+credential-provider = "cargo:token"
 ```
 
-**npm:** add to `.npmrc`:
+**npm:** in your user `.npmrc`:
 
 ```ini
 registry=http://127.0.0.1:7271/npm/
+//127.0.0.1:7271/npm/:_authToken=<your token>
 ```
 
 npm's `resolved` URLs in `package-lock.json` keep pointing at `registry.npmjs.org`, on purpose: npm's `replace-registry-host` sends them through sluis anyway, and the lockfile stays portable for people without sluis (spike 002).

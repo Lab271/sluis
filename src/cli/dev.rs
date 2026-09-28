@@ -5,6 +5,7 @@
 use sluis_core::dirs;
 use sluis_core::downstream::{CACHE_HEADER, Downstream};
 use sluis_core::gate::{Gate, INCIDENT_HEADER};
+use sluis_core::guard::{self, Guard, host_is_loopback, misdirected};
 use sluis_core::http::Limits;
 use sluis_core::http::server::serve;
 use sluis_core::http::tls::TlsClient;
@@ -151,13 +152,26 @@ fn start(options: &Options) -> Result<(), String> {
         options.port, layer2_addr.port, layer1_addr.port
     );
 
-    std::thread::spawn(move || serve(layer1, limits, move |req| upstream.handle(req)));
+    // Every layer listens on loopback only and refuses a foreign Host (DNS
+    // rebinding). Layers 1 and 2 need no token: they also require sluis's
+    // protocol header, which a cross-origin browser request can't set.
+    std::thread::spawn(move || {
+        serve(layer1, limits, move |req| {
+            if !host_is_loopback(&req) {
+                return misdirected();
+            }
+            upstream.handle(req)
+        })
+    });
     // Each layer waits longer than the one behind it, so a stalled registry's
     // refusal from layer 1 reaches the client instead of a layer-2 timeout.
     let gate_limits = limits.in_front();
     let gate = Gate::in_front_of(layer1_addr, gate_limits);
     std::thread::spawn(move || {
         serve(layer2, limits, move |req| {
+            if !host_is_loopback(&req) {
+                return misdirected();
+            }
             let response = gate.handle(req);
             if let Some(incident) = response.header(INCIDENT_HEADER) {
                 println!("INTEGRITY INCIDENT: {incident}");
@@ -169,8 +183,16 @@ fn start(options: &Options) -> Result<(), String> {
         host: "127.0.0.1".to_string(),
         port: options.port,
     };
-    let mut downstream =
-        Downstream::in_front_of(layer2_addr, layer3_addr, gate_limits.in_front()).with_store(store);
+    let token_path = token_path()?;
+    let token = guard::load_or_create(&token_path).map_err(|e| {
+        format!(
+            "cannot read or create the token at {}: {e}",
+            token_path.display()
+        )
+    })?;
+    let mut downstream = Downstream::in_front_of(layer2_addr, layer3_addr, gate_limits.in_front())
+        .with_store(store)
+        .with_guard(Guard::new(token));
     if options.offline {
         let path = references_path()?;
         let references =
@@ -196,6 +218,14 @@ fn start(options: &Options) -> Result<(), String> {
         response
     });
     Ok(())
+}
+
+/// The per-user token's file: user-only, under `$XDG_DATA_HOME/sluis`.
+#[mvl::total]
+pub fn token_path() -> Result<PathBuf, String> {
+    dirs::credentials_dir()
+        .map(|d| d.join("token"))
+        .ok_or_else(|| "$HOME is not set; no place for sluis's token".to_string())
 }
 
 /// Where `sluis prefetch` keeps lockfile references: the state directory,

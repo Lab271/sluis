@@ -1,7 +1,7 @@
 //! `sluis dev` against the local test server (E2-S4): what happens when the
 //! upstream fails, stalls or cuts a body short. Loopback only.
 
-use crate::dev::{Running, XdgSandbox, free_port, ok, wait_until_listening};
+use crate::dev::{Running, XdgSandbox, auth, free_port, ok, wait_until_listening};
 use crate::upstream_server::{
     CARGO_CRATE, CARGO_INDEX, NPM_PACKUMENT, NPM_TARBALL, Scenario, UpstreamServer, fixture,
 };
@@ -91,7 +91,7 @@ pub(crate) fn dev_with(server: &UpstreamServer, xdg: XdgSandbox, extra: &[&str])
 /// (cargo's `http.timeout` is 30s, npm's `fetch-timeout` 5 minutes).
 pub(crate) fn get(port: u16, path: &str) -> Response {
     let client = Limits::standard().in_front().in_front().in_front();
-    ok(fetch_plain("127.0.0.1", port, path, &[], &client))
+    ok(fetch_plain("127.0.0.1", port, path, &auth(), &client))
 }
 
 pub(crate) fn body(r: &Response) -> String {

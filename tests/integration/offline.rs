@@ -4,7 +4,7 @@
 
 use crate::adversarial::{body, dev_against, dev_with, get};
 use crate::cache::write;
-use crate::dev::{XdgSandbox, ok};
+use crate::dev::{XdgSandbox, npmrc, ok, with_token};
 use crate::upstream_server::UpstreamServer;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -37,13 +37,7 @@ fn configure(project: &Path, port: u16) {
         )
         .as_bytes(),
     );
-    write(
-        &project.join(".npmrc"),
-        format!(
-            "registry=http://127.0.0.1:{port}/npm/\naudit=false\nfund=false\nupdate-notifier=false\nfetch-retries=0\n"
-        )
-        .as_bytes(),
-    );
+    write(&project.join(".npmrc"), npmrc(port).as_bytes());
 }
 
 fn new_project(root: &Path, port: u16) -> PathBuf {
@@ -62,12 +56,15 @@ fn new_project(root: &Path, port: u16) -> PathBuf {
     project
 }
 
-fn cargo_env(root: &Path, home: &str) -> Vec<(&'static str, PathBuf)> {
-    vec![
-        ("HOME", root.join("home")),
-        ("CARGO_HOME", root.join(home)),
-        ("CARGO_NET_RETRY", PathBuf::from("0")),
-    ]
+fn cargo_env(root: &Path, home: &str, port: u16) -> Vec<(&'static str, PathBuf)> {
+    with_token(
+        port,
+        vec![
+            ("HOME", root.join("home")),
+            ("CARGO_HOME", root.join(home)),
+            ("CARGO_NET_RETRY", PathBuf::from("0")),
+        ],
+    )
 }
 
 fn npm_env(root: &Path, cache: &str) -> Vec<(&'static str, PathBuf)> {
@@ -91,7 +88,7 @@ fn prefetched_build_offline() {
             "cargo",
             &["generate-lockfile"],
             &project,
-            &cargo_env(&root, "cargo-online"),
+            &cargo_env(&root, "cargo-online", dev.port),
         ),
     );
     succeeded(
@@ -130,7 +127,7 @@ fn prefetched_build_offline() {
             "cargo",
             &["build"],
             &project,
-            &cargo_env(&root, "cargo-offline"),
+            &cargo_env(&root, "cargo-offline", offline.port),
         ),
     );
     succeeded(
@@ -185,7 +182,7 @@ fn uncached_fails_with_hint() {
         "cargo",
         &["build"],
         &project,
-        &cargo_env(&root, "cargo-home"),
+        &cargo_env(&root, "cargo-home", dev.port),
     );
     let stderr = String::from_utf8_lossy(&cargo.stderr);
     assert!(!cargo.status.success());

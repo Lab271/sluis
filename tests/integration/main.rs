@@ -9,6 +9,7 @@ mod cargo;
 mod cli;
 mod dev;
 mod gate;
+mod guard;
 mod npm;
 mod offline;
 mod setup;

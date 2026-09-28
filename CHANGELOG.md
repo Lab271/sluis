@@ -37,9 +37,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   seen. It never contacts layers 2 or 1, and every request is logged
   `(offline)`. Anything uncached fails fast with a hint to run
   `sluis prefetch`. The retro-check after reconnecting moves to E3/E4.
+- Local protection (E2-S6, #41). `sluis dev` answers only on loopback, and
+  every layer refuses a `Host` other than `127.0.0.1` or `localhost` with 421,
+  which stops DNS rebinding. Layer 3 also requires the per-user token (32
+  random bytes, 0600, in `$XDG_DATA_HOME/sluis/token`) on every request
+  except cargo's `config.json`, and answers 401 without it. `sluis setup`
+  gives the token to cargo (`auth-required` plus the `cargo:token` provider)
+  and to npm (`_authToken`), and `--undo` takes it back. The token is never
+  logged or echoed.
 
 ### Fixed
 
+- `sluis setup` (0.1.0) wrote cargo's registry as `…/cargo/` instead of
+  `…/cargo/index/`, so cargo configured by it couldn't find `config.json`.
+- `sluis setup` (0.1.0) always wrote `~/.cargo/config.toml` and `~/.npmrc`,
+  even when `$CARGO_HOME` or `$NPM_CONFIG_USERCONFIG` points elsewhere
+  (common with XDG-style dotfiles). Neither tool then read the config, so
+  both went around sluis without any warning. It now writes where each
+  tool reads (#41).
 - **Every artifact is verified before it is stored or served** (E2-S3, #39),
   resolving 0.1.0's known limitation (#33). The gate checks each crate and
   tarball against the hash its registry publishes. A mismatch, or no
