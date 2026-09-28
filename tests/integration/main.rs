@@ -10,5 +10,6 @@ mod cli;
 mod dev;
 mod gate;
 mod npm;
+mod offline;
 mod setup;
 mod upstream_server;

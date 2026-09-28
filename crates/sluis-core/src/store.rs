@@ -35,7 +35,7 @@ impl Store {
     /// user-only.
     #[mvl::partial]
     pub fn open(root: PathBuf) -> io::Result<Store> {
-        for dir in ["sha256", "alias", "tmp"] {
+        for dir in ["sha256", "alias", "metadata", "tmp"] {
             create_private_dir(&root.join(dir))?;
         }
         Ok(Store { root })
@@ -95,6 +95,51 @@ impl Store {
         }
         verify(received(raw), native)
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "stored bytes changed"))
+    }
+
+    /// Keep a metadata body (an index file or packument) as the last one
+    /// served for `path`, for offline mode. Metadata carries no published hash
+    /// of its own; what makes offline serving safe is that artifacts still
+    /// need a lockfile reference.
+    #[mvl::partial]
+    pub fn put_metadata(&self, path: &str, bytes: &[u8]) -> io::Result<()> {
+        let digest = Sha256::of(bytes);
+        self.write_atomic(&self.blob_path(&digest), bytes)?;
+        self.write_atomic(&self.metadata_pointer(path), digest.hex().as_bytes())
+    }
+
+    /// The last metadata body kept for `path`, if its blob is intact.
+    #[mvl::partial]
+    pub fn get_metadata(&self, path: &str) -> io::Result<Option<Vec<u8>>> {
+        let pointer = self.metadata_pointer(path);
+        let digest = match fs::read_to_string(&pointer) {
+            Ok(hex) => match Sha256::from_hex(hex.trim()) {
+                Ok(d) => d,
+                Err(_) => return Ok(None),
+            },
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        let blob = self.blob_path(&digest);
+        match fs::read(&blob) {
+            Ok(bytes) if Sha256::of(&bytes) == digest => Ok(Some(bytes)),
+            Ok(_) => {
+                remove_if_present(&blob)?;
+                remove_if_present(&pointer)?;
+                Ok(None)
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// The pointer file for a metadata path: named by the path's SHA-256, so
+    /// no request path ever becomes a file path.
+    #[mvl::total]
+    fn metadata_pointer(&self, path: &str) -> PathBuf {
+        self.root
+            .join("metadata")
+            .join(Sha256::of(path.as_bytes()).hex())
     }
 
     /// The blob digest `native` points at: the hash itself for SHA-256

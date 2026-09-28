@@ -28,6 +28,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   current metadata gives it, so a poisoned or extra entry in a restored
   cache is never served. A warm second `cargo fetch` or `npm ci` downloads
   nothing from upstream, and the log marks those requests `from cache`.
+- Offline mode and `sluis prefetch` (E2-S5, #40). `sluis prefetch [DIR]`
+  reads `Cargo.lock` and `package-lock.json` and fetches every locked
+  artifact through a running `sluis dev`, along with the index files cargo
+  needs. Each is verified and cached, and the lockfile hashes are recorded
+  in `$XDG_STATE_HOME/sluis/references`. `sluis dev --offline` then serves
+  only the cache: artifacts only for a lockfile hash, and metadata as last
+  seen. It never contacts layers 2 or 1, and every request is logged
+  `(offline)`. Anything uncached fails fast with a hint to run
+  `sluis prefetch`. The retro-check after reconnecting moves to E3/E4.
 
 ### Fixed
 

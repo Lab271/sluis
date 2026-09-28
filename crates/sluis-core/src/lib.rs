@@ -10,6 +10,7 @@ pub mod dirs;
 pub mod hash;
 pub mod http;
 pub mod json;
+pub mod lockfile;
 pub mod model;
 pub mod protocol;
 pub mod references;

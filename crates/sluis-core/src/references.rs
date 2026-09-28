@@ -10,6 +10,10 @@ use crate::registry::Registry;
 use crate::registry::cargo;
 use crate::registry::npm;
 use std::collections::HashMap;
+use std::fs::{self, DirBuilder, OpenOptions};
+use std::io::{self, Write};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 /// One artifact as a request names it: registry, package, and the version
@@ -76,6 +80,89 @@ impl References {
             .to_string();
         self.observe(key.0, &rest, &body);
         self.lookup(key)
+    }
+
+    /// Record one reference directly: from a lockfile, for offline mode.
+    #[mvl::total]
+    pub fn insert(&self, key: ArtifactKey, native: NativeHash) {
+        if let Ok(mut map) = self.0.lock() {
+            map.insert(key, native);
+        }
+    }
+
+    /// Every recorded reference, sorted, for writing out.
+    #[mvl::total]
+    pub fn entries(&self) -> Vec<(ArtifactKey, NativeHash)> {
+        let mut out: Vec<_> = self
+            .0
+            .lock()
+            .map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+            .unwrap_or_default();
+        out.sort_by(|a, b| (a.0.0.name(), &a.0.1, &a.0.2).cmp(&(b.0.0.name(), &b.0.1, &b.0.2)));
+        out
+    }
+
+    /// References saved by [`References::save`], or none if the file is
+    /// missing; lines that don't parse are skipped. The file lives in the
+    /// state directory, never in the cache, so a restored CI cache can't bring
+    /// references (and with them, permission to serve a blob) along.
+    #[mvl::partial]
+    pub fn load(path: &Path) -> io::Result<References> {
+        let refs = References::default();
+        let text = match fs::read_to_string(path) {
+            Ok(t) => t,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(refs),
+            Err(e) => return Err(e),
+        };
+        for line in text.lines() {
+            let mut fields = line.split('\t');
+            let (Some(registry), Some(package), Some(artifact), Some(hash)) =
+                (fields.next(), fields.next(), fields.next(), fields.next())
+            else {
+                continue;
+            };
+            let (Some(registry), Some(native)) = (
+                Registry::from_name(registry),
+                NativeHash::from_description(hash),
+            ) else {
+                continue;
+            };
+            refs.insert(
+                (registry, package.to_string(), artifact.to_string()),
+                native,
+            );
+        }
+        Ok(refs)
+    }
+
+    /// Write every reference to `path` (user-only), replacing it atomically.
+    #[mvl::partial]
+    pub fn save(&self, path: &Path) -> io::Result<()> {
+        let mut text = String::new();
+        for ((registry, package, artifact), native) in self.entries() {
+            text.push_str(&format!(
+                "{}\t{package}\t{artifact}\t{}\n",
+                registry.name(),
+                native.describe()
+            ));
+        }
+        let parent = path
+            .parent()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no parent directory"))?;
+        DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(parent)?;
+        let temp = path.with_extension(format!("tmp-{}", std::process::id()));
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&temp)?;
+        file.write_all(text.as_bytes())?;
+        file.sync_all()?;
+        fs::rename(&temp, path)
     }
 
     /// Record every version's hash from a metadata body at `rest` (the path

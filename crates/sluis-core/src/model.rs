@@ -54,6 +54,19 @@ impl NativeHash {
         }
     }
 
+    /// The inverse of [`NativeHash::describe`], for records sluis writes
+    /// itself. `None` for anything else.
+    #[mvl::total]
+    pub fn from_description(s: &str) -> Option<NativeHash> {
+        if let Some(hex) = s.strip_prefix("cksum ") {
+            Sha256::from_hex(hex).ok().map(NativeHash::Cargo)
+        } else if let Some(hex) = s.strip_prefix("sha256:") {
+            Sha256::from_hex(hex).ok().map(NativeHash::Pypi)
+        } else {
+            Sha512::from_integrity(s).ok().map(NativeHash::Npm)
+        }
+    }
+
     /// The hash as its ecosystem writes it, for messages: `cksum <hex>`,
     /// `sha512-<base64>`, `sha256:<hex>`.
     #[mvl::total]

@@ -22,6 +22,8 @@ pub enum Reason {
     /// An artifact didn't match the hash its registry publishes, or there was
     /// no published hash to check it against (ADR-0004).
     Integrity,
+    /// Offline, and the requested metadata or artifact isn't in the cache.
+    Offline,
     /// The requested path isn't served by any registry sluis knows.
     NotFound,
     /// The request's inter-layer protocol version doesn't match this layer's.
@@ -38,6 +40,7 @@ impl Reason {
             Reason::Unreachable | Reason::Timeout | Reason::UpstreamError | Reason::Integrity => {
                 502
             }
+            Reason::Offline => 503,
             Reason::NotFound => 404,
             Reason::ProtocolVersionMismatch => 400,
             Reason::MethodNotAllowed => 405,
@@ -51,6 +54,7 @@ impl Reason {
             Reason::Unreachable | Reason::Timeout | Reason::UpstreamError | Reason::Integrity => {
                 "Bad Gateway"
             }
+            Reason::Offline => "Service Unavailable",
             Reason::NotFound => "Not Found",
             Reason::ProtocolVersionMismatch => "Bad Request",
             Reason::MethodNotAllowed => "Method Not Allowed",
@@ -118,6 +122,17 @@ impl Refusal {
             Reason::Integrity,
             format!(
                 "{prefix}: {what} doesn't match its published hash (expected {expected}, got {actual}); refused, nothing stored\n"
+            ),
+        )
+    }
+
+    /// Offline, `what` isn't in the cache: fail fast, and say how to fix it.
+    #[mvl::total]
+    pub fn offline_uncached(what: &str) -> Refusal {
+        Refusal::new(
+            Reason::Offline,
+            format!(
+                "sluis (offline): {what} is not in the cache; run `sluis prefetch` in the project while online\n"
             ),
         )
     }
@@ -215,6 +230,7 @@ mod tests {
         assert_eq!(Reason::Timeout.status(), 502);
         assert_eq!(Reason::UpstreamError.status(), 502);
         assert_eq!(Reason::Integrity.status(), 502);
+        assert_eq!(Reason::Offline.status(), 503);
         assert_eq!(Reason::NotFound.status(), 404);
         assert_eq!(Reason::ProtocolVersionMismatch.status(), 400);
         assert_eq!(Reason::MethodNotAllowed.status(), 405);

@@ -95,7 +95,7 @@ The downstream SHALL cache artifacts by SHA-256 digest under `$XDG_CACHE_HOME/sl
 
 In offline mode (`sluis offline`) the downstream SHALL serve only cached, verified, released artifacts and SHALL NOT resolve anything new. `sluis prefetch` SHALL warm the cache from a project's lockfiles while online. Builds made offline SHALL be recorded as offline together with the snapshot version in force. On reconnect, every artifact served while offline SHALL be checked against the latest snapshots (ADR-0002).
 
-**Implementation:** `crates/sluis/src/offline.rs`, `crates/sluis/src/prefetch.rs`
+**Implementation:** `src/cli/prefetch.rs`, `crates/sluis-core/src/lockfile.rs`, `crates/sluis-core/src/downstream.rs` (offline mode); the retro-check is planned for E3/E4
 
 #### Scenario: a prefetched build works on a plane
 
@@ -103,7 +103,7 @@ In offline mode (`sluis offline`) the downstream SHALL serve only cached, verifi
 - WHEN offline mode is on and the network is unavailable
 - THEN `cargo build`, `uv sync` and `npm ci` succeed from the cache
 
-**Tests:** `tests/e2e/offline.rs::prefetched_build_offline`
+**Tests:** `tests/integration/offline.rs::prefetched_build_offline`
 
 #### Scenario: an uncached artifact fails clearly
 
@@ -111,7 +111,7 @@ In offline mode (`sluis offline`) the downstream SHALL serve only cached, verifi
 - WHEN a client requests an artifact that isn't cached
 - THEN the downstream returns an error naming the artifact and suggesting `sluis prefetch`
 
-**Tests:** `tests/e2e/offline.rs::uncached_fails_with_hint`
+**Tests:** `tests/integration/offline.rs::uncached_fails_with_hint`
 
 #### Scenario: retro-check after reconnect
 

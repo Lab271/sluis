@@ -32,11 +32,24 @@ impl Dev {
             .map(|mut l| std::mem::take(&mut *l))
             .unwrap_or_default()
     }
+
+    /// Stop `sluis dev` and keep its directories, so it can be started again
+    /// on the same store and state.
+    pub(crate) fn stop(self) -> XdgSandbox {
+        let Dev { _running, xdg, .. } = self;
+        drop(_running);
+        xdg
+    }
 }
 
 /// `sluis dev` with cargo and npm both pointed at `server`, using `xdg` for
 /// its directories (so a test can prepare the store first).
 pub(crate) fn dev_against(server: &UpstreamServer, xdg: XdgSandbox) -> Dev {
+    dev_with(server, xdg, &[])
+}
+
+/// [`dev_against`] with extra `sluis dev` arguments, such as `--offline`.
+pub(crate) fn dev_with(server: &UpstreamServer, xdg: XdgSandbox, extra: &[&str]) -> Dev {
     let port = free_port();
     let mut child = ok(Command::new(env!("CARGO_BIN_EXE_sluis"))
         .args([
@@ -48,6 +61,7 @@ pub(crate) fn dev_against(server: &UpstreamServer, xdg: XdgSandbox) -> Dev {
             "--upstream",
             &format!("npm={}", server.origin()),
         ])
+        .args(extra)
         .envs(xdg.env())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())

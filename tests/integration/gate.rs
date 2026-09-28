@@ -6,7 +6,7 @@
 use crate::adversarial::{body, dev_against, get};
 use crate::cache::write;
 use crate::dev::{XdgSandbox, ok};
-use crate::upstream_server::{CARGO_CRATE, NPM_TARBALL, Scenario, UpstreamServer};
+use crate::upstream_server::{CARGO_CRATE, NPM_TARBALL, Scenario, UpstreamServer, fixture};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -128,9 +128,32 @@ fn hash_mismatch_refused() {
         "npm should show sluis's integrity message:\n{npm_err}"
     );
 
-    // Nothing tampered reached the store, and each refusal was logged as an
-    // integrity incident.
-    assert_eq!(stored_files(&dev.xdg.store()), Vec::<PathBuf>::new());
+    // Neither artifact reached the store, tampered or otherwise (only the
+    // genuine metadata layer 3 keeps for offline mode), and each refusal was
+    // logged as an integrity incident.
+    let tampered: Vec<Vec<u8>> = [fixture(CARGO_CRATE), fixture(NPM_TARBALL)]
+        .iter()
+        .map(|bytes| {
+            let mut t = bytes.to_vec();
+            if let Some(last) = t.last_mut() {
+                *last ^= 0xff;
+            }
+            t
+        })
+        .collect();
+    for file in stored_files(&dev.xdg.store()) {
+        let content = ok(fs::read(&file));
+        assert!(
+            !file.starts_with(dev.xdg.store().join("alias")),
+            "an npm alias was written: {file:?}"
+        );
+        assert!(
+            content != fixture(CARGO_CRATE)
+                && content != fixture(NPM_TARBALL)
+                && !tampered.contains(&content),
+            "an artifact reached the store: {file:?}"
+        );
+    }
     let log = dev.log();
     for artifact in ["cfg-if 1.0.0", "ms ms-2.1.3.tgz"] {
         assert!(

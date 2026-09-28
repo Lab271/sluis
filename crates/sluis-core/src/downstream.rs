@@ -34,6 +34,8 @@ pub struct Downstream {
     limits: Limits,
     store: Option<Store>,
     references: References,
+    /// Offline (spec 001, Req 4): answer only from the store, never the gate.
+    offline: bool,
 }
 
 impl Downstream {
@@ -47,6 +49,20 @@ impl Downstream {
             limits,
             store: None,
             references: References::default(),
+            offline: false,
+        }
+    }
+
+    /// The same downstream, offline: it serves only what's in the store, and
+    /// an artifact only for a hash in `references` (from `sluis prefetch`'s
+    /// lockfiles), since there's no current metadata to ask. It never
+    /// contacts the gate, so layer 1 makes no connection at all.
+    #[mvl::total]
+    pub fn offline(self, references: References) -> Downstream {
+        Downstream {
+            references,
+            offline: true,
+            ..self
         }
     }
 
@@ -87,16 +103,70 @@ impl Downstream {
                 body: cargo::config_json(&self.public).into_bytes(),
             };
         }
-        match artifact_key(registry, rest) {
-            Some(key) => self.artifact(registry, &key, &request),
-            None => {
-                let response =
-                    self.through_gate(registry, &request.path, &forward_headers(&request));
-                if response.status == 200 {
-                    self.references.observe(registry, rest, &response.body);
-                }
-                response
+        match (artifact_key(registry, rest), self.offline) {
+            (Some(key), false) => self.artifact(registry, &key, &request),
+            (Some(key), true) => self.offline_artifact(registry, &key),
+            (None, false) => self.metadata(registry, rest, &request),
+            (None, true) => self.offline_metadata(registry, &request.path),
+        }
+    }
+
+    /// Metadata through the gate. A 200 is remembered for the hashes it
+    /// publishes, and kept in the store for offline mode.
+    #[mvl::partial]
+    fn metadata(&self, registry: Registry, rest: &str, request: &RequestHead) -> Response {
+        let response = self.through_gate(registry, &request.path, &forward_headers(request));
+        if response.status == 200 {
+            self.keep_metadata(registry, rest, &request.path, &response.body);
+        }
+        response
+    }
+
+    #[mvl::partial]
+    fn keep_metadata(&self, registry: Registry, rest: &str, path: &str, body: &[u8]) {
+        self.references.observe(registry, rest, body);
+        if let Some(store) = &self.store {
+            // Losing a metadata copy only costs offline coverage.
+            match store.put_metadata(path, body) {
+                Ok(()) | Err(_) => {}
             }
+        }
+    }
+
+    /// Offline metadata: the last copy kept, or a refusal with the way out.
+    #[mvl::partial]
+    fn offline_metadata(&self, registry: Registry, path: &str) -> Response {
+        match self.store.as_ref().map(|s| s.get_metadata(path)) {
+            Some(Ok(Some(body))) => {
+                let content_type = match registry {
+                    Registry::Npm => "application/json",
+                    Registry::Cargo => "text/plain",
+                };
+                Response {
+                    status: 200,
+                    reason: "OK".to_string(),
+                    headers: vec![
+                        ("Content-Type".to_string(), content_type.to_string()),
+                        (CACHE_HEADER.to_string(), "offline".to_string()),
+                    ],
+                    body,
+                }
+            }
+            _ => Refusal::offline_uncached(path).into_response_for(Some(registry)),
+        }
+    }
+
+    /// An offline artifact: only from the store, only for a lockfile hash.
+    #[mvl::partial]
+    fn offline_artifact(&self, registry: Registry, key: &ArtifactKey) -> Response {
+        let cached = self
+            .references
+            .lookup(key)
+            .zip(self.store.as_ref())
+            .and_then(|(native, store)| store.get(&native).ok().flatten());
+        match cached {
+            Some(bytes) => artifact_response(bytes, "offline"),
+            None => Refusal::offline_uncached(&describe(key)).into_response_for(Some(registry)),
         }
     }
 
@@ -106,6 +176,13 @@ impl Downstream {
     fn artifact(&self, registry: Registry, key: &ArtifactKey, request: &RequestHead) -> Response {
         let expected = self.references.expected(key, |path| {
             let metadata = self.through_gate(registry, path, &forward_headers(&get(path)));
+            if metadata.status == 200 {
+                if let Some(store) = &self.store {
+                    match store.put_metadata(path, &metadata.body) {
+                        Ok(()) | Err(_) => {}
+                    }
+                }
+            }
             (metadata.status == 200).then_some(metadata.body)
         });
         if let (Some(store), Some(native)) = (&self.store, &expected) {

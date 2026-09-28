@@ -9,11 +9,13 @@ use sluis_core::http::Limits;
 use sluis_core::http::server::serve;
 use sluis_core::http::tls::TlsClient;
 use sluis_core::protocol::LayerAddr;
+use sluis_core::references::References;
 use sluis_core::registry::Registry;
 use sluis_core::store::Store;
 use sluis_core::upstream::{Origin, Upstream};
 use std::io::Write;
 use std::net::TcpListener;
+use std::path::PathBuf;
 
 /// Options for `sluis dev`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,6 +24,8 @@ pub struct Options {
     pub port: u16,
     /// Registries pointed at another origin (`--upstream cargo=http://...`).
     pub origins: Vec<(Registry, Origin)>,
+    /// Serve only cached, verified artifacts, and resolve nothing new.
+    pub offline: bool,
 }
 
 /// Parse `sluis dev` arguments.
@@ -30,6 +34,7 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
     let mut options = Options {
         port: 7271,
         origins: Vec::new(),
+        offline: false,
     };
     // A `for` over the arguments, with the flag awaiting its value as state:
     // no `while`, so rust-total can see that the loop ends.
@@ -49,6 +54,7 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
             }
             None => match arg.as_str() {
                 flag @ ("--port" | "--upstream") => awaiting = Some(flag),
+                "--offline" => options.offline = true,
                 other => return Err(format!("unknown argument for dev: {other}")),
             },
         }
@@ -163,19 +169,42 @@ fn start(options: &Options) -> Result<(), String> {
         host: "127.0.0.1".to_string(),
         port: options.port,
     };
-    let downstream =
+    let mut downstream =
         Downstream::in_front_of(layer2_addr, layer3_addr, gate_limits.in_front()).with_store(store);
+    if options.offline {
+        let path = references_path()?;
+        let references =
+            References::load(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        println!(
+            "  offline: serving only the cache, {} lockfile references from {}",
+            references.entries().len(),
+            path.display()
+        );
+        downstream = downstream.offline(references);
+    }
+    let mode = if options.offline { " (offline)" } else { "" };
     serve(layer3, limits, move |req| {
         let path = req.path.clone();
         let response = downstream.handle(req);
         match response.header(CACHE_HEADER) {
-            Some("hit") => println!("GET {path} -> {} from cache", response.status),
+            Some("hit" | "offline") => {
+                println!("GET {path} -> {} from cache{mode}", response.status)
+            }
             Some(_) => println!("GET {path} -> {} fetched", response.status),
-            None => println!("GET {path} -> {}", response.status),
+            None => println!("GET {path} -> {}{mode}", response.status),
         }
         response
     });
     Ok(())
+}
+
+/// Where `sluis prefetch` keeps lockfile references: the state directory,
+/// never the cache (a restored CI cache mustn't bring its own references).
+#[mvl::total]
+pub fn references_path() -> Result<PathBuf, String> {
+    dirs::state_dir()
+        .map(|d| d.join("references"))
+        .ok_or_else(|| "$HOME is not set; no place for sluis's state".to_string())
 }
 
 #[mvl::total]

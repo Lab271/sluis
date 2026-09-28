@@ -4,7 +4,7 @@
 
 A *sluis* is a Dutch canal lock: boats get in, but only through a chamber where the water level is checked and set before the next gate opens. sluis does that for packages. Every crate, npm package, wheel or Go module reaches your build through a quarantine where it's verified, then kept, before it's released downstream.
 
-> **Status: early.** MVP 2 is under way. `sluis dev` passes cargo and npm traffic through all three layers to the real registries, verifies every crate and tarball against the hash its registry publishes before storing or serving it, and keeps a content-addressed cache. Offline mode, the quarantine rules and the other languages come next. See the [roadmap](#roadmap).
+> **Status: early.** MVP 2 is under way. `sluis dev` passes cargo and npm traffic through all three layers to the real registries, verifies every crate and tarball against the hash its registry publishes before storing or serving it, and keeps a content-addressed cache that works offline after `sluis prefetch`. Local protection, the quarantine rules and the other languages come next. See the [roadmap](#roadmap).
 
 ## Why
 
@@ -113,6 +113,15 @@ npm's `resolved` URLs in `package-lock.json` keep pointing at `registry.npmjs.or
 ```sh
 sluis dev --upstream npm=http://127.0.0.1:4873
 ```
+
+**Offline:** while online and with `sluis dev` running, cache everything a project's lockfiles (`Cargo.lock`, `package-lock.json`) pin; then restart sluis offline:
+
+```sh
+sluis prefetch path/to/project
+sluis dev --offline
+```
+
+Offline, sluis serves only what's cached and verified, and refuses anything else with a hint to prefetch.
 
 `sluis help` lists the commands; `sluis version` prints the version.
 

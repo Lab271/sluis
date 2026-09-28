@@ -115,6 +115,15 @@ impl UpstreamServer {
         UpstreamServer { port, shared }
     }
 
+    /// How many requests the server has had so far, for any path.
+    pub fn total_requests(&self) -> usize {
+        self.shared
+            .requests
+            .lock()
+            .map(|r| r.values().sum())
+            .unwrap_or(0)
+    }
+
     /// How many requests `path` has had so far.
     pub fn requests(&self, path: &str) -> usize {
         self.shared
