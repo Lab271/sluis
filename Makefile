@@ -6,7 +6,7 @@
 
 .DEFAULT_GOAL := help
 
-.PHONY: help check test test-unit test-integration lint fmt deny vet mvl-check tools
+.PHONY: help check test test-unit test-integration test-slow lint fmt version deny vet mvl-check tools mcdc-obligations check-mcdc-fresh test-mcdc
 
 # mvl-rust tools are not on crates.io: installed from the commit Cargo.toml pins.
 MVL_RUST_REV := $(shell sed -n 's/.*mvl-rust", rev = "\([0-9a-f]*\)".*/\1/p' Cargo.toml)
@@ -22,14 +22,25 @@ MVL_FILES    := $(shell find src crates -name '*.rs' | LC_ALL=C sort)
 check: lint deny vet mvl-check test ## Run all CI gates
 fmt: ## Format the code
 	cargo fmt
+version: ## Print the workspace version
+	@sed -n 's/^version *= *"\([^"]*\)".*/\1/p' Cargo.toml | head -1
 
 ##@ Tests
 
-test: test-unit test-integration ## Unit + integration tests
+test: test-unit test-integration test-mcdc ## Unit + integration tests, MC/DC discharge
 test-unit: ## Unit tests (offline)
 	cargo test --locked --test unit
 test-integration: ## Integration tests
 	cargo test --locked --test integration
+test-slow: ## Slow adversarial tests (macOS only, ~60s each)
+	cargo test --locked --test integration -- --ignored
+test-mcdc: ## MC/DC discharge report (VERBOSE=1 for detail)
+	@command -v cargo-mvl-mcdc >/dev/null 2>&1 || { \
+		echo "cargo-mvl-mcdc not found — install with: make tools"; \
+		exit 1; \
+	}
+	tools/cargo-test-mcdc-only.sh cargo-mvl-mcdc harvest --obligations=tests/mcdc/obligations.json --run-dir=. 2>/dev/null \
+		| python3 tools/mcdc_report.py $(if $(filter 1,$(VERBOSE)),--verbose,)
 
 ##@ Code quality
 
@@ -40,6 +51,26 @@ lint: ## clippy, fmt check, no mod.rs
 	cargo fmt -- --check
 mvl-check: ## mvl-rust gate
 	cargo mvl check $(MVL_FILES)
+
+##@ MC/DC coverage
+
+# Every product source file, same set mvl-check gates (ADR-0011). These are
+# prep jobs (regenerate, freshness check); the discharge report itself
+# (test-mcdc) lives in the Tests section and runs as part of make test.
+mcdc-obligations: ## Regenerate the MC/DC obligations snapshot
+	@command -v cargo-mvl-mcdc >/dev/null 2>&1 || { \
+		echo "cargo-mvl-mcdc not found — install with: make tools"; \
+		exit 1; \
+	}
+	@mkdir -p tests/mcdc
+	@cargo-mvl-mcdc scan -o tests/mcdc/obligations.json $(MVL_FILES)
+	@echo "wrote tests/mcdc/obligations.json — commit it alongside the source change that added or edited a decision"
+
+check-mcdc-fresh: ## Obligations snapshot matches a fresh scan
+	@cargo-mvl-mcdc scan -o target/obligations.fresh.json $(MVL_FILES) \
+		&& cmp -s target/obligations.fresh.json tests/mcdc/obligations.json \
+		&& echo "check-mcdc-fresh: snapshot is current" \
+		|| { echo "check-mcdc-fresh: tests/mcdc/obligations.json is stale — run make mcdc-obligations and commit it"; exit 1; }
 
 ##@ Supply chain
 

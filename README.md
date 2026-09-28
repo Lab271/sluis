@@ -97,7 +97,7 @@ sluis dev 0.1.0
 replace-with = "sluis"
 
 [source.sluis]
-registry = "sparse+http://127.0.0.1:7271/cargo/"
+registry = "sparse+http://127.0.0.1:7271/cargo/index/"
 ```
 
 **npm:** add to `.npmrc`:
@@ -128,11 +128,16 @@ make          # list all targets
 |---|---|---|
 | Everyday | `check` | Run all CI gates |
 | | `fmt` | Format the code |
-| Tests | `test` | Unit + integration tests |
+| | `version` | Print the workspace version |
+| Tests | `test` | Unit + integration tests, MC/DC discharge |
 | | `test-unit` | Unit tests (offline) |
 | | `test-integration` | Integration tests (end to end, through the `sluis` binary) |
+| | `test-slow` | Slow adversarial tests (macOS only, ~60s each) |
+| | `test-mcdc` | MC/DC discharge report ([ADR-0011](.openspec/adr/0011-mcdc-obligations.md)) |
 | Code quality | `lint` | clippy, fmt check, no `mod.rs` |
 | | `mvl-check` | mvl-rust gate: limit, total, refine, effect, ifc |
+| MC/DC coverage | `mcdc-obligations` | Regenerate the MC/DC obligations snapshot |
+| | `check-mcdc-fresh` | Obligations snapshot is fresh |
 | Supply chain | `deny` | cargo-deny: licences, advisories, sources |
 | | `vet` | cargo-vet audits |
 | Setup | `tools` | Install the pinned dev tools |

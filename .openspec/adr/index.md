@@ -12,3 +12,4 @@
 | [0008](0008-planes-and-access.md) | A one-way data plane, a control plane, and a cascade of human access: configuration files, private only, local accounts with one-time codes, Okta SSO | Accepted |
 | [0009](0009-mcp-regeneration-advisor.md) | `sluis mcp`: a local, read-only regeneration advisor for coding agents, with data classification | Accepted |
 | [0010](0010-generic-model-registry-adapters.md) | A generic artifact model, and one pure adapter per registry; enum dispatch; folder structure without `mod.rs` | Accepted |
+| [0011](0011-mcdc-obligations.md) | MC/DC obligations, discharged by tagged tests, the report gates `make test` | Accepted |

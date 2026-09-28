@@ -40,6 +40,7 @@ sluis is three layers: upstream, gate, downstream (ADR-0003), in one binary (ADR
 5. **Layers 1 and 2 as pass-through.** `sluis dev` runs all three layers in one process; layer 1 fetches from crates.io and the npm registry, layer 2 releases everything for now. The layers talk through the same protocol they'll use across machines.
 6. **`sluis setup` / `sluis setup --undo`** for cargo and npm, with what it changed recorded under `$XDG_STATE_HOME/sluis` so undo restores it byte for byte. All sluis files follow XDG.
 7. **Errors that explain.** Every refusal or upstream failure returns a body that says why, because that text is what cargo and npm show the developer (finding 16).
+8. **MC/DC obligations.** `cargo-mvl-mcdc` extracts every multi-condition decision in `crates/*/src` into a committed snapshot; tagged unit tests discharge them; `make test-mcdc` gates `make test` on the discharge result (ADR-0011).
 
 > **MVP 1: cargo and npm through sluis.** After `sluis setup`, `cargo build` and `npm ci` on real projects resolve through `sluis dev`, and all gates pass in CI.
 > *Value signal:* every package a developer installs is visible in one log.

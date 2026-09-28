@@ -276,6 +276,7 @@ fn a_real_npm_ci_with_a_scoped_dependency_goes_through_sluis_dev() {
 /// error output (spike 001, finding 16).
 #[test]
 #[cfg(target_os = "macos")]
+#[ignore = "slow: ~60s fail-fast timeout via sandbox-exec; run with make test-slow"]
 fn npm_shows_sluis_explanation_when_the_upstream_is_unreachable() {
     let port = free_port();
     let sandbox = Sandbox::new(port);

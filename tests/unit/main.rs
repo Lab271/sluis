@@ -5,6 +5,7 @@
 mod hash;
 mod http;
 mod layers;
+mod mcdc;
 mod refusal;
 mod registry;
 mod setup;
