@@ -1,4 +1,4 @@
-# Spike 005: findings
+# Spike 004: findings
 
 Issue #43 · run on 2026-09-28 · uv 0.12.17, pip 26.2.1, CPython 3.14.7, macOS · rustls 0.23.45 (ring), webpki-roots 1.0.9
 
@@ -13,8 +13,8 @@ uv and pip both work through a local pass-through proxy. The proxy serves `/simp
 1. **Lockfile portability: no uv or pip index setting keeps the lockfile canonical while going through the proxy.** File URLs are absolute and on a second host, so without rewriting clients download straight from files.pythonhosted.org. With rewriting, `uv.lock` records the proxy both as the registry and in every file URL:
 
    ```toml
-   source = { registry = "http://127.0.0.1:7275/simple" }
-   wheels = [{ url = "http://127.0.0.1:7275/files/packages/cb/b1/…/iniconfig-2.3.0-py3-none-any.whl", hash = "sha256:f631…", size = 7484, upload-time = "…" }]
+   source = { registry = "http://127.0.0.1:7274/simple" }
+   wheels = [{ url = "http://127.0.0.1:7274/files/packages/cb/b1/…/iniconfig-2.3.0-py3-none-any.whl", hash = "sha256:f631…", size = 7484, upload-time = "…" }]
    ```
 
    Each option, tried against a lockfile first written directly from pypi.org:

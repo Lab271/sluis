@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Spike 005 probe: what the PyPI JSON Simple API (PEP 691) carries per file.
+"""Spike 004 probe: what the PyPI JSON Simple API (PEP 691) carries per file.
 
 Usage: python3 probe.py [project ...]   (standard library only; talks to pypi.org)
 

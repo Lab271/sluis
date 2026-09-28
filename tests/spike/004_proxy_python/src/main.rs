@@ -1,4 +1,4 @@
-//! Spike 005: a PyPI pass-through proxy for uv and pip (issue #43).
+//! Spike 004: a PyPI pass-through proxy for uv and pip (issue #43).
 //!
 //! uv and pip talk plain HTTP to this proxy on 127.0.0.1; the proxy forwards to
 //! pypi.org (the Simple API) and files.pythonhosted.org (the files) over TLS
@@ -333,7 +333,7 @@ fn fetch_upstream(
     let sock = TcpStream::connect((host, 443)).map_err(|e| format!("connect {host}: {e}"))?;
     let mut stream = rustls::StreamOwned::new(conn, sock);
     let mut request = format!(
-        "GET {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: sluis-spike-005\r\nAccept-Encoding: identity\r\nConnection: close\r\n"
+        "GET {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: sluis-spike-004\r\nAccept-Encoding: identity\r\nConnection: close\r\n"
     );
     for (k, v) in forward {
         request.push_str(&format!("{k}: {v}\r\n"));
@@ -384,7 +384,7 @@ fn handle(mut client: TcpStream, tls: Arc<rustls::ClientConfig>, port: u16, verb
     }
     if request.method != "GET" {
         println!("{} {} -> 405 (not forwarded)", request.method, request.path);
-        let _ = write_response(&mut client, 405, "Method Not Allowed", &[], b"spike 005 forwards GET only\n");
+        let _ = write_response(&mut client, 405, "Method Not Allowed", &[], b"spike 004 forwards GET only\n");
         return;
     }
     let (host, upstream_path, kind) = match route(&request.path) {
@@ -473,7 +473,7 @@ struct Options {
 }
 
 fn parse_args(args: &[String]) -> Result<Options, String> {
-    let mut port = 7275;
+    let mut port = 7274;
     let mut verbose = false;
     let mut rewrite_urls = true;
     let mut i = 0;
@@ -503,26 +503,26 @@ fn main() {
     let Options { port, verbose, rewrite_urls } = match parse_args(&args) {
         Ok(v) => v,
         Err(e) => {
-            eprintln!("spike-005-python-proxy: {e}\nusage: spike-005-python-proxy [--port N] [--verbose] [--no-rewrite]");
+            eprintln!("spike-004-python-proxy: {e}\nusage: spike-004-python-proxy [--port N] [--verbose] [--no-rewrite]");
             std::process::exit(2);
         }
     };
     let tls = match tls_config() {
         Ok(c) => c,
         Err(e) => {
-            eprintln!("spike-005-python-proxy: tls setup failed: {e}");
+            eprintln!("spike-004-python-proxy: tls setup failed: {e}");
             std::process::exit(1);
         }
     };
     let listener = match TcpListener::bind(("127.0.0.1", port)) {
         Ok(l) => l,
         Err(e) => {
-            eprintln!("spike-005-python-proxy: cannot bind 127.0.0.1:{port}: {e}");
+            eprintln!("spike-004-python-proxy: cannot bind 127.0.0.1:{port}: {e}");
             std::process::exit(1);
         }
     };
     let mode = if rewrite_urls { "rewriting file URLs" } else { "not rewriting (--no-rewrite)" };
-    println!("spike-005-python-proxy listening on http://127.0.0.1:{port}/simple/, {mode} (Ctrl-C to stop)");
+    println!("spike-004-python-proxy listening on http://127.0.0.1:{port}/simple/, {mode} (Ctrl-C to stop)");
     for stream in listener.incoming() {
         match stream {
             Ok(client) => {
@@ -621,11 +621,11 @@ mod tests {
     #[test]
     fn rewrites_file_urls_in_json_pages() {
         let body = br#"{"files":[{"url":"https://files.pythonhosted.org/packages/cb/b1/h/x.whl","provenance":"https://pypi.org/integrity/x/1/x.whl/provenance"}]}"#;
-        let (out, n) = rewrite_file_urls(body, b"http://127.0.0.1:7275/files/");
+        let (out, n) = rewrite_file_urls(body, b"http://127.0.0.1:7274/files/");
         assert_eq!(n, 1);
         assert_eq!(
             out,
-            br#"{"files":[{"url":"http://127.0.0.1:7275/files/packages/cb/b1/h/x.whl","provenance":"https://pypi.org/integrity/x/1/x.whl/provenance"}]}"#.to_vec()
+            br#"{"files":[{"url":"http://127.0.0.1:7274/files/packages/cb/b1/h/x.whl","provenance":"https://pypi.org/integrity/x/1/x.whl/provenance"}]}"#.to_vec()
         );
     }
 
@@ -633,10 +633,10 @@ mod tests {
     fn rewrites_file_urls_in_html_pages() {
         let body = br#"<a href="https://files.pythonhosted.org/packages/72/34/h/x-1.tar.gz#sha256=ab" data-requires-python="&gt;=3.10">x-1.tar.gz</a><br />
 <a href="https://files.pythonhosted.org/packages/cb/b1/h/x-1-py3-none-any.whl#sha256=cd">x-1-py3-none-any.whl</a>"#;
-        let (out, n) = rewrite_file_urls(body, b"http://127.0.0.1:7275/files/");
+        let (out, n) = rewrite_file_urls(body, b"http://127.0.0.1:7274/files/");
         assert_eq!(n, 2);
         let out = String::from_utf8(out).unwrap();
-        assert!(out.contains(r#"href="http://127.0.0.1:7275/files/packages/72/34/h/x-1.tar.gz#sha256=ab""#));
+        assert!(out.contains(r#"href="http://127.0.0.1:7274/files/packages/72/34/h/x-1.tar.gz#sha256=ab""#));
         assert!(!out.contains("files.pythonhosted.org"));
         let (same, none) = rewrite_file_urls(b"https://example.org/files.pythonhosted.org/", b"http://x/");
         assert_eq!((same, none), (b"https://example.org/files.pythonhosted.org/".to_vec(), 0));
@@ -676,7 +676,7 @@ mod tests {
 
     #[test]
     fn parses_arguments() {
-        assert_eq!(parse_args(&[]).unwrap(), Options { port: 7275, verbose: false, rewrite_urls: true });
+        assert_eq!(parse_args(&[]).unwrap(), Options { port: 7274, verbose: false, rewrite_urls: true });
         let args: Vec<String> = ["--port", "8000", "-v", "--no-rewrite"].iter().map(|s| s.to_string()).collect();
         assert_eq!(parse_args(&args).unwrap(), Options { port: 8000, verbose: true, rewrite_urls: false });
         assert!(parse_args(&["--bogus".to_string()]).is_err());

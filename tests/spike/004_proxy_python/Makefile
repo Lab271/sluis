@@ -1,4 +1,4 @@
-# spike 005: PyPI pass-through proxy for uv and pip (issue #43)
+# spike 004: PyPI pass-through proxy for uv and pip (issue #43)
 #
 # A throwaway proof that uv and pip can be pointed at a local proxy that
 # forwards to pypi.org and files.pythonhosted.org, with the file URLs in the
@@ -17,9 +17,9 @@
 
 .PHONY: help test install run demo clear probe
 
-BIN     := target/release/spike-005-python-proxy
+BIN     := target/release/spike-004-python-proxy
 SANDBOX := .sandbox
-PORT    ?= 7275
+PORT    ?= 7274
 PYTHON  ?= python3
 INDEX   := http://127.0.0.1:$(PORT)/simple
 SB      := $(abspath $(SANDBOX))
@@ -53,7 +53,7 @@ demo: ## With the proxy running: uv lock + uv sync, then pip install --require-h
 
 clear: ## Remove the sandbox, the generated lock files and all build output
 	rm -rf $(SANDBOX) target demo/uv.lock demo/requirements.txt demo/.venv
-	@echo "cleared spike 005: sandbox, generated lock files and build output deleted"
+	@echo "cleared spike 004: sandbox, generated lock files and build output deleted"
 
 probe: ## Survey upload-time, yanked, provenance and project-status on PyPI (PROJECTS="a b" to choose)
 	$(PYTHON) probe.py $(PROJECTS)

@@ -1,7 +1,7 @@
 [project]
-name = "spike-005-demo"
+name = "spike-004-demo"
 version = "0.1.0"
-description = "Demo project for spike 005: resolved and installed through the proxy."
+description = "Demo project for spike 004: resolved and installed through the proxy."
 requires-python = ">=3.10"
 # Small, pure-Python, with wheels and sdists on PyPI; packaging also has old
 # releases, useful for the upload-time question.

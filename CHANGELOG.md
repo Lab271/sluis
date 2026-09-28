@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
-- Spike 005 (#43): a PyPI pass-through proxy for uv and pip, with file URLs
+- Spike 004 (#43): a PyPI pass-through proxy for uv and pip, with file URLs
   rewritten to go through it. Main finding: no uv or pip index setting keeps
   `uv.lock` canonical while routing through the proxy. The choice between a
   stable sluis index URL in the lockfile and an `HTTPS_PROXY`-style mode goes
