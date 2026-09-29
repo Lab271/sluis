@@ -5,8 +5,9 @@
 //! rewrites a body.
 
 use crate::hash::{HashError, Sha512};
-use crate::json::Value;
-use crate::model::NativeHash;
+use crate::json::{self, Value};
+use crate::lockfile::LockError;
+use crate::model::{LockSource, LockfileEntry, NativeHash};
 
 /// The registry's short name.
 pub const NAME: &str = "npm";
@@ -139,6 +140,62 @@ pub fn version_published_at(packument: &Value, version: &str) -> Option<String> 
         .get(version)?
         .as_str()
         .map(|s| s.to_string())
+}
+
+/// Where npm tarballs are fetched from; a locked `resolved` anywhere else
+/// bypasses the registry.
+const REGISTRY_PREFIX: &str = "https://registry.npmjs.org/";
+
+/// Every package in a `package-lock.json` (lockfile version 2 or 3). The
+/// package name comes from its `node_modules/…` key, so nested and scoped
+/// packages are named correctly. A `resolved` outside the registry (git,
+/// `file:`, another tarball URL) or a `link` is [`LockSource::NonRegistry`],
+/// never skipped; an entry with no `resolved` at all (a bundled dependency)
+/// has no source to report and is left out.
+#[mvl::total]
+pub fn package_lock(bytes: &[u8]) -> Result<Vec<LockfileEntry>, LockError> {
+    let doc = json::parse(bytes).map_err(LockError::Json)?;
+    let Some(Value::Object(packages)) = doc.get("packages") else {
+        return Ok(Vec::new());
+    };
+    let mut entries = Vec::new();
+    for (key, package) in packages {
+        let Some(name) = key.rsplit_once("node_modules/").map(|(_, n)| n) else {
+            continue;
+        };
+        let field = |f: &str| package.get(f).and_then(Value::as_str);
+        let Some(resolved) = field("resolved") else {
+            continue;
+        };
+        let version = field("version").unwrap_or("");
+        let is_link = matches!(package.get("link"), Some(Value::Bool(true)));
+        if is_link || !resolved.starts_with(REGISTRY_PREFIX) {
+            entries.push(LockfileEntry {
+                name: name.to_string(),
+                version: version.to_string(),
+                native_hash: None,
+                source: LockSource::NonRegistry {
+                    source: resolved.to_string(),
+                },
+            });
+            continue;
+        }
+        let native_hash = match field("integrity") {
+            Some(integrity) => Some(NativeHash::Npm(
+                Sha512::from_integrity(integrity).map_err(LockError::Hash)?,
+            )),
+            None => None,
+        };
+        entries.push(LockfileEntry {
+            name: name.to_string(),
+            version: version.to_string(),
+            native_hash,
+            source: LockSource::Registry {
+                url: resolved.to_string(),
+            },
+        });
+    }
+    Ok(entries)
 }
 
 #[cfg(test)]

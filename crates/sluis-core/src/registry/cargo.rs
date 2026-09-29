@@ -7,7 +7,8 @@
 
 use crate::hash::{HashError, Sha256};
 use crate::json::{self, JsonError, Value};
-use crate::model::NativeHash;
+use crate::lockfile::LockError;
+use crate::model::{LockSource, LockfileEntry, NativeHash};
 use crate::protocol::LayerAddr;
 
 /// Why a sparse index file couldn't yield a version's native hash.
@@ -166,6 +167,112 @@ pub fn config_json(downstream: &LayerAddr, auth_required: bool) -> String {
         r#"{{"dl":"http://{}:{}/cargo/dl"{auth}}}"#,
         downstream.host, downstream.port
     )
+}
+
+/// Every `[[package]]` in a `Cargo.lock` (v3 or v4), in file order. A source
+/// that is not a registry (`git+…`, or none: a path or workspace package) is
+/// [`LockSource::NonRegistry`], never skipped. Only the flat `key = "value"`
+/// lines and multi-line arrays cargo writes are read; anything else is a
+/// [`LockError::Syntax`] with its line.
+#[mvl::total]
+pub fn cargo_lock(text: &str) -> Result<Vec<LockfileEntry>, LockError> {
+    let mut entries = Vec::new();
+    let mut current: Option<Vec<(String, String)>> = None;
+    let mut in_array = false;
+    for (index, raw) in text.lines().enumerate() {
+        let line_no = index.saturating_add(1);
+        let line = raw.trim();
+        if in_array {
+            in_array = !line.starts_with(']');
+            continue;
+        }
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if line.starts_with('[') {
+            if let Some(fields) = current.take() {
+                entries.push(cargo_entry(&fields, line_no)?);
+            }
+            match line {
+                "[[package]]" => current = Some(Vec::new()),
+                l if l.starts_with("[[") || !l.ends_with(']') => {
+                    return Err(LockError::Syntax {
+                        line: line_no,
+                        what: "malformed table header",
+                    });
+                }
+                _ => {}
+            }
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            return Err(LockError::Syntax {
+                line: line_no,
+                what: "expected `key = value`",
+            });
+        };
+        let value = value.trim();
+        if value.starts_with('[') {
+            in_array = !value.ends_with(']');
+        } else if let Some(fields) = current.as_mut() {
+            if let Some(unquoted) = value.strip_prefix('"').and_then(|v| v.strip_suffix('"')) {
+                fields.push((key.trim().to_string(), unquoted.to_string()));
+            } else if !value.starts_with(|c: char| c.is_ascii_digit()) {
+                return Err(LockError::Syntax {
+                    line: line_no,
+                    what: "unterminated or unquoted string",
+                });
+            }
+        }
+    }
+    if let Some(fields) = current.take() {
+        entries.push(cargo_entry(&fields, text.lines().count())?);
+    }
+    Ok(entries)
+}
+
+/// One package's fields as a [`LockfileEntry`]; `line` is where its table
+/// ended, for the error when `name` or `version` is missing.
+#[mvl::total]
+fn cargo_entry(fields: &[(String, String)], line: usize) -> Result<LockfileEntry, LockError> {
+    let field = |name: &str| {
+        fields
+            .iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.as_str())
+    };
+    let (Some(name), Some(version)) = (field("name"), field("version")) else {
+        return Err(LockError::Syntax {
+            line,
+            what: "package without name or version",
+        });
+    };
+    let source = field("source").unwrap_or("");
+    if source.starts_with("registry+") || source.starts_with("sparse+") {
+        let native_hash = match field("checksum") {
+            Some(checksum) => Some(NativeHash::Cargo(
+                Sha256::from_hex(checksum).map_err(LockError::Hash)?,
+            )),
+            None => None,
+        };
+        return Ok(LockfileEntry {
+            name: name.to_string(),
+            version: version.to_string(),
+            native_hash,
+            source: LockSource::Registry {
+                url: source.to_string(),
+            },
+        });
+    }
+    Ok(LockfileEntry {
+        name: name.to_string(),
+        version: version.to_string(),
+        native_hash: None,
+        // A package with no source is a path or workspace member.
+        source: LockSource::NonRegistry {
+            source: if source.is_empty() { "path" } else { source }.to_string(),
+        },
+    })
 }
 
 #[cfg(test)]
