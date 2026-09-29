@@ -13,7 +13,7 @@
 
 use sluis_core::json::{self, Value};
 use sluis_core::model::{LockSource, LockfileEntry};
-use sluis_core::osv::{self, BATCH_SIZE, Endpoint, OsvError, Verdict};
+use sluis_core::osv::{self, BATCH_SIZE, Endpoint, OsvError, Verdict, db};
 use sluis_core::policy::Severity;
 use sluis_core::registry::Registry;
 use std::io::{Read, Write};
@@ -27,6 +27,9 @@ const MS_HIGH: &str = include_str!("../fixtures/osv/vulns/GHSA-ms00-high0-0001.j
 const MS_WITHDRAWN: &str = include_str!("../fixtures/osv/vulns/GHSA-ms00-wthd0-0002.json");
 const PAGE_1: &str = include_str!("../fixtures/osv/vulns/GHSA-page-0000-0001.json");
 const PAGE_2: &str = include_str!("../fixtures/osv/vulns/GHSA-page-0000-0002.json");
+/// The same advisories, as OSV's bulk data (built from the JSON above).
+const CRATES_ZIP: &[u8] = include_bytes!("../fixtures/osv/crates.io/all.zip");
+const NPM_ZIP: &[u8] = include_bytes!("../fixtures/osv/npm/all.zip");
 
 /// A local OSV: `querybatch` and `vulns/{id}` over the fixture, and the size
 /// of every batch it was sent.
@@ -110,25 +113,34 @@ fn serve(mut stream: TcpStream, mode: Option<u16>, batches: &Mutex<Vec<usize>>) 
     let body = &raw[head_end..head_end + length];
     let path = head.split_whitespace().nth(1).unwrap_or("").to_string();
     let (status, answer) = match mode {
-        Some(status) => (status, "not what OSV sends".to_string()),
+        Some(status) => (status, b"not what OSV sends".to_vec()),
         None => route(&path, body, batches),
     };
     let _ = write!(
         stream,
-        "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}",
+        "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nLast-Modified: Tue, 01 Sep 2026 00:00:00 GMT\r\nConnection: close\r\n\r\n",
         answer.len()
     );
+    let _ = stream.write_all(&answer);
 }
 
-fn route(path: &str, body: &[u8], batches: &Mutex<Vec<usize>>) -> (u16, String) {
+fn route(path: &str, body: &[u8], batches: &Mutex<Vec<usize>>) -> (u16, Vec<u8>) {
+    match path {
+        "/crates.io/all.zip" => return (200, CRATES_ZIP.to_vec()),
+        "/npm/all.zip" => return (200, NPM_ZIP.to_vec()),
+        _ => {}
+    }
     if path == "/v1/querybatch" {
         let doc = json::parse(body).expect("json body");
         let Some(Value::Array(queries)) = doc.get("queries") else {
-            return (400, "no queries".to_string());
+            return (400, b"no queries".to_vec());
         };
         batches.lock().expect("lock").push(queries.len());
         let results: Vec<String> = queries.iter().map(answer_query).collect();
-        return (200, format!("{{\"results\":[{}]}}", results.join(",")));
+        return (
+            200,
+            format!("{{\"results\":[{}]}}", results.join(",")).into_bytes(),
+        );
     }
     let id = path.strip_prefix("/v1/vulns/").unwrap_or("");
     let found = [
@@ -141,8 +153,8 @@ fn route(path: &str, body: &[u8], batches: &Mutex<Vec<usize>>) -> (u16, String) 
     .into_iter()
     .find(|(known, _)| *known == id);
     match found {
-        Some((_, doc)) => (200, doc.to_string()),
-        None => (404, "{}".to_string()),
+        Some((_, doc)) => (200, doc.as_bytes().to_vec()),
+        None => (404, b"{}".to_vec()),
     }
 }
 
@@ -153,11 +165,13 @@ fn answer_query(query: &Value) -> String {
         .and_then(|p| p.get("name"))
         .and_then(Value::as_str)
         .unwrap_or("");
+    let version = query.get("version").and_then(Value::as_str).unwrap_or("");
     let token = query.get("page_token").and_then(Value::as_str);
     let vuln = |id: &str| format!("{{\"id\":\"{id}\",\"modified\":\"2026-09-01T00:00:00Z\"}}");
     match (name, token) {
         ("evil-crate", _) => format!("{{\"vulns\":[{}]}}", vuln("MAL-2026-0001")),
-        ("ms", _) => format!(
+        // OSV matches versions: ms 2.1.4 is past the fix.
+        ("ms", _) if version == "2.1.3" => format!(
             "{{\"vulns\":[{},{}]}}",
             vuln("GHSA-ms00-wthd0-0002"),
             vuln("GHSA-ms00-high0-0001")
@@ -287,4 +301,104 @@ fn live_osv_finds_a_known_advisory() {
     let findings = osv::audit_online(&Endpoint::osv(), &lock, Some(Severity::High))
         .expect("api.osv.dev answers");
     assert!(!findings.is_empty(), "lodash 4.17.15 has advisories");
+}
+
+/// A fresh directory under the system temp dir.
+fn temp_root(tag: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("sluis-osv-{tag}-{}", std::process::id()));
+    std::fs::remove_dir_all(&dir).ok();
+    std::fs::create_dir_all(&dir).expect("create");
+    dir
+}
+
+fn fixture_lock() -> Vec<(Registry, LockfileEntry)> {
+    vec![
+        locked(Registry::Cargo, "evil-crate", "0.1.0"),
+        locked(Registry::Cargo, "paged", "1.0.0"),
+        locked(Registry::Cargo, "clean", "1.0.0"),
+        locked(Registry::Npm, "ms", "2.1.3"),
+        locked(Registry::Npm, "ms", "2.1.4"),
+    ]
+}
+
+#[test]
+fn offline_and_online_give_identical_results() {
+    let osv = FakeOsv::start(None);
+    let root = temp_root("identical");
+    for registry in Registry::ALL {
+        let report = db::update(&root, registry, &osv.endpoint()).expect("update-db");
+        assert!(report.advisories > 0);
+    }
+    let lock = fixture_lock();
+    for threshold in [None, Some(Severity::Medium), Some(Severity::Critical)] {
+        let online = osv::audit_online(&osv.endpoint(), &lock, threshold).expect("online");
+        let offline = db::audit(&root, &lock, threshold).expect("offline");
+        assert_eq!(online, offline, "threshold {threshold:?}");
+    }
+    let offline = db::audit(&root, &lock, None).expect("offline");
+    let seen: Vec<_> = offline
+        .iter()
+        .map(|f| (f.name.as_str(), f.version.as_str(), f.advisory.id.as_str()))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            ("evil-crate", "0.1.0", "MAL-2026-0001"),
+            ("paged", "1.0.0", "GHSA-page-0000-0001"),
+            ("paged", "1.0.0", "GHSA-page-0000-0002"),
+            ("ms", "2.1.3", "GHSA-ms00-high0-0001"),
+        ],
+        "ms 2.1.4 is past the fix; the withdrawn advisory is dropped"
+    );
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[test]
+fn offline_without_valid_data_fails_closed() {
+    let lock = fixture_lock();
+    let root = temp_root("closed");
+    let none = db::audit(&root, &lock, None);
+    assert!(matches!(none, Err(OsvError::NoDatabase(_))), "{none:?}");
+
+    let osv = FakeOsv::start(None);
+    db::update(&root, Registry::Cargo, &osv.endpoint()).expect("update-db");
+    let only_cargo = [locked(Registry::Cargo, "evil-crate", "0.1.0")];
+    assert!(db::audit(&root, &only_cargo, None).is_ok());
+    let missing_npm = db::audit(&root, &lock, None);
+    assert!(matches!(missing_npm, Err(OsvError::NoDatabase(_))));
+
+    // A tampered archive no longer matches its manifest.
+    let zip = db::ecosystem_dir(&root, Registry::Cargo).join("all.zip");
+    let mut bytes = std::fs::read(&zip).expect("read");
+    bytes[40] ^= 0xFF;
+    std::fs::write(&zip, bytes).expect("write");
+    let tampered = db::audit(&root, &only_cargo, None);
+    assert!(
+        matches!(tampered, Err(OsvError::Database(_))),
+        "{tampered:?}"
+    );
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[test]
+fn a_failed_update_keeps_the_old_data() {
+    let good = FakeOsv::start(None);
+    let root = temp_root("keep");
+    db::update(&root, Registry::Cargo, &good.endpoint()).expect("update-db");
+    let broken = FakeOsv::start(Some(200));
+    let refused = db::update(&root, Registry::Cargo, &broken.endpoint());
+    assert!(refused.is_err(), "not a zip: {refused:?}");
+    let only_cargo = [locked(Registry::Cargo, "evil-crate", "0.1.0")];
+    assert_eq!(
+        db::audit(&root, &only_cargo, None)
+            .expect("still there")
+            .len(),
+        1
+    );
+    let down = FakeOsv::start(Some(500));
+    assert!(matches!(
+        db::update(&root, Registry::Cargo, &down.endpoint()),
+        Err(OsvError::Status { .. })
+    ));
+    std::fs::remove_dir_all(&root).ok();
 }

@@ -11,6 +11,9 @@
 
 use std::collections::BTreeMap;
 
+pub mod db;
+pub mod version;
+
 use crate::http::Limits;
 use crate::http::client::{self, FetchError};
 use crate::http::response::Response;
@@ -38,6 +41,11 @@ pub enum OsvError {
     Malformed(&'static str),
     /// A query still had more pages after [`MAX_PAGES`].
     TooManyPages,
+    /// Offline, but there is no bulk data for this ecosystem: run
+    /// `sluis audit update-db`.
+    NoDatabase(String),
+    /// The bulk data on disk can't be trusted or read: what is wrong.
+    Database(String),
 }
 
 /// Where OSV is. [`Endpoint::osv`] is the real service; tests use a plain
@@ -135,6 +143,12 @@ pub fn ecosystem(registry: Registry) -> &'static str {
 #[mvl::total]
 pub fn parse_advisory(bytes: &[u8]) -> Result<Advisory, OsvError> {
     let doc = json::parse(bytes).map_err(|_| OsvError::Malformed("advisory isn't JSON"))?;
+    advisory_from(&doc)
+}
+
+/// [`parse_advisory`] for a document that is already parsed.
+#[mvl::total]
+pub fn advisory_from(doc: &Value) -> Result<Advisory, OsvError> {
     let id = doc
         .get("id")
         .and_then(Value::as_str)
@@ -186,7 +200,7 @@ pub fn audit_online(
     locked: &[(Registry, LockfileEntry)],
     threshold: Option<Severity>,
 ) -> Result<Vec<Finding>, OsvError> {
-    let client = Client::new(endpoint)?;
+    let client = Client::new(endpoint, Limits::standard())?;
     let mut ids: Vec<Vec<String>> = vec![Vec::new(); locked.len()];
     let mut pending: Vec<(usize, Option<String>)> = locked
         .iter()
@@ -229,9 +243,21 @@ pub fn audit_online(
             advisories.insert(id.clone(), advisory);
         }
     }
+    Ok(build_findings(locked, ids, &advisories, threshold))
+}
+
+/// Findings from what each locked entry matched: in lockfile order, then
+/// advisory ID, with ignored (withdrawn) advisories left out. Shared by the
+/// online and offline modes, so both give the same result on the same data.
+#[mvl::total]
+pub fn build_findings(
+    locked: &[(Registry, LockfileEntry)],
+    ids: Vec<Vec<String>>,
+    advisories: &BTreeMap<String, Advisory>,
+    threshold: Option<Severity>,
+) -> Vec<Finding> {
     let mut findings = Vec::new();
-    for ((registry, entry), found) in locked.iter().zip(ids) {
-        let mut found = found;
+    for ((registry, entry), mut found) in locked.iter().zip(ids) {
         found.sort();
         found.dedup();
         for id in found {
@@ -250,7 +276,7 @@ pub fn audit_online(
             }
         }
     }
-    Ok(findings)
+    findings
 }
 
 /// One `querybatch` request body for the queries in `chunk` (an index into
@@ -338,7 +364,7 @@ fn parse_batch(bytes: &[u8], expected: usize) -> Result<Vec<BatchResult>, OsvErr
 }
 
 /// An endpoint with the TLS client and limits its requests need.
-struct Client {
+pub(crate) struct Client {
     endpoint: Endpoint,
     tls: Option<TlsClient>,
     limits: Limits,
@@ -346,7 +372,7 @@ struct Client {
 
 impl Client {
     #[mvl::partial]
-    fn new(endpoint: &Endpoint) -> Result<Client, OsvError> {
+    pub(crate) fn new(endpoint: &Endpoint, limits: Limits) -> Result<Client, OsvError> {
         let tls = if endpoint.tls {
             Some(TlsClient::with_mozilla_roots().map_err(OsvError::Network)?)
         } else {
@@ -355,7 +381,7 @@ impl Client {
         Ok(Client {
             endpoint: endpoint.clone(),
             tls,
-            limits: Limits::standard(),
+            limits,
         })
     }
 
@@ -371,24 +397,45 @@ impl Client {
 
     #[mvl::partial]
     fn get(&self, path: &str) -> Result<Vec<u8>, OsvError> {
+        self.get_response(path).map(|r| r.body)
+    }
+
+    /// A 200 response to `GET path`.
+    #[mvl::partial]
+    pub(crate) fn get_response(&self, path: &str) -> Result<Response, OsvError> {
         let e = &self.endpoint;
         let response = match &self.tls {
             Some(tls) => client::fetch(tls, &e.host, e.port, path, &[], &self.limits),
             None => client::fetch_plain(&e.host, e.port, path, &[], &self.limits),
         };
-        ok_body(path, response)
+        ok_response(path, response)
     }
 }
 
 #[mvl::total]
 fn ok_body(path: &str, response: Result<Response, FetchError>) -> Result<Vec<u8>, OsvError> {
+    ok_response(path, response).map(|r| r.body)
+}
+
+#[mvl::total]
+fn ok_response(path: &str, response: Result<Response, FetchError>) -> Result<Response, OsvError> {
     let response = response.map_err(|e| OsvError::Network(format!("{e:?}")))?;
     if response.status == 200 {
-        Ok(response.body)
+        Ok(response)
     } else {
         Err(OsvError::Status {
             path: path.to_string(),
             status: response.status,
         })
+    }
+}
+
+/// The bulk-data host: `https://osv-vulnerabilities.storage.googleapis.com`.
+#[mvl::total]
+pub fn bulk_endpoint() -> Endpoint {
+    Endpoint {
+        host: "osv-vulnerabilities.storage.googleapis.com".to_string(),
+        port: 443,
+        tls: true,
     }
 }

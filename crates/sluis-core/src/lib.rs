@@ -10,6 +10,7 @@ pub mod dirs;
 pub mod guard;
 pub mod hash;
 pub mod http;
+pub mod inflate;
 pub mod json;
 pub mod lockfile;
 pub mod model;
@@ -23,6 +24,7 @@ pub mod setup;
 pub mod store;
 pub mod toml;
 pub mod verified;
+pub mod zip;
 
 #[cfg(feature = "downstream")]
 pub mod downstream;
