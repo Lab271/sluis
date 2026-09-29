@@ -1,15 +1,13 @@
 //! `sluis dev` against the local test server (E2-S4): what happens when the
 //! upstream fails, stalls or cuts a body short. Loopback only.
 
-use crate::dev::{Running, XdgSandbox, auth, free_port, ok, wait_until_listening};
+use crate::dev::{Running, Spawned, XdgSandbox, auth, ok, sluis_dev, spawn_dev};
 use crate::upstream_server::{
     CARGO_CRATE, CARGO_INDEX, NPM_PACKUMENT, NPM_TARBALL, Scenario, UpstreamServer, fixture,
 };
 use sluis_core::http::Limits;
 use sluis_core::http::client::fetch_plain;
 use sluis_core::http::response::Response;
-use std::io::{BufRead, BufReader};
-use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -50,35 +48,11 @@ pub(crate) fn dev_against(server: &UpstreamServer, xdg: XdgSandbox) -> Dev {
 
 /// [`dev_against`] with extra `sluis dev` arguments, such as `--offline`.
 pub(crate) fn dev_with(server: &UpstreamServer, xdg: XdgSandbox, extra: &[&str]) -> Dev {
-    let port = free_port();
-    let mut child = ok(Command::new(env!("CARGO_BIN_EXE_sluis"))
-        .args([
-            "dev",
-            "--port",
-            &port.to_string(),
-            "--upstream",
-            &format!("cargo={}", server.origin()),
-            "--upstream",
-            &format!("npm={}", server.origin()),
-        ])
-        .args(extra)
-        .envs(xdg.env())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn());
-    let log: Arc<Mutex<Vec<String>>> = Arc::default();
-    if let Some(stdout) = child.stdout.take() {
-        let recorder = Arc::clone(&log);
-        std::thread::spawn(move || {
-            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                if let Ok(mut lines) = recorder.lock() {
-                    lines.push(line);
-                }
-            }
-        });
-    }
-    let running = Running(child);
-    wait_until_listening(port);
+    let cargo = format!("cargo={}", server.origin());
+    let npm = format!("npm={}", server.origin());
+    let mut command = sluis_dev(&["--upstream", &cargo, "--upstream", &npm]);
+    command.args(extra).envs(xdg.env());
+    let Spawned { running, port, log } = spawn_dev(command);
     Dev {
         _running: running,
         port,

@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- `sluis dev --port 0` now binds a free port and reports and uses the real
+  one (in its startup lines, cargo's `config.json` and the log). The
+  integration tests start it that way and read the port from their own
+  child, instead of picking a port first, which let parallel tests talk to
+  each other's `sluis dev` and fail at random (#71).
+
 ## [0.2.0] - 2026-09-28
 
 ### Added

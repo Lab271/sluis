@@ -21,7 +21,7 @@ use std::path::PathBuf;
 /// Options for `sluis dev`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Options {
-    /// The loopback port package managers talk to.
+    /// The loopback port package managers talk to (0: any free port).
     pub port: u16,
     /// Registries pointed at another origin (`--upstream cargo=http://...`).
     pub origins: Vec<(Registry, Origin)>,
@@ -143,9 +143,12 @@ fn start(options: &Options) -> Result<(), String> {
     })?;
     let guard = Guard::new(token.clone());
     let layer3 = listen("127.0.0.1", options.port)?;
+    // The port layer 3 really got: `--port 0` asks the system for a free one,
+    // and everything below (config.json, the log) must name the real port.
+    let port = local(&layer3)?.port;
     let layer3_addr = LayerAddr {
         host: "127.0.0.1".to_string(),
-        port: options.port,
+        port,
     };
     // Each layer waits longer than the one behind it, so a stalled registry's
     // refusal from layer 1 reaches the client instead of a layer-2 timeout.
@@ -156,7 +159,7 @@ fn start(options: &Options) -> Result<(), String> {
         println!(
             "  {:<6} http://127.0.0.1:{}/{}/  ->  {}",
             registry.name(),
-            options.port,
+            port,
             registry.name(),
             upstream.origin(registry).url()
         );
@@ -165,10 +168,7 @@ fn start(options: &Options) -> Result<(), String> {
     let mut downstream = if options.offline {
         // Offline, layers 2 and 1 aren't started at all: layer 3 never
         // contacts them, so nothing listens that could reach a registry.
-        println!(
-            "  layers: 3 on :{} (offline: 2 and 1 not started)",
-            options.port
-        );
+        println!("  layers: 3 on :{} (offline: 2 and 1 not started)", port);
         let unused = LayerAddr {
             host: "127.0.0.1".to_string(),
             port: 0,
@@ -181,7 +181,7 @@ fn start(options: &Options) -> Result<(), String> {
         let layer2_addr = local(&layer2)?;
         println!(
             "  layers: 3 on :{}, 2 on :{}, 1 on :{}",
-            options.port, layer2_addr.port, layer1_addr.port
+            port, layer2_addr.port, layer1_addr.port
         );
         let layer1_guard = guard.clone();
         std::thread::spawn(move || {
