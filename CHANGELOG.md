@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `sluis audit` (E2b, #56): checks a project's locked dependencies with no
+  sluis server: non-registry sources against a policy allowlist, the policy's
+  exclusion list, OSV advisories, and publish age and hashes against the
+  registries. Silent per package on success, one summary line, one explaining
+  line per failure; exit 0 passed, 1 findings, 2 couldn't run. `--format json`
+  is documented in `docs/audit-json.md`.
+  - Lockfile readers flag git, path and off-registry sources instead of
+    skipping them (#57).
+  - `sluis-policy.toml`: delay, exclusions, CVE threshold, `on_yanked` and an
+    allowlist for non-registry sources, read by an in-tree TOML subset parser;
+    documented in `docs/policy.md` (#58).
+  - OSV advisories online (`querybatch`, `POST` added to the HTTP client) or
+    offline from the bulk data that `sluis audit update-db` fetches, read by
+    an in-tree zip (zip64) and DEFLATE reader (#59).
+  - Publish age and lockfile hash cross-check against crates.io and npm (#60).
+- `sluis audit` runs as the first job of sluis's own CI, with `docs/ci.md` for
+  GitHub and Forgejo Actions (#62).
+
+### Changed
+
+- Spec 001 Req 10: the audit downloads no package; where advisories come from
+  and what each mode sends is stated.
+
 ### Fixed
 
 - `sluis dev --port 0` now binds a free port and reports and uses the real
