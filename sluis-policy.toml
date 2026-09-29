@@ -1,0 +1,51 @@
+# sluis's own audit policy: `sluis audit --standalone` runs as the first job of
+# CI (.github/workflows/ci.yml, ADR-0007). The format is in docs/policy.md.
+
+delay_days = 3
+
+# mvl-rust is a git dependency, not on crates.io (#25), so it bypasses every
+# registry and therefore sluis. It is allowed, one entry per crate, pinned to
+# the exact commit Cargo.lock records: bumping mvl-rust means changing these
+# lines in the same commit, which is the review this rule exists to force.
+[[allow_source]]
+name = "mvl"
+source = "git+https://github.com/mvl-lang/mvl-rust?rev=981e1c38c1e2dc91faf9965b0d784ca1c1c3e115#981e1c38c1e2dc91faf9965b0d784ca1c1c3e115"
+reason = "the mvl-rust build gate (ADR-0004); not on crates.io (#25)"
+
+[[allow_source]]
+name = "mvl-macros"
+source = "git+https://github.com/mvl-lang/mvl-rust?rev=981e1c38c1e2dc91faf9965b0d784ca1c1c3e115#981e1c38c1e2dc91faf9965b0d784ca1c1c3e115"
+reason = "part of mvl-rust (ADR-0004); not on crates.io (#25)"
+
+[[allow_source]]
+name = "mvl-rust-core"
+source = "git+https://github.com/mvl-lang/mvl-rust?rev=981e1c38c1e2dc91faf9965b0d784ca1c1c3e115#981e1c38c1e2dc91faf9965b0d784ca1c1c3e115"
+reason = "part of mvl-rust (ADR-0004); not on crates.io (#25)"
+
+# Cargo.lock records our own workspace crates without a source.
+[[allow_source]]
+name = "sluis"
+source = "path"
+reason = "this workspace"
+
+[[allow_source]]
+name = "sluis-core"
+source = "path"
+reason = "this workspace"
+
+# The spikes (tests/spike/) are separate cargo projects with their own
+# lockfiles, which CI builds; their own crates are path packages too.
+[[allow_source]]
+name = "spike-001-proxy"
+source = "path"
+reason = "spike 001, in this repository"
+
+[[allow_source]]
+name = "spike-002-npm-proxy"
+source = "path"
+reason = "spike 002, in this repository"
+
+[[allow_source]]
+name = "spike-004-python-proxy"
+source = "path"
+reason = "spike 004, in this repository"

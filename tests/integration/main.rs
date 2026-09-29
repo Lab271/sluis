@@ -4,6 +4,7 @@
 //! `integration`. No `mod.rs`.
 
 mod adversarial;
+mod audit;
 mod cache;
 mod cargo;
 mod cli;

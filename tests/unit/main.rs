@@ -3,17 +3,25 @@
 //! discovers `tests/unit/main.rs` as the test target `unit`. No `mod.rs`.
 
 mod artifacts;
+mod audit_metadata;
+mod audit_ranges;
 mod dirs;
 mod guard;
 mod hash;
 mod http;
+mod inflate;
 mod json;
 mod layers;
 mod lockfile;
 mod mcdc;
+mod osv;
+mod osv_version;
+mod policy;
 mod references;
 mod refusal;
 mod registry;
 mod setup;
 mod store;
+mod time;
 mod version;
+mod zip;

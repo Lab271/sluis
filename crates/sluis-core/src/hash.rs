@@ -34,6 +34,22 @@ impl Sha256 {
         Sha256(hex(context.finish().as_ref()))
     }
 
+    /// The SHA-256 of everything `reader` yields, read in chunks so a large
+    /// file is never held in memory.
+    #[mvl::partial]
+    pub fn of_reader<R: std::io::Read>(mut reader: R) -> std::io::Result<Sha256> {
+        let mut context = Context::new(&SHA256);
+        let mut chunk = vec![0u8; 64 * 1024];
+        loop {
+            let n = reader.read(&mut chunk)?;
+            if n == 0 {
+                break;
+            }
+            context.update(chunk.get(..n).unwrap_or(&[]));
+        }
+        Ok(Sha256(hex(context.finish().as_ref())))
+    }
+
     /// A digest from registry metadata: exactly 64 hex characters, in either
     /// case (normalized to lower case).
     #[mvl::total]

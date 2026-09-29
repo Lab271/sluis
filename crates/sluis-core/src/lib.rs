@@ -6,20 +6,27 @@
 
 #![forbid(unsafe_code)]
 
+pub mod audit;
 pub mod dirs;
 pub mod guard;
 pub mod hash;
 pub mod http;
+pub mod inflate;
 pub mod json;
 pub mod lockfile;
 pub mod model;
+pub mod osv;
+pub mod policy;
 pub mod protocol;
 pub mod references;
 pub mod refusal;
 pub mod registry;
 pub mod setup;
 pub mod store;
+pub mod time;
+pub mod toml;
 pub mod verified;
+pub mod zip;
 
 #[cfg(feature = "downstream")]
 pub mod downstream;

@@ -1,0 +1,334 @@
+//! Publish age and hash cross-check against the registries (E2b-S4): for each
+//! locked registry entry, what the registry itself says about that version,
+//! compared with the lockfile.
+//!
+//! The audit fails when a version is younger than the policy's delay (the
+//! dependency-bot case: a lockfile bumped to something published an hour ago)
+//! or when the locked hash differs from the registry's (a tampered lockfile,
+//! or a registry that diverged). A version gone from the registry (yanked or
+//! unpublished) fails only if the policy says so. Anything that can't be
+//! checked is reported, never silently passed; a request that fails fails the
+//! whole audit.
+//!
+//! The rules ([`evaluate`]) are pure, with "now" passed in (ADR-0004).
+
+use std::collections::BTreeMap;
+
+use crate::http::Limits;
+use crate::http::client::{self, FetchError};
+use crate::http::tls::TlsClient;
+use crate::json::{self, Value};
+use crate::model::{LockSource, LockfileEntry, RegistryFacts};
+use crate::osv::Endpoint;
+use crate::policy::{OnYanked, Policy};
+use crate::registry::{Registry, cargo, npm};
+
+/// The seconds in a day, for the delay rule.
+const DAY: i64 = 86_400;
+
+/// Where to ask for registry metadata.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Origin {
+    /// The registries themselves (`--standalone`).
+    Direct { cargo: Endpoint, npm: Endpoint },
+    /// Through a running `sluis dev` or `sluis proxy`, which serves both
+    /// registries under `/cargo` and `/npm` and wants the sluis token.
+    Via { endpoint: Endpoint, token: String },
+}
+
+impl Origin {
+    /// `index.crates.io` and `registry.npmjs.org`.
+    #[mvl::total]
+    pub fn registries() -> Origin {
+        let tls = |host: &str| Endpoint {
+            host: host.to_string(),
+            port: 443,
+            tls: true,
+        };
+        Origin::Direct {
+            cargo: tls("index.crates.io"),
+            npm: tls("registry.npmjs.org"),
+        }
+    }
+}
+
+/// Why metadata couldn't be fetched or understood.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MetaError {
+    /// The request failed before an answer: resolve, connect, TLS, timeout, I/O.
+    Network(String),
+    /// The registry answered with a status other than 200 or 404.
+    Status { path: String, status: u16 },
+    /// The answer isn't a sparse index file or a packument.
+    Malformed(String),
+}
+
+/// What is wrong with, or worth knowing about, a locked version.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Issue {
+    /// Published less than the delay ago (or in the future). Fails.
+    TooYoung {
+        published_at: i64,
+        age_seconds: i64,
+        delay_days: u32,
+    },
+    /// The locked hash isn't the registry's. Fails.
+    HashMismatch { locked: String, registry: String },
+    /// The registry no longer lists the version, or has yanked it. Fails only
+    /// if the policy's `on_yanked` is `fail`.
+    GoneUpstream { yanked: bool },
+    /// The registry has no package by this name at all. Fails.
+    PackageMissing,
+    /// The lockfile records no hash for a registry entry, so nothing can be
+    /// cross-checked (a stripped `checksum` or `integrity`). Fails.
+    NoLockHash,
+    /// The registry gives no publish time, so the delay can't be applied.
+    NoPublishTime,
+    /// The registry gives no hash to compare the lockfile's with.
+    NoRegistryHash,
+    /// The entry comes from a registry this audit doesn't know how to ask
+    /// (a private mirror): not checked.
+    NotChecked { source: String },
+}
+
+/// One thing found about a locked version.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MetaFinding {
+    pub registry: Registry,
+    pub name: String,
+    pub version: String,
+    pub issue: Issue,
+    /// Whether it fails the audit under the policy.
+    pub fails: bool,
+}
+
+/// Judge one locked entry against what its registry says (`None`: the
+/// registry doesn't list the version). Pure: `now` is Unix seconds.
+#[mvl::total]
+pub fn evaluate(
+    entry: &LockfileEntry,
+    facts: Option<&RegistryFacts>,
+    policy: &Policy,
+    now: i64,
+) -> Vec<(Issue, bool)> {
+    let Some(facts) = facts else {
+        return vec![(
+            Issue::GoneUpstream { yanked: false },
+            policy.on_yanked == OnYanked::Fail,
+        )];
+    };
+    let mut issues = Vec::new();
+    if facts.yanked {
+        issues.push((
+            Issue::GoneUpstream { yanked: true },
+            policy.on_yanked == OnYanked::Fail,
+        ));
+    }
+    match facts.published_at {
+        Some(published_at) => {
+            let age_seconds = now.saturating_sub(published_at);
+            if age_seconds < i64::from(policy.delay_days).saturating_mul(DAY) {
+                issues.push((
+                    Issue::TooYoung {
+                        published_at,
+                        age_seconds,
+                        delay_days: policy.delay_days,
+                    },
+                    true,
+                ));
+            }
+        }
+        None => issues.push((Issue::NoPublishTime, false)),
+    }
+    match &entry.native_hash {
+        None => issues.push((Issue::NoLockHash, true)),
+        Some(locked) => match &facts.native_hash {
+            Some(registry) if registry == locked => {}
+            Some(registry) => issues.push((
+                Issue::HashMismatch {
+                    locked: locked.describe(),
+                    registry: registry.describe(),
+                },
+                true,
+            )),
+            None => issues.push((Issue::NoRegistryHash, false)),
+        },
+    }
+    issues
+}
+
+/// Whether this audit can ask the public registry about an entry's source.
+#[mvl::total]
+fn asks_public_registry(registry: Registry, url: &str) -> bool {
+    match registry {
+        Registry::Cargo => matches!(
+            url,
+            "registry+https://github.com/rust-lang/crates.io-index"
+                | "sparse+https://index.crates.io/"
+        ),
+        // The npm reader only makes a `resolved` on the public registry a
+        // registry source.
+        Registry::Npm => true,
+    }
+}
+
+/// Whether `name` is safe to put in a request path: the characters cargo and
+/// npm names use, and no `..`. A lockfile is untrusted input.
+#[mvl::total]
+fn is_package_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.contains("..")
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._@/-".contains(c))
+}
+
+/// What was fetched for one package.
+enum Metadata {
+    /// The registry has no such package (404).
+    Missing,
+    /// A cargo sparse index file.
+    Index(Vec<u8>),
+    /// An npm full packument.
+    Packument(Value),
+}
+
+/// Check every registry entry in `locked` against the registries' metadata:
+/// one request per package, however many versions are locked. Findings come
+/// in lockfile order. Non-registry entries are left to the source check.
+#[mvl::partial]
+pub fn check(
+    origin: &Origin,
+    locked: &[(Registry, LockfileEntry)],
+    policy: &Policy,
+    now: i64,
+) -> Result<Vec<MetaFinding>, MetaError> {
+    let fetcher = Fetcher::new(origin)?;
+    let mut metadata: BTreeMap<(&'static str, String), Metadata> = BTreeMap::new();
+    let mut findings = Vec::new();
+    for (registry, entry) in locked {
+        let LockSource::Registry { url } = &entry.source else {
+            continue;
+        };
+        let mut push = |issue: Issue, fails: bool| {
+            findings.push(MetaFinding {
+                registry: *registry,
+                name: entry.name.clone(),
+                version: entry.version.clone(),
+                issue,
+                fails,
+            });
+        };
+        if !asks_public_registry(*registry, url) {
+            push(
+                Issue::NotChecked {
+                    source: url.clone(),
+                },
+                false,
+            );
+            continue;
+        }
+        let key = (registry.name(), entry.name.clone());
+        if !metadata.contains_key(&key) {
+            metadata.insert(key.clone(), fetcher.metadata(*registry, &entry.name)?);
+        }
+        if let Some(Metadata::Missing) = metadata.get(&key) {
+            push(Issue::PackageMissing, true);
+            continue;
+        }
+        let facts = match metadata.get(&key) {
+            Some(Metadata::Index(file)) => cargo::version_facts(file, &entry.version)
+                .map_err(|e| MetaError::Malformed(format!("{}: {e:?}", entry.name)))?,
+            Some(Metadata::Packument(doc)) => npm::version_facts(doc, &entry.version)
+                .map_err(|e| MetaError::Malformed(format!("{}: {e:?}", entry.name)))?,
+            _ => None,
+        };
+        for (issue, fails) in evaluate(entry, facts.as_ref(), policy, now) {
+            push(issue, fails);
+        }
+    }
+    Ok(findings)
+}
+
+/// Asks the registries (or a sluis in front of them) for metadata.
+struct Fetcher {
+    origin: Origin,
+    tls: Option<TlsClient>,
+    limits: Limits,
+}
+
+impl Fetcher {
+    #[mvl::partial]
+    fn new(origin: &Origin) -> Result<Fetcher, MetaError> {
+        let needs_tls = match origin {
+            Origin::Direct { cargo, npm } => cargo.tls || npm.tls,
+            Origin::Via { endpoint, .. } => endpoint.tls,
+        };
+        let tls = if needs_tls {
+            Some(TlsClient::with_mozilla_roots().map_err(MetaError::Network)?)
+        } else {
+            None
+        };
+        Ok(Fetcher {
+            origin: origin.clone(),
+            tls,
+            limits: Limits::standard(),
+        })
+    }
+
+    /// A package's metadata: the sparse index file, or the full packument.
+    #[mvl::partial]
+    fn metadata(&self, registry: Registry, name: &str) -> Result<Metadata, MetaError> {
+        if !is_package_name(name) {
+            return Err(MetaError::Malformed(format!(
+                "{name:?} is not a package name"
+            )));
+        }
+        let (endpoint, path, headers) = match (&self.origin, registry) {
+            (Origin::Direct { cargo, .. }, Registry::Cargo) => {
+                (cargo, cargo::index_path(name), Vec::new())
+            }
+            (Origin::Direct { npm, .. }, Registry::Npm) => (
+                npm,
+                npm::packument_path(name),
+                vec![("Accept".to_string(), "application/json".to_string())],
+            ),
+            (Origin::Via { endpoint, token }, Registry::Cargo) => (
+                endpoint,
+                format!("/cargo/index{}", cargo::index_path(name)),
+                vec![("Authorization".to_string(), token.clone())],
+            ),
+            (Origin::Via { endpoint, token }, Registry::Npm) => (
+                endpoint,
+                format!("/npm{}", npm::packument_path(name)),
+                vec![
+                    ("Authorization".to_string(), token.clone()),
+                    ("Accept".to_string(), "application/json".to_string()),
+                ],
+            ),
+        };
+        let response = match &self.tls {
+            Some(tls) if endpoint.tls => client::fetch(
+                tls,
+                &endpoint.host,
+                endpoint.port,
+                &path,
+                &headers,
+                &self.limits,
+            ),
+            _ => client::fetch_plain(&endpoint.host, endpoint.port, &path, &headers, &self.limits),
+        };
+        let response = response.map_err(|e: FetchError| MetaError::Network(format!("{e:?}")))?;
+        match response.status {
+            200 => match registry {
+                Registry::Cargo => Ok(Metadata::Index(response.body)),
+                Registry::Npm => json::parse(&response.body)
+                    .map(Metadata::Packument)
+                    .map_err(|e| MetaError::Malformed(format!("{name}: {e:?}"))),
+            },
+            // crates.io answers 404 for an unknown crate, and 410 for a purged one.
+            404 | 410 => Ok(Metadata::Missing),
+            status => Err(MetaError::Status { path, status }),
+        }
+    }
+}

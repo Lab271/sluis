@@ -1,0 +1,294 @@
+//! OSV's bulk data on disk, for auditing without sending the dependency list
+//! to anyone (E2b-S3, offline mode).
+//!
+//! Per ecosystem, `<root>/<ecosystem>/` holds `all.zip` (OSV's download), an
+//! `index` (`package<TAB>advisory id`, built once by `update-db`, so an audit
+//! reads only the advisories that name its packages) and a `manifest` with
+//! the SHA-256 of both. An audit checks them against the manifest before
+//! trusting them, and refuses data older than [`MAX_AGE`]; `update-db` checks every entry's CRC-32 when it builds
+//! the index. Missing or mismatched data is an error, never "no advisories".
+
+use std::collections::BTreeMap;
+use std::fs::{self, File};
+use std::path::{Path, PathBuf};
+
+use super::version::affects;
+use super::{
+    Advisory, Client, Endpoint, Finding, OsvError, advisory_from, build_findings, ecosystem,
+};
+use crate::dirs;
+use crate::hash::Sha256;
+use crate::http::Limits;
+use crate::json::{self, Value};
+use crate::model::{LockSource, LockfileEntry};
+use crate::policy::Severity;
+use crate::registry::Registry;
+use crate::toml;
+use crate::zip::Archive;
+use std::time::Duration;
+
+/// `$XDG_CACHE_HOME/sluis/osv`: where `sluis audit update-db` keeps the data.
+#[mvl::total]
+pub fn default_root() -> Option<PathBuf> {
+    dirs::store_dir().map(|p| p.join("osv"))
+}
+
+/// Data older than this is refused: an audit against it could miss what was
+/// published since.
+const MAX_AGE: Duration = Duration::from_secs(30 * 24 * 3600);
+
+/// One ecosystem's directory under `root`.
+#[mvl::total]
+pub fn ecosystem_dir(root: &Path, registry: Registry) -> PathBuf {
+    root.join(ecosystem(registry))
+}
+
+#[mvl::partial]
+fn db_error(what: &str, e: impl std::fmt::Debug) -> OsvError {
+    OsvError::Database(format!("{what}: {e:?}"))
+}
+
+/// What `update-db` fetched.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Report {
+    pub advisories: usize,
+    pub bytes: usize,
+}
+
+/// Download `registry`'s `all.zip` from `endpoint`, check every entry, build
+/// its index and manifest, and replace the data under `root`. The old data is
+/// kept if anything fails. The archive is held in memory while it downloads
+/// (the client has no streaming download); everything after reads it from disk.
+#[mvl::partial]
+pub fn update(root: &Path, registry: Registry, endpoint: &Endpoint) -> Result<Report, OsvError> {
+    let limits = Limits {
+        max_body_bytes: 1024 * 1024 * 1024,
+        io_timeout: Duration::from_secs(60),
+        total_timeout: Duration::from_secs(30 * 60),
+        ..Limits::standard()
+    };
+    let client = Client::new(endpoint, limits)?;
+    let path = format!("/{}/all.zip", ecosystem(registry));
+    let response = client.get_response(&path)?;
+    let last_modified = response.header("last-modified").unwrap_or("").to_string();
+    let dir = ecosystem_dir(root, registry);
+    let staging = dir.with_extension("new");
+    fs::remove_dir_all(&staging).ok();
+    fs::create_dir_all(&staging).map_err(|e| db_error("create", e))?;
+    fs::write(staging.join("all.zip"), &response.body).map_err(|e| db_error("write", e))?;
+    let advisories = build_index(&staging, registry)?;
+    let index = fs::read(staging.join("index")).map_err(|e| db_error("read index", e))?;
+    let manifest = format!(
+        "sha256 = \"{}\"\nindex_sha256 = \"{}\"\nadvisories = {advisories}\nlast_modified = \"{}\"\n",
+        Sha256::of(&response.body).hex(),
+        Sha256::of(&index).hex(),
+        last_modified.replace(['"', '\\', '\n', '\r'], "")
+    );
+    fs::write(staging.join("manifest"), manifest).map_err(|e| db_error("write", e))?;
+    // Move the old data aside first, so a failed swap can put it back.
+    let old = dir.with_extension("old");
+    fs::remove_dir_all(&old).ok();
+    let had_old = fs::rename(&dir, &old).is_ok();
+    if let Err(e) = fs::rename(&staging, &dir) {
+        if had_old {
+            fs::rename(&old, &dir).ok();
+        }
+        return Err(db_error("replace", e));
+    }
+    fs::remove_dir_all(&old).ok();
+    Ok(Report {
+        advisories,
+        bytes: response.body.len(),
+    })
+}
+
+/// Read every advisory in `dir/all.zip` (checking its CRC-32) and write
+/// `dir/index`: one `package<TAB>id` line per package an advisory names in
+/// this ecosystem. Returns the number of advisories.
+#[mvl::partial]
+pub fn build_index(dir: &Path, registry: Registry) -> Result<usize, OsvError> {
+    let file = File::open(dir.join("all.zip")).map_err(|e| db_error("open all.zip", e))?;
+    let mut archive = Archive::open(file).map_err(|e| db_error("all.zip", e))?;
+    let entries = archive.entries().to_vec();
+    let mut lines = String::new();
+    let mut advisories = 0usize;
+    for entry in entries.iter().filter(|e| e.name.ends_with(".json")) {
+        let bytes = archive.read(entry).map_err(|e| db_error(&entry.name, e))?;
+        let doc = json::parse(&bytes).map_err(|e| db_error(&entry.name, e))?;
+        let advisory = advisory_from(&doc)?;
+        advisories = advisories.saturating_add(1);
+        for name in package_names(&doc, ecosystem(registry)) {
+            lines.push_str(&format!("{name}\t{}\n", advisory.id));
+        }
+    }
+    fs::write(dir.join("index"), lines).map_err(|e| db_error("write index", e))?;
+    Ok(advisories)
+}
+
+/// The packages of `ecosystem` an OSV document lists as affected; names that
+/// would break the index format are left out.
+#[mvl::total]
+fn package_names(doc: &Value, ecosystem: &str) -> Vec<String> {
+    let Some(Value::Array(affected)) = doc.get("affected") else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = affected
+        .iter()
+        .filter_map(|a| {
+            let package = a.get("package")?;
+            (package.get("ecosystem")?.as_str()? == ecosystem)
+                .then(|| package.get("name")?.as_str().map(str::to_string))?
+        })
+        .filter(|n| !n.contains(['\t', '\n', '\r']))
+        .collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// Every registry package in `locked` with a non-ignored advisory in the
+/// bulk data under `root`. Every ecosystem present in `locked` needs its
+/// data: without it the audit fails ([`OsvError::NoDatabase`]) rather than
+/// pass.
+#[mvl::partial]
+pub fn audit(
+    root: &Path,
+    locked: &[(Registry, LockfileEntry)],
+    threshold: Option<Severity>,
+) -> Result<Vec<Finding>, OsvError> {
+    let mut ids: Vec<Vec<String>> = vec![Vec::new(); locked.len()];
+    let mut advisories: BTreeMap<String, Advisory> = BTreeMap::new();
+    for registry in Registry::ALL {
+        let asked: Vec<usize> = locked
+            .iter()
+            .enumerate()
+            .filter(|(_, (r, e))| *r == registry && matches!(e.source, LockSource::Registry { .. }))
+            .map(|(i, _)| i)
+            .collect();
+        if asked.is_empty() {
+            continue;
+        }
+        let db = Db::open(&ecosystem_dir(root, registry), registry)?;
+        for index in asked {
+            let Some(((_, entry), found)) = locked.get(index).zip(ids.get_mut(index)) else {
+                continue;
+            };
+            for id in db.candidates(&entry.name) {
+                let doc = db.document(id)?;
+                if affects(&doc, ecosystem(registry), &entry.name, &entry.version) {
+                    found.push(id.clone());
+                    advisories.insert(id.clone(), advisory_from(&doc)?);
+                }
+            }
+        }
+    }
+    Ok(build_findings(locked, ids, &advisories, threshold))
+}
+
+/// One ecosystem's verified data, open for reading.
+struct Db {
+    archive: std::cell::RefCell<Archive<File>>,
+    by_name: BTreeMap<String, crate::zip::Entry>,
+    index: BTreeMap<String, Vec<String>>,
+}
+
+impl Db {
+    #[mvl::partial]
+    fn open(dir: &Path, registry: Registry) -> Result<Db, OsvError> {
+        let missing = || {
+            OsvError::NoDatabase(format!(
+                "no {} advisory data in {}; run `sluis audit update-db`",
+                ecosystem(registry),
+                dir.display()
+            ))
+        };
+        let manifest = fs::read_to_string(dir.join("manifest")).map_err(|_| missing())?;
+        let field = |name: &str| -> Result<String, OsvError> {
+            toml::read(&manifest)
+                .ok()
+                .and_then(|tables| tables.into_iter().next())
+                .and_then(|t| {
+                    t.fields
+                        .into_iter()
+                        .find_map(|f| match (f.key.as_str() == name, f.value) {
+                            (true, toml::Value::Str(hex)) => Some(hex),
+                            _ => None,
+                        })
+                })
+                .ok_or_else(|| {
+                    OsvError::Database(format!("{}: unreadable manifest", dir.display()))
+                })
+        };
+        let expected = field("sha256")?;
+        let expected_index = field("index_sha256")?;
+        let age = fs::metadata(dir.join("manifest"))
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok());
+        if age.is_some_and(|a| a > MAX_AGE) {
+            return Err(OsvError::Database(format!(
+                "{} is over {} days old; run `sluis audit update-db`",
+                dir.display(),
+                MAX_AGE.as_secs() / 86_400
+            )));
+        }
+        let zip_path = dir.join("all.zip");
+        let file = File::open(&zip_path).map_err(|_| missing())?;
+        let actual = Sha256::of_reader(&file).map_err(|e| db_error("read all.zip", e))?;
+        if actual.hex() != expected {
+            return Err(OsvError::Database(format!(
+                "{} doesn't match its manifest; run `sluis audit update-db`",
+                zip_path.display()
+            )));
+        }
+        let archive = Archive::open(file).map_err(|e| db_error("all.zip", e))?;
+        let by_name = archive
+            .entries()
+            .iter()
+            .map(|e| (e.name.clone(), e.clone()))
+            .collect();
+        let mut index: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        let text = fs::read_to_string(dir.join("index")).map_err(|_| missing())?;
+        if Sha256::of(text.as_bytes()).hex() != expected_index {
+            return Err(OsvError::Database(format!(
+                "{}/index doesn't match its manifest; run `sluis audit update-db`",
+                dir.display()
+            )));
+        }
+        for line in text.lines() {
+            if let Some((name, id)) = line.split_once('\t') {
+                index
+                    .entry(name.to_string())
+                    .or_default()
+                    .push(id.to_string());
+            }
+        }
+        Ok(Db {
+            archive: std::cell::RefCell::new(archive),
+            by_name,
+            index,
+        })
+    }
+
+    /// The advisories that name `package`.
+    #[mvl::total]
+    fn candidates(&self, package: &str) -> &[String] {
+        self.index.get(package).map(Vec::as_slice).unwrap_or(&[])
+    }
+
+    /// The advisory `id`, read from the archive (checking its CRC-32).
+    #[mvl::partial]
+    fn document(&self, id: &str) -> Result<Value, OsvError> {
+        let name = format!("{id}.json");
+        let entry = self
+            .by_name
+            .get(&name)
+            .ok_or_else(|| OsvError::Database(format!("{name} is indexed but not in all.zip")))?;
+        let bytes = self
+            .archive
+            .borrow_mut()
+            .read(entry)
+            .map_err(|e| db_error(&name, e))?;
+        json::parse(&bytes).map_err(|e| db_error(&name, e))
+    }
+}

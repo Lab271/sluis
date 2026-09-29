@@ -3,7 +3,7 @@
 
 use sluis_core::hash::{Sha256, Sha512};
 use sluis_core::lockfile::{LockError, cargo_lock, package_lock, reference};
-use sluis_core::model::NativeHash;
+use sluis_core::model::{LockSource, NativeHash};
 use sluis_core::references::References;
 use sluis_core::registry::Registry;
 
@@ -28,10 +28,12 @@ fn cargo_lock_lists_registry_packages_with_their_checksums() {
          [[package]]\nname = \"demo\"\nversion = \"0.1.0\"\ndependencies = [\n \"cfg-if\",\n]\n"
     );
     let entries = ok(cargo_lock(&lock));
+    assert_eq!(entries.len(), 2, "the path package is listed, not skipped");
     assert_eq!(
-        entries.len(),
-        1,
-        "the path package has no checksum and is skipped"
+        entries.get(1).map(|e| &e.source),
+        Some(&LockSource::NonRegistry {
+            source: "path".to_string()
+        })
     );
     let Some(entry) = entries.first() else {
         unreachable!("cfg-if is listed");
@@ -56,7 +58,9 @@ fn cargo_lock_lists_registry_packages_with_their_checksums() {
 
 #[test]
 fn a_bad_cargo_checksum_is_a_typed_error() {
-    let lock = "[[package]]\nname = \"x\"\nversion = \"1.0.0\"\nchecksum = \"not-hex\"\n";
+    let lock = "[[package]]\nname = \"x\"\nversion = \"1.0.0\"\n\
+                source = \"registry+https://github.com/rust-lang/crates.io-index\"\n\
+                checksum = \"not-hex\"\n";
     assert!(matches!(cargo_lock(lock), Err(LockError::Hash(_))));
 }
 
@@ -73,7 +77,10 @@ fn package_lock_names_nested_and_scoped_packages() {
     );
     let entries = ok(package_lock(lock.as_bytes()));
     let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
-    assert_eq!(names, ["ms", "@isaacs/string-locale-compare", "b"]);
+    assert_eq!(
+        names,
+        ["ms", "@isaacs/string-locale-compare", "b", "linked"]
+    );
     let keys: Vec<_> = entries
         .iter()
         .filter_map(|e| reference(Registry::Npm, e))
@@ -93,12 +100,95 @@ fn package_lock_names_nested_and_scoped_packages() {
 }
 
 #[test]
+fn cargo_git_and_path_sources_are_non_registry() {
+    let lock = include_str!("../../Cargo.lock");
+    let entries = ok(cargo_lock(lock));
+    let source_of = |name: &str| entries.iter().find(|e| e.name == name).map(|e| &e.source);
+    match source_of("mvl") {
+        Some(LockSource::NonRegistry { source }) => assert!(source.starts_with("git+")),
+        other => unreachable!("mvl is a git dependency, got {other:?}"),
+    }
+    assert!(matches!(
+        source_of("cfg-if"),
+        Some(LockSource::Registry { .. })
+    ));
+    assert!(matches!(
+        source_of("sluis-core"),
+        Some(LockSource::NonRegistry { .. })
+    ));
+}
+
+#[test]
+fn cargo_lock_errors_carry_a_line_number() {
+    let syntax = |lock: &str| match cargo_lock(lock) {
+        Err(LockError::Syntax { line, .. }) => line,
+        other => unreachable!("expected a syntax error, got {other:?}"),
+    };
+    assert_eq!(syntax("version = 4\n\n[[package]\n"), 3);
+    assert_eq!(syntax("[[package]]\nname = \"x\"\ngarbage\n"), 3);
+    assert_eq!(syntax("[[package]]\nname = \"x\n"), 2);
+    assert_eq!(syntax("[[package]]\nname = \"x\"\n"), 2, "no version");
+}
+
+#[test]
+fn package_lock_audits_the_aliased_name_and_flags_unresolved_entries() {
+    let lock = r#"{"packages": {
+        "": {"name": "root"},
+        "node_modules/foo": {"name": "evil", "version": "1.0.0",
+            "resolved": "https://registry.npmjs.org/evil/-/evil-1.0.0.tgz"},
+        "node_modules/stripped": {"version": "2.0.0"},
+        "node_modules/bundled": {"version": "3.0.0", "inBundle": true}
+    }}"#;
+    let entries = ok(package_lock(lock.as_bytes()));
+    let [alias, stripped] = entries.as_slice() else {
+        unreachable!("the bundled entry is skipped: {entries:?}");
+    };
+    assert_eq!(
+        alias.name, "evil",
+        "an alias is audited as the package it is"
+    );
+    assert!(matches!(alias.source, LockSource::Registry { .. }));
+    assert_eq!(stripped.name, "stripped");
+    assert!(
+        matches!(&stripped.source, LockSource::NonRegistry { source } if source == "unresolved")
+    );
+}
+
+#[test]
+fn package_lock_fixture_flags_git_and_file_sources() {
+    let lock = include_bytes!("../fixtures/lockfiles/npm/package-lock.json");
+    let entries = ok(package_lock(lock));
+    let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "@isaacs/string-locale-compare",
+            "ms",
+            "nested",
+            "left-pad",
+            "local-thing"
+        ]
+    );
+    let non_registry: Vec<&str> = entries
+        .iter()
+        .filter(|e| matches!(e.source, LockSource::NonRegistry { .. }))
+        .map(|e| e.name.as_str())
+        .collect();
+    assert_eq!(non_registry, ["left-pad", "local-thing"]);
+    assert!(
+        entries
+            .iter()
+            .all(|e| e.native_hash.is_some() != matches!(e.source, LockSource::NonRegistry { .. }))
+    );
+}
+
+#[test]
 fn a_hostile_package_lock_is_an_error_not_a_panic() {
     assert!(matches!(
         package_lock(b"{not json"),
         Err(LockError::Json(_))
     ));
-    let sha1_only = br#"{"packages":{"node_modules/x":{"version":"1.0.0","resolved":"https://r/x/-/x-1.0.0.tgz","integrity":"sha1-V0/F4QRA3NnlKqDeJWuDd7ZCmzU="}}}"#;
+    let sha1_only = br#"{"packages":{"node_modules/x":{"version":"1.0.0","resolved":"https://registry.npmjs.org/x/-/x-1.0.0.tgz","integrity":"sha1-V0/F4QRA3NnlKqDeJWuDd7ZCmzU="}}}"#;
     assert!(matches!(package_lock(sha1_only), Err(LockError::Hash(_))));
     assert_eq!(ok(package_lock(br#"{"lockfileVersion":1}"#)).len(), 0);
 }

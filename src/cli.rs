@@ -3,6 +3,7 @@
 
 use std::io::Write;
 
+mod audit;
 mod dev;
 mod prefetch;
 mod setup;
@@ -14,6 +15,8 @@ commands:
              --offline to serve only the cache)
   prefetch   cache a project's locked artifacts through sluis dev, for offline builds
              (--port 7271, DIR)
+  audit      check locked dependencies against a policy, OSV and the registries
+             (--standalone, --policy FILE, --offline, --format json, -q; update-db)
   setup      point cargo and npm at sluis dev (--undo, --port 7271)
   help       show this help
   version    show the version
@@ -29,6 +32,7 @@ pub fn run(args: &[String]) -> i32 {
             print!("{USAGE}");
             0
         }
+        Some("audit") => audit::command(args.get(1..).unwrap_or(&[])),
         Some("dev") => dev::command(args.get(1..).unwrap_or(&[])),
         Some("prefetch") => prefetch::command(args.get(1..).unwrap_or(&[])),
         Some("setup") => setup::command(args.get(1..).unwrap_or(&[])),

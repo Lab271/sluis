@@ -1,0 +1,29 @@
+# An example sluis-policy.toml: the format is described in docs/policy.md.
+
+delay_days = 7
+cve_threshold = "high"
+
+[[exclude]]
+registry = "npm"
+name = "left-pad"
+versions = ">=1.3.0 <1.4.0 || 2.x"
+reason = "malicious release, see the incident report"
+date = 2026-09-01
+
+[[exclude]]
+registry = "cargo"
+name = "evil-crate"
+reason = "typosquat of a popular crate"  # every version
+date = 2026-08-15
+
+[[exclude]]
+registry = "cargo"
+name = "old-parser"
+versions = ">=0.2, <0.5"
+reason = "unfixed memory-safety bug"
+date = 2026-07-30
+
+[[allow_source]]
+name = "mvl"
+source = "git+https://github.com/mvl-lang/mvl-rust"
+reason = "the build gate; a git dependency because it isn't on crates.io (#25)"

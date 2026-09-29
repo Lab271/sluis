@@ -104,15 +104,40 @@ pub enum IfcLabel {
     Released,
 }
 
+/// What a registry says about one published version: the facts the audit
+/// checks a lockfile against.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RegistryFacts {
+    /// Unix seconds; `None` where the registry doesn't say.
+    pub published_at: Option<i64>,
+    /// The registry's own hash of the artifact, if it gives one.
+    pub native_hash: Option<NativeHash>,
+    /// The registry has withdrawn the version (cargo: yanked).
+    pub yanked: bool,
+}
+
+/// Where a locked package comes from. Anything that isn't the registry
+/// bypasses every registry and therefore sluis (cargo `git+` and path
+/// sources; npm `git`, `file:` and off-registry tarball URLs), so it is
+/// flagged rather than skipped.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LockSource {
+    /// Recorded against the registry: the URL it is fetched from (npm's
+    /// `resolved`) or the registry's own URL (cargo's `source`).
+    Registry { url: String },
+    /// Fetched from somewhere else: the source as the lockfile records it.
+    NonRegistry { source: String },
+}
+
 /// A single entry in a lockfile, as parsed by an adapter for the audit
 /// (`Cargo.lock`, `package-lock.json`, …): name, version, native hash and
-/// where the adapter found it recorded.
+/// where the adapter found it recorded. A non-registry entry has no hash.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LockfileEntry {
     pub name: String,
     pub version: String,
     pub native_hash: Option<NativeHash>,
-    pub source: String,
+    pub source: LockSource,
 }
 
 #[cfg(test)]

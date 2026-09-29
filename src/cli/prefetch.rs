@@ -12,7 +12,7 @@ use sluis_core::guard;
 use sluis_core::http::Limits;
 use sluis_core::http::client::fetch_plain;
 use sluis_core::lockfile::{self, LockError};
-use sluis_core::model::LockfileEntry;
+use sluis_core::model::{LockSource, LockfileEntry};
 use sluis_core::references::References;
 use sluis_core::registry::{Registry, cargo};
 use std::io::Write;
@@ -135,7 +135,8 @@ fn run(options: &Options) -> Result<Vec<String>, String> {
     Ok(failures)
 }
 
-/// Every registry package in `dir`'s `Cargo.lock` and `package-lock.json`.
+/// Every registry package with a recorded hash in `dir`'s `Cargo.lock` and
+/// `package-lock.json`: the ones there is something to prefetch and verify.
 #[mvl::partial]
 #[mvl::effect(Fs)]
 fn read_lockfiles(dir: &Path) -> Result<Vec<(Registry, LockfileEntry)>, String> {
@@ -144,14 +145,19 @@ fn read_lockfiles(dir: &Path) -> Result<Vec<(Registry, LockfileEntry)>, String> 
     if let Some(text) = read_if_present(&dir.join("Cargo.lock"))? {
         let entries = lockfile::cargo_lock(&String::from_utf8_lossy(&text))
             .map_err(|e| describe("Cargo.lock", e))?;
-        locked.extend(entries.into_iter().map(|e| (Registry::Cargo, e)));
+        locked.extend(prefetchable(entries).map(|e| (Registry::Cargo, e)));
     }
     if let Some(bytes) = read_if_present(&dir.join("package-lock.json"))? {
         let entries =
             lockfile::package_lock(&bytes).map_err(|e| describe("package-lock.json", e))?;
-        locked.extend(entries.into_iter().map(|e| (Registry::Npm, e)));
+        locked.extend(prefetchable(entries).map(|e| (Registry::Npm, e)));
     }
     Ok(locked)
+}
+
+#[mvl::total]
+fn prefetchable(entries: Vec<LockfileEntry>) -> impl Iterator<Item = LockfileEntry> {
+    entries.into_iter().filter(|e| e.native_hash.is_some())
 }
 
 #[mvl::partial]
@@ -184,7 +190,11 @@ fn prefetch_one(
             format!("/cargo/dl/{}/{}/download", entry.name, entry.version)
         }
         Registry::Npm => {
-            let file = entry.source.rsplit('/').next().unwrap_or("");
+            let url = match &entry.source {
+                LockSource::Registry { url } => url.as_str(),
+                LockSource::NonRegistry { source } => source.as_str(),
+            };
+            let file = url.rsplit('/').next().unwrap_or("");
             format!("/npm/{}/-/{file}", entry.name)
         }
     };

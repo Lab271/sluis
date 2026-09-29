@@ -1,0 +1,1 @@
+{"schema_version":"1.6.0","id":"MAL-2026-0001","modified":"2026-09-01T00:00:00Z","summary":"Malicious code in evil-crate (crates.io)","affected":[{"package":{"ecosystem":"crates.io","name":"evil-crate"},"versions":["0.1.0"]}]}

@@ -1,0 +1,138 @@
+# sluis audit in CI
+
+`sluis audit` checks every locked name, version and hash before the build runs,
+so a dependency bot's bump to something published an hour ago, a package on
+your exclusion list, a malware advisory or a tampered lockfile fails the pull
+request, not the release. It needs no sluis server, no cache and no proxy. Put
+it in **the first job**, and make every other job wait for it.
+
+sluis's own CI does this: see the `audit` job in `.github/workflows/ci.yml` and
+the policy in `sluis-policy.toml`.
+
+## The policy
+
+Keep `sluis-policy.toml` in the repository, so a change to the rules is
+reviewed like any other change. See [policy.md](policy.md). With no file the
+defaults apply: a 3-day delay, no exclusions, `MAL-` advisories fail, other
+advisories are reported only.
+
+## GitHub Actions
+
+Pin every action by full commit SHA, never by tag (a tag can be moved), and
+check the sluis binary against a digest you wrote down when you reviewed the
+release.
+
+```yaml
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install sluis, verified by digest
+        env:
+          SLUIS_VERSION: "<version>"        # a release you have reviewed
+          SLUIS_SHA256: "<sha256 of the release tarball>"
+        run: |
+          curl -fsSL -o sluis.tar.gz \
+            "https://<release host>/sluis-${SLUIS_VERSION}-x86_64-unknown-linux-gnu.tar.gz"
+          echo "${SLUIS_SHA256}  sluis.tar.gz" | sha256sum -c -
+          tar -xzf sluis.tar.gz sluis
+      - run: ./sluis audit --standalone
+
+  build:
+    needs: audit          # nothing else runs until the audit passes
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: cargo build --locked
+```
+
+sluis has no published releases yet, so the placeholders above are not
+filled in. Until then build it from source, as sluis's own CI does: that
+fetches the dependencies the audit is about to check, so the audit protects
+the jobs after it, not its own build.
+
+## Forgejo Actions
+
+The same, in `.forgejo/workflows/audit.yml`. Forgejo runs GitHub-style
+workflows; use the action mirror your instance provides and pin it by SHA
+too.
+
+```yaml
+on: [pull_request, push]
+
+jobs:
+  audit:
+    runs-on: docker
+    steps:
+      - uses: <your mirror of actions/checkout>@<full commit SHA>
+      - name: Install sluis, verified by digest
+        run: |
+          curl -fsSL -o sluis.tar.gz "<release URL>"
+          echo "<sha256>  sluis.tar.gz" | sha256sum -c -
+          tar -xzf sluis.tar.gz sluis
+      - run: ./sluis audit --standalone
+
+  build:
+    needs: audit
+    runs-on: docker
+    steps:
+      - uses: <your mirror of actions/checkout>@<full commit SHA>
+      - run: make build
+```
+
+## What a failure means
+
+Each failure is one line: the package, the rule, why, and what to do.
+
+| Line starts | What happened | What to do |
+|---|---|---|
+| `FAIL … delay` | A locked version was published less than the policy's delay ago. Usually a dependency bot's pull request. | Wait, or pin the previous version. Do not lower the delay to get the PR through. |
+| `FAIL … malware` | OSV has a malware advisory for it. | Remove it. Treat anything that installed or ran it (a laptop, a CI runner) as compromised and rotate its secrets. |
+| `FAIL … advisory` | An OSV advisory at or above `cve_threshold`. | Upgrade to a fixed version. |
+| `FAIL … hash` | The lockfile's hash differs from the registry's. | The lockfile was altered, or the registry diverged. Regenerate it from a trusted checkout and find out who changed it. |
+| `FAIL … excluded` | The package is on the policy's exclusion list. | Move to a version outside the excluded range, or remove it. |
+| `FAIL … source` | A package comes from a git URL, a path or another off-registry source, so no registry check applies. | Use the registry release, or allowlist it in `[[allow_source]]` with a reason. |
+| `warn …` | Something worth knowing that doesn't fail the audit. | Read it; usually nothing to do. |
+
+The exit code tells a failing audit from a broken one: `1` means findings, `2`
+means the audit couldn't run (the network, an unreadable lockfile or policy),
+and CI should treat both as red.
+
+## Keeping the dependency list private
+
+By default the audit sends every locked name and version to api.osv.dev. To
+keep the list on your side, run the audit with `--offline`, which reads OSV's
+bulk data instead. A scheduled job refreshes that data and caches it:
+
+```yaml
+on:
+  schedule:
+    - cron: "17 3 * * *"
+
+jobs:
+  refresh-osv:
+    runs-on: ubuntu-latest
+    steps:
+      - run: ./sluis audit update-db          # install sluis as above
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v4
+        with:
+          path: ~/.cache/sluis/osv
+          key: osv-${{ github.run_id }}
+```
+
+and the audit job restores the newest `osv-` cache before running:
+
+```yaml
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v4
+        with:
+          path: ~/.cache/sluis/osv
+          key: osv-none
+          restore-keys: osv-
+      - run: ./sluis audit --standalone --offline
+```
+
+An audit with `--offline` and no data fails (exit 2) rather than pass. The
+audit still asks the registries for publish times and hashes; only the
+dependency list stays out of OSV's hands. The npm data is about 220 MB, so
+cache it rather than fetch it on every run.
