@@ -7,7 +7,8 @@
 use crate::hash::{HashError, Sha512};
 use crate::json::{self, Value};
 use crate::lockfile::LockError;
-use crate::model::{LockSource, LockfileEntry, NativeHash};
+use crate::model::{LockSource, LockfileEntry, NativeHash, RegistryFacts};
+use crate::time::parse_rfc3339;
 
 /// The registry's short name.
 pub const NAME: &str = "npm";
@@ -142,6 +143,27 @@ pub fn version_published_at(packument: &Value, version: &str) -> Option<String> 
         .map(|s| s.to_string())
 }
 
+/// What the registry says about `version`, from the full packument: `dist.integrity`
+/// and the `time` map entry. `Ok(None)` if the packument doesn't list the version:
+/// it was unpublished. npm has no yank; a deprecated version is still there.
+#[mvl::total]
+pub fn version_facts(packument: &Value, version: &str) -> Result<Option<RegistryFacts>, HashError> {
+    if packument
+        .get("versions")
+        .and_then(|v| v.get(version))
+        .is_none()
+    {
+        return Ok(None);
+    }
+    Ok(Some(RegistryFacts {
+        published_at: version_published_at(packument, version)
+            .as_deref()
+            .and_then(parse_rfc3339),
+        native_hash: version_integrity(packument, version)?,
+        yanked: false,
+    }))
+}
+
 /// Where npm tarballs are fetched from; a locked `resolved` anywhere else
 /// bypasses the registry.
 const REGISTRY_PREFIX: &str = "https://registry.npmjs.org/";
@@ -169,7 +191,7 @@ pub fn package_lock(bytes: &[u8]) -> Result<Vec<LockfileEntry>, LockError> {
         };
         let version = field("version").unwrap_or("");
         let is_link = matches!(package.get("link"), Some(Value::Bool(true)));
-        if is_link || !resolved.starts_with(REGISTRY_PREFIX) {
+        if [is_link, !resolved.starts_with(REGISTRY_PREFIX)].contains(&true) {
             entries.push(LockfileEntry {
                 name: name.to_string(),
                 version: version.to_string(),

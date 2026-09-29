@@ -1,0 +1,56 @@
+# The policy file
+
+`sluis-policy.toml` lives in a git repository. `sluis audit` reads it with
+`--policy <path>`, or from `sluis-policy.toml` in the working directory. The
+server's baseline and exclusion list reuse this same format.
+
+With no policy file the defaults apply: a 3-day delay, no exclusions, no
+allowlist, and CVEs and withdrawn versions warn only. An OSV `MAL-` (malware)
+advisory always fails an audit; no key turns that off.
+
+Unknown keys and tables are errors, so a typo never silently disables a rule.
+The file is a small TOML subset: `key = value` lines, `[[table]]` sections,
+strings (`"…"`, with `\"` and `\\` only), whole numbers and `YYYY-MM-DD` dates.
+Comments start with `#`.
+
+## Top-level keys
+
+| Key | Value | Default |
+|---|---|---|
+| `delay_days` | Whole days, 0 to 3650. A version younger than this fails. | `3` |
+| `cve_threshold` | `"low"`, `"medium"`, `"high"` or `"critical"`. An advisory at or above it fails. | absent: advisories warn only |
+| `on_yanked` | `"warn"` or `"fail"`: what happens to a locked version the registry has withdrawn (cargo: yanked; npm: unpublished, so no longer in the packument). | `"warn"` |
+
+## `[[exclude]]`: packages that must not be used
+
+| Key | Value |
+|---|---|
+| `registry` | Required. `"cargo"` or `"npm"`. |
+| `name` | Required. |
+| `versions` | Optional. The excluded versions in the registry's own range syntax; absent means every version. |
+| `reason` | Required. Shown in the audit's one-line failure. |
+| `date` | Required. When it was excluded, `YYYY-MM-DD`. |
+
+Version ranges follow each ecosystem: cargo requirements are comma-separated
+(`">=0.2, <0.5"`, `"^1.2"`); npm ranges are space-separated with `||` between
+alternatives (`">=1.3.0 <1.4.0 || 2.x"`). The policy checks a range's shape;
+the audit does the matching.
+
+## `[[allow_source]]`: non-registry sources that are allowed
+
+A locked package fetched from outside the registry (a cargo `git+` source, an
+npm git URL or `file:` path) bypasses every registry, and therefore sluis.
+The audit flags it unless it is listed here.
+
+| Key | Value |
+|---|---|
+| `name` | Required. The package name. |
+| `source` | Required. The source as the lockfile records it, for example `"git+https://github.com/mvl-lang/mvl-rust"`. |
+| `reason` | Required. Why it is acceptable. |
+
+Cargo records path and workspace packages without a source, so those show up
+as non-registry too; list your own workspace crates here (with source `"path"`).
+
+## Example
+
+See `tests/fixtures/policy/sluis-policy.toml`.

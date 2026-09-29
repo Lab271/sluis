@@ -245,7 +245,7 @@ fn dynamic_codes(bits: &mut Bits) -> Result<(Huffman, Huffman), InflateError> {
     let ncode = usize::try_from(bits.take(4)?)
         .map_err(|_| InflateError::BadBlock)?
         .saturating_add(4);
-    if nlen > 286 || ndist > 30 {
+    if [nlen > 286, ndist > 30].contains(&true) {
         return Err(InflateError::BadBlock);
     }
     let mut clen = [0u8; 19];

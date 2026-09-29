@@ -20,6 +20,16 @@ pub enum Severity {
     Critical,
 }
 
+/// What the audit does with a locked version the registry has withdrawn
+/// (cargo: yanked; npm: unpublished).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OnYanked {
+    /// Report it, and pass.
+    Warn,
+    /// Fail the audit.
+    Fail,
+}
+
 /// A package (and optionally versions of it) that must not be used.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Exclusion {
@@ -43,13 +53,14 @@ pub struct AllowedSource {
 }
 
 /// What an audit enforces. `Policy::default()` is what applies with no file:
-/// a 3-day delay, no exclusions, no allowlist, and CVEs warn only. An OSV
+/// a 3-day delay, no exclusions, no allowlist, and CVEs and withdrawn versions warn only. An OSV
 /// `MAL-` advisory always fails, whatever the policy says.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Policy {
     pub delay_days: u32,
     /// `None`: advisories are reported but never fail.
     pub cve_threshold: Option<Severity>,
+    pub on_yanked: OnYanked,
     pub exclusions: Vec<Exclusion>,
     pub allowed_sources: Vec<AllowedSource>,
 }
@@ -60,6 +71,7 @@ impl Default for Policy {
         Policy {
             delay_days: 3,
             cve_threshold: None,
+            on_yanked: OnYanked::Warn,
             exclusions: Vec::new(),
             allowed_sources: Vec::new(),
         }
@@ -121,7 +133,14 @@ fn top(table: &Table, policy: &mut Policy) -> Result<(), PolicyError> {
                     }
                 });
             }
-            ("delay_days" | "cve_threshold", _) => {
+            ("on_yanked", Value::Str(s)) => {
+                policy.on_yanked = match s.as_str() {
+                    "warn" => OnYanked::Warn,
+                    "fail" => OnYanked::Fail,
+                    _ => return Err(err(field.line, "on_yanked must be warn or fail")),
+                };
+            }
+            ("delay_days" | "cve_threshold" | "on_yanked", _) => {
                 return Err(err(field.line, format!("wrong type for `{}`", field.key)));
             }
             (key, _) => return Err(err(field.line, format!("unknown key `{key}`"))),
@@ -137,9 +156,7 @@ fn exclusion(table: &Table) -> Result<Exclusion, PolicyError> {
     let registry = Registry::from_name(&registry_name)
         .ok_or_else(|| err(table.line, "registry must be `cargo` or `npm`"))?;
     let versions = optional_string(table, "versions")?;
-    if let Some(range) = &versions
-        && !valid_range(registry, range)
-    {
+    if let Some(range) = versions.as_ref().filter(|r| !valid_range(registry, r)) {
         return Err(err(
             table.line,
             format!("`{range}` is not a {} version range", registry.name()),

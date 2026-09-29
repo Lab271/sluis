@@ -80,6 +80,9 @@ struct Shared {
     scenarios: Mutex<HashMap<String, Scenario>>,
     /// How many requests each path has had: how tests see what sluis fetched.
     requests: Mutex<HashMap<String, usize>>,
+    /// Bodies served instead of a fixture (or where there is none): a path's
+    /// content type and bytes.
+    bodies: Mutex<HashMap<String, (String, Vec<u8>)>>,
     stop: AtomicBool,
 }
 
@@ -144,6 +147,15 @@ impl UpstreamServer {
         format!("http://127.0.0.1:{}", self.port)
     }
 
+    /// Serve `bytes` at `path` from now on, instead of any fixture: for the
+    /// metadata a test needs to control, such as a version published an
+    /// hour ago.
+    pub fn set_body(&self, path: &str, content_type: &str, bytes: Vec<u8>) {
+        if let Ok(mut b) = self.shared.bodies.lock() {
+            b.insert(path.to_string(), (content_type.to_string(), bytes));
+        }
+    }
+
     /// Answer `path` according to `scenario` from now on.
     pub fn set(&self, path: &str, scenario: Scenario) {
         if let Ok(mut s) = self.shared.scenarios.lock() {
@@ -180,6 +192,15 @@ fn answer(mut stream: TcpStream, shared: &Shared) {
         .ok()
         .and_then(|s| s.get(&request.path).copied())
         .unwrap_or(Scenario::Genuine);
+    let served = shared
+        .bodies
+        .lock()
+        .ok()
+        .and_then(|b| b.get(&request.path).cloned());
+    if let Some((content_type, bytes)) = served {
+        write(&mut stream, 200, &content_type, &bytes, None);
+        return;
+    }
     let Some((_, content_type, bytes)) = FIXTURES.iter().find(|(p, _, _)| *p == request.path)
     else {
         write(

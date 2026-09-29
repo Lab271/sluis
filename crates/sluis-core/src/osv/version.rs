@@ -32,7 +32,7 @@ impl Version {
         let major = numbers.next()??;
         let minor = numbers.next().unwrap_or(Some(0))?;
         let patch = numbers.next().unwrap_or(Some(0))?;
-        if numbers.next().is_some() || pre.iter().any(String::is_empty) {
+        if [numbers.next().is_some(), pre.iter().any(String::is_empty)].contains(&true) {
             return None;
         }
         Some(Version {

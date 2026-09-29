@@ -8,8 +8,9 @@
 use crate::hash::{HashError, Sha256};
 use crate::json::{self, JsonError, Value};
 use crate::lockfile::LockError;
-use crate::model::{LockSource, LockfileEntry, NativeHash};
+use crate::model::{LockSource, LockfileEntry, NativeHash, RegistryFacts};
 use crate::protocol::LayerAddr;
+use crate::time::parse_rfc3339;
 
 /// Why a sparse index file couldn't yield a version's native hash.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,6 +32,37 @@ pub fn version_cksum(index_file: &[u8], version: &str) -> Result<Option<NativeHa
         .into_iter()
         .find(|(v, _)| v == version)
         .map(|(_, h)| h))
+}
+
+/// What the registry says about `version`, from its line in a sparse index
+/// file: `cksum`, `pubtime` (spike 003) and `yanked`. `Ok(None)` if the
+/// version isn't listed: it is gone from the registry.
+#[mvl::total]
+pub fn version_facts(
+    index_file: &[u8],
+    version: &str,
+) -> Result<Option<RegistryFacts>, IndexError> {
+    for line in index_file.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
+        let entry = json::parse(line).map_err(IndexError::Json)?;
+        if entry.get("vers").and_then(Value::as_str) != Some(version) {
+            continue;
+        }
+        let native_hash = match entry.get("cksum").and_then(Value::as_str) {
+            Some(cksum) => Some(NativeHash::Cargo(
+                Sha256::from_hex(cksum).map_err(IndexError::Hash)?,
+            )),
+            None => None,
+        };
+        return Ok(Some(RegistryFacts {
+            published_at: entry
+                .get("pubtime")
+                .and_then(Value::as_str)
+                .and_then(parse_rfc3339),
+            native_hash,
+            yanked: matches!(entry.get("yanked"), Some(Value::Bool(true))),
+        }));
+    }
+    Ok(None)
 }
 
 /// Every version's native hash in a sparse index file, in file order: what
@@ -186,7 +218,7 @@ pub fn cargo_lock(text: &str) -> Result<Vec<LockfileEntry>, LockError> {
             in_array = !line.starts_with(']');
             continue;
         }
-        if line.is_empty() || line.starts_with('#') {
+        if [line.is_empty(), line.starts_with('#')].contains(&true) {
             continue;
         }
         if line.starts_with('[') {
@@ -195,7 +227,7 @@ pub fn cargo_lock(text: &str) -> Result<Vec<LockfileEntry>, LockError> {
             }
             match line {
                 "[[package]]" => current = Some(Vec::new()),
-                l if l.starts_with("[[") || !l.ends_with(']') => {
+                l if [l.starts_with("[["), !l.ends_with(']')].contains(&true) => {
                     return Err(LockError::Syntax {
                         line: line_no,
                         what: "malformed table header",
@@ -248,7 +280,12 @@ fn cargo_entry(fields: &[(String, String)], line: usize) -> Result<LockfileEntry
         });
     };
     let source = field("source").unwrap_or("");
-    if source.starts_with("registry+") || source.starts_with("sparse+") {
+    if [
+        source.starts_with("registry+"),
+        source.starts_with("sparse+"),
+    ]
+    .contains(&true)
+    {
         let native_hash = match field("checksum") {
             Some(checksum) => Some(NativeHash::Cargo(
                 Sha256::from_hex(checksum).map_err(LockError::Hash)?,

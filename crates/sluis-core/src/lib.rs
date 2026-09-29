@@ -6,6 +6,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod audit;
 pub mod dirs;
 pub mod guard;
 pub mod hash;
@@ -22,6 +23,7 @@ pub mod refusal;
 pub mod registry;
 pub mod setup;
 pub mod store;
+pub mod time;
 pub mod toml;
 pub mod verified;
 pub mod zip;

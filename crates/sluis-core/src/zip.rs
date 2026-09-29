@@ -126,7 +126,7 @@ impl<R: Read + Seek> Archive<R> {
             dir_size = u64_at(&record, 40).ok_or(ZipError::Malformed("short"))?;
             dir_offset = u64_at(&record, 48).ok_or(ZipError::Malformed("short"))?;
         }
-        if count > MAX_ENTRIES || dir_size > MAX_DIRECTORY {
+        if [count > MAX_ENTRIES, dir_size > MAX_DIRECTORY].contains(&true) {
             return Err(ZipError::TooLarge);
         }
         if dir_offset.saturating_add(dir_size) > length {
@@ -148,7 +148,12 @@ impl<R: Read + Seek> Archive<R> {
     /// The bytes of `entry`, checked against its CRC-32 and size.
     #[mvl::partial]
     pub fn read(&mut self, entry: &Entry) -> Result<Vec<u8>, ZipError> {
-        if entry.size > MAX_ENTRY_BYTES || entry.compressed > MAX_ENTRY_BYTES {
+        if [
+            entry.size > MAX_ENTRY_BYTES,
+            entry.compressed > MAX_ENTRY_BYTES,
+        ]
+        .contains(&true)
+        {
             return Err(ZipError::TooLarge);
         }
         let mut header = [0u8; 30];
@@ -180,7 +185,7 @@ impl<R: Read + Seek> Archive<R> {
             .map_err(ZipError::Inflate)?,
             _ => return Err(ZipError::Unsupported("compression method")),
         };
-        if bytes.len() as u64 != entry.size || crc32(&bytes) != entry.crc {
+        if [bytes.len() as u64 != entry.size, crc32(&bytes) != entry.crc].contains(&true) {
             return Err(ZipError::Corrupt);
         }
         Ok(bytes)

@@ -53,7 +53,7 @@ pub fn read(text: &str) -> Result<Vec<Table>, TomlError> {
     for (index, raw) in text.lines().enumerate() {
         let line = index.saturating_add(1);
         let trimmed = raw.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') {
+        if [trimmed.is_empty(), trimmed.starts_with('#')].contains(&true) {
             continue;
         }
         if let Some(rest) = trimmed.strip_prefix("[[") {
@@ -129,7 +129,12 @@ fn parse_value(value: &str, line: usize) -> Result<Value, TomlError> {
         return Ok(Value::Date(bare.to_string()));
     }
     let digits = bare.strip_prefix('-').unwrap_or(bare);
-    if !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit()) {
+    if ![
+        !digits.is_empty(),
+        digits.chars().all(|c| c.is_ascii_digit()),
+    ]
+    .contains(&false)
+    {
         return bare.parse().map(Value::Int).map_err(|_| TomlError {
             line,
             what: "integer out of range",
@@ -163,7 +168,7 @@ fn parse_string(rest: &str, line: usize) -> Result<String, TomlError> {
             escaped = true;
         } else if c == '"' {
             let after = rest.get(index.saturating_add(1)..).unwrap_or("").trim();
-            if after.is_empty() || after.starts_with('#') {
+            if [after.is_empty(), after.starts_with('#')].contains(&true) {
                 return Ok(out);
             }
             return Err(TomlError {

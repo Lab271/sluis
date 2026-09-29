@@ -11,16 +11,21 @@
     clippy::let_underscore_must_use
 )]
 
+use sluis_core::audit::metadata::{self, Issue, MetaError, Origin};
 use sluis_core::json::{self, Value};
+use sluis_core::lockfile::{cargo_lock, package_lock};
 use sluis_core::model::{LockSource, LockfileEntry};
 use sluis_core::osv::{self, BATCH_SIZE, Endpoint, OsvError, Verdict, db};
-use sluis_core::policy::Severity;
+use sluis_core::policy::{OnYanked, Policy, Severity};
 use sluis_core::registry::Registry;
+use sluis_core::time::parse_rfc3339;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+
+use crate::upstream_server::{self, CARGO_INDEX, NPM_PACKUMENT, Scenario, UpstreamServer};
 
 const MAL: &str = include_str!("../fixtures/osv/vulns/MAL-2026-0001.json");
 const MS_HIGH: &str = include_str!("../fixtures/osv/vulns/GHSA-ms00-high0-0001.json");
@@ -401,4 +406,294 @@ fn a_failed_update_keeps_the_old_data() {
         Err(OsvError::Status { .. })
     ));
     std::fs::remove_dir_all(&root).ok();
+}
+
+// ---- publish age and hash cross-check (E2b-S4) ----
+
+const CKSUM: &str = "baf1de4339761588bc0619e3cbc0120ee582ebb74b53b4efbf79117bd2da40fd";
+const OTHER_CKSUM: &str = "0000000000000000000000000000000000000000000000000000000000000000";
+const INTEGRITY: &str = "sha512-6FlzubTLZG3J2a/NVCAleEhjzq5oxgHyaCU9yYXvcLsvoVaHJq/s5xXI6/XXP6tz7R9xAOtHnSO/tXtF3WRTlA==";
+const OTHER_INTEGRITY: &str = "sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==";
+
+fn now() -> i64 {
+    parse_rfc3339("2026-09-29T12:00:00Z").expect("a date")
+}
+
+fn iso(epoch: i64) -> String {
+    // Only the shapes these tests use: whole hours before `now()`.
+    let hours_ago = (now() - epoch) / 3600;
+    format!("2026-09-29T{:02}:00:00Z", 12 - hours_ago)
+}
+
+fn cargo_lock_text(version: &str, checksum: &str) -> String {
+    format!(
+        "version = 4\n\n[[package]]\nname = \"cfg-if\"\nversion = \"{version}\"\n\
+         source = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"{checksum}\"\n"
+    )
+}
+
+fn package_lock_text(version: &str, integrity: &str) -> String {
+    format!(
+        r#"{{"lockfileVersion":3,"packages":{{"node_modules/ms":{{"version":"{version}","resolved":"https://registry.npmjs.org/ms/-/ms-{version}.tgz","integrity":"{integrity}"}}}}}}"#
+    )
+}
+
+fn both_locks(cargo_text: &str, npm_text: &str) -> Vec<(Registry, LockfileEntry)> {
+    let mut locked: Vec<_> = cargo_lock(cargo_text)
+        .expect("Cargo.lock")
+        .into_iter()
+        .map(|e| (Registry::Cargo, e))
+        .collect();
+    locked.extend(
+        package_lock(npm_text.as_bytes())
+            .expect("package-lock.json")
+            .into_iter()
+            .map(|e| (Registry::Npm, e)),
+    );
+    locked
+}
+
+fn direct(server: &UpstreamServer) -> Origin {
+    Origin::Direct {
+        cargo: Endpoint::plain("127.0.0.1", server.port()),
+        npm: Endpoint::plain("127.0.0.1", server.port()),
+    }
+}
+
+fn failures(findings: &[metadata::MetaFinding]) -> Vec<(&str, &Issue)> {
+    findings
+        .iter()
+        .filter(|f| f.fails)
+        .map(|f| (f.name.as_str(), &f.issue))
+        .collect()
+}
+
+/// The fixture's index line for cfg-if 1.0.0 with a different `pubtime`.
+fn cfg_if_index(pubtime: &str) -> Vec<u8> {
+    let line = String::from_utf8_lossy(upstream_server::fixture(CARGO_INDEX)).to_string();
+    line.replace("2020-10-06T18:44:12Z", pubtime).into_bytes()
+}
+
+fn ms_packument(published: &str) -> Vec<u8> {
+    let doc = String::from_utf8_lossy(upstream_server::fixture(NPM_PACKUMENT)).to_string();
+    doc.replace("2020-12-08T13:54:35.223Z", published)
+        .into_bytes()
+}
+
+#[test]
+fn genuine_old_versions_pass() {
+    let server = UpstreamServer::start();
+    let locked = both_locks(
+        &cargo_lock_text("1.0.0", CKSUM),
+        &package_lock_text("2.1.3", INTEGRITY),
+    );
+    let findings =
+        metadata::check(&direct(&server), &locked, &Policy::default(), now()).expect("check");
+    assert_eq!(failures(&findings), []);
+    assert!(findings.is_empty(), "{findings:?}");
+}
+
+#[test]
+fn bot_update_fails_audit() {
+    let server = UpstreamServer::start();
+    let an_hour_ago = iso(now() - 3600);
+    server.set_body(CARGO_INDEX, "text/plain", cfg_if_index(&an_hour_ago));
+    server.set_body(
+        NPM_PACKUMENT,
+        "application/json",
+        ms_packument(&an_hour_ago),
+    );
+    let locked = both_locks(
+        &cargo_lock_text("1.0.0", CKSUM),
+        &package_lock_text("2.1.3", INTEGRITY),
+    );
+    let findings =
+        metadata::check(&direct(&server), &locked, &Policy::default(), now()).expect("check");
+    let failed = failures(&findings);
+    assert_eq!(failed.len(), 2, "{findings:?}");
+    for (name, issue) in failed {
+        let Issue::TooYoung {
+            age_seconds,
+            delay_days,
+            ..
+        } = issue
+        else {
+            unreachable!("{name}: {issue:?}");
+        };
+        assert_eq!((*age_seconds, *delay_days), (3600, 3), "{name}");
+    }
+    let lenient = Policy {
+        delay_days: 0,
+        ..Policy::default()
+    };
+    let findings = metadata::check(&direct(&server), &locked, &lenient, now()).expect("check");
+    assert_eq!(
+        failures(&findings),
+        [],
+        "a zero-day delay lets an hour-old version through"
+    );
+}
+
+#[test]
+fn lockfile_hash_mismatch_fails() {
+    let server = UpstreamServer::start();
+    let locked = both_locks(
+        &cargo_lock_text("1.0.0", OTHER_CKSUM),
+        &package_lock_text("2.1.3", OTHER_INTEGRITY),
+    );
+    let findings =
+        metadata::check(&direct(&server), &locked, &Policy::default(), now()).expect("check");
+    let failed = failures(&findings);
+    assert_eq!(failed.len(), 2, "{findings:?}");
+    let cargo_issue = findings
+        .iter()
+        .find(|f| f.registry == Registry::Cargo)
+        .map(|f| &f.issue);
+    assert_eq!(
+        cargo_issue,
+        Some(&Issue::HashMismatch {
+            locked: format!("cksum {OTHER_CKSUM}"),
+            registry: format!("cksum {CKSUM}"),
+        }),
+        "both hashes are named"
+    );
+    let npm_issue = findings
+        .iter()
+        .find(|f| f.registry == Registry::Npm)
+        .map(|f| &f.issue);
+    assert_eq!(
+        npm_issue,
+        Some(&Issue::HashMismatch {
+            locked: OTHER_INTEGRITY.to_string(),
+            registry: INTEGRITY.to_string(),
+        })
+    );
+}
+
+#[test]
+fn a_version_gone_upstream_fails_only_if_the_policy_says_so() {
+    let server = UpstreamServer::start();
+    let locked = both_locks(
+        &cargo_lock_text("9.9.9", CKSUM),
+        &package_lock_text("9.9.9", INTEGRITY),
+    );
+    let warn =
+        metadata::check(&direct(&server), &locked, &Policy::default(), now()).expect("check");
+    assert_eq!(warn.len(), 2);
+    assert!(
+        warn.iter()
+            .all(|f| f.issue == Issue::GoneUpstream { yanked: false } && !f.fails)
+    );
+    let strict = Policy {
+        on_yanked: OnYanked::Fail,
+        ..Policy::default()
+    };
+    let fail = metadata::check(&direct(&server), &locked, &strict, now()).expect("check");
+    assert!(fail.iter().all(|f| f.fails));
+    // A yanked line is the same, and an unknown package (404) is gone too.
+    let yanked = String::from_utf8_lossy(&cfg_if_index("2020-10-06T18:44:12Z"))
+        .replace("\"yanked\":false", "\"yanked\":true");
+    server.set_body(CARGO_INDEX, "text/plain", yanked.into_bytes());
+    let locked = both_locks(&cargo_lock_text("1.0.0", CKSUM), "{}");
+    let findings = metadata::check(&direct(&server), &locked, &strict, now()).expect("check");
+    assert_eq!(
+        failures(&findings),
+        [("cfg-if", &Issue::GoneUpstream { yanked: true })]
+    );
+}
+
+#[test]
+fn each_package_is_fetched_once_and_a_failure_fails_the_audit() {
+    let server = UpstreamServer::start();
+    let two_versions = format!(
+        "{}\n[[package]]\nname = \"cfg-if\"\nversion = \"0.1.0\"\n\
+         source = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"{CKSUM}\"\n",
+        cargo_lock_text("1.0.0", CKSUM)
+    );
+    let locked = both_locks(&two_versions, "{}");
+    let findings =
+        metadata::check(&direct(&server), &locked, &Policy::default(), now()).expect("check");
+    assert_eq!(findings.len(), 1, "0.1.0 isn't listed: {findings:?}");
+    assert_eq!(server.requests(CARGO_INDEX), 1);
+
+    server.set_body(NPM_PACKUMENT, "application/json", b"not json".to_vec());
+    let locked = both_locks("", &package_lock_text("2.1.3", INTEGRITY));
+    let bad = metadata::check(&direct(&server), &locked, &Policy::default(), now());
+    assert!(matches!(bad, Err(MetaError::Malformed(_))), "{bad:?}");
+
+    let server = UpstreamServer::start();
+    server.set(NPM_PACKUMENT, Scenario::Status(503));
+    let unavailable = metadata::check(&direct(&server), &locked, &Policy::default(), now());
+    assert!(
+        matches!(unavailable, Err(MetaError::Status { status: 503, .. })),
+        "{unavailable:?}"
+    );
+
+    let port = {
+        let l = TcpListener::bind("127.0.0.1:0").expect("bind");
+        l.local_addr().expect("addr").port()
+    };
+    let down = Origin::Direct {
+        cargo: Endpoint::plain("127.0.0.1", port),
+        npm: Endpoint::plain("127.0.0.1", port),
+    };
+    let unreachable = metadata::check(&down, &locked, &Policy::default(), now());
+    assert!(
+        matches!(unreachable, Err(MetaError::Network(_))),
+        "{unreachable:?}"
+    );
+}
+
+#[test]
+fn other_registries_are_not_checked_and_via_uses_the_sluis_paths() {
+    let server = UpstreamServer::start();
+    let mirror = "version = 4\n\n[[package]]\nname = \"cfg-if\"\nversion = \"1.0.0\"\n\
+         source = \"sparse+https://mirror.invalid/index/\"\nchecksum = \"baf1de4339761588bc0619e3cbc0120ee582ebb74b53b4efbf79117bd2da40fd\"\n";
+    let locked = both_locks(mirror, "{}");
+    let findings =
+        metadata::check(&direct(&server), &locked, &Policy::default(), now()).expect("check");
+    assert!(
+        matches!(findings.as_slice(), [f] if !f.fails && matches!(f.issue, Issue::NotChecked { .. }))
+    );
+    assert_eq!(server.total_requests(), 0);
+
+    // Through sluis: `/cargo/index…`, with the token.
+    server.set_body(
+        "/cargo/index/cf/g-/cfg-if",
+        "text/plain",
+        cfg_if_index(&iso(now() - 3600)),
+    );
+    let via = Origin::Via {
+        endpoint: Endpoint::plain("127.0.0.1", server.port()),
+        token: "t".to_string(),
+    };
+    let locked = both_locks(&cargo_lock_text("1.0.0", CKSUM), "{}");
+    let findings = metadata::check(&via, &locked, &Policy::default(), now()).expect("check");
+    assert_eq!(failures(&findings).len(), 1, "{findings:?}");
+}
+
+/// Against the real crates.io: sluis's own `Cargo.lock` has no hash the
+/// registry disagrees with. Needs the network: `make test-slow`.
+#[test]
+#[ignore = "needs the network"]
+fn live_registries_agree_with_sluis_own_cargo_lock() {
+    let text = include_str!("../../Cargo.lock");
+    let locked: Vec<_> = cargo_lock(text)
+        .expect("Cargo.lock")
+        .into_iter()
+        .map(|e| (Registry::Cargo, e))
+        .take(25)
+        .collect();
+    let policy = Policy {
+        delay_days: 0,
+        ..Policy::default()
+    };
+    let now = 4_102_444_800; // 2100: no publish time is in the future
+    let findings =
+        metadata::check(&Origin::registries(), &locked, &policy, now).expect("crates.io answers");
+    let hash_problems: Vec<_> = findings
+        .iter()
+        .filter(|f| matches!(f.issue, Issue::HashMismatch { .. }))
+        .collect();
+    assert!(hash_problems.is_empty(), "{hash_problems:?}");
 }
