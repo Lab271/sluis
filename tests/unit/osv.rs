@@ -1,0 +1,88 @@
+//! The OSV rules (E2b-S3): what an advisory means for the audit, and reading
+//! one, whichever mode it came from.
+
+use sluis_core::osv::{Advisory, OsvError, Verdict, judge, parse_advisory};
+use sluis_core::policy::Severity;
+
+fn ok<T, E: std::fmt::Debug>(r: Result<T, E>) -> T {
+    match r {
+        Ok(v) => v,
+        Err(e) => unreachable!("unexpected error: {e:?}"),
+    }
+}
+
+fn advisory(id: &str, severity: Option<Severity>, withdrawn: bool) -> Advisory {
+    Advisory {
+        id: id.to_string(),
+        severity,
+        withdrawn,
+        summary: String::new(),
+    }
+}
+
+#[test]
+fn malware_always_fails_and_withdrawn_is_ignored() {
+    for threshold in [None, Some(Severity::Critical)] {
+        assert_eq!(
+            judge(&advisory("MAL-2026-1", None, false), threshold),
+            Verdict::Fails
+        );
+        assert_eq!(
+            judge(
+                &advisory("GHSA-x", Some(Severity::Critical), true),
+                threshold
+            ),
+            Verdict::Ignored
+        );
+        assert_eq!(
+            judge(&advisory("MAL-2026-1", None, true), threshold),
+            Verdict::Ignored,
+            "a withdrawn malware report was wrong"
+        );
+    }
+}
+
+#[test]
+fn a_cve_fails_at_or_above_the_threshold_only() {
+    let high = advisory("GHSA-x", Some(Severity::High), false);
+    assert_eq!(judge(&high, None), Verdict::Reported);
+    assert_eq!(judge(&high, Some(Severity::Critical)), Verdict::Reported);
+    assert_eq!(judge(&high, Some(Severity::High)), Verdict::Fails);
+    assert_eq!(judge(&high, Some(Severity::Low)), Verdict::Fails);
+}
+
+#[test]
+fn an_unknown_severity_is_reported_never_passed_silently() {
+    let unknown = advisory("GHSA-x", None, false);
+    assert_eq!(judge(&unknown, Some(Severity::Low)), Verdict::Reported);
+}
+
+#[test]
+fn advisories_are_read_from_osv_json() {
+    let doc = br#"{"id":"GHSA-a-b-c","summary":"s","database_specific":{"severity":"MODERATE"}}"#;
+    let parsed = ok(parse_advisory(doc));
+    assert_eq!(parsed.severity, Some(Severity::Medium));
+    assert!(!parsed.withdrawn);
+    let withdrawn = parse_advisory(br#"{"id":"GHSA-a","withdrawn":"2026-01-01T00:00:00Z"}"#);
+    assert!(ok(withdrawn).withdrawn);
+    let unlabeled =
+        parse_advisory(br#"{"id":"CVE-2026-1","database_specific":{"severity":"weird"}}"#);
+    assert_eq!(ok(unlabeled).severity, None);
+}
+
+#[test]
+fn hostile_advisories_are_errors() {
+    for doc in [
+        &b"{"[..],
+        b"{}",
+        br#"{"id":""}"#,
+        br#"{"id":"../../etc/passwd"}"#,
+        br#"{"id":7}"#,
+    ] {
+        assert!(
+            matches!(parse_advisory(doc), Err(OsvError::Malformed(_))),
+            "{}",
+            String::from_utf8_lossy(doc)
+        );
+    }
+}

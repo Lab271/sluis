@@ -53,18 +53,7 @@ pub fn fetch(
     headers: &[(String, String)],
     limits: &Limits,
 ) -> Result<Response, FetchError> {
-    let deadline = Instant::now()
-        .checked_add(limits.total_timeout)
-        .ok_or_else(|| FetchError::Io("total timeout too large".to_string()))?;
-    let sock = connect(host, port, limits)?;
-    let mut stream = tls.connect(host, sock).map_err(FetchError::Tls)?;
-    let request = request_head(host, path, headers);
-    stream.write_all(request.as_bytes()).map_err(io_error)?;
-    let mut reader = BufReader::new(Deadline {
-        inner: stream,
-        deadline,
-    });
-    read_response(&mut reader, limits, false).map_err(io_error)
+    exchange(Some(tls), "GET", host, port, path, headers, &[], limits)
 }
 
 /// `GET http://{host}:{port}{path}` without TLS: for the loopback hops between
@@ -77,26 +66,98 @@ pub fn fetch_plain(
     headers: &[(String, String)],
     limits: &Limits,
 ) -> Result<Response, FetchError> {
+    exchange(None, "GET", host, port, path, headers, &[], limits)
+}
+
+/// `POST https://{host}:{port}{path}` with a JSON body (E2b-S3: OSV's
+/// `querybatch`). `Content-Type` and `Content-Length` are set here.
+#[mvl::partial]
+pub fn post_json(
+    tls: &TlsClient,
+    host: &str,
+    port: u16,
+    path: &str,
+    body: &[u8],
+    limits: &Limits,
+) -> Result<Response, FetchError> {
+    exchange(Some(tls), "POST", host, port, path, &[], body, limits)
+}
+
+/// [`post_json`] without TLS, for test stand-ins.
+#[mvl::partial]
+pub fn post_json_plain(
+    host: &str,
+    port: u16,
+    path: &str,
+    body: &[u8],
+    limits: &Limits,
+) -> Result<Response, FetchError> {
+    exchange(None, "POST", host, port, path, &[], body, limits)
+}
+
+/// One request and its response, over TLS if `tls` is given.
+#[mvl::partial]
+#[allow(clippy::too_many_arguments)]
+fn exchange(
+    tls: Option<&TlsClient>,
+    method: &str,
+    host: &str,
+    port: u16,
+    path: &str,
+    headers: &[(String, String)],
+    body: &[u8],
+    limits: &Limits,
+) -> Result<Response, FetchError> {
     let deadline = Instant::now()
         .checked_add(limits.total_timeout)
         .ok_or_else(|| FetchError::Io("total timeout too large".to_string()))?;
-    let mut sock = connect(host, port, limits)?;
-    let request = request_head(host, path, headers);
-    sock.write_all(request.as_bytes()).map_err(io_error)?;
+    let sock = connect(host, port, limits)?;
+    let head = request_head(method, host, path, headers, body.len());
+    match tls {
+        Some(tls) => {
+            let stream = tls.connect(host, sock).map_err(FetchError::Tls)?;
+            send_and_read(stream, &head, body, deadline, limits)
+        }
+        None => send_and_read(sock, &head, body, deadline, limits),
+    }
+}
+
+#[mvl::partial]
+fn send_and_read<S: Read + Write>(
+    mut stream: S,
+    head: &str,
+    body: &[u8],
+    deadline: Instant,
+    limits: &Limits,
+) -> Result<Response, FetchError> {
+    stream.write_all(head.as_bytes()).map_err(io_error)?;
+    stream.write_all(body).map_err(io_error)?;
     let mut reader = BufReader::new(Deadline {
-        inner: sock,
+        inner: stream,
         deadline,
     });
     read_response(&mut reader, limits, false).map_err(io_error)
 }
 
-/// The request head sluis sends upstream.
+/// The request head sluis sends upstream. A `POST` carries a JSON body of
+/// `body_len` bytes.
 #[mvl::total]
-fn request_head(host: &str, path: &str, headers: &[(String, String)]) -> String {
+fn request_head(
+    method: &str,
+    host: &str,
+    path: &str,
+    headers: &[(String, String)],
+    body_len: usize,
+) -> String {
     let mut request = format!(
-        "GET {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: sluis/{}\r\nAccept-Encoding: identity\r\nConnection: close\r\n",
+        "{method} {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: sluis/{}\r\nAccept-Encoding: identity\r\nConnection: close\r\n",
         crate::VERSION
     );
+    if method == "POST" {
+        request.push_str(&format!(
+            "Content-Type: application/json\r\nContent-Length: {body_len}\r\n"
+        ));
+    }
     for (k, v) in headers {
         request.push_str(&format!("{k}: {v}\r\n"));
     }

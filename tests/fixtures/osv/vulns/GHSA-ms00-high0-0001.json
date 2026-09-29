@@ -1,0 +1,1 @@
+{"schema_version":"1.6.0","id":"GHSA-ms00-high0-0001","modified":"2026-08-01T00:00:00Z","summary":"Regular expression denial of service in ms","database_specific":{"severity":"HIGH"},"affected":[{"package":{"ecosystem":"npm","name":"ms"},"ranges":[{"type":"SEMVER","events":[{"introduced":"0"},{"fixed":"2.1.4"}]}]}]}

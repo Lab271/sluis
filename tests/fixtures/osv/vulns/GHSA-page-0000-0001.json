@@ -1,0 +1,1 @@
+{"schema_version":"1.6.0","id":"GHSA-page-0000-0001","modified":"2026-08-04T00:00:00Z","summary":"First page advisory","affected":[{"package":{"ecosystem":"crates.io","name":"paged"},"versions":["1.0.0"]}]}

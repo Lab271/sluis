@@ -13,6 +13,7 @@ pub mod http;
 pub mod json;
 pub mod lockfile;
 pub mod model;
+pub mod osv;
 pub mod policy;
 pub mod protocol;
 pub mod references;

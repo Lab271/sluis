@@ -11,6 +11,7 @@ mod json;
 mod layers;
 mod lockfile;
 mod mcdc;
+mod osv;
 mod policy;
 mod references;
 mod refusal;
