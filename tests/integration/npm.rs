@@ -3,43 +3,19 @@
 //! against the real npm registry, with a temporary `HOME` and `XDG_*`
 //! directories.
 
-use crate::dev::{TEST_TOKEN, in_xdg_dirs, install_test_token};
+use crate::dev::{
+    Spawned, TEST_TOKEN, in_xdg_dirs, install_test_token, sluis_dev, spawn_dev, unique,
+};
 use std::fs;
-use std::io::{BufRead, BufReader};
-use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::Command;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 fn ok<T, E: std::fmt::Debug>(r: Result<T, E>) -> T {
     match r {
         Ok(v) => v,
         Err(e) => unreachable!("unexpected error: {e:?}"),
-    }
-}
-
-/// Kills the child process when the test ends, pass or fail.
-struct Running(Child);
-
-impl Drop for Running {
-    fn drop(&mut self) {
-        if self.0.kill().is_ok() && self.0.wait().is_err() {}
-    }
-}
-
-fn free_port() -> u16 {
-    ok(ok(TcpListener::bind("127.0.0.1:0")).local_addr()).port()
-}
-
-fn wait_until_listening(port: u16) {
-    let started = Instant::now();
-    while TcpStream::connect(("127.0.0.1", port)).is_err() {
-        assert!(
-            started.elapsed() < Duration::from_secs(10),
-            "sluis dev didn't start listening on {port}"
-        );
-        std::thread::sleep(Duration::from_millis(50));
     }
 }
 
@@ -53,12 +29,8 @@ struct Sandbox {
 }
 
 impl Sandbox {
-    fn new(port: u16) -> Sandbox {
-        let root = ok(std::env::temp_dir().canonicalize()).join(format!(
-            "sluis-e1-s5-{}-{}",
-            std::process::id(),
-            port
-        ));
+    fn new() -> Sandbox {
+        let root = ok(std::env::temp_dir().canonicalize()).join(unique("e1-s5"));
         let project = root.join("project");
         let npm_cache = root.join("npm-cache");
         for dir in [
@@ -85,18 +57,22 @@ impl Sandbox {
 }
 "#,
         ));
-        ok(fs::write(
-            project.join(".npmrc"),
-            format!(
-                "registry=http://127.0.0.1:{port}/npm/\n//127.0.0.1:{port}/npm/:_authToken={TEST_TOKEN}\naudit=false\nfund=false\nupdate-notifier=false\n"
-            ),
-        ));
         install_test_token(&root.join("xdg-data"));
         Sandbox {
             root,
             project,
             npm_cache,
         }
+    }
+
+    /// Point the project at sluis on `port`.
+    fn configure(&self, port: u16) {
+        ok(fs::write(
+            self.project.join(".npmrc"),
+            format!(
+                "registry=http://127.0.0.1:{port}/npm/\n//127.0.0.1:{port}/npm/:_authToken={TEST_TOKEN}\naudit=false\nfund=false\nupdate-notifier=false\n"
+            ),
+        ));
     }
 
     /// Env vars for the `sluis dev` process: every XDG variable pointed
@@ -175,30 +151,15 @@ fn npm(sandbox: &Sandbox, args: &[&str]) -> std::process::Output {
 
 #[test]
 fn a_real_npm_ci_with_a_scoped_dependency_goes_through_sluis_dev() {
-    let port = free_port();
-    let sandbox = Sandbox::new(port);
-
-    let mut dev = ok(Command::new(env!("CARGO_BIN_EXE_sluis"))
-        .args(["dev", "--port", &port.to_string()])
-        .envs(sandbox.sluis_env())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn());
-    let stdout = match dev.stdout.take() {
-        Some(s) => s,
-        None => unreachable!("sluis dev was spawned without a piped stdout"),
-    };
-    let log: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
-    let recorder = Arc::clone(&log);
-    std::thread::spawn(move || {
-        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-            if let Ok(mut lines) = recorder.lock() {
-                lines.push(line);
-            }
-        }
-    });
-    let _dev = Running(dev);
-    wait_until_listening(port);
+    let sandbox = Sandbox::new();
+    let mut command = sluis_dev(&[]);
+    command.envs(sandbox.sluis_env());
+    let Spawned {
+        running: _dev,
+        port,
+        log,
+    } = spawn_dev(command);
+    sandbox.configure(port);
 
     // A cold install: npm resolves the scoped dependency, writes the
     // lockfile, and fetches its tarball, all through sluis.
@@ -283,26 +244,23 @@ fn a_real_npm_ci_with_a_scoped_dependency_goes_through_sluis_dev() {
 #[cfg(target_os = "macos")]
 #[ignore = "slow: ~60s fail-fast timeout via sandbox-exec; run with make test-slow"]
 fn npm_shows_sluis_explanation_when_the_upstream_is_unreachable() {
-    let port = free_port();
-    let sandbox = Sandbox::new(port);
+    let sandbox = Sandbox::new();
 
     // sandbox-exec denies outbound TLS, so sluis can reach npm on loopback
     // but never registry.npmjs.org.
-    let dev = ok(Command::new("sandbox-exec")
+    let mut command = Command::new("sandbox-exec");
+    command
         .args([
             "-p",
             "(version 1)(allow default)(deny network-outbound (remote tcp \"*:443\"))",
             env!("CARGO_BIN_EXE_sluis"),
             "dev",
             "--port",
-            &port.to_string(),
+            "0",
         ])
-        .envs(sandbox.sluis_env())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn());
-    let _dev = Running(dev);
-    wait_until_listening(port);
+        .envs(sandbox.sluis_env());
+    let dev = spawn_dev(command);
+    sandbox.configure(dev.port);
 
     let install = npm(&sandbox, &["install", "--no-audit"]);
     assert!(
@@ -342,8 +300,7 @@ fn find_latest_log(npm_cache: &Path) -> PathBuf {
 /// is a clean, explained negative answer, not a crash (spike 001, finding 15).
 #[test]
 fn npm_reports_a_nonexistent_package_cleanly() {
-    let port = free_port();
-    let sandbox = Sandbox::new(port);
+    let sandbox = Sandbox::new();
     ok(fs::write(
         sandbox.project.join("package.json"),
         r#"{
@@ -357,14 +314,10 @@ fn npm_reports_a_nonexistent_package_cleanly() {
 "#,
     ));
 
-    let dev = ok(Command::new(env!("CARGO_BIN_EXE_sluis"))
-        .args(["dev", "--port", &port.to_string()])
-        .envs(sandbox.sluis_env())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn());
-    let _dev = Running(dev);
-    wait_until_listening(port);
+    let mut command = sluis_dev(&[]);
+    command.envs(sandbox.sluis_env());
+    let dev = spawn_dev(command);
+    sandbox.configure(dev.port);
 
     let install = npm(&sandbox, &["install", "--no-audit"]);
     assert!(

@@ -6,9 +6,12 @@ use sluis_core::http::client::fetch_plain;
 use sluis_core::http::request::RequestHead;
 use sluis_core::http::server::{serve, text};
 use sluis_core::protocol::PROTOCOL_HEADER;
-use std::net::{TcpListener, TcpStream};
+use std::io::{BufRead, BufReader, Read};
+use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -116,11 +119,7 @@ pub(crate) struct XdgSandbox {
 
 impl XdgSandbox {
     pub(crate) fn new(tag: &str) -> XdgSandbox {
-        let root = ok(std::env::temp_dir().canonicalize()).join(format!(
-            "sluis-{tag}-{}-{}",
-            std::process::id(),
-            free_port()
-        ));
+        let root = ok(std::env::temp_dir().canonicalize()).join(unique(tag));
         ok(std::fs::create_dir_all(root.join("home")));
         install_test_token(&root.join("xdg-data"));
         XdgSandbox { root }
@@ -149,18 +148,101 @@ impl Drop for XdgSandbox {
     }
 }
 
-pub(crate) fn free_port() -> u16 {
-    ok(ok(TcpListener::bind("127.0.0.1:0")).local_addr()).port()
+/// A unique name for a test's temporary directory: never a port, which a
+/// parallel test could draw too.
+pub(crate) fn unique(tag: &str) -> String {
+    static COUNTER: AtomicU32 = AtomicU32::new(0);
+    format!(
+        "sluis-{tag}-{}-{}",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    )
 }
 
-pub(crate) fn wait_until_listening(port: u16) {
+/// `sluis dev --port 0 <extra>`: the system picks a free port, and the child
+/// says which one. Tests never pick a port themselves, since a port picked
+/// and released could be taken by a parallel test's sluis in between.
+pub(crate) fn sluis_dev(extra: &[&str]) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_sluis"));
+    command.args(["dev", "--port", "0"]).args(extra);
+    command
+}
+
+/// A `sluis dev` a test started, on the port that very process bound, with
+/// everything it has logged so far.
+pub(crate) struct Spawned {
+    pub(crate) running: Running,
+    pub(crate) port: u16,
+    pub(crate) log: Arc<Mutex<Vec<String>>>,
+}
+
+/// The layer-3 port in `sluis dev`'s startup line, `  layers: 3 on :P…`.
+fn announced_port(line: &str) -> Option<u16> {
+    line.trim_start()
+        .strip_prefix("layers: 3 on :")?
+        .split(|c: char| !c.is_ascii_digit())
+        .next()?
+        .parse()
+        .ok()
+}
+
+/// Start `command` (a [`sluis_dev`], possibly wrapped, e.g. in
+/// `sandbox-exec`) and wait until this child announces its port. A child
+/// that exits first fails the test with its own stderr.
+pub(crate) fn spawn_dev(mut command: Command) -> Spawned {
+    let mut child = ok(command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn());
+    let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
+        unreachable!("sluis dev was spawned without piped output");
+    };
+    let log: Arc<Mutex<Vec<String>>> = Arc::default();
+    let (port_tx, port_rx) = mpsc::channel();
+    let recorder = Arc::clone(&log);
+    std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            if let Some(port) = announced_port(&line) {
+                if port_tx.send(port).is_err() {}
+            }
+            if let Ok(mut lines) = recorder.lock() {
+                lines.push(line);
+            }
+        }
+    });
+    let errors: Arc<Mutex<String>> = Arc::default();
+    let error_recorder = Arc::clone(&errors);
+    std::thread::spawn(move || {
+        let mut text = String::new();
+        if BufReader::new(stderr).read_to_string(&mut text).is_ok() {
+            if let Ok(mut e) = error_recorder.lock() {
+                e.push_str(&text);
+            }
+        }
+    });
+    let mut running = Running(child);
     let started = Instant::now();
-    while TcpStream::connect(("127.0.0.1", port)).is_err() {
+    loop {
+        match port_rx.recv_timeout(Duration::from_millis(100)) {
+            Ok(port) => {
+                return Spawned { running, port, log };
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => {
+                std::thread::sleep(Duration::from_millis(200));
+                let stderr = errors.lock().map(|e| e.clone()).unwrap_or_default();
+                unreachable!("sluis dev exited before listening:\n{stderr}");
+            }
+        }
+        if let Ok(Some(status)) = running.0.try_wait() {
+            std::thread::sleep(Duration::from_millis(200));
+            let stderr = errors.lock().map(|e| e.clone()).unwrap_or_default();
+            unreachable!("sluis dev exited ({status}) before listening:\n{stderr}");
+        }
         assert!(
             started.elapsed() < Duration::from_secs(10),
-            "sluis dev didn't start listening on {port}"
+            "sluis dev didn't announce a port within 10s"
         );
-        std::thread::sleep(Duration::from_millis(50));
     }
 }
 
@@ -180,21 +262,14 @@ fn sluis_dev_forwards_through_all_three_layers() {
         })
     });
 
-    let port = free_port();
     let xdg = XdgSandbox::new("dev");
-    let _dev = Running(ok(Command::new(env!("CARGO_BIN_EXE_sluis"))
-        .args([
-            "dev",
-            "--port",
-            &port.to_string(),
-            "--upstream",
-            &format!("cargo=http://127.0.0.1:{origin_port}"),
-        ])
-        .envs(xdg.env())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()));
-    wait_until_listening(port);
+    let mut command = sluis_dev(&[
+        "--upstream",
+        &format!("cargo=http://127.0.0.1:{origin_port}"),
+    ]);
+    command.envs(xdg.env());
+    let dev = spawn_dev(command);
+    let port = dev.port;
 
     let r = ok(fetch_plain(
         "127.0.0.1",

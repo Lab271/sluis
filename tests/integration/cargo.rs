@@ -2,16 +2,16 @@
 //! `cargo fetch` and `cargo build` of a small project through `sluis dev`,
 //! against real crates.io, with a temporary `HOME` and `XDG_*` directories.
 
-use crate::dev::{cargo_token_env, in_xdg_dirs, install_test_token};
+use crate::dev::{
+    Spawned, cargo_token_env, in_xdg_dirs, install_test_token, sluis_dev, spawn_dev, unique,
+};
 use sluis_core::http::Limits;
 use sluis_core::http::client::fetch_plain;
 use std::fs;
-use std::io::{BufRead, BufReader};
-use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::Command;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 fn ok<T, E: std::fmt::Debug>(r: Result<T, E>) -> T {
     match r {
@@ -20,32 +20,8 @@ fn ok<T, E: std::fmt::Debug>(r: Result<T, E>) -> T {
     }
 }
 
-/// Kills the child process when the test ends, pass or fail.
-struct Running(Child);
-
-impl Drop for Running {
-    fn drop(&mut self) {
-        if self.0.kill().is_ok() && self.0.wait().is_err() {}
-    }
-}
-
-fn free_port() -> u16 {
-    ok(ok(TcpListener::bind("127.0.0.1:0")).local_addr()).port()
-}
-
-fn wait_until_listening(port: u16) {
-    let started = Instant::now();
-    while TcpStream::connect(("127.0.0.1", port)).is_err() {
-        assert!(
-            started.elapsed() < Duration::from_secs(10),
-            "sluis dev didn't start listening on {port}"
-        );
-        std::thread::sleep(Duration::from_millis(50));
-    }
-}
-
 /// A sandboxed `HOME`, its XDG directories, a separate `CARGO_HOME`, and a
-/// small project configured to fetch through sluis at `port`.
+/// small project, configured for sluis once it has announced its port.
 struct Sandbox {
     root: PathBuf,
     project: PathBuf,
@@ -54,12 +30,8 @@ struct Sandbox {
 }
 
 impl Sandbox {
-    fn new(port: u16) -> Sandbox {
-        let root = ok(std::env::temp_dir().canonicalize()).join(format!(
-            "sluis-e1-s4-{}-{}",
-            std::process::id(),
-            port
-        ));
+    fn new() -> Sandbox {
+        let root = ok(std::env::temp_dir().canonicalize()).join(unique("e1-s4"));
         let project = root.join("project");
         let cargo_home = root.join("cargo-home");
         for dir in [
@@ -83,19 +55,24 @@ impl Sandbox {
             project.join("src/main.rs"),
             "fn main() {\n    let mut buf = itoa::Buffer::new();\n    println!(\"{}\", buf.format(271));\n}\n",
         ));
-        ok(fs::write(
-            project.join(".cargo/config.toml"),
-            format!(
-                "[source.crates-io]\nreplace-with = \"sluis\"\n\n[source.sluis]\nregistry = \"sparse+http://127.0.0.1:{port}/cargo/index/\"\n"
-            ),
-        ));
         install_test_token(&root.join("xdg-data"));
         Sandbox {
             root,
             project,
             cargo_home,
-            port,
+            port: 0,
         }
+    }
+
+    /// Point the project at sluis on `port`.
+    fn configure(&mut self, port: u16) {
+        self.port = port;
+        ok(fs::write(
+            self.project.join(".cargo/config.toml"),
+            format!(
+                "[source.crates-io]\nreplace-with = \"sluis\"\n\n[source.sluis]\nregistry = \"sparse+http://127.0.0.1:{port}/cargo/index/\"\n"
+            ),
+        ));
     }
 
     /// Env vars for the `sluis dev` process: every XDG variable pointed
@@ -178,30 +155,15 @@ fn cargo(sandbox: &Sandbox, args: &[&str]) -> std::process::Output {
 
 #[test]
 fn a_real_cargo_fetch_and_build_go_through_sluis_dev() {
-    let port = free_port();
-    let sandbox = Sandbox::new(port);
-
-    let mut dev = ok(Command::new(env!("CARGO_BIN_EXE_sluis"))
-        .args(["dev", "--port", &port.to_string()])
-        .envs(sandbox.sluis_env())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn());
-    let stdout = match dev.stdout.take() {
-        Some(s) => s,
-        None => unreachable!("sluis dev was spawned without a piped stdout"),
-    };
-    let log: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
-    let recorder = Arc::clone(&log);
-    std::thread::spawn(move || {
-        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-            if let Ok(mut lines) = recorder.lock() {
-                lines.push(line);
-            }
-        }
-    });
-    let _dev = Running(dev);
-    wait_until_listening(port);
+    let mut sandbox = Sandbox::new();
+    let mut command = sluis_dev(&[]);
+    command.envs(sandbox.sluis_env());
+    let Spawned {
+        running: _dev,
+        port,
+        log,
+    } = spawn_dev(command);
+    sandbox.configure(port);
 
     // config.json has no `api` field: publishing is out of scope (issue #9).
     let config = ok(fetch_plain(
@@ -277,26 +239,23 @@ fn a_real_cargo_fetch_and_build_go_through_sluis_dev() {
 #[cfg(target_os = "macos")]
 #[ignore = "slow: ~60s fail-fast timeout via sandbox-exec; run with make test-slow"]
 fn cargo_shows_sluis_explanation_when_the_upstream_is_unreachable() {
-    let port = free_port();
-    let sandbox = Sandbox::new(port);
+    let mut sandbox = Sandbox::new();
 
     // sandbox-exec denies outbound TLS, so sluis can reach cargo on loopback
     // but never crates.io.
-    let dev = ok(Command::new("sandbox-exec")
+    let mut command = Command::new("sandbox-exec");
+    command
         .args([
             "-p",
             "(version 1)(allow default)(deny network-outbound (remote tcp \"*:443\"))",
             env!("CARGO_BIN_EXE_sluis"),
             "dev",
             "--port",
-            &port.to_string(),
+            "0",
         ])
-        .envs(sandbox.sluis_env())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn());
-    let _dev = Running(dev);
-    wait_until_listening(port);
+        .envs(sandbox.sluis_env());
+    let dev = spawn_dev(command);
+    sandbox.configure(dev.port);
 
     let fetch = cargo(&sandbox, &["fetch"]);
     assert!(
@@ -316,21 +275,16 @@ fn cargo_shows_sluis_explanation_when_the_upstream_is_unreachable() {
 /// a clean, explained negative answer, not a crash (spike 001, finding 15).
 #[test]
 fn cargo_reports_a_nonexistent_crate_cleanly() {
-    let port = free_port();
-    let sandbox = Sandbox::new(port);
+    let mut sandbox = Sandbox::new();
     ok(fs::write(
         sandbox.project.join("Cargo.toml"),
         "[package]\nname = \"e1-s7-demo\"\nversion = \"0.1.0\"\nedition = \"2021\"\npublish = false\n\n[workspace]\n\n[dependencies]\nthis-crate-definitely-does-not-exist-e1-s7 = \"1\"\n",
     ));
 
-    let dev = ok(Command::new(env!("CARGO_BIN_EXE_sluis"))
-        .args(["dev", "--port", &port.to_string()])
-        .envs(sandbox.sluis_env())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn());
-    let _dev = Running(dev);
-    wait_until_listening(port);
+    let mut command = sluis_dev(&[]);
+    command.envs(sandbox.sluis_env());
+    let dev = spawn_dev(command);
+    sandbox.configure(dev.port);
 
     let fetch = cargo(&sandbox, &["fetch"]);
     assert!(
