@@ -6,7 +6,7 @@
 
 .DEFAULT_GOAL := help
 
-.PHONY: help check test test-unit test-integration test-slow lint fmt version stop clean deny vet mvl-check tools mcdc-obligations check-mcdc-fresh test-mcdc
+.PHONY: help check test test-unit test-integration test-slow lint fmt version stop clean deny vet mvl-check tools mcdc-obligations check-mcdc-fresh test-mcdc coverage
 
 # mvl-rust tools are not on crates.io: installed from the commit Cargo.toml pins.
 MVL_RUST_REV := $(shell sed -n 's/.*mvl-rust", rev = "\([0-9a-f]*\)".*/\1/p' Cargo.toml)
@@ -14,6 +14,7 @@ MVL_TOOLS    := cargo-mvl rust-limit rust-total rust-refine rust-effect rust-ifc
 # The same versions CI installs (.github/workflows/ci.yml).
 CARGO_DENY_VERSION := 0.20.2
 CARGO_VET_VERSION  := 0.10.2
+CARGO_LLVM_COV_VERSION := 0.8.7
 # Every product source file goes through the mvl-rust gate (spikes are exempt).
 MVL_FILES    := $(shell find src crates -name '*.rs' | LC_ALL=C sort)
 
@@ -41,6 +42,12 @@ test-mcdc: ## MC/DC discharge report (VERBOSE=1 for detail)
 	}
 	tools/cargo-test-mcdc-only.sh cargo-mvl-mcdc harvest --obligations=tests/mcdc/obligations.json --run-dir=. 2>/dev/null \
 		| python3 tools/mcdc_report.py $(if $(filter 1,$(VERBOSE)),--verbose,)
+coverage: ## Unit + integration test coverage report
+	@command -v cargo-llvm-cov >/dev/null 2>&1 || { \
+		echo "cargo-llvm-cov not found — install with: make tools"; \
+		exit 1; \
+	}
+	cargo llvm-cov --locked --test unit --test integration
 
 ##@ Code quality
 
@@ -87,7 +94,7 @@ vet: ## cargo-vet audits
 
 tools: ## Install the pinned dev tools
 	cargo install --locked --git https://github.com/mvl-lang/mvl-rust --rev $(MVL_RUST_REV) $(MVL_TOOLS)
-	cargo install --locked cargo-deny@$(CARGO_DENY_VERSION) cargo-vet@$(CARGO_VET_VERSION)
+	cargo install --locked cargo-deny@$(CARGO_DENY_VERSION) cargo-vet@$(CARGO_VET_VERSION) cargo-llvm-cov@$(CARGO_LLVM_COV_VERSION)
 stop: ## Stop any running `sluis dev` processes
 	@pkill -f 'sluis dev' 2>/dev/null && echo "stopped sluis dev" || echo "no sluis dev process running"
 clean: stop ## Remove build artifacts (target/, .sandbox/)
