@@ -1,5 +1,285 @@
-//! The standalone audit (E2b): checks of a project's locked dependencies that
-//! need no sluis server. Each check is its own module; `sluis audit` (E2b-S5)
-//! runs them all and prints one line per failure.
+//! The standalone audit (E2b): what `sluis audit` runs over a project's
+//! locked dependencies, with no sluis server. Four checks, each producing
+//! [`Finding`]s that explain themselves (package, version, rule, why, what to
+//! do): non-registry sources, the policy's exclusion list, OSV advisories
+//! ([`crate::osv`]) and publish age and hashes against the registries
+//! ([`metadata`]).
+//!
+//! [`run`] is the only function that touches the network. It fails the whole
+//! audit (an [`AuditError`], exit code 2) when a check can't be made: never
+//! "no findings" for "couldn't ask".
 
+use std::path::PathBuf;
+
+use crate::model::{LockSource, LockfileEntry};
+use crate::osv::{self, Endpoint, Verdict};
+use crate::policy::Policy;
+use crate::registry::Registry;
+
+pub mod lockfiles;
 pub mod metadata;
+pub mod ranges;
+pub mod report;
+
+/// One thing found about a locked package.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Finding {
+    /// A stable rule id: `source`, `excluded`, `malware`, `advisory`,
+    /// `delay`, `hash`, `yanked`, `no-publish-time`, `no-registry-hash`,
+    /// `not-checked`.
+    pub rule: &'static str,
+    pub registry: Registry,
+    pub name: String,
+    pub version: String,
+    /// Whether it fails the audit under the policy.
+    pub fails: bool,
+    /// What was found.
+    pub detail: String,
+    /// What to do about it.
+    pub advice: String,
+}
+
+/// Where advisories come from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OsvMode {
+    /// Ask OSV (sends the dependency list to it).
+    Online(Endpoint),
+    /// Read the bulk data under this root (sends nothing).
+    Offline(PathBuf),
+}
+
+/// What an audit needs besides the locked packages.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Options {
+    pub policy: Policy,
+    pub origin: metadata::Origin,
+    pub osv: OsvMode,
+    /// Unix seconds: the audit's clock, passed in (ADR-0004).
+    pub now: i64,
+}
+
+/// The result of an audit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Report {
+    pub lockfiles: usize,
+    /// Distinct registry, name and version.
+    pub packages: usize,
+    pub delay_days: u32,
+    /// Sorted by package, version, registry and rule.
+    pub findings: Vec<Finding>,
+}
+
+impl Report {
+    /// Whether any finding fails the audit.
+    #[mvl::total]
+    pub fn failed(&self) -> bool {
+        self.findings.iter().any(|f| f.fails)
+    }
+}
+
+/// Why the audit couldn't be run to the end.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AuditError {
+    Osv(osv::OsvError),
+    Metadata(metadata::MetaError),
+}
+
+/// Audit `locked` (from `lockfiles` lockfiles) under the options' policy.
+#[mvl::partial]
+pub fn run(
+    locked: &[(Registry, LockfileEntry)],
+    lockfiles: usize,
+    options: &Options,
+) -> Result<Report, AuditError> {
+    let policy = &options.policy;
+    let mut findings = sources(locked, policy);
+    findings.extend(exclusions(locked, policy));
+    let advisories = match &options.osv {
+        OsvMode::Online(endpoint) => {
+            osv::audit_online(endpoint, locked, policy.cve_threshold).map_err(AuditError::Osv)?
+        }
+        OsvMode::Offline(root) => {
+            osv::db::audit(root, locked, policy.cve_threshold).map_err(AuditError::Osv)?
+        }
+    };
+    findings.extend(advisories.iter().map(advisory));
+    let facts = metadata::check(&options.origin, locked, policy, options.now)
+        .map_err(AuditError::Metadata)?;
+    findings.extend(facts.iter().map(fact));
+    findings.sort_by(|a, b| {
+        (&a.name, &a.version, a.registry.name(), a.rule).cmp(&(
+            &b.name,
+            &b.version,
+            b.registry.name(),
+            b.rule,
+        ))
+    });
+    findings.dedup();
+    let mut packages: Vec<(&str, &str, &str)> = locked
+        .iter()
+        .map(|(r, e)| (r.name(), e.name.as_str(), e.version.as_str()))
+        .collect();
+    packages.sort();
+    packages.dedup();
+    Ok(Report {
+        lockfiles,
+        packages: packages.len(),
+        delay_days: policy.delay_days,
+        findings,
+    })
+}
+
+/// A package fetched from outside the registry fails unless the policy
+/// allowlists that name and source.
+#[mvl::total]
+fn sources(locked: &[(Registry, LockfileEntry)], policy: &Policy) -> Vec<Finding> {
+    let mut out = Vec::new();
+    for (registry, entry) in locked {
+        let LockSource::NonRegistry { source } = &entry.source else {
+            continue;
+        };
+        let allowed = policy
+            .allowed_sources
+            .iter()
+            .any(|a| a.name == entry.name && a.source == *source);
+        if !allowed {
+            out.push(Finding {
+                rule: "source",
+                registry: *registry,
+                name: entry.name.clone(),
+                version: entry.version.clone(),
+                fails: true,
+                detail: format!("comes from `{source}`, not the registry, so no registry check applies"),
+                advice: "depend on the registry release, or add an [[allow_source]] entry with a reason to the policy".to_string(),
+            });
+        }
+    }
+    out
+}
+
+/// A package on the policy's exclusion list fails.
+#[mvl::total]
+fn exclusions(locked: &[(Registry, LockfileEntry)], policy: &Policy) -> Vec<Finding> {
+    let mut out = Vec::new();
+    for (registry, entry) in locked {
+        for excluded in &policy.exclusions {
+            let named = excluded.registry == *registry && excluded.name == entry.name;
+            let in_range = excluded
+                .versions
+                .as_deref()
+                .is_none_or(|range| ranges::matches(*registry, range, &entry.version));
+            if ![named, in_range].contains(&false) {
+                out.push(Finding {
+                    rule: "excluded",
+                    registry: *registry,
+                    name: entry.name.clone(),
+                    version: entry.version.clone(),
+                    fails: true,
+                    detail: format!(
+                        "on the exclusion list since {}: {}",
+                        excluded.date, excluded.reason
+                    ),
+                    advice: "move to a version outside the excluded range, or remove the package"
+                        .to_string(),
+                });
+            }
+        }
+    }
+    out
+}
+
+#[mvl::total]
+fn advisory(found: &osv::Finding) -> Finding {
+    let a = &found.advisory;
+    let malware = a.id.starts_with("MAL-");
+    let severity = match a.severity {
+        Some(s) => format!("{s:?}").to_lowercase(),
+        None => "severity unknown".to_string(),
+    };
+    Finding {
+        rule: if malware { "malware" } else { "advisory" },
+        registry: found.registry,
+        name: found.name.clone(),
+        version: found.version.clone(),
+        fails: found.verdict == Verdict::Fails,
+        detail: if a.summary.is_empty() {
+            format!("{} ({severity})", a.id)
+        } else {
+            format!("{} ({severity}): {}", a.id, a.summary)
+        },
+        advice: if malware {
+            "remove it; anything that installed or ran it may be compromised".to_string()
+        } else {
+            "upgrade to a fixed version".to_string()
+        },
+    }
+}
+
+#[mvl::total]
+fn fact(found: &metadata::MetaFinding) -> Finding {
+    use metadata::Issue;
+    let (rule, detail, advice) = match &found.issue {
+        Issue::TooYoung {
+            age_seconds,
+            delay_days,
+            ..
+        } => (
+            "delay",
+            format!(
+                "published {}; the policy delay is {delay_days}d",
+                age(*age_seconds)
+            ),
+            "pin the previous version, or wait until the delay has passed".to_string(),
+        ),
+        Issue::HashMismatch { locked, registry } => (
+            "hash",
+            format!("the lockfile has {locked} but the registry has {registry}"),
+            "regenerate the lockfile from a trusted source: the lockfile was altered or the registry diverged".to_string(),
+        ),
+        Issue::GoneUpstream { yanked } => (
+            "yanked",
+            if *yanked {
+                "yanked by its publisher".to_string()
+            } else {
+                "no longer in the registry".to_string()
+            },
+            "move to a version the registry still lists".to_string(),
+        ),
+        Issue::NoPublishTime => (
+            "no-publish-time",
+            "the registry gives no publish time, so the delay can't be applied".to_string(),
+            "none needed unless the delay matters for this package".to_string(),
+        ),
+        Issue::NoRegistryHash => (
+            "no-registry-hash",
+            "the registry gives no hash to compare the lockfile's with".to_string(),
+            "none needed".to_string(),
+        ),
+        Issue::NotChecked { source } => (
+            "not-checked",
+            format!("from `{source}`, a registry this audit doesn't ask"),
+            "audit it through the sluis that fronts that registry".to_string(),
+        ),
+    };
+    Finding {
+        rule,
+        registry: found.registry,
+        name: found.name.clone(),
+        version: found.version.clone(),
+        fails: found.fails,
+        detail,
+        advice,
+    }
+}
+
+/// How long ago as `45m ago`, `3h ago` or `2d ago`, rounded down; a negative
+/// one (a publish time in the future) as `in the future`.
+#[mvl::total]
+fn age(seconds: i64) -> String {
+    match seconds {
+        s if s < 0 => "in the future".to_string(),
+        s if s < 3600 => format!("{}m ago", s.div_euclid(60)),
+        s if s < 86_400 => format!("{}h ago", s.div_euclid(3600)),
+        s => format!("{}d ago", s.div_euclid(86_400)),
+    }
+}

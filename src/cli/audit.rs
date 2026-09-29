@@ -1,19 +1,329 @@
-//! `sluis audit` (E2b). Only `update-db` so far (E2b-S3): download OSV's bulk
-//! advisory data, which `sluis audit --offline` reads instead of asking
-//! api.osv.dev, so a project's dependency list never leaves the machine. The
-//! audit itself arrives with E2b-S5.
+//! `sluis audit` (E2b, spec 001 Req 10): check a project's locked
+//! dependencies against the policy, OSV advisories and the registries, with no
+//! sluis server needed. Token-light by design: silent per package on success,
+//! one summary line, and every failure on one line that says what to do.
+//!
+//! Exit codes: 0 passed, 1 findings that fail the policy, 2 the audit couldn't
+//! run (a bad flag, an unreadable lockfile or policy, the network).
+//! `sluis audit update-db` fetches OSV's bulk data for `--offline` (E2b-S3).
 
-use sluis_core::osv::{bulk_endpoint, db};
+use super::dev::token_path;
+use sluis_core::audit::lockfiles::{discover, read};
+use sluis_core::audit::metadata::Origin;
+use sluis_core::audit::{self, AuditError, OsvMode, report};
+use sluis_core::guard;
+use sluis_core::model::LockfileEntry;
+use sluis_core::osv::{Endpoint, OsvError, bulk_endpoint, db};
+use sluis_core::policy::{self, Policy};
 use sluis_core::registry::Registry;
 use std::io::Write;
+use std::net::{SocketAddr, TcpStream};
+use std::path::PathBuf;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+const HELP: &str = "usage: sluis audit [options] [PATH…]
+       sluis audit update-db [cargo|npm]
+
+Checks the lockfiles (Cargo.lock, package-lock.json) at or under each PATH
+(default: .) against the policy, OSV advisories and the registries. Prints
+nothing per package when all is well, and one summary line. Exit code 0 when
+the audit passes, 1 when a finding fails the policy, 2 when it couldn't run.
+
+options:
+  --standalone       ask the registries directly, never a running sluis dev
+  --policy FILE      the policy (default: ./sluis-policy.toml if it exists)
+  --offline          read OSV's bulk data (`sluis audit update-db`) instead of
+                     asking api.osv.dev, so the dependency list stays local
+  --format FORMAT    text (default) or json (see docs/audit-json.md)
+  -q, --quiet        print only failures, and nothing at all when the audit passes
+  --port N           the port of sluis dev to ask (default 7271), when it runs
+  --osv URL          use another OSV API, scheme://host[:port]
+  --upstream R=URL   use another origin for a registry (cargo=… or npm=…)
+  -h, --help         show this help
+
+update-db downloads OSV's advisory data for `--offline` into the cache.
+";
+
+/// How the report is printed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Format {
+    Text,
+    Json,
+}
+
+/// What `sluis audit` was asked to do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Options {
+    standalone: bool,
+    policy: Option<PathBuf>,
+    offline: bool,
+    format: Format,
+    quiet: bool,
+    port: u16,
+    osv: Option<Endpoint>,
+    cargo: Option<Endpoint>,
+    npm: Option<Endpoint>,
+    paths: Vec<PathBuf>,
+}
+
+/// What the arguments ask for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Parsed {
+    Help,
+    Audit(Options),
+}
+
+#[mvl::total]
+fn endpoint(url: &str) -> Result<Endpoint, String> {
+    let origin = sluis_core::upstream::Origin::parse(url)?;
+    Ok(Endpoint {
+        host: origin.host,
+        port: origin.port,
+        tls: origin.tls,
+    })
+}
+
+/// Apply the value that followed a flag.
+#[mvl::total]
+fn take_value(options: &mut Options, flag: &str, value: &str) -> Result<(), String> {
+    match flag {
+        "--policy" => options.policy = Some(PathBuf::from(value)),
+        "--format" => {
+            options.format = match value {
+                "text" => Format::Text,
+                "json" => Format::Json,
+                other => return Err(format!("unknown format `{other}`; expected text or json")),
+            }
+        }
+        "--port" => {
+            options.port = value
+                .parse()
+                .map_err(|_| format!("invalid port: {value}"))?;
+        }
+        "--osv" => options.osv = Some(endpoint(value)?),
+        _ => {
+            let (name, url) = value
+                .split_once('=')
+                .ok_or_else(|| format!("--upstream wants REGISTRY=URL, got `{value}`"))?;
+            match Registry::from_name(name) {
+                Some(Registry::Cargo) => options.cargo = Some(endpoint(url)?),
+                Some(Registry::Npm) => options.npm = Some(endpoint(url)?),
+                None => return Err(format!("unknown registry `{name}`; expected cargo or npm")),
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Parse `sluis audit` arguments. An unknown flag is an error.
+#[mvl::total]
+fn parse(args: &[String]) -> Result<Parsed, String> {
+    let mut options = Options {
+        standalone: false,
+        policy: None,
+        offline: false,
+        format: Format::Text,
+        quiet: false,
+        port: 7271,
+        osv: None,
+        cargo: None,
+        npm: None,
+        paths: Vec::new(),
+    };
+    // A flag that takes a value waits here for the next argument.
+    let mut pending: Option<&str> = None;
+    for arg in args {
+        if let Some(flag) = pending.take() {
+            take_value(&mut options, flag, arg)?;
+            continue;
+        }
+        match arg.as_str() {
+            "-h" | "--help" => return Ok(Parsed::Help),
+            "--standalone" => options.standalone = true,
+            "--offline" => options.offline = true,
+            "-q" | "--quiet" => options.quiet = true,
+            "--policy" => pending = Some("--policy"),
+            "--format" => pending = Some("--format"),
+            "--port" => pending = Some("--port"),
+            "--osv" => pending = Some("--osv"),
+            "--upstream" => pending = Some("--upstream"),
+            flag if flag.starts_with('-') => {
+                return Err(format!("unknown argument for audit: {flag}"));
+            }
+            path => options.paths.push(PathBuf::from(path)),
+        }
+    }
+    if let Some(flag) = pending {
+        return Err(format!("{flag} needs a value"));
+    }
+    Ok(Parsed::Audit(options))
+}
 
 /// Run `sluis audit …` and return the exit code.
 #[mvl::partial]
-#[mvl::effect(Console)]
+#[mvl::effect(Console, Fs, Net, Env)]
 pub fn command(args: &[String]) -> i32 {
-    match args.first().map(String::as_str) {
-        Some("update-db") => update_db(args.get(1..).unwrap_or(&[])),
-        _ => fail("usage: sluis audit update-db [cargo|npm]"),
+    if args.first().map(String::as_str) == Some("update-db") {
+        return update_db(args.get(1..).unwrap_or(&[]));
+    }
+    let options = match parse(args) {
+        Ok(Parsed::Help) => {
+            print!("{HELP}");
+            return 0;
+        }
+        Ok(Parsed::Audit(o)) => o,
+        Err(e) => return fail(&format!("{e}\n\n{HELP}")),
+    };
+    match run(&options) {
+        Ok(code) => code,
+        Err(e) => fail(&format!("could not run: {e}")),
+    }
+}
+
+#[mvl::partial]
+#[mvl::effect(Console, Fs, Net, Env)]
+fn run(options: &Options) -> Result<i32, String> {
+    let policy = load_policy(options)?;
+    let paths = if options.paths.is_empty() {
+        vec![PathBuf::from(".")]
+    } else {
+        options.paths.clone()
+    };
+    let found = discover(&paths)?;
+    if found.is_empty() {
+        return Err(format!(
+            "no Cargo.lock or package-lock.json under {}",
+            paths
+                .iter()
+                .map(|p| p.display().to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+    }
+    let locked: Vec<(Registry, LockfileEntry)> = read(&found)?;
+    let osv = if options.offline {
+        OsvMode::Offline(
+            db::default_root()
+                .ok_or("cannot find a cache directory: set HOME or XDG_CACHE_HOME")?,
+        )
+    } else {
+        OsvMode::Online(options.osv.clone().unwrap_or_else(Endpoint::osv))
+    };
+    let audit_options = audit::Options {
+        policy,
+        origin: origin(options),
+        osv,
+        now: now()?,
+    };
+    let report = audit::run(&locked, found.len(), &audit_options).map_err(explain)?;
+    let rendered = match options.format {
+        Format::Text => report::text(&report, options.quiet),
+        Format::Json => report::json(&report),
+    };
+    print!("{rendered}");
+    Ok(i32::from(report.failed()))
+}
+
+/// The policy from `--policy`, else `./sluis-policy.toml` if there is one,
+/// else the defaults.
+#[mvl::partial]
+#[mvl::effect(Fs)]
+fn load_policy(options: &Options) -> Result<Policy, String> {
+    let (path, required) = match &options.policy {
+        Some(p) => (p.clone(), true),
+        None => (PathBuf::from("sluis-policy.toml"), false),
+    };
+    match std::fs::read_to_string(&path) {
+        Ok(text) => policy::parse(&text)
+            .map_err(|e| format!("{}: line {}: {}", path.display(), e.line, e.what)),
+        Err(e) if ![e.kind() == std::io::ErrorKind::NotFound, !required].contains(&false) => {
+            Ok(Policy::default())
+        }
+        Err(e) => Err(format!("cannot read the policy {}: {e}", path.display())),
+    }
+}
+
+/// Where to ask for registry metadata: a running `sluis dev` (unless
+/// `--standalone`), else the registries directly.
+#[mvl::partial]
+#[mvl::effect(Fs, Net, Env)]
+fn origin(options: &Options) -> Origin {
+    let tls = |host: &str| Endpoint {
+        host: host.to_string(),
+        port: 443,
+        tls: true,
+    };
+    let via = if options.standalone {
+        None
+    } else {
+        via_sluis(options.port)
+    };
+    if let Some(via) = via {
+        return via;
+    }
+    Origin::Direct {
+        cargo: options
+            .cargo
+            .clone()
+            .unwrap_or_else(|| tls("index.crates.io")),
+        npm: options
+            .npm
+            .clone()
+            .unwrap_or_else(|| tls("registry.npmjs.org")),
+    }
+}
+
+/// A running `sluis dev` on `port` and its token, if there are both.
+#[mvl::partial]
+#[mvl::effect(Fs, Net, Env)]
+fn via_sluis(port: u16) -> Option<Origin> {
+    if !sluis_dev_is_listening(port) {
+        return None;
+    }
+    let token = token_path()
+        .ok()
+        .and_then(|p| guard::read_token(&p).ok().flatten())?;
+    Some(Origin::Via {
+        endpoint: Endpoint::plain("127.0.0.1", port),
+        token,
+    })
+}
+
+#[mvl::partial]
+#[mvl::effect(Net)]
+fn sluis_dev_is_listening(port: u16) -> bool {
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    TcpStream::connect_timeout(&addr, Duration::from_millis(200)).is_ok()
+}
+
+#[mvl::partial]
+#[mvl::effect(Env)]
+fn now() -> Result<i64, String> {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|e| format!("the clock is before 1970: {e}"))
+        .and_then(|d| i64::try_from(d.as_secs()).map_err(|e| e.to_string()))
+}
+
+/// Why an audit couldn't run, and what to try.
+#[mvl::partial]
+fn explain(error: AuditError) -> String {
+    match error {
+        AuditError::Osv(OsvError::NoDatabase(what) | OsvError::Database(what)) => what,
+        AuditError::Osv(OsvError::Network(what)) => format!(
+            "cannot reach OSV ({what}); retry, or use --offline with data from `sluis audit update-db`"
+        ),
+        AuditError::Osv(OsvError::Status { path, status }) => {
+            format!("OSV answered {status} for {path}; retry, or use --offline")
+        }
+        AuditError::Osv(other) => format!("OSV: {other:?}"),
+        AuditError::Metadata(sluis_core::audit::metadata::MetaError::Network(what)) => {
+            format!("cannot reach the registry ({what}); retry")
+        }
+        AuditError::Metadata(sluis_core::audit::metadata::MetaError::Status { path, status }) => {
+            format!("the registry answered {status} for {path}; retry")
+        }
+        AuditError::Metadata(other) => format!("registry metadata: {other:?}"),
     }
 }
 
@@ -54,11 +364,12 @@ fn update_db(args: &[String]) -> i32 {
     0
 }
 
+/// Print `message` to stderr and return exit code 2.
 #[mvl::partial]
 #[mvl::effect(Console)]
 fn fail(message: &str) -> i32 {
     let mut stderr = std::io::stderr();
-    if writeln!(stderr, "sluis: {message}").is_err() {
+    if writeln!(stderr, "sluis audit: {message}").is_err() {
         return 2;
     }
     2

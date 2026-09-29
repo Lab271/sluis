@@ -303,7 +303,7 @@ fn query_body(locked: &[(Registry, LockfileEntry)], chunk: &[(usize, Option<Stri
 }
 
 #[mvl::total]
-fn json_string(text: &str) -> String {
+pub(crate) fn json_string(text: &str) -> String {
     let mut out = String::from("\"");
     for c in text.chars() {
         match c {

@@ -697,3 +697,309 @@ fn live_registries_agree_with_sluis_own_cargo_lock() {
         .collect();
     assert!(hash_problems.is_empty(), "{hash_problems:?}");
 }
+
+// ---- the `sluis audit` command (E2b-S5) ----
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+/// A project directory holding these files.
+fn project(tag: &str, files: &[(&str, String)]) -> PathBuf {
+    let dir = temp_root(&format!("cli-{tag}"));
+    for (name, content) in files {
+        std::fs::write(dir.join(name), content).expect("write");
+    }
+    dir
+}
+
+struct Stand {
+    osv: FakeOsv,
+    registries: UpstreamServer,
+}
+
+impl Stand {
+    fn new() -> Stand {
+        Stand {
+            osv: FakeOsv::start(None),
+            registries: UpstreamServer::start(),
+        }
+    }
+
+    /// `sluis audit --standalone` pointed at the stand-ins, then `args`.
+    fn audit(&self, args: &[&str]) -> Output {
+        let registries = format!("http://127.0.0.1:{}", self.registries.port());
+        Command::new(env!("CARGO_BIN_EXE_sluis"))
+            .args([
+                "audit",
+                "--standalone",
+                "--osv",
+                &format!("http://127.0.0.1:{}", self.osv.port),
+                "--upstream",
+                &format!("cargo={registries}"),
+                "--upstream",
+                &format!("npm={registries}"),
+            ])
+            .args(args)
+            .output()
+            .expect("run sluis")
+    }
+}
+
+fn stdout(o: &Output) -> String {
+    String::from_utf8_lossy(&o.stdout).to_string()
+}
+
+fn stderr(o: &Output) -> String {
+    String::from_utf8_lossy(&o.stderr).to_string()
+}
+
+fn cargo_only(tag: &str) -> PathBuf {
+    project(tag, &[("Cargo.lock", cargo_lock_text("1.0.0", CKSUM))])
+}
+
+fn dir(p: &Path) -> &str {
+    p.to_str().expect("utf-8 path")
+}
+
+#[test]
+fn a_passing_audit_is_one_line() {
+    let stand = Stand::new();
+    let project = cargo_only("pass");
+    let out = stand.audit(&[dir(&project)]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(
+        stdout(&out),
+        "sluis audit: 1 packages · 1 lockfiles · policy delay=3d · ok\n"
+    );
+    assert_eq!(stderr(&out), "");
+    let quiet = stand.audit(&["-q", dir(&project)]);
+    assert_eq!(
+        (quiet.status.code(), stdout(&quiet)),
+        (Some(0), String::new())
+    );
+}
+
+#[test]
+fn warnings_are_reported_and_do_not_fail() {
+    let stand = Stand::new();
+    let project = project(
+        "warn",
+        &[
+            ("Cargo.lock", cargo_lock_text("1.0.0", CKSUM)),
+            ("package-lock.json", package_lock_text("2.1.3", INTEGRITY)),
+        ],
+    );
+    let out = stand.audit(&[dir(&project)]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(
+        stdout(&out),
+        "warn npm:ms@2.1.3 advisory: GHSA-ms00-high0-0001 (high): Regular expression denial of service in ms\n\
+         sluis audit: 2 packages · 2 lockfiles · policy delay=3d · ok (1 warnings)\n"
+    );
+}
+
+#[test]
+fn every_failure_says_what_and_what_to_do() {
+    let stand = Stand::new();
+    stand.registries.set_body(
+        CARGO_INDEX,
+        "text/plain",
+        cfg_if_index("2099-01-01T00:00:00Z"),
+    );
+    let project = cargo_only("fail");
+    let policy = project.join("sluis-policy.toml");
+    std::fs::write(
+        &policy,
+        "[[exclude]]\nregistry = \"cargo\"\nname = \"cfg-if\"\nversions = \">=1.0, <2\"\n\
+         reason = \"broken release\"\ndate = 2026-09-01\n",
+    )
+    .expect("policy");
+    let out = stand.audit(&["--policy", dir(&policy), dir(&project)]);
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(
+        stdout(&out),
+        "FAIL cargo:cfg-if@1.0.0 delay: published in the future; the policy delay is 3d; \
+         pin the previous version, or wait until the delay has passed\n\
+         FAIL cargo:cfg-if@1.0.0 excluded: on the exclusion list since 2026-09-01: broken release; \
+         move to a version outside the excluded range, or remove the package\n\
+         sluis audit: 1 packages · 1 lockfiles · policy delay=3d · FAILED (2 findings)\n"
+    );
+}
+
+#[test]
+fn malware_and_hash_and_source_failures() {
+    let stand = Stand::new();
+    let lock = format!(
+        "version = 4\n\n\
+         [[package]]\nname = \"evil-crate\"\nversion = \"0.1.0\"\n\
+         source = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"{CKSUM}\"\n\n\
+         [[package]]\nname = \"mvl\"\nversion = \"0.11.1\"\nsource = \"git+https://github.com/mvl-lang/mvl-rust\"\n"
+    );
+    let project = project("multi", &[("Cargo.lock", lock)]);
+    let out = stand.audit(&[dir(&project)]);
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    let text = stdout(&out);
+    assert!(text.contains("FAIL cargo:evil-crate@0.1.0 malware: MAL-2026-0001 (severity unknown): Malicious code in evil-crate (crates.io); remove it"), "{text}");
+    assert!(
+        text.contains(
+            "FAIL cargo:mvl@0.11.1 source: comes from `git+https://github.com/mvl-lang/mvl-rust`"
+        ),
+        "{text}"
+    );
+    // The allowlist makes the git dependency acceptable.
+    let policy = project.join("sluis-policy.toml");
+    std::fs::write(
+        &policy,
+        "[[allow_source]]\nname = \"mvl\"\nsource = \"git+https://github.com/mvl-lang/mvl-rust\"\nreason = \"the build gate\"\n",
+    )
+    .expect("policy");
+    let allowed = stand.audit(&["--policy", dir(&policy), dir(&project)]);
+    assert!(
+        !stdout(&allowed).contains("cargo:mvl@"),
+        "{}",
+        stdout(&allowed)
+    );
+}
+
+#[test]
+fn a_locked_hash_that_differs_names_both() {
+    let stand = Stand::new();
+    let project = project(
+        "hash",
+        &[("Cargo.lock", cargo_lock_text("1.0.0", OTHER_CKSUM))],
+    );
+    let out = stand.audit(&[dir(&project)]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        stdout(&out).contains(&format!(
+            "hash: the lockfile has cksum {OTHER_CKSUM} but the registry has cksum {CKSUM}"
+        )),
+        "{}",
+        stdout(&out)
+    );
+}
+
+#[test]
+fn an_audit_that_could_not_run_is_exit_code_two() {
+    let stand = Stand::new();
+    let project = cargo_only("norun");
+    let port = {
+        let l = TcpListener::bind("127.0.0.1:0").expect("bind");
+        l.local_addr().expect("addr").port()
+    };
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_sluis"))
+            .arg("audit")
+            .args(args)
+            .output()
+            .expect("run sluis")
+    };
+    let no_osv = run(&[
+        "--standalone",
+        "--osv",
+        &format!("http://127.0.0.1:{port}"),
+        dir(&project),
+    ]);
+    assert_eq!(no_osv.status.code(), Some(2));
+    assert!(
+        stderr(&no_osv).starts_with("sluis audit: could not run: cannot reach OSV"),
+        "{}",
+        stderr(&no_osv)
+    );
+    assert_eq!(stdout(&no_osv), "");
+
+    let empty = temp_root("cli-empty");
+    let none = stand.audit(&[dir(&empty)]);
+    assert_eq!(none.status.code(), Some(2));
+    assert!(
+        stderr(&none).contains("no Cargo.lock or package-lock.json under"),
+        "{}",
+        stderr(&none)
+    );
+
+    let bad_policy = project.join("bad.toml");
+    std::fs::write(&bad_policy, "delay_day = 3\n").expect("write");
+    let bad = stand.audit(&["--policy", dir(&bad_policy), dir(&project)]);
+    assert_eq!(bad.status.code(), Some(2));
+    assert!(
+        stderr(&bad).contains("line 1: unknown key `delay_day`"),
+        "{}",
+        stderr(&bad)
+    );
+
+    let missing = stand.audit(&["--policy", "/no/such/policy.toml", dir(&project)]);
+    assert_eq!(missing.status.code(), Some(2));
+
+    let unknown = run(&["--nope"]);
+    assert_eq!(unknown.status.code(), Some(2));
+    assert!(stderr(&unknown).contains("unknown argument for audit: --nope"));
+
+    let offline = run(&["--offline", dir(&project)]);
+    assert_eq!(offline.status.code(), Some(2), "{}", stderr(&offline));
+}
+
+#[test]
+fn help_documents_every_flag() {
+    let out = Command::new(env!("CARGO_BIN_EXE_sluis"))
+        .args(["audit", "--help"])
+        .output()
+        .expect("run sluis");
+    assert_eq!(out.status.code(), Some(0));
+    for flag in [
+        "--standalone",
+        "--policy",
+        "--offline",
+        "--format",
+        "--quiet",
+        "--port",
+        "--osv",
+        "--upstream",
+        "--help",
+        "update-db",
+    ] {
+        assert!(stdout(&out).contains(flag), "help lacks {flag}");
+    }
+}
+
+#[test]
+fn json_output_is_sorted_and_stable() {
+    let stand = Stand::new();
+    let lock = format!(
+        "version = 4\n\n\
+         [[package]]\nname = \"evil-crate\"\nversion = \"0.1.0\"\n\
+         source = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"{CKSUM}\"\n\n\
+         [[package]]\nname = \"cfg-if\"\nversion = \"1.0.0\"\n\
+         source = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"{OTHER_CKSUM}\"\n"
+    );
+    let a = project("json-a", &[("Cargo.lock", lock.clone())]);
+    let b = project("json-b", &[("Cargo.lock", lock)]);
+    let first = stand.audit(&["--format", "json", dir(&a), dir(&b)]);
+    let second = stand.audit(&["--format", "json", dir(&b), dir(&a)]);
+    assert_eq!(first.status.code(), Some(1));
+    let doc = json::parse(&first.stdout).expect("JSON");
+    assert_eq!(doc.get("schema"), Some(&Value::Number(1.0)));
+    assert_eq!(doc.get("result").and_then(Value::as_str), Some("fail"));
+    let Some(Value::Array(findings)) = doc.get("findings") else {
+        unreachable!("findings");
+    };
+    let order: Vec<_> = findings
+        .iter()
+        .map(|f| {
+            (
+                f.get("package").and_then(Value::as_str).unwrap_or(""),
+                f.get("rule").and_then(Value::as_str).unwrap_or(""),
+            )
+        })
+        .collect();
+    assert_eq!(
+        order,
+        [
+            ("cfg-if", "hash"),
+            ("evil-crate", "malware"),
+            ("evil-crate", "yanked"),
+        ],
+        "sorted by package, version, registry, rule; evil-crate isn't on the stand-in registry"
+    );
+    // The same projects in another order are the same report.
+    assert_eq!(stdout(&first), stdout(&second));
+}

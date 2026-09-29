@@ -1,5 +1,195 @@
 [
   {
+    "id": "audit_run_274bebb8",
+    "file": "crates/sluis-core/src/audit.rs",
+    "line": 97,
+    "decision": "match &options.osv {\n        OsvMode::Online(endpoint) => {\n            osv::audit_online(endpoint, locked, policy.cve_threshold).map_err(AuditError::Osv)?\n        }\n        OsvMode::Offline(root) => {\n            osv::db::audit(root, locked, policy.cve_threshold).map_err(AuditError::Osv)?\n        }\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "audit_sources_062007c4",
+    "file": "crates/sluis-core/src/audit.rs",
+    "line": 145,
+    "decision": "!allowed",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "audit_exclusions_ba417af2",
+    "file": "crates/sluis-core/src/audit.rs",
+    "line": 171,
+    "decision": "![named, in_range].contains(&false)",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "audit_advisory_0d2a5411",
+    "file": "crates/sluis-core/src/audit.rs",
+    "line": 195,
+    "decision": "match a.severity {\n        Some(s) => format!(\"{s:?}\").to_lowercase(),\n        None => \"severity unknown\".to_string(),\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "audit_advisory_34943148",
+    "file": "crates/sluis-core/src/audit.rs",
+    "line": 200,
+    "decision": "malware",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "audit_advisory_e22d460a",
+    "file": "crates/sluis-core/src/audit.rs",
+    "line": 205,
+    "decision": "a.summary.is_empty()",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "audit_advisory_34943148_2",
+    "file": "crates/sluis-core/src/audit.rs",
+    "line": 210,
+    "decision": "malware",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "audit_fact_38022170",
+    "file": "crates/sluis-core/src/audit.rs",
+    "line": 221,
+    "decision": "match &found.issue {\n        Issue::TooYoung {\n            age_seconds,\n            delay_days,\n            ..\n        } => (\n            \"delay\",\n            format!(\n                \"published {}; the policy delay is {delay_days}d\",\n                age(*age_seconds)\n            ),\n            \"pin the previous version, or wait until the delay has passed\".to_string(),\n        ),\n        Issue::HashMismatch { locked, registry } => (\n            \"hash\",\n            format!(\"the lockfile has {locked} but the registry has {registry}\"),\n            \"regenerate the lockfile from a trusted source: the lockfile was altered or the registry diverged\".to_string(),\n        ),\n        Issue::GoneUpstream { yanked } => (\n            \"yanked\",\n            if *yanked {\n                \"yanked by its publisher\".to_string()\n            } else {\n                \"no longer in the registry\".to_string()\n            },\n            \"move to a version the registry still lists\".to_string(),\n        ),\n        Issue::NoPublishTime => (\n            \"no-publish-time\",\n            \"the registry gives no publish time, so the delay can't be applied\".to_string(),\n            \"none needed unless the delay matters for this package\".to_string(),\n        ),\n        Issue::NoRegistryHash => (\n            \"no-registry-hash\",\n            \"the registry gives no hash to compare the lockfile's with\".to_string(),\n            \"none needed\".to_string(),\n        ),\n        Issue::NotChecked { source } => (\n            \"not-checked\",\n            format!(\"from `{source}`, a registry this audit doesn't ask\"),\n            \"audit it through the sluis that fronts that registry\".to_string(),\n        ),\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "audit_fact_0feb56d9",
+    "file": "crates/sluis-core/src/audit.rs",
+    "line": 241,
+    "decision": "*yanked",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "audit_age_9ca83c8e",
+    "file": "crates/sluis-core/src/audit.rs",
+    "line": 279,
+    "decision": "match seconds {\n        s if s < 0 => \"in the future\".to_string(),\n        s if s < 3600 => format!(\"{}m ago\", s.div_euclid(60)),\n        s if s < 86_400 => format!(\"{}h ago\", s.div_euclid(3600)),\n        s => format!(\"{}d ago\", s.div_euclid(86_400)),\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "audit_age_f5ea457e",
+    "file": "crates/sluis-core/src/audit.rs",
+    "line": 280,
+    "decision": "s < 0",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "audit_age_a611d817",
+    "file": "crates/sluis-core/src/audit.rs",
+    "line": 281,
+    "decision": "s < 3600",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "audit_age_22d6d909",
+    "file": "crates/sluis-core/src/audit.rs",
+    "line": 282,
+    "decision": "s < 86_400",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "audit_lockfiles_registry_of_4f5aecef",
+    "file": "crates/sluis-core/src/audit/lockfiles.rs",
+    "line": 26,
+    "decision": "match file_name {\n        \"Cargo.lock\" => Some(Registry::Cargo),\n        \"package-lock.json\" => Some(Registry::Npm),\n        _ => None,\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": true
+  },
+  {
+    "id": "audit_lockfiles_discover_7159fa50",
+    "file": "crates/sluis-core/src/audit/lockfiles.rs",
+    "line": 40,
+    "decision": "meta.is_file()",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "audit_lockfiles_discover_8d799795",
+    "file": "crates/sluis-core/src/audit/lockfiles.rs",
+    "line": 63,
+    "decision": "is_dir",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "audit_lockfiles_discover_488b791b",
+    "file": "crates/sluis-core/src/audit/lockfiles.rs",
+    "line": 64,
+    "decision": "!SKIPPED.contains(&name.as_str())",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "audit_lockfiles_discover_545345b9",
+    "file": "crates/sluis-core/src/audit/lockfiles.rs",
+    "line": 67,
+    "decision": "let Some(registry) = registry_of(&name)",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "audit_lockfiles_read_445c5e88",
+    "file": "crates/sluis-core/src/audit/lockfiles.rs",
+    "line": 87,
+    "decision": "match lockfile.registry {\n            Registry::Cargo => cargo_lock(&String::from_utf8_lossy(&bytes)),\n            Registry::Npm => package_lock(&bytes),\n        }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
     "id": "audit_metadata_evaluate_767fe53c",
     "file": "crates/sluis-core/src/audit/metadata.rs",
     "line": 116,
@@ -164,6 +354,306 @@
     "file": "crates/sluis-core/src/audit/metadata.rs",
     "line": 297,
     "decision": "match registry {\n                Registry::Cargo => Ok(Metadata::Index(response.body)),\n                Registry::Npm => json::parse(&response.body)\n                    .map(Metadata::Packument)\n                    .map_err(|e| MetaError::Malformed(format!(\"{name}: {e:?}\"))),\n            }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "audit_ranges_partial_40bc140f",
+    "file": "crates/sluis-core/src/audit/ranges.rs",
+    "line": 61,
+    "decision": "matches!(text, \"\" | \"*\" | \"x\" | \"X\")",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "audit_ranges_partial_561a6cae",
+    "file": "crates/sluis-core/src/audit/ranges.rs",
+    "line": 66,
+    "decision": "match p {\n        \"x\" | \"X\" | \"*\" => Some(None),\n        n => n.parse::<u64>().ok().map(Some),\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "audit_ranges_partial_8ba0f2aa",
+    "file": "crates/sluis-core/src/audit/ranges.rs",
+    "line": 74,
+    "decision": "[parts.next().is_some(), gap].contains(&true)",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "audit_ranges_partial_7d80aea4",
+    "file": "crates/sluis-core/src/audit/ranges.rs",
+    "line": 77,
+    "decision": "match (minor, patch) {\n        (Some(_), Some(_)) => Some(Version::parse(text)?),\n        _ => None,\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": true
+  },
+  {
+    "id": "audit_ranges_lowest_47a555f4",
+    "file": "crates/sluis-core/src/audit/ranges.rs",
+    "line": 97,
+    "decision": "match &p.full {\n        Some(full) => Some(full.clone()),\n        None => ver(p.major, p.minor.unwrap_or(0), p.patch.unwrap_or(0)),\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "audit_ranges_past_38e94ece",
+    "file": "crates/sluis-core/src/audit/ranges.rs",
+    "line": 106,
+    "decision": "match p.minor {\n        None => ver(p.major.saturating_add(1), 0, 0),\n        Some(minor) => ver(p.major, minor.saturating_add(1), 0),\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "audit_ranges_caret_upper_4f3c4225",
+    "file": "crates/sluis-core/src/audit/ranges.rs",
+    "line": 115,
+    "decision": "match (p.major, p.minor, p.patch) {\n        (major, _, _) if major > 0 => ver(major.saturating_add(1), 0, 0),\n        (_, None, _) => ver(1, 0, 0),\n        (_, Some(minor), _) if minor > 0 => ver(0, minor.saturating_add(1), 0),\n        (_, Some(_), None) => ver(0, 1, 0),\n        (_, Some(_), Some(patch)) => ver(0, 0, patch.saturating_add(1)),\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "audit_ranges_caret_upper_2c089819",
+    "file": "crates/sluis-core/src/audit/ranges.rs",
+    "line": 116,
+    "decision": "major > 0",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "audit_ranges_caret_upper_e54988fe",
+    "file": "crates/sluis-core/src/audit/ranges.rs",
+    "line": 118,
+    "decision": "minor > 0",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "audit_ranges_lower_867b4f06",
+    "file": "crates/sluis-core/src/audit/ranges.rs",
+    "line": 135,
+    "decision": "match (op, registry) {\n        (Op::Bare, Registry::Cargo) => Op::Caret,\n        (Op::Bare, Registry::Npm) => Op::Eq,\n        (other, _) => other,\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "audit_ranges_lower_80fede79",
+    "file": "crates/sluis-core/src/audit/ranges.rs",
+    "line": 140,
+    "decision": "match op {\n        Op::Eq | Op::Bare => match &p.full {\n            Some(full) => Some(vec![bound(Cmp::Eq, Some(full.clone()))?]),\n            None => Some(vec![bound(Cmp::Ge, lowest(&p))?, bound(Cmp::Lt, past(&p))?]),\n        },\n        Op::Ge => Some(vec![bound(Cmp::Ge, lowest(&p))?]),\n        Op::Gt => match &p.full {\n            Some(full) => Some(vec![bound(Cmp::Gt, Some(full.clone()))?]),\n            None => Some(vec![bound(Cmp::Ge, past(&p))?]),\n        },\n        Op::Lt => Some(vec![bound(Cmp::Lt, lowest(&p))?]),\n        Op::Le => match &p.full {\n            Some(full) => Some(vec![bound(Cmp::Le, Some(full.clone()))?]),\n            None => Some(vec![bound(Cmp::Lt, past(&p))?]),\n        },\n        Op::Tilde => Some(vec![bound(Cmp::Ge, lowest(&p))?, bound(Cmp::Lt, past(&p))?]),\n        Op::Caret => Some(vec![\n            bound(Cmp::Ge, lowest(&p))?,\n            bound(Cmp::Lt, caret_upper(&p))?,\n        ]),\n        // `Bare` was resolved above.\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "audit_ranges_lower_fa5c8968",
+    "file": "crates/sluis-core/src/audit/ranges.rs",
+    "line": 141,
+    "decision": "match &p.full {\n            Some(full) => Some(vec![bound(Cmp::Eq, Some(full.clone()))?]),\n            None => Some(vec![bound(Cmp::Ge, lowest(&p))?, bound(Cmp::Lt, past(&p))?]),\n        }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "audit_ranges_lower_acd3dfce",
+    "file": "crates/sluis-core/src/audit/ranges.rs",
+    "line": 146,
+    "decision": "match &p.full {\n            Some(full) => Some(vec![bound(Cmp::Gt, Some(full.clone()))?]),\n            None => Some(vec![bound(Cmp::Ge, past(&p))?]),\n        }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "audit_ranges_lower_1da81dda",
+    "file": "crates/sluis-core/src/audit/ranges.rs",
+    "line": 151,
+    "decision": "match &p.full {\n            Some(full) => Some(vec![bound(Cmp::Le, Some(full.clone()))?]),\n            None => Some(vec![bound(Cmp::Lt, past(&p))?]),\n        }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "audit_ranges_split_op_05623aef",
+    "file": "crates/sluis-core/src/audit/ranges.rs",
+    "line": 176,
+    "decision": "let Some(rest) = text.strip_prefix(prefix)",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "audit_ranges_holds_f9a9c4ff",
+    "file": "crates/sluis-core/src/audit/ranges.rs",
+    "line": 185,
+    "decision": "match b.cmp {\n        Cmp::Ge => *version >= b.version,\n        Cmp::Gt => *version > b.version,\n        Cmp::Lt => *version < b.version,\n        Cmp::Le => *version <= b.version,\n        Cmp::Eq => *version == b.version,\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "audit_ranges_cargo_bounds_2af97394",
+    "file": "crates/sluis-core/src/audit/ranges.rs",
+    "line": 200,
+    "decision": "comparator.trim().is_empty()",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "audit_ranges_npm_alternative_bb813159",
+    "file": "crates/sluis-core/src/audit/ranges.rs",
+    "line": 214,
+    "decision": "token\n            .chars()\n            .all(|c| matches!(c, '<' | '>' | '=' | '~' | '^'))",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "audit_ranges_npm_alternative_e86b88e4",
+    "file": "crates/sluis-core/src/audit/ranges.rs",
+    "line": 224,
+    "decision": "!pending.is_empty()",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "audit_ranges_npm_alternative_dbb860b2",
+    "file": "crates/sluis-core/src/audit/ranges.rs",
+    "line": 227,
+    "decision": "let [from, dash, to] = tokens.as_slice()",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "audit_ranges_npm_alternative_a2fba5b7",
+    "file": "crates/sluis-core/src/audit/ranges.rs",
+    "line": 228,
+    "decision": "dash == \"-\"",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "audit_ranges_matches_ff887ae8",
+    "file": "crates/sluis-core/src/audit/ranges.rs",
+    "line": 249,
+    "decision": "match registry {\n        Registry::Cargo => match cargo_bounds(range) {\n            Some(bounds) => holds(&bounds, &version),\n            None => true,\n        },\n        Registry::Npm => {\n            let mut readable = false;\n            for alternative in range.split(\"||\") {\n                match npm_alternative(alternative) {\n                    Some(bounds) if holds(&bounds, &version) => return true,\n                    Some(_) => readable = true,\n                    None => return true,\n                }\n            }\n            !readable\n        }\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "audit_ranges_matches_ee506477",
+    "file": "crates/sluis-core/src/audit/ranges.rs",
+    "line": 250,
+    "decision": "match cargo_bounds(range) {\n            Some(bounds) => holds(&bounds, &version),\n            None => true,\n        }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "audit_ranges_matches_eedc4f10",
+    "file": "crates/sluis-core/src/audit/ranges.rs",
+    "line": 257,
+    "decision": "match npm_alternative(alternative) {\n                    Some(bounds) if holds(&bounds, &version) => return true,\n                    Some(_) => readable = true,\n                    None => return true,\n                }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "audit_ranges_matches_ae331997",
+    "file": "crates/sluis-core/src/audit/ranges.rs",
+    "line": 258,
+    "decision": "holds(&bounds, &version)",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "audit_report_text_7c69b75f",
+    "file": "crates/sluis-core/src/audit/report.rs",
+    "line": 25,
+    "decision": "f.fails",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "audit_report_text_f259a5f6",
+    "file": "crates/sluis-core/src/audit/report.rs",
+    "line": 36,
+    "decision": "!quiet",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "audit_report_text_97bfc33b",
+    "file": "crates/sluis-core/src/audit/report.rs",
+    "line": 45,
+    "decision": "failures > 0",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "audit_report_text_f259a5f6_2",
+    "file": "crates/sluis-core/src/audit/report.rs",
+    "line": 47,
+    "decision": "!quiet",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "audit_report_text_31532211",
+    "file": "crates/sluis-core/src/audit/report.rs",
+    "line": 48,
+    "decision": "match warnings {\n            0 => out.push_str(&format!(\"{head}ok\\n\")),\n            n => out.push_str(&format!(\"{head}ok ({n} warnings)\\n\")),\n        }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
@@ -3562,7 +4052,7 @@
   {
     "id": "cli_run_0a57996e",
     "file": "src/cli.rs",
-    "line": 29,
+    "line": 30,
     "decision": "match args.first().map(String::as_str) {\n        None | Some(\"help\" | \"--help\" | \"-h\") => {\n            print!(\"{USAGE}\");\n            0\n        }\n        Some(\"audit\") => audit::command(args.get(1..).unwrap_or(&[])),\n        Some(\"dev\") => dev::command(args.get(1..).unwrap_or(&[])),\n        Some(\"prefetch\") => prefetch::command(args.get(1..).unwrap_or(&[])),\n        Some(\"setup\") => setup::command(args.get(1..).unwrap_or(&[])),\n        Some(\"version\" | \"--version\" | \"-V\") => {\n            println!(\"sluis {}\", sluis_core::VERSION);\n            0\n        }\n        Some(other) => {\n            // `eprintln!` is outside rust-limit's allowlist; `writeln!` isn't.\n            // Exit code 2 either way, whether or not stderr accepted the text.\n            let mut stderr = std::io::stderr();\n            if writeln!(stderr, \"sluis: unknown command `{other}`\\n\\n{USAGE}\").is_err() {\n                return 2;\n            }\n            2\n        }\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -3572,7 +4062,7 @@
   {
     "id": "cli_run_46981a77",
     "file": "src/cli.rs",
-    "line": 46,
+    "line": 47,
     "decision": "writeln!(stderr, \"sluis: unknown command `{other}`\\n\\n{USAGE}\").is_err()",
     "conditions": 1,
     "vectors_required": 2,
@@ -3580,19 +4070,219 @@
     "wildcard_risk": false
   },
   {
-    "id": "cli_audit_command_1e29a23c",
+    "id": "cli_audit_take_value_26c0b65a",
     "file": "src/cli/audit.rs",
-    "line": 14,
-    "decision": "match args.first().map(String::as_str) {\n        Some(\"update-db\") => update_db(args.get(1..).unwrap_or(&[])),\n        _ => fail(\"usage: sluis audit update-db [cargo|npm]\"),\n    }",
+    "line": 89,
+    "decision": "match flag {\n        \"--policy\" => options.policy = Some(PathBuf::from(value)),\n        \"--format\" => {\n            options.format = match value {\n                \"text\" => Format::Text,\n                \"json\" => Format::Json,\n                other => return Err(format!(\"unknown format `{other}`; expected text or json\")),\n            }\n        }\n        \"--port\" => {\n            options.port = value\n                .parse()\n                .map_err(|_| format!(\"invalid port: {value}\"))?;\n        }\n        \"--osv\" => options.osv = Some(endpoint(value)?),\n        _ => {\n            let (name, url) = value\n                .split_once('=')\n                .ok_or_else(|| format!(\"--upstream wants REGISTRY=URL, got `{value}`\"))?;\n            match Registry::from_name(name) {\n                Some(Registry::Cargo) => options.cargo = Some(endpoint(url)?),\n                Some(Registry::Npm) => options.npm = Some(endpoint(url)?),\n                None => return Err(format!(\"unknown registry `{name}`; expected cargo or npm\")),\n            }\n        }\n    }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
     "wildcard_risk": true
   },
   {
+    "id": "cli_audit_take_value_a5d96fdb",
+    "file": "src/cli/audit.rs",
+    "line": 92,
+    "decision": "match value {\n                \"text\" => Format::Text,\n                \"json\" => Format::Json,\n                other => return Err(format!(\"unknown format `{other}`; expected text or json\")),\n            }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_audit_take_value_9adaf355",
+    "file": "src/cli/audit.rs",
+    "line": 108,
+    "decision": "match Registry::from_name(name) {\n                Some(Registry::Cargo) => options.cargo = Some(endpoint(url)?),\n                Some(Registry::Npm) => options.npm = Some(endpoint(url)?),\n                None => return Err(format!(\"unknown registry `{name}`; expected cargo or npm\")),\n            }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_audit_parse_e097cfca",
+    "file": "src/cli/audit.rs",
+    "line": 136,
+    "decision": "let Some(flag) = pending.take()",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_audit_parse_fdf6cb8a",
+    "file": "src/cli/audit.rs",
+    "line": 140,
+    "decision": "match arg.as_str() {\n            \"-h\" | \"--help\" => return Ok(Parsed::Help),\n            \"--standalone\" => options.standalone = true,\n            \"--offline\" => options.offline = true,\n            \"-q\" | \"--quiet\" => options.quiet = true,\n            \"--policy\" => pending = Some(\"--policy\"),\n            \"--format\" => pending = Some(\"--format\"),\n            \"--port\" => pending = Some(\"--port\"),\n            \"--osv\" => pending = Some(\"--osv\"),\n            \"--upstream\" => pending = Some(\"--upstream\"),\n            flag if flag.starts_with('-') => {\n                return Err(format!(\"unknown argument for audit: {flag}\"));\n            }\n            path => options.paths.push(PathBuf::from(path)),\n        }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_audit_parse_b59caa69",
+    "file": "src/cli/audit.rs",
+    "line": 150,
+    "decision": "flag.starts_with('-')",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_audit_parse_a373dcac",
+    "file": "src/cli/audit.rs",
+    "line": 156,
+    "decision": "let Some(flag) = pending",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_audit_command_5016927e",
+    "file": "src/cli/audit.rs",
+    "line": 166,
+    "decision": "args.first().map(String::as_str) == Some(\"update-db\")",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_audit_command_46c2aa2c",
+    "file": "src/cli/audit.rs",
+    "line": 169,
+    "decision": "match parse(args) {\n        Ok(Parsed::Help) => {\n            print!(\"{HELP}\");\n            return 0;\n        }\n        Ok(Parsed::Audit(o)) => o,\n        Err(e) => return fail(&format!(\"{e}\\n\\n{HELP}\")),\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_audit_command_3089d362",
+    "file": "src/cli/audit.rs",
+    "line": 177,
+    "decision": "match run(&options) {\n        Ok(code) => code,\n        Err(e) => fail(&format!(\"could not run: {e}\")),\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_audit_run_726de5be",
+    "file": "src/cli/audit.rs",
+    "line": 187,
+    "decision": "options.paths.is_empty()",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_audit_run_ac6097d4",
+    "file": "src/cli/audit.rs",
+    "line": 193,
+    "decision": "found.is_empty()",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_audit_run_c0f1b944",
+    "file": "src/cli/audit.rs",
+    "line": 204,
+    "decision": "options.offline",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_audit_run_bcde88ed",
+    "file": "src/cli/audit.rs",
+    "line": 219,
+    "decision": "match options.format {\n        Format::Text => report::text(&report, options.quiet),\n        Format::Json => report::json(&report),\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_audit_load_policy_c355f0d7",
+    "file": "src/cli/audit.rs",
+    "line": 232,
+    "decision": "match &options.policy {\n        Some(p) => (p.clone(), true),\n        None => (PathBuf::from(\"sluis-policy.toml\"), false),\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_audit_load_policy_55e61cb6",
+    "file": "src/cli/audit.rs",
+    "line": 236,
+    "decision": "match std::fs::read_to_string(&path) {\n        Ok(text) => policy::parse(&text)\n            .map_err(|e| format!(\"{}: line {}: {}\", path.display(), e.line, e.what)),\n        Err(e) if ![e.kind() == std::io::ErrorKind::NotFound, !required].contains(&false) => {\n            Ok(Policy::default())\n        }\n        Err(e) => Err(format!(\"cannot read the policy {}: {e}\", path.display())),\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_audit_load_policy_9d755d28",
+    "file": "src/cli/audit.rs",
+    "line": 239,
+    "decision": "![e.kind() == std::io::ErrorKind::NotFound, !required].contains(&false)",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_audit_origin_4ad1d01c",
+    "file": "src/cli/audit.rs",
+    "line": 256,
+    "decision": "options.standalone",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_audit_origin_71fb6387",
+    "file": "src/cli/audit.rs",
+    "line": 261,
+    "decision": "let Some(via) = via",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_audit_via_sluis_e43ce295",
+    "file": "src/cli/audit.rs",
+    "line": 280,
+    "decision": "!sluis_dev_is_listening(port)",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_audit_explain_79c54fb4",
+    "file": "src/cli/audit.rs",
+    "line": 311,
+    "decision": "match error {\n        AuditError::Osv(OsvError::NoDatabase(what) | OsvError::Database(what)) => what,\n        AuditError::Osv(OsvError::Network(what)) => format!(\n            \"cannot reach OSV ({what}); retry, or use --offline with data from `sluis audit update-db`\"\n        ),\n        AuditError::Osv(OsvError::Status { path, status }) => {\n            format!(\"OSV answered {status} for {path}; retry, or use --offline\")\n        }\n        AuditError::Osv(other) => format!(\"OSV: {other:?}\"),\n        AuditError::Metadata(sluis_core::audit::metadata::MetaError::Network(what)) => {\n            format!(\"cannot reach the registry ({what}); retry\")\n        }\n        AuditError::Metadata(sluis_core::audit::metadata::MetaError::Status { path, status }) => {\n            format!(\"the registry answered {status} for {path}; retry\")\n        }\n        AuditError::Metadata(other) => format!(\"registry metadata: {other:?}\"),\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
     "id": "cli_audit_registries_045c1d5e",
     "file": "src/cli/audit.rs",
-    "line": 23,
+    "line": 333,
     "decision": "match args {\n        [] => Ok(Registry::ALL.to_vec()),\n        [name] => Registry::from_name(name)\n            .map(|r| vec![r])\n            .ok_or_else(|| format!(\"unknown registry `{name}`; expected cargo or npm\")),\n        _ => Err(\"update-db takes at most one registry\".to_string()),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -3602,7 +4292,7 @@
   {
     "id": "cli_audit_update_db_4f049fff",
     "file": "src/cli/audit.rs",
-    "line": 35,
+    "line": 345,
     "decision": "match registries(args) {\n        Ok(r) => r,\n        Err(e) => return fail(&e),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -3612,7 +4302,7 @@
   {
     "id": "cli_audit_update_db_ce983114",
     "file": "src/cli/audit.rs",
-    "line": 43,
+    "line": 353,
     "decision": "match db::update(&root, registry, &bulk_endpoint()) {\n            Ok(report) => println!(\n                \"sluis audit: {} advisories for {} ({} MB) in {}\",\n                report.advisories,\n                registry.name(),\n                report.bytes / 1_000_000,\n                db::ecosystem_dir(&root, registry).display()\n            ),\n            Err(e) => return fail(&format!(\"update-db {}: {e:?}\", registry.name())),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -3620,10 +4310,10 @@
     "wildcard_risk": false
   },
   {
-    "id": "cli_audit_fail_b5ee1c55",
+    "id": "cli_audit_fail_c68e9919",
     "file": "src/cli/audit.rs",
-    "line": 61,
-    "decision": "writeln!(stderr, \"sluis: {message}\").is_err()",
+    "line": 372,
+    "decision": "writeln!(stderr, \"sluis audit: {message}\").is_err()",
     "conditions": 1,
     "vectors_required": 2,
     "compiler_void": false,

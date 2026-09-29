@@ -4,6 +4,7 @@
 
 mod artifacts;
 mod audit_metadata;
+mod audit_ranges;
 mod dirs;
 mod guard;
 mod hash;
