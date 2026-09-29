@@ -1,0 +1,237 @@
+//! The policy file (E2b-S2, `docs/policy.md`): the delay, the exclusion list,
+//! the CVE threshold and the allowlist for non-registry sources, kept in git
+//! as `sluis-policy.toml`. `sluis audit` reads it standalone; the server's
+//! baseline and exclusion list (E4-S1, E4-S3) reuse this format rather than
+//! inventing a second one.
+//!
+//! Unknown tables and keys are errors, so a typo never silently disables a
+//! rule. Version ranges are stored as written and checked for shape only; the
+//! audit matches them (each ecosystem has its own range semantics).
+
+use crate::registry::Registry;
+use crate::toml::{self, Table, Value};
+
+/// The lowest advisory severity that fails an audit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Severity {
+    Low,
+    Medium,
+    High,
+    Critical,
+}
+
+/// A package (and optionally versions of it) that must not be used.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Exclusion {
+    pub registry: Registry,
+    pub name: String,
+    /// The versions excluded, in the registry's own range syntax; `None` is
+    /// every version.
+    pub versions: Option<String>,
+    pub reason: String,
+    /// `YYYY-MM-DD`.
+    pub date: String,
+}
+
+/// A locked package that is allowed to come from outside the registry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AllowedSource {
+    pub name: String,
+    /// The source as the lockfile records it.
+    pub source: String,
+    pub reason: String,
+}
+
+/// What an audit enforces. `Policy::default()` is what applies with no file:
+/// a 3-day delay, no exclusions, no allowlist, and CVEs warn only. An OSV
+/// `MAL-` advisory always fails, whatever the policy says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Policy {
+    pub delay_days: u32,
+    /// `None`: advisories are reported but never fail.
+    pub cve_threshold: Option<Severity>,
+    pub exclusions: Vec<Exclusion>,
+    pub allowed_sources: Vec<AllowedSource>,
+}
+
+impl Default for Policy {
+    #[mvl::total]
+    fn default() -> Self {
+        Policy {
+            delay_days: 3,
+            cve_threshold: None,
+            exclusions: Vec::new(),
+            allowed_sources: Vec::new(),
+        }
+    }
+}
+
+/// Why a policy file was refused: the 1-based line and what is wrong there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PolicyError {
+    pub line: usize,
+    pub what: String,
+}
+
+/// Read a policy file. The first problem is the error.
+#[mvl::total]
+pub fn parse(text: &str) -> Result<Policy, PolicyError> {
+    let tables = toml::read(text).map_err(|e| err(e.line, e.what))?;
+    let mut policy = Policy::default();
+    for table in &tables {
+        match table.name.as_str() {
+            "" => top(table, &mut policy)?,
+            "exclude" => policy.exclusions.push(exclusion(table)?),
+            "allow_source" => policy.allowed_sources.push(allowed_source(table)?),
+            other => return Err(err(table.line, format!("unknown table `{other}`"))),
+        }
+    }
+    Ok(policy)
+}
+
+#[mvl::total]
+fn err(line: usize, what: impl Into<String>) -> PolicyError {
+    PolicyError {
+        line,
+        what: what.into(),
+    }
+}
+
+#[mvl::total]
+fn top(table: &Table, policy: &mut Policy) -> Result<(), PolicyError> {
+    for field in &table.fields {
+        match (field.key.as_str(), &field.value) {
+            ("delay_days", Value::Int(days)) => {
+                policy.delay_days = u32::try_from(*days)
+                    .ok()
+                    .filter(|d| *d <= 3650)
+                    .ok_or_else(|| err(field.line, "delay_days must be 0 to 3650"))?;
+            }
+            ("cve_threshold", Value::Str(s)) => {
+                policy.cve_threshold = Some(match s.as_str() {
+                    "low" => Severity::Low,
+                    "medium" => Severity::Medium,
+                    "high" => Severity::High,
+                    "critical" => Severity::Critical,
+                    _ => {
+                        return Err(err(
+                            field.line,
+                            "cve_threshold must be low, medium, high or critical",
+                        ));
+                    }
+                });
+            }
+            ("delay_days" | "cve_threshold", _) => {
+                return Err(err(field.line, format!("wrong type for `{}`", field.key)));
+            }
+            (key, _) => return Err(err(field.line, format!("unknown key `{key}`"))),
+        }
+    }
+    Ok(())
+}
+
+#[mvl::total]
+fn exclusion(table: &Table) -> Result<Exclusion, PolicyError> {
+    check_keys(table, &["registry", "name", "versions", "reason", "date"])?;
+    let registry_name = string(table, "registry")?;
+    let registry = Registry::from_name(&registry_name)
+        .ok_or_else(|| err(table.line, "registry must be `cargo` or `npm`"))?;
+    let versions = optional_string(table, "versions")?;
+    if let Some(range) = &versions
+        && !valid_range(registry, range)
+    {
+        return Err(err(
+            table.line,
+            format!("`{range}` is not a {} version range", registry.name()),
+        ));
+    }
+    let date = match table.fields.iter().find(|f| f.key == "date") {
+        Some(f) => match &f.value {
+            Value::Date(d) => d.clone(),
+            _ => return Err(err(f.line, "date must be a date, YYYY-MM-DD")),
+        },
+        None => return Err(err(table.line, "missing `date`")),
+    };
+    Ok(Exclusion {
+        registry,
+        name: string(table, "name")?,
+        versions,
+        reason: string(table, "reason")?,
+        date,
+    })
+}
+
+#[mvl::total]
+fn allowed_source(table: &Table) -> Result<AllowedSource, PolicyError> {
+    check_keys(table, &["name", "source", "reason"])?;
+    Ok(AllowedSource {
+        name: string(table, "name")?,
+        source: string(table, "source")?,
+        reason: string(table, "reason")?,
+    })
+}
+
+/// Every key of `table` is one of `known`.
+#[mvl::total]
+fn check_keys(table: &Table, known: &[&str]) -> Result<(), PolicyError> {
+    match table
+        .fields
+        .iter()
+        .find(|f| !known.contains(&f.key.as_str()))
+    {
+        Some(f) => Err(err(f.line, format!("unknown key `{}`", f.key))),
+        None => Ok(()),
+    }
+}
+
+/// A string field that may be absent.
+#[mvl::total]
+fn optional_string(table: &Table, key: &str) -> Result<Option<String>, PolicyError> {
+    match table.fields.iter().find(|f| f.key == key) {
+        Some(f) => match &f.value {
+            Value::Str(s) if !s.is_empty() => Ok(Some(s.clone())),
+            _ => Err(err(f.line, format!("`{key}` must be a non-empty string"))),
+        },
+        None => Ok(None),
+    }
+}
+
+/// A string field that must be there.
+#[mvl::total]
+fn string(table: &Table, key: &str) -> Result<String, PolicyError> {
+    optional_string(table, key)?.ok_or_else(|| err(table.line, format!("missing `{key}`")))
+}
+
+/// Whether `range` has the shape of a version range in the registry's own
+/// syntax: cargo requirements are comma-separated comparators (`>=1.2, <2`);
+/// npm ranges are space-separated comparators, alternatives split by `||`,
+/// and `a - b` hyphen ranges.
+#[mvl::total]
+fn valid_range(registry: Registry, range: &str) -> bool {
+    let comparators: Vec<&str> = match registry {
+        Registry::Cargo => range.split(',').map(str::trim).collect(),
+        Registry::Npm => range.split("||").flat_map(str::split_whitespace).collect(),
+    };
+    !comparators.is_empty() && comparators.iter().all(|c| valid_comparator(registry, c))
+}
+
+#[mvl::total]
+fn valid_comparator(registry: Registry, comparator: &str) -> bool {
+    if matches!((registry, comparator), (Registry::Npm, "-")) {
+        return true;
+    }
+    let version = comparator.trim_start_matches(['<', '>', '=', '~', '^']);
+    let start = match registry {
+        Registry::Cargo => matches!(version.chars().next(), Some('0'..='9' | '*')),
+        Registry::Npm => matches!(
+            version.chars().next(),
+            Some('0'..='9' | '*' | 'x' | 'X' | 'v')
+        ),
+    };
+    let operator = comparator.len().saturating_sub(version.len()) <= 2;
+    start
+        && operator
+        && version
+            .chars()
+            .all(|c| matches!(c, 'a'..='z' | 'A'..='Z' | '0'..='9' | '.' | '-' | '+' | '*'))
+}

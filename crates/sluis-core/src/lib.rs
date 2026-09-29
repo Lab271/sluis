@@ -13,12 +13,14 @@ pub mod http;
 pub mod json;
 pub mod lockfile;
 pub mod model;
+pub mod policy;
 pub mod protocol;
 pub mod references;
 pub mod refusal;
 pub mod registry;
 pub mod setup;
 pub mod store;
+pub mod toml;
 pub mod verified;
 
 #[cfg(feature = "downstream")]
