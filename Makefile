@@ -47,7 +47,7 @@ coverage: ## Unit + integration test coverage report
 		echo "cargo-llvm-cov not found — install with: make tools"; \
 		exit 1; \
 	}
-	cargo llvm-cov --locked --test unit --test integration
+	cargo llvm-cov --locked --workspace --test unit --test integration
 
 ##@ Code quality
 
