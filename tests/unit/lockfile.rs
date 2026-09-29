@@ -131,6 +131,30 @@ fn cargo_lock_errors_carry_a_line_number() {
 }
 
 #[test]
+fn package_lock_audits_the_aliased_name_and_flags_unresolved_entries() {
+    let lock = r#"{"packages": {
+        "": {"name": "root"},
+        "node_modules/foo": {"name": "evil", "version": "1.0.0",
+            "resolved": "https://registry.npmjs.org/evil/-/evil-1.0.0.tgz"},
+        "node_modules/stripped": {"version": "2.0.0"},
+        "node_modules/bundled": {"version": "3.0.0", "inBundle": true}
+    }}"#;
+    let entries = ok(package_lock(lock.as_bytes()));
+    let [alias, stripped] = entries.as_slice() else {
+        unreachable!("the bundled entry is skipped: {entries:?}");
+    };
+    assert_eq!(
+        alias.name, "evil",
+        "an alias is audited as the package it is"
+    );
+    assert!(matches!(alias.source, LockSource::Registry { .. }));
+    assert_eq!(stripped.name, "stripped");
+    assert!(
+        matches!(&stripped.source, LockSource::NonRegistry { source } if source == "unresolved")
+    );
+}
+
+#[test]
 fn package_lock_fixture_flags_git_and_file_sources() {
     let lock = include_bytes!("../fixtures/lockfiles/npm/package-lock.json");
     let entries = ok(package_lock(lock));

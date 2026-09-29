@@ -408,6 +408,41 @@ fn a_failed_update_keeps_the_old_data() {
     std::fs::remove_dir_all(&root).ok();
 }
 
+#[test]
+fn a_tampered_index_or_stale_data_is_refused() {
+    let osv = FakeOsv::start(None);
+    let root = temp_root("index");
+    db::update(&root, Registry::Cargo, &osv.endpoint()).expect("update-db");
+    let only_cargo = [locked(Registry::Cargo, "evil-crate", "0.1.0")];
+    let dir = db::ecosystem_dir(&root, Registry::Cargo);
+
+    // Advisories dropped from the index would be missed silently.
+    let index = dir.join("index");
+    let text = std::fs::read_to_string(&index).expect("index");
+    std::fs::write(&index, "").expect("write");
+    let emptied = db::audit(&root, &only_cargo, None);
+    assert!(
+        matches!(&emptied, Err(OsvError::Database(m)) if m.contains("index")),
+        "{emptied:?}"
+    );
+    std::fs::write(&index, text).expect("restore");
+    assert!(db::audit(&root, &only_cargo, None).is_ok());
+
+    // Data past its age is refused.
+    let manifest = std::fs::File::options()
+        .write(true)
+        .open(dir.join("manifest"))
+        .expect("manifest");
+    let old = std::time::SystemTime::now() - Duration::from_secs(31 * 24 * 3600);
+    manifest.set_modified(old).expect("set mtime");
+    let stale = db::audit(&root, &only_cargo, None);
+    assert!(
+        matches!(&stale, Err(OsvError::Database(m)) if m.contains("days old")),
+        "{stale:?}"
+    );
+    std::fs::remove_dir_all(&root).ok();
+}
+
 // ---- publish age and hash cross-check (E2b-S4) ----
 
 const CKSUM: &str = "baf1de4339761588bc0619e3cbc0120ee582ebb74b53b4efbf79117bd2da40fd";
@@ -600,6 +635,16 @@ fn a_version_gone_upstream_fails_only_if_the_policy_says_so() {
         failures(&findings),
         [("cfg-if", &Issue::GoneUpstream { yanked: true })]
     );
+}
+
+#[test]
+fn a_hostile_package_name_is_never_sent_to_a_registry() {
+    let server = UpstreamServer::start();
+    for name in ["a b", "x\r\nHost: evil", "../cargo/x", "x?y", ""] {
+        let lock = [locked(Registry::Npm, name, "1.0.0")];
+        let result = metadata::check(&direct(&server), &lock, &Policy::default(), now());
+        assert!(matches!(result, Err(MetaError::Malformed(_))), "{name:?}");
+    }
 }
 
 #[test]
@@ -996,7 +1041,7 @@ fn json_output_is_sorted_and_stable() {
         [
             ("cfg-if", "hash"),
             ("evil-crate", "malware"),
-            ("evil-crate", "yanked"),
+            ("evil-crate", "missing"),
         ],
         "sorted by package, version, registry, rule; evil-crate isn't on the stand-in registry"
     );

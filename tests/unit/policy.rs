@@ -99,6 +99,8 @@ fn an_exclusion_needs_its_fields_and_a_valid_range() {
         ("cargo", "^0.4.1", true),
         ("cargo", "=1.0.0-rc.1", true),
         ("cargo", "*", true),
+        ("cargo", ">= 1.2", true),
+        ("npm", ">= 1.2.3", true),
         ("cargo", ">=1.2 <2", false),
         ("cargo", "1.2,", false),
         ("cargo", "latest", false),

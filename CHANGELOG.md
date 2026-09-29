@@ -24,6 +24,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
     offline from the bulk data that `sluis audit update-db` fetches, read by
     an in-tree zip (zip64) and DEFLATE reader (#59).
   - Publish age and lockfile hash cross-check against crates.io and npm (#60).
+  - Fails closed on a stripped lockfile hash, a package the registry has never
+    heard of, an npm entry without `resolved`, and (with a `cve_threshold`) an
+    advisory of unknown severity; audits an npm alias as the package it is;
+    checks package names before they go into a request; offline data is
+    verified against its manifest (index too) and refused after 30 days.
 - `sluis audit` runs as the first job of sluis's own CI, with `docs/ci.md` for
   GitHub and Forgejo Actions (#62).
 

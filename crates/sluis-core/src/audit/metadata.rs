@@ -77,6 +77,11 @@ pub enum Issue {
     /// The registry no longer lists the version, or has yanked it. Fails only
     /// if the policy's `on_yanked` is `fail`.
     GoneUpstream { yanked: bool },
+    /// The registry has no package by this name at all. Fails.
+    PackageMissing,
+    /// The lockfile records no hash for a registry entry, so nothing can be
+    /// cross-checked (a stripped `checksum` or `integrity`). Fails.
+    NoLockHash,
     /// The registry gives no publish time, so the delay can't be applied.
     NoPublishTime,
     /// The registry gives no hash to compare the lockfile's with.
@@ -135,8 +140,9 @@ pub fn evaluate(
         }
         None => issues.push((Issue::NoPublishTime, false)),
     }
-    if let Some(locked) = &entry.native_hash {
-        match &facts.native_hash {
+    match &entry.native_hash {
+        None => issues.push((Issue::NoLockHash, true)),
+        Some(locked) => match &facts.native_hash {
             Some(registry) if registry == locked => {}
             Some(registry) => issues.push((
                 Issue::HashMismatch {
@@ -146,7 +152,7 @@ pub fn evaluate(
                 true,
             )),
             None => issues.push((Issue::NoRegistryHash, false)),
-        }
+        },
     }
     issues
 }
@@ -164,6 +170,17 @@ fn asks_public_registry(registry: Registry, url: &str) -> bool {
         // registry source.
         Registry::Npm => true,
     }
+}
+
+/// Whether `name` is safe to put in a request path: the characters cargo and
+/// npm names use, and no `..`. A lockfile is untrusted input.
+#[mvl::total]
+fn is_package_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.contains("..")
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._@/-".contains(c))
 }
 
 /// What was fetched for one package.
@@ -215,6 +232,10 @@ pub fn check(
         if !metadata.contains_key(&key) {
             metadata.insert(key.clone(), fetcher.metadata(*registry, &entry.name)?);
         }
+        if let Some(Metadata::Missing) = metadata.get(&key) {
+            push(Issue::PackageMissing, true);
+            continue;
+        }
         let facts = match metadata.get(&key) {
             Some(Metadata::Index(file)) => cargo::version_facts(file, &entry.version)
                 .map_err(|e| MetaError::Malformed(format!("{}: {e:?}", entry.name)))?,
@@ -258,6 +279,11 @@ impl Fetcher {
     /// A package's metadata: the sparse index file, or the full packument.
     #[mvl::partial]
     fn metadata(&self, registry: Registry, name: &str) -> Result<Metadata, MetaError> {
+        if !is_package_name(name) {
+            return Err(MetaError::Malformed(format!(
+                "{name:?} is not a package name"
+            )));
+        }
         let (endpoint, path, headers) = match (&self.origin, registry) {
             (Origin::Direct { cargo, .. }, Registry::Cargo) => {
                 (cargo, cargo::index_path(name), Vec::new())

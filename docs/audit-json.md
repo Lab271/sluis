@@ -53,9 +53,11 @@ Rules:
 | `source` | A package comes from outside the registry (cargo `git+` or path, npm git or `file:`) and the policy has no `[[allow_source]]` for it. |
 | `excluded` | The package and version are on the policy's `[[exclude]]` list. |
 | `malware` | OSV has a `MAL-` advisory for it. Always. |
-| `advisory` | OSV has another advisory at or above `cve_threshold`; otherwise it is reported with `fails: false`. Unknown severity is reported, never failed. |
+| `advisory` | OSV has another advisory at or above `cve_threshold`; otherwise it is reported with `fails: false`. With a threshold set, an advisory of unknown severity fails; with none, it is reported. |
 | `delay` | It was published less than `delay_days` ago. |
 | `hash` | The lockfile's hash differs from the registry's. |
+| `missing` | The registry has no package by that name. |
+| `no-lock-hash` | A registry entry has no hash in the lockfile, so nothing can be cross-checked. |
 | `yanked` | The registry yanked it, or no longer lists it, and the policy says `on_yanked = "fail"`. |
 | `no-publish-time`, `no-registry-hash`, `not-checked` | Never: the registry gave no publish time or hash, or the package is from a registry the audit doesn't ask. Reported so nothing is skipped silently. |
 

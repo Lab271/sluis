@@ -31,6 +31,8 @@ the audit passes, 1 when a finding fails the policy, 2 when it couldn't run.
 
 options:
   --standalone       ask the registries directly, never a running sluis dev
+                     (without it, a sluis dev on --port is trusted for metadata
+                     and is sent the sluis token; use it in CI)
   --policy FILE      the policy (default: ./sluis-policy.toml if it exists)
   --offline          read OSV's bulk data (`sluis audit update-db`) instead of
                      asking api.osv.dev, so the dependency list stays local
@@ -227,7 +229,7 @@ fn run(options: &Options) -> Result<i32, String> {
 /// The policy from `--policy`, else `./sluis-policy.toml` if there is one,
 /// else the defaults.
 #[mvl::partial]
-#[mvl::effect(Fs)]
+#[mvl::effect(Console, Fs)]
 fn load_policy(options: &Options) -> Result<Policy, String> {
     let (path, required) = match &options.policy {
         Some(p) => (p.clone(), true),
@@ -237,6 +239,13 @@ fn load_policy(options: &Options) -> Result<Policy, String> {
         Ok(text) => policy::parse(&text)
             .map_err(|e| format!("{}: line {}: {}", path.display(), e.line, e.what)),
         Err(e) if ![e.kind() == std::io::ErrorKind::NotFound, !required].contains(&false) => {
+            // A failed write to stderr changes nothing about the audit.
+            writeln!(
+                std::io::stderr(),
+                "sluis audit: no {} found, using the default policy",
+                path.display()
+            )
+            .ok();
             Ok(Policy::default())
         }
         Err(e) => Err(format!("cannot read the policy {}: {e}", path.display())),

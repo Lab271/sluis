@@ -141,7 +141,7 @@ fn sources(locked: &[(Registry, LockfileEntry)], policy: &Policy) -> Vec<Finding
         let allowed = policy
             .allowed_sources
             .iter()
-            .any(|a| a.name == entry.name && a.source == *source);
+            .any(|a| same_name(*registry, &a.name, &entry.name) && a.source == *source);
         if !allowed {
             out.push(Finding {
                 rule: "source",
@@ -157,13 +157,39 @@ fn sources(locked: &[(Registry, LockfileEntry)], policy: &Policy) -> Vec<Finding
     out
 }
 
+/// Whether two names are the same package: cargo treats `-` and `_` as one
+/// and ignores case; npm names are exact.
+#[mvl::total]
+fn same_name(registry: Registry, a: &str, b: &str) -> bool {
+    match registry {
+        Registry::Cargo => a
+            .chars()
+            .map(|c| {
+                if c == '_' {
+                    '-'
+                } else {
+                    c.to_ascii_lowercase()
+                }
+            })
+            .eq(b.chars().map(|c| {
+                if c == '_' {
+                    '-'
+                } else {
+                    c.to_ascii_lowercase()
+                }
+            })),
+        Registry::Npm => a == b,
+    }
+}
+
 /// A package on the policy's exclusion list fails.
 #[mvl::total]
 fn exclusions(locked: &[(Registry, LockfileEntry)], policy: &Policy) -> Vec<Finding> {
     let mut out = Vec::new();
     for (registry, entry) in locked {
         for excluded in &policy.exclusions {
-            let named = excluded.registry == *registry && excluded.name == entry.name;
+            let named =
+                excluded.registry == *registry && same_name(*registry, &excluded.name, &entry.name);
             let in_range = excluded
                 .versions
                 .as_deref()
@@ -244,6 +270,16 @@ fn fact(found: &metadata::MetaFinding) -> Finding {
                 "no longer in the registry".to_string()
             },
             "move to a version the registry still lists".to_string(),
+        ),
+        Issue::PackageMissing => (
+            "missing",
+            "the registry has no package by this name".to_string(),
+            "check the name: a package the registry never heard of may be a substituted or private one".to_string(),
+        ),
+        Issue::NoLockHash => (
+            "no-lock-hash",
+            "the lockfile records no hash for it, so nothing can be cross-checked".to_string(),
+            "regenerate the lockfile from a trusted source".to_string(),
         ),
         Issue::NoPublishTime => (
             "no-publish-time",

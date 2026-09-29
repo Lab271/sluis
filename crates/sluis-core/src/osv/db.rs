@@ -4,8 +4,8 @@
 //! Per ecosystem, `<root>/<ecosystem>/` holds `all.zip` (OSV's download), an
 //! `index` (`package<TAB>advisory id`, built once by `update-db`, so an audit
 //! reads only the advisories that name its packages) and a `manifest` with
-//! the archive's SHA-256. An audit checks the archive against the manifest
-//! before trusting it; `update-db` checks every entry's CRC-32 when it builds
+//! the SHA-256 of both. An audit checks them against the manifest before
+//! trusting them, and refuses data older than [`MAX_AGE`]; `update-db` checks every entry's CRC-32 when it builds
 //! the index. Missing or mismatched data is an error, never "no advisories".
 
 use std::collections::BTreeMap;
@@ -32,6 +32,10 @@ use std::time::Duration;
 pub fn default_root() -> Option<PathBuf> {
     dirs::store_dir().map(|p| p.join("osv"))
 }
+
+/// Data older than this is refused: an audit against it could miss what was
+/// published since.
+const MAX_AGE: Duration = Duration::from_secs(30 * 24 * 3600);
 
 /// One ecosystem's directory under `root`.
 #[mvl::total]
@@ -73,14 +77,25 @@ pub fn update(root: &Path, registry: Registry, endpoint: &Endpoint) -> Result<Re
     fs::create_dir_all(&staging).map_err(|e| db_error("create", e))?;
     fs::write(staging.join("all.zip"), &response.body).map_err(|e| db_error("write", e))?;
     let advisories = build_index(&staging, registry)?;
+    let index = fs::read(staging.join("index")).map_err(|e| db_error("read index", e))?;
     let manifest = format!(
-        "sha256 = \"{}\"\nadvisories = {advisories}\nlast_modified = \"{}\"\n",
+        "sha256 = \"{}\"\nindex_sha256 = \"{}\"\nadvisories = {advisories}\nlast_modified = \"{}\"\n",
         Sha256::of(&response.body).hex(),
+        Sha256::of(&index).hex(),
         last_modified.replace(['"', '\\', '\n', '\r'], "")
     );
     fs::write(staging.join("manifest"), manifest).map_err(|e| db_error("write", e))?;
-    fs::remove_dir_all(&dir).ok();
-    fs::rename(&staging, &dir).map_err(|e| db_error("replace", e))?;
+    // Move the old data aside first, so a failed swap can put it back.
+    let old = dir.with_extension("old");
+    fs::remove_dir_all(&old).ok();
+    let had_old = fs::rename(&dir, &old).is_ok();
+    if let Err(e) = fs::rename(&staging, &dir) {
+        if had_old {
+            fs::rename(&old, &dir).ok();
+        }
+        return Err(db_error("replace", e));
+    }
+    fs::remove_dir_all(&old).ok();
     Ok(Report {
         advisories,
         bytes: response.body.len(),
@@ -188,18 +203,35 @@ impl Db {
             ))
         };
         let manifest = fs::read_to_string(dir.join("manifest")).map_err(|_| missing())?;
-        let expected = toml::read(&manifest)
+        let field = |name: &str| -> Result<String, OsvError> {
+            toml::read(&manifest)
+                .ok()
+                .and_then(|tables| tables.into_iter().next())
+                .and_then(|t| {
+                    t.fields
+                        .into_iter()
+                        .find_map(|f| match (f.key.as_str() == name, f.value) {
+                            (true, toml::Value::Str(hex)) => Some(hex),
+                            _ => None,
+                        })
+                })
+                .ok_or_else(|| {
+                    OsvError::Database(format!("{}: unreadable manifest", dir.display()))
+                })
+        };
+        let expected = field("sha256")?;
+        let expected_index = field("index_sha256")?;
+        let age = fs::metadata(dir.join("manifest"))
+            .and_then(|m| m.modified())
             .ok()
-            .and_then(|tables| tables.into_iter().next())
-            .and_then(|t| {
-                t.fields
-                    .into_iter()
-                    .find_map(|f| match (f.key.as_str(), f.value) {
-                        ("sha256", toml::Value::Str(hex)) => Some(hex),
-                        _ => None,
-                    })
-            })
-            .ok_or_else(|| OsvError::Database(format!("{}: unreadable manifest", dir.display())))?;
+            .and_then(|t| t.elapsed().ok());
+        if age.is_some_and(|a| a > MAX_AGE) {
+            return Err(OsvError::Database(format!(
+                "{} is over {} days old; run `sluis audit update-db`",
+                dir.display(),
+                MAX_AGE.as_secs() / 86_400
+            )));
+        }
         let zip_path = dir.join("all.zip");
         let file = File::open(&zip_path).map_err(|_| missing())?;
         let actual = Sha256::of_reader(&file).map_err(|e| db_error("read all.zip", e))?;
@@ -217,6 +249,12 @@ impl Db {
             .collect();
         let mut index: BTreeMap<String, Vec<String>> = BTreeMap::new();
         let text = fs::read_to_string(dir.join("index")).map_err(|_| missing())?;
+        if Sha256::of(text.as_bytes()).hex() != expected_index {
+            return Err(OsvError::Database(format!(
+                "{}/index doesn't match its manifest; run `sluis audit update-db`",
+                dir.display()
+            )));
+        }
         for line in text.lines() {
             if let Some((name, id)) = line.split_once('\t') {
                 index

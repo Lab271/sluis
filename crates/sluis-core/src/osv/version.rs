@@ -101,7 +101,12 @@ pub fn affects(advisory: &Value, ecosystem: &str, name: &str, version: &str) -> 
             .and_then(Value::as_str)
             == Some(ecosystem)
             && package.and_then(|p| p.get("name")).and_then(Value::as_str) == Some(name);
-        is_it && (lists(entry, version) || target.as_ref().is_some_and(|t| in_ranges(entry, t)))
+        // A version that doesn't parse can't be placed in a range: fail closed.
+        is_it
+            && (lists(entry, version)
+                || target
+                    .as_ref()
+                    .map_or_else(|| has_ranges(entry), |t| in_ranges(entry, t)))
     })
 }
 
@@ -111,6 +116,16 @@ fn lists(entry: &Value, version: &str) -> bool {
         Some(Value::Array(versions)) => versions.iter().any(|v| v.as_str() == Some(version)),
         _ => false,
     }
+}
+
+#[mvl::total]
+fn has_ranges(entry: &Value) -> bool {
+    matches!(entry.get("ranges"), Some(Value::Array(r)) if r.iter().any(|range| {
+        matches!(
+            range.get("type").and_then(Value::as_str),
+            Some("SEMVER" | "ECOSYSTEM")
+        )
+    }))
 }
 
 #[mvl::total]

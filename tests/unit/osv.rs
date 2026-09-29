@@ -52,9 +52,10 @@ fn a_cve_fails_at_or_above_the_threshold_only() {
 }
 
 #[test]
-fn an_unknown_severity_is_reported_never_passed_silently() {
+fn an_unknown_severity_fails_once_a_threshold_is_set() {
     let unknown = advisory("GHSA-x", None, false);
-    assert_eq!(judge(&unknown, Some(Severity::Low)), Verdict::Reported);
+    assert_eq!(judge(&unknown, Some(Severity::Low)), Verdict::Fails);
+    assert_eq!(judge(&unknown, None), Verdict::Reported);
 }
 
 #[test]

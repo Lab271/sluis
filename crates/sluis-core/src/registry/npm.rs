@@ -182,14 +182,27 @@ pub fn package_lock(bytes: &[u8]) -> Result<Vec<LockfileEntry>, LockError> {
     };
     let mut entries = Vec::new();
     for (key, package) in packages {
-        let Some(name) = key.rsplit_once("node_modules/").map(|(_, n)| n) else {
+        let Some(key_name) = key.rsplit_once("node_modules/").map(|(_, n)| n) else {
             continue;
         };
         let field = |f: &str| package.get(f).and_then(Value::as_str);
+        // An aliased entry is installed under the key but is the package in `name`.
+        let name = field("name").unwrap_or(key_name);
+        let version = field("version").unwrap_or("");
         let Some(resolved) = field("resolved") else {
+            if matches!(package.get("inBundle"), Some(Value::Bool(true))) {
+                continue;
+            }
+            entries.push(LockfileEntry {
+                name: name.to_string(),
+                version: version.to_string(),
+                native_hash: None,
+                source: LockSource::NonRegistry {
+                    source: "unresolved".to_string(),
+                },
+            });
             continue;
         };
-        let version = field("version").unwrap_or("");
         let is_link = matches!(package.get("link"), Some(Value::Bool(true)));
         if [is_link, !resolved.starts_with(REGISTRY_PREFIX)].contains(&true) {
             entries.push(LockfileEntry {

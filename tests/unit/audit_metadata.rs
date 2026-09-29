@@ -45,8 +45,15 @@ fn facts(published_at: Option<i64>, registry: Option<NativeHash>, yanked: bool) 
 #[test]
 fn the_delay_is_exclusive_of_its_own_boundary() {
     let policy = Policy::default(); // 3 days
-    let e = entry(None);
-    let at = |age: i64| evaluate(&e, Some(&facts(Some(NOW - age), None, false)), &policy, NOW);
+    let e = entry(Some(hash(&a())));
+    let at = |age: i64| {
+        evaluate(
+            &e,
+            Some(&facts(Some(NOW - age), Some(hash(&a())), false)),
+            &policy,
+            NOW,
+        )
+    };
     assert_eq!(at(3 * DAY), []);
     assert_eq!(at(4 * DAY), []);
     let young = at(3 * DAY - 1);
@@ -62,7 +69,12 @@ fn the_delay_is_exclusive_of_its_own_boundary() {
         ..Policy::default()
     };
     assert_eq!(
-        evaluate(&e, Some(&facts(Some(NOW), None, false)), &none, NOW),
+        evaluate(
+            &e,
+            Some(&facts(Some(NOW), Some(hash(&a())), false)),
+            &none,
+            NOW
+        ),
         []
     );
 }
@@ -107,15 +119,24 @@ fn hashes_are_compared_only_when_both_sides_have_one() {
         &policy,
         NOW,
     );
-    assert_eq!(nothing_locked, []);
+    assert_eq!(
+        nothing_locked,
+        [(Issue::NoLockHash, true)],
+        "a stripped lockfile hash fails, it doesn't skip the cross-check"
+    );
 }
 
 #[test]
 fn missing_facts_are_reported_never_passed_silently() {
     let policy = Policy::default();
-    let e = entry(None);
+    let e = entry(Some(hash(&a())));
     assert_eq!(
-        evaluate(&e, Some(&facts(None, None, false)), &policy, NOW),
+        evaluate(
+            &e,
+            Some(&facts(None, Some(hash(&a())), false)),
+            &policy,
+            NOW
+        ),
         [(Issue::NoPublishTime, false)]
     );
     let strict = Policy {
@@ -132,7 +153,7 @@ fn missing_facts_are_reported_never_passed_silently() {
     );
     let yanked = evaluate(
         &e,
-        Some(&facts(Some(NOW - 30 * DAY), None, true)),
+        Some(&facts(Some(NOW - 30 * DAY), Some(hash(&a())), true)),
         &strict,
         NOW,
     );

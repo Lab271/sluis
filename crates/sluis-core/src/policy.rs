@@ -219,36 +219,9 @@ fn string(table: &Table, key: &str) -> Result<String, PolicyError> {
     optional_string(table, key)?.ok_or_else(|| err(table.line, format!("missing `{key}`")))
 }
 
-/// Whether `range` has the shape of a version range in the registry's own
-/// syntax: cargo requirements are comma-separated comparators (`>=1.2, <2`);
-/// npm ranges are space-separated comparators, alternatives split by `||`,
-/// and `a - b` hyphen ranges.
+/// Whether `range` is a version range in the registry's own syntax, as the
+/// audit will read it.
 #[mvl::total]
 fn valid_range(registry: Registry, range: &str) -> bool {
-    let comparators: Vec<&str> = match registry {
-        Registry::Cargo => range.split(',').map(str::trim).collect(),
-        Registry::Npm => range.split("||").flat_map(str::split_whitespace).collect(),
-    };
-    !comparators.is_empty() && comparators.iter().all(|c| valid_comparator(registry, c))
-}
-
-#[mvl::total]
-fn valid_comparator(registry: Registry, comparator: &str) -> bool {
-    if matches!((registry, comparator), (Registry::Npm, "-")) {
-        return true;
-    }
-    let version = comparator.trim_start_matches(['<', '>', '=', '~', '^']);
-    let start = match registry {
-        Registry::Cargo => matches!(version.chars().next(), Some('0'..='9' | '*')),
-        Registry::Npm => matches!(
-            version.chars().next(),
-            Some('0'..='9' | '*' | 'x' | 'X' | 'v')
-        ),
-    };
-    let operator = comparator.len().saturating_sub(version.len()) <= 2;
-    start
-        && operator
-        && version
-            .chars()
-            .all(|c| matches!(c, 'a'..='z' | 'A'..='Z' | '0'..='9' | '.' | '-' | '+' | '*'))
+    crate::audit::ranges::readable(registry, range)
 }

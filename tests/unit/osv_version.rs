@@ -108,3 +108,14 @@ fn an_unreadable_range_errs_on_the_side_of_affected() {
     );
     assert!(!affects(&doc("{}"), "npm", "p", "1.0.0"));
 }
+
+#[test]
+fn a_version_that_does_not_parse_is_affected_by_any_range() {
+    let ranged = doc(r#"{"affected":[{"package":{"ecosystem":"npm","name":"x"},
+            "ranges":[{"type":"SEMVER","events":[{"introduced":"0"},{"fixed":"1.0.0"}]}]}]}"#);
+    assert!(affects(&ranged, "npm", "x", "not-a-version"));
+    assert!(!affects(&ranged, "npm", "x", "1.0.0"));
+    let git_only = doc(r#"{"affected":[{"package":{"ecosystem":"npm","name":"x"},
+            "ranges":[{"type":"GIT","events":[{"introduced":"0"}]}]}]}"#);
+    assert!(!affects(&git_only, "npm", "x", "not-a-version"));
+}

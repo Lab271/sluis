@@ -133,6 +133,8 @@ fn lower(registry: Registry, op: Op, term: &str) -> Option<Vec<Bound>> {
         return Some(Vec::new());
     };
     let op = match (op, registry) {
+        // `1.2.*` is `~1.2` in cargo, not a caret.
+        (Op::Bare, Registry::Cargo) if term.contains('*') => Op::Tilde,
         (Op::Bare, Registry::Cargo) => Op::Caret,
         (Op::Bare, Registry::Npm) => Op::Eq,
         (other, _) => other,
@@ -237,6 +239,16 @@ fn npm_alternative(alternative: &str) -> Option<Vec<Bound>> {
         all.extend(lower(Registry::Npm, op, term)?);
     }
     Some(all)
+}
+
+/// Whether `range` is one this module can read, in `registry`'s syntax: what
+/// [`matches`] would otherwise treat as matching everything.
+#[mvl::total]
+pub fn readable(registry: Registry, range: &str) -> bool {
+    match registry {
+        Registry::Cargo => cargo_bounds(range).is_some(),
+        Registry::Npm => range.split("||").all(|a| npm_alternative(a).is_some()),
+    }
 }
 
 /// Whether `version` is in `range`, in `registry`'s syntax. A range or

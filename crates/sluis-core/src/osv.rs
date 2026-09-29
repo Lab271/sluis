@@ -97,7 +97,6 @@ pub enum Verdict {
     /// The audit fails.
     Fails,
     /// Shown, but doesn't fail: below the threshold, or no threshold set.
-    /// An advisory of unknown severity is always this.
     Reported,
     /// Withdrawn: not shown.
     Ignored,
@@ -115,7 +114,8 @@ pub struct Finding {
 
 /// The rules: a withdrawn advisory is ignored; `MAL-` (malware) always fails;
 /// otherwise an advisory fails at or above the threshold, and is reported
-/// below it, with no threshold, or when its severity is unknown.
+/// below it or with no threshold. With a threshold set, an unknown severity
+/// fails too: an unlabelled advisory can't be shown to be below it.
 #[mvl::total]
 pub fn judge(advisory: &Advisory, threshold: Option<Severity>) -> Verdict {
     if advisory.withdrawn {
@@ -126,6 +126,7 @@ pub fn judge(advisory: &Advisory, threshold: Option<Severity>) -> Verdict {
     }
     match (advisory.severity, threshold) {
         (Some(severity), Some(threshold)) if severity >= threshold => Verdict::Fails,
+        (None, Some(_)) => Verdict::Fails,
         _ => Verdict::Reported,
     }
 }
