@@ -177,12 +177,14 @@ impl References {
                 }
                 _ => None,
             },
-            Registry::Npm => npm::packument_name(rest).and_then(|package| {
-                json::parse(body)
-                    .ok()
-                    .and_then(|doc| npm::tarball_integrities(&doc).ok())
-                    .map(|e| (package, e))
-            }),
+            Registry::Npm => {
+                let package = npm::packument_name(rest);
+                package.zip(
+                    json::parse(body)
+                        .ok()
+                        .and_then(|doc| npm::tarball_integrities(&doc).ok()),
+                )
+            }
         };
         let Some((package, entries)) = entries else {
             return;

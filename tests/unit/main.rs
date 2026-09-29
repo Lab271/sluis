@@ -2,12 +2,16 @@
 //! One module per area next to this file (`tests/unit/<area>.rs`); cargo
 //! discovers `tests/unit/main.rs` as the test target `unit`. No `mod.rs`.
 
+mod artifacts;
+mod dirs;
 mod guard;
 mod hash;
 mod http;
+mod json;
 mod layers;
 mod lockfile;
 mod mcdc;
+mod references;
 mod refusal;
 mod registry;
 mod setup;
