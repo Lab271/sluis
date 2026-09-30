@@ -2382,7 +2382,7 @@
   {
     "id": "http_client_get_acbcf22d",
     "file": "crates/sluis-core/src/http/client.rs",
-    "line": 322,
+    "line": 323,
     "decision": "let Some(conn) = self.take(&key)",
     "conditions": 1,
     "vectors_required": 2,
@@ -2392,7 +2392,7 @@
   {
     "id": "http_client_get_3a37ce00",
     "file": "crates/sluis-core/src/http/client.rs",
-    "line": 323,
+    "line": 324,
     "decision": "match self.exchange(conn, &key, host, path, headers, limits) {\n                Ok(response) => return Ok(response),\n                // An idle connection can be closed under us; that says\n                // nothing about the origin. Once more on a fresh one.\n                Err(FetchError::Io(_)) => {}\n                Err(other) => return Err(other),\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -2402,7 +2402,7 @@
   {
     "id": "http_client_take_67c35bfb",
     "file": "crates/sluis-core/src/http/client.rs",
-    "line": 339,
+    "line": 340,
     "decision": "let Some(candidate) = conns.pop()",
     "conditions": 1,
     "vectors_required": 2,
@@ -2412,7 +2412,7 @@
   {
     "id": "http_client_take_345bc0de",
     "file": "crates/sluis-core/src/http/client.rs",
-    "line": 340,
+    "line": 341,
     "decision": "candidate.since.elapsed() < IDLE_TTL",
     "conditions": 1,
     "vectors_required": 2,
@@ -2422,7 +2422,7 @@
   {
     "id": "http_client_connect_e73a58eb",
     "file": "crates/sluis-core/src/http/client.rs",
-    "line": 356,
+    "line": 357,
     "decision": "match tls {\n            Some(tls) => Conn::Tls(Box::new(tls.connect(host, sock).map_err(FetchError::Tls)?)),\n            None => Conn::Plain(sock),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -2432,7 +2432,7 @@
   {
     "id": "http_client_exchange_45377a71",
     "file": "crates/sluis-core/src/http/client.rs",
-    "line": 389,
+    "line": 390,
     "decision": "let (true, true) = (reusable, reader.buffer().is_empty())",
     "conditions": 1,
     "vectors_required": 2,
@@ -2442,7 +2442,7 @@
   {
     "id": "http_client_put_bcfd5119",
     "file": "crates/sluis-core/src/http/client.rs",
-    "line": 402,
+    "line": 403,
     "decision": "conns.len() < MAX_IDLE_PER_ORIGIN",
     "conditions": 1,
     "vectors_required": 2,

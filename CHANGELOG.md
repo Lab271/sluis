@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- Follow-ups from spike 005 (#17): layer 3 no longer rewrites an unchanged
+  metadata copy (#81) and its cache store no longer fsyncs (#82); layer 1 asks
+  for metadata gzip-compressed (#83), leaves a registry that stopped answering
+  alone for 30 s and answers from the mirror meanwhile (#84), treats metadata
+  confirmed within `metadata-ttl-secs` (default 30) as current and revalidates
+  once however many clients ask (#85), and keeps idle connections 60 s (#86).
+
 ## [0.4.0] - 2026-09-30
 
 ### Added
