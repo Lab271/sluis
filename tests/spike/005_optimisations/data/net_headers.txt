@@ -1,0 +1,92 @@
+### https://index.crates.io/it/oa/itoa
+HTTP/2 200 
+x-amz-request-id: NG3RHZVEVAZ909GT
+x-amz-id-2: pwYpgKENjikbvKrx1XAVbvN/84AkbbRGnYCShTyYxnmN0G/mqGgbOWhSpBxkpbcfhCSmUGNKT65IeViyRZbdklE5hTSf4S1F
+server: AmazonS3
+last-modified: Fri, 20 Mar 2026 00:12:38 GMT
+etag: "ea8494d560f1b8174443495b370e272f"
+x-amz-version-id: dP_lxhb11lA7meKPhfUhT7SBosd2KzLg
+cache-control: public,max-age=600
+content-type: text/plain
+x-amz-server-side-encryption: AES256
+accept-ranges: bytes
+date: Wed, 30 Sep 2026 08:43:25 GMT
+via: 1.1 varnish
+age: 506
+x-served-by: cache-ams-eham8680054-AMS
+x-cache: HIT
+x-cache-hits: 2
+x-timer: S1790757806.864897,VS0,VE0
+content-length: 9473
+
+### https://static.crates.io/crates/itoa/itoa-1.0.18.crate
+HTTP/2 200 
+content-type: application/gzip
+etag: "e46a3fc53950ca8571c6b5dced7f9552"
+x-amz-id-2: 8u7Zmpt2xgWIBJ23cwVF+LDX/OKT6IhWFfox/OUTuFpFtORWYkK4smrxjm/HXom8pFypYeydMyaGxBwhN2QKWEGP5vdgkGIO
+x-amz-request-id: 7PH816NXKPHX7ZR2
+server: AmazonS3
+date: Tue, 29 Sep 2026 23:09:40 GMT
+x-amz-replication-status: COMPLETED
+x-amz-server-side-encryption: AES256
+last-modified: Sun, 28 Jun 2026 17:55:52 GMT
+x-cache-hits: 1156
+x-amz-version-id: YBrg4mRCBXOv_iFCVPVw694IOcrVTMwa
+accept-ranges: bytes
+cache-control: public,max-age=31536000,immutable
+age: 34429
+x-cache: HIT
+x-served-by: cache-ams-eham8680031-AMS
+content-length: 15935
+
+### https://registry.npmjs.org/ms
+HTTP/2 200 
+date: Wed, 30 Sep 2026 08:43:28 GMT
+content-type: application/json
+set-cookie: __cf_bm=s08fMgLz1Ke5ow6MbmpQI8jKpbRGPkT6Vcg81Jhfjd8-1790757808.0984902-1.0.1.1-F_IKtO7HdyxlzJqVO6ebAMFCIQtHhHP2ktXaOGLrgywcXjtDU5Vabi80ffXVDEPvNk.ME_J9vc261o36A98Nqt8LUmSFQtJeoOTXnslkLOCjQTKnNqw8QDGAxYvt66bN; HttpOnly; SameSite=None; Secure; Path=/; Domain=npmjs.org; Expires=Wed, 30 Sep 2026 09:13:28 GMT
+set-cookie: _cfuvid=.U7okXqHQEE4rfLAF9sn7xsJVcPekP_sHsqTHzbDhcs-1790757808.0984902-1.0.1.1-WgkzBpDvT3M3yyeon2fmGv3AVnVxPZs1tnfEM3JZlVU; HttpOnly; SameSite=None; Secure; Path=/; Domain=npmjs.org
+cf-ray: a431f0ac9b376609-AMS
+cf-cache-status: HIT
+etag: W/"a53858f0f0359f946b2e38d52e95c0d9"
+access-control-allow-origin: *
+age: 149
+cache-control: public, max-age=300
+last-modified: Mon, 08 Sep 2025 19:56:55 GMT
+server: cloudflare
+vary: accept-encoding, accept
+content-encoding: gzip
+
+### https://registry.npmjs.org/ms/-/ms-2.1.3.tgz
+HTTP/2 200 
+date: Wed, 30 Sep 2026 08:43:29 GMT
+content-type: application/octet-stream
+content-length: 2967
+set-cookie: __cf_bm=WvMoF3FMHQJiaOOkjFTQ0rsOB42UZxHXzGh.96NonpQ-1790757809.226609-1.0.1.1-1JHDlnI.ORasp80kBXagyk6aKrnLxhZ_YdAda1eu9NyK5lGGtycVGt9IpCd3lXAY8OHmPfp7uS32zcIO5svDUBf2JDj_2NJMTGupMbGjUGIMvj9SsY.W114z_ok1BxBk; HttpOnly; SameSite=None; Secure; Path=/; Domain=npmjs.org; Expires=Wed, 30 Sep 2026 09:13:29 GMT
+set-cookie: _cfuvid=iYvkHe92DCeqGywBBiNUWM3HinR_Ps_08kbe_v_qKko-1790757809.226609-1.0.1.1-qTqif7gCDWJQXUTC5TQ8lG8gDVAUfSfMyP1pRXPbJy8; HttpOnly; SameSite=None; Secure; Path=/; Domain=npmjs.org
+cf-ray: a431f0b3a93efac0-AMS
+cf-cache-status: HIT
+accept-ranges: bytes
+access-control-allow-origin: *
+age: 2074489
+cache-control: public, immutable, max-age=31557600
+etag: "a50e4bf82f754914316bfca3dfbcf352"
+last-modified: Tue, 08 Dec 2020 13:54:40 GMT
+server: cloudflare
+
+### npm corgi
+HTTP/2 200 
+date: Wed, 30 Sep 2026 08:43:30 GMT
+content-type: application/vnd.npm.install-v1+json
+set-cookie: __cf_bm=VJ6dNZUdPUmvLcuZrCJVjyiiUUTAQrz536EYBCDr.rc-1790757810.3553991-1.0.1.1-h5JY_efr32fmRiUMJBKzkFh.Rkbcb3MqK2JFah0hzsirTW_GksCnG1NGjPB8pbpIvKF2tv4Dhzi902o6yLWvAyHqW.ymfMBZQn0rrWbxt.IwWhMTuRZ0ZcLfkbglTnp2; HttpOnly; SameSite=None; Secure; Path=/; Domain=npmjs.org; Expires=Wed, 30 Sep 2026 09:13:30 GMT
+set-cookie: _cfuvid=fG306NyJ8Pzqd7MpkM6YCNak0POu96VOUldN7jnaOAs-1790757810.3553991-1.0.1.1-KuUcnUljzTQycoz5sjVKhbT4a5WhCgErsVwcuvb9dIU; HttpOnly; SameSite=None; Secure; Path=/; Domain=npmjs.org
+cf-ray: a431f0babf4ab823-AMS
+cf-cache-status: HIT
+etag: W/"9a1e5161eccc0b29cda3f3743e1c9d9d"
+access-control-allow-origin: *
+age: 4
+cache-control: public, max-age=300
+last-modified: Mon, 08 Sep 2025 19:56:55 GMT
+server: cloudflare
+vary: accept-encoding, accept
+content-encoding: gzip
+

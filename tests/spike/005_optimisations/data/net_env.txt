@@ -1,0 +1,6 @@
+curl: curl 8.7.1 (x86_64-apple-darwin25.0) libcurl/8.7.1 (SecureTransport) LibreSSL/3.3.6 zlib/1.2.12 nghttp2/1.68.1
+date: 2026-09-30T08:42:28Z
+uname: Darwin 25.6.0 arm64
+openssl: OpenSSL 3.6.4 25 Aug 2026 (Library: OpenSSL 3.6.4 25 Aug 2026)
+http3 support in this curl:
+0

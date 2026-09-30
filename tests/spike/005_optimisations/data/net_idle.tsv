@@ -1,0 +1,11 @@
+host idle_s outcome
+index.crates.io 10 alive_200
+index.crates.io 20 alive_200
+index.crates.io 40 alive_200
+index.crates.io 65 alive_200
+index.crates.io 95 alive_200
+registry.npmjs.org 10 alive_200
+registry.npmjs.org 20 alive_200
+registry.npmjs.org 40 alive_200
+registry.npmjs.org 65 alive_200
+registry.npmjs.org 95 alive_200

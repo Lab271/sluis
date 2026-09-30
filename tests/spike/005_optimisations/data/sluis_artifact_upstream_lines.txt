@@ -1,0 +1,5 @@
+# cold: index file, then the crate; then a NEW layer 3 (empty store) asks for the crate again
+cold   200 https://index.crates.io:443/it/oa/itoa
+cold   200 https://static.crates.io:443/crates/itoa/itoa-1.0.18.crate
+warm-mirror, empty layer 3 store: 304 https://index.crates.io:443/it/oa/itoa
+same layer 3 again (its store answers): 0 upstream fetches

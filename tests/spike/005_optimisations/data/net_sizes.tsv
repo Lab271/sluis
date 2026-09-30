@@ -1,0 +1,13 @@
+object variant requested coding size total_time code
+index_tokio full identity identity 832837 0.117702 200
+packument_typescript full identity identity 15735824 1.063130 200
+packument_typescript corgi identity identity 8709910 0.666040 200
+index_tokio full gzip identity 832837 0.096708 200
+packument_typescript full gzip gzip 2013715 0.312439 200
+packument_typescript corgi gzip gzip 1692948 0.231811 200
+index_tokio full br identity 832837 0.095955 200
+packument_typescript full br identity 15735824 1.111731 200
+packument_typescript corgi br br 1643298 0.260072 200
+index_tokio full zstd identity 832837 0.105336 200
+packument_typescript full zstd identity 15735824 1.186978 200
+packument_typescript corgi zstd identity 8709910 0.688980 200

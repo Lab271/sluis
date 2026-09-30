@@ -1,0 +1,25 @@
+diff --git a/crates/sluis-core/src/store.rs b/crates/sluis-core/src/store.rs
+index 7be47cc..645eadd 100644
+--- a/crates/sluis-core/src/store.rs
++++ b/crates/sluis-core/src/store.rs
+@@ -252,7 +252,10 @@ impl Store {
+             }
+             return written;
+         }
+-        File::open(parent)?.sync_all()
++        // Spike 005 experiment: no fsync of the directory; write_synced below
++        // doesn't sync the file either. Every read re-hashes, so a torn blob
++        // after a crash is refused and fetched again, never served.
++        Ok(())
+     }
+ 
+     #[mvl::total]
+@@ -276,7 +279,7 @@ fn write_synced(path: &Path, bytes: &[u8]) -> io::Result<()> {
+         .mode(0o600)
+         .open(path)?;
+     file.write_all(bytes)?;
+-    file.sync_all()
++    Ok(())
+ }
+ 
+ #[mvl::partial]

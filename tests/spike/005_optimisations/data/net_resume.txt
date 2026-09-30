@@ -1,0 +1,33 @@
+### index.crates.io tls1_3 saved-session
+New, TLSv1.3, Cipher is TLS_AES_128_GCM_SHA256
+    Protocol  : TLSv1.3
+    Max Early Data: 8192
+Reused, TLSv1.3, Cipher is TLS_AES_128_GCM_SHA256
+Early data was not sent
+    Protocol  : TLSv1.3
+    Max Early Data: 8192
+### index.crates.io tls1_2 saved-session
+New, TLSv1.2, Cipher is ECDHE-RSA-CHACHA20-POLY1305
+    Protocol  : TLSv1.2
+Reused, TLSv1.2, Cipher is ECDHE-RSA-CHACHA20-POLY1305
+    Protocol  : TLSv1.2
+### static.crates.io tls1_3 saved-session
+New, TLSv1.3, Cipher is TLS_AES_128_GCM_SHA256
+    Protocol  : TLSv1.3
+    Max Early Data: 8192
+Reused, TLSv1.3, Cipher is TLS_AES_128_GCM_SHA256
+Early data was not sent
+    Protocol  : TLSv1.3
+    Max Early Data: 8192
+### static.crates.io tls1_2 saved-session
+New, TLSv1.2, Cipher is ECDHE-RSA-CHACHA20-POLY1305
+    Protocol  : TLSv1.2
+Reused, TLSv1.2, Cipher is ECDHE-RSA-CHACHA20-POLY1305
+    Protocol  : TLSv1.2
+### registry.npmjs.org tls1_3 saved-session
+New, (NONE), Cipher is (NONE)
+### registry.npmjs.org tls1_2 saved-session
+New, TLSv1.2, Cipher is ECDHE-ECDSA-CHACHA20-POLY1305
+    Protocol  : TLSv1.2
+Reused, TLSv1.2, Cipher is ECDHE-ECDSA-CHACHA20-POLY1305
+    Protocol  : TLSv1.2
