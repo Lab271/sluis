@@ -84,7 +84,7 @@ Both ecosystems carry publish times in the metadata the gate fetches anyway: car
 3. **A minimal control plane** next to the read-only data plane (ADR-0008): only machine calls for now, starting with audit-log upload. E7 completes it.
 4. **Layer 1 mirror.** Fetch once, keep a raw mirror, upstream keep-alive (finding 9). **Keep what's used**, and an upstream deletion is a signal, not a delete (spec 002, Req 7). **Recall overrides retention:** a recalled or blocked artifact is kept but never served (the Go module mirror kept a backdoor available for three years).
 5. **Quarantine.** Every artifact enters quarantine on first fetch and is released when integrity checks out against the upstream-published hash. Metadata served downward is built from the released set only.
-6. **The artifact record.** A database as the source of truth for every stored artifact (hashes, package URL, origin, licence, first-seen time, quarantine state), with a CycloneDX sidecar generated next to each artifact and signed by the server.
+6. **The artifact record.** The CycloneDX sidecar next to each artifact is its record, signed by the server: hashes, package URL, origin, licence, first-seen time, quarantine state. No database: the sidecar is rewritten and re-signed at every change, and the server builds its in-memory index from the sidecars at startup (ADR-0012).
 7. **Periodic re-verification** of stored artifacts against their recorded hashes.
 8. **Audit log.** Each downstream records what it served and uploads it through the control plane in batches.
 

@@ -113,9 +113,9 @@ The server SHALL be reachable over the public internet and SHALL refuse every un
 
 ### Requirement 6: Storage and the artifact record [MUST]
 
-The server SHALL store every artifact once, content-addressed, in a filesystem or S3-compatible backend. A database SHALL be the source of truth for each artifact's record (hashes, package URL, origin, licence, cached-at time, quarantine state, facts), and a CycloneDX sidecar signed by the server SHALL be generated from it next to the artifact. Stored artifacts SHALL be re-verified periodically against their recorded hashes.
+The server SHALL store every artifact once, content-addressed, in a filesystem or S3-compatible backend. The signed sidecar SHALL be the source of truth for each artifact's record: a CycloneDX document next to the artifact, signed by the server, holding its hashes, package URL, origin, licence, first-seen and publish times, facts and current state (quarantined, released, recalled or blocked), rewritten and re-signed at every change. There SHALL be no database; history of state changes SHALL be kept in the decision log (ADR-0012). Stored artifacts SHALL be re-verified periodically against their recorded hashes.
 
-**Implementation:** `crates/sluis-core/src/store/`, `crates/sluis-core/src/record.rs`
+**Implementation:** `crates/sluis-core/src/store.rs`, `crates/sluis-core/src/sidecar.rs`
 
 #### Scenario: the same suite passes on both backends
 
@@ -367,7 +367,7 @@ Every request between layers SHALL carry the protocol version. A downstream and 
 
 ### Requirement 19: Backup and restore [MUST]
 
-The server SHALL support a consistent backup of its store, artifact records, configuration and keys, and a restore onto a new machine that downstreams accept without re-enrollment.
+The server SHALL support a consistent backup as a copy of its files: the store with its sidecars (the artifact records), the upstream metadata, the snapshots, the configuration and the keys, plus the logs (ADR-0012), and a restore onto a new machine that downstreams accept without re-enrollment.
 
 **Implementation:** `crates/sluis/src/backup.rs`
 

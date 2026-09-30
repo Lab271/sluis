@@ -41,7 +41,7 @@ Each layer is a cargo feature: `upstream`, `gate`, `downstream`, all on by defau
 | Credentials: client certificate and key (mode 0600), unless the OS keychain is used | `$XDG_DATA_HOME/sluis/` | `~/.local/share/sluis/` |
 | Runtime: pid, port, short-lived token | `$XDG_RUNTIME_DIR/sluis/` | `$XDG_STATE_HOME/sluis/run/` where it isn't set |
 
-`sluis setup` writes each tool's configuration where that tool looks for it (cargo `~/.cargo/config.toml`, npm `~/.npmrc`, uv and pip under `$XDG_CONFIG_HOME`, go under its own config directory), and records what it changed in the state directory so `--undo` can restore it byte for byte. `sluis server` run as a system service uses `/etc/sluis`, `/var/lib/sluis` and `/var/cache/sluis`.
+`sluis setup` writes each tool's configuration where that tool looks for it (cargo `~/.cargo/config.toml`, npm `~/.npmrc`, uv and pip under `$XDG_CONFIG_HOME`, go under its own config directory), and records what it changed in the state directory so `--undo` can restore it byte for byte. `sluis server` run as a system service uses `/etc/sluis`, `/var/lib/sluis` and `/var/cache/sluis`. The server's own files, whose mirror lives under the data directory rather than the cache, are laid out in ADR-0012.
 
 ## Consequences
 
