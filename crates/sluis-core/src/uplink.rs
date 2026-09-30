@@ -56,6 +56,9 @@ pub struct Uplink {
     /// The inode of the file being uploaded, and how far.
     inode: u64,
     offset: u64,
+    /// Lines the server refused as invalid and that were skipped, with its
+    /// reason; taken by [`Uplink::take_skipped`].
+    skipped: Vec<String>,
 }
 
 impl Uplink {
@@ -73,6 +76,7 @@ impl Uplink {
             id: String::new(),
             inode: 0,
             offset: 0,
+            skipped: Vec::new(),
         };
         match fs::read(uplink.state_path()) {
             Ok(bytes) => {
@@ -109,6 +113,12 @@ impl Uplink {
     #[mvl::total]
     pub fn with_protocol_version(self, protocol: u32) -> Uplink {
         Uplink { protocol, ..self }
+    }
+
+    /// The reasons for lines skipped since the last call.
+    #[mvl::total]
+    pub fn take_skipped(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.skipped)
     }
 
     #[mvl::total]
@@ -243,13 +253,13 @@ impl Uplink {
                 self.advance(batch)?;
                 Ok(batch.len())
             }
-            Verdict::Invalid if batch.len() > 1 => {
+            Verdict::Invalid(_) if batch.len() > 1 => {
                 let mut sent = 0usize;
                 for (index, line) in batch.iter().enumerate() {
                     let suffix = format!("-l{index}");
                     match self.post(&[line], &suffix)? {
                         Verdict::Accepted => sent = sent.saturating_add(1),
-                        Verdict::Invalid => {}
+                        Verdict::Invalid(why) => self.skipped.push(why),
                         Verdict::Failed(why) => {
                             // Where it stopped is where the next try starts.
                             self.save().map_err(UplinkError::Local)?;
@@ -262,7 +272,8 @@ impl Uplink {
                 Ok(sent)
             }
             // A single line the server won't take: skipped.
-            Verdict::Invalid => {
+            Verdict::Invalid(why) => {
+                self.skipped.push(why);
                 self.advance(batch)?;
                 Ok(0)
             }
@@ -324,7 +335,7 @@ enum Verdict {
     /// Stored (or already stored).
     Accepted,
     /// The batch itself is invalid: a damaged line.
-    Invalid,
+    Invalid(String),
     /// Anything else, including a protocol-version refusal, which says
     /// nothing about the batch: try again later, keeping the position.
     Failed(String),
@@ -336,7 +347,7 @@ impl Verdict {
         let text = String::from_utf8_lossy(body);
         match status {
             200 => Verdict::Accepted,
-            400 if !text.contains("protocol version") => Verdict::Invalid,
+            400 if !text.contains("protocol version") => Verdict::Invalid(text.trim().to_string()),
             other => Verdict::Failed(format!("the server answered {other}: {}", text.trim())),
         }
     }

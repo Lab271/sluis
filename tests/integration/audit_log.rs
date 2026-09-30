@@ -97,7 +97,17 @@ fn upload_after_outage() {
 
     // It comes back where it was: everything arrives, in order, once.
     let _server = spawn_server_at(&server_xdg, listen, control, &upstream_args(&upstream));
-    wait_until("the upload to catch up", || lines(&received).len() >= 8);
+    let started = Instant::now();
+    while lines(&received).len() < 8 {
+        assert!(
+            started.elapsed() < Duration::from_secs(15),
+            "the upload did not catch up: {} of 8 arrived; proxy log: {:?}; server log: {:?}",
+            lines(&received).len(),
+            proxy.log.lock().map(|l| l.clone()).unwrap_or_default(),
+            _server.log.lock().map(|l| l.clone()).unwrap_or_default(),
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
     std::thread::sleep(Duration::from_millis(500));
     let arrived: Vec<String> = lines(&received).iter().map(|l| original_line(l)).collect();
     assert_eq!(arrived, lines(&served));

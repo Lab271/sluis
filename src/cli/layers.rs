@@ -311,8 +311,8 @@ pub fn local_user() -> String {
 }
 
 /// Upload `served.jsonl` to the server's control plane, in a thread of its
-/// own, every `interval`; after a failure it waits longer, up to half a
-/// minute, and starts over from the recorded position (E3-S8).
+/// own, every `interval`; after a failure it waits longer, up to five
+/// seconds, and starts over from the recorded position (E3-S8).
 #[mvl::partial]
 #[mvl::effect(Console, Fs, Net)]
 pub fn spawn_uplink(
@@ -328,7 +328,11 @@ pub fn spawn_uplink(
         let mut wait = interval;
         let mut complained = false;
         loop {
-            match uplink.tick() {
+            let result = uplink.tick();
+            for why in uplink.take_skipped() {
+                println!("AUDIT LOG UPLOAD: skipped a line the server refused: {why}");
+            }
+            match result {
                 Ok(_) => {
                     wait = interval;
                     complained = false;
@@ -340,7 +344,7 @@ pub fn spawn_uplink(
                     }
                     wait = wait
                         .saturating_mul(2)
-                        .min(std::time::Duration::from_secs(30));
+                        .min(std::time::Duration::from_secs(5));
                 }
             }
             std::thread::sleep(wait);
