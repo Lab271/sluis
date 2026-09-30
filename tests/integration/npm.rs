@@ -157,7 +157,7 @@ fn a_real_npm_ci_with_a_scoped_dependency_goes_through_sluis_dev() {
     let mut command = sluis_dev(&[]);
     command.envs(sandbox.sluis_env());
     let Spawned {
-        running: _dev,
+        running: dev_process,
         port,
         log,
     } = spawn_dev(command);
@@ -236,6 +236,7 @@ fn a_real_npm_ci_with_a_scoped_dependency_goes_through_sluis_dev() {
         "sluis wrote outside the XDG directories: {unexpected:?}"
     );
 
+    drop(dev_process);
     ok(fs::remove_dir_all(&sandbox.root));
 }
 
@@ -279,6 +280,7 @@ fn npm_shows_sluis_explanation_when_the_upstream_is_unreachable() {
         "npm's captured error body should carry sluis's explanation:\n{log}"
     );
 
+    drop(dev);
     ok(fs::remove_dir_all(&sandbox.root));
 }
 
@@ -332,6 +334,7 @@ fn npm_reports_a_nonexistent_package_cleanly() {
         "npm's error should name the missing package:\n{stderr}"
     );
 
+    drop(dev);
     ok(fs::remove_dir_all(&sandbox.root));
 }
 
