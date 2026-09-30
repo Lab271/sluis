@@ -61,6 +61,28 @@ pub fn local(listener: &TcpListener) -> Result<LayerAddr, String> {
     })
 }
 
+/// Set (to anything) for `sluis dev`, `server` and `proxy` to exit normally
+/// once their stdin closes. A killed process writes no coverage profile;
+/// an exit does, so the integration tests close the child's stdin instead
+/// (#75). Off by default: a daemonised sluis has `/dev/null` for stdin.
+pub const EXIT_ON_STDIN_EOF: &str = "SLUIS_EXIT_ON_STDIN_EOF";
+
+/// Exit the process with status 0 when stdin reaches end of file, if
+/// [`EXIT_ON_STDIN_EOF`] is set.
+#[mvl::partial]
+#[mvl::effect(Console, Env)]
+pub fn exit_when_stdin_closes() {
+    if std::env::var_os(EXIT_ON_STDIN_EOF).is_none() {
+        return;
+    }
+    std::thread::spawn(|| {
+        let mut sink = Vec::new();
+        match std::io::Read::read_to_end(&mut std::io::stdin().lock(), &mut sink) {
+            Ok(_) | Err(_) => std::process::exit(0),
+        }
+    });
+}
+
 /// Serve layer 3 on `listener` until the process is stopped, logging one
 /// line per request. `mode` is appended to cache lines (` (offline)`).
 #[mvl::partial]

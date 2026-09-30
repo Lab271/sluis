@@ -3,8 +3,8 @@
 //! (spec 001, Req 6): it holds no TLS client and no registry address.
 
 use super::layers::{
-    fail, listen, load_config, local, local_user, open_follower, open_log, open_token,
-    references_path, serve_layer3, spawn_snapshot_follower, spawn_uplink,
+    exit_when_stdin_closes, fail, listen, load_config, local, local_user, open_follower, open_log,
+    open_token, references_path, serve_layer3, spawn_snapshot_follower, spawn_uplink,
 };
 use sluis_core::downstream::Downstream;
 use sluis_core::guard::Guard;
@@ -228,6 +228,7 @@ fn start(options: &Options) -> Result<(), String> {
         spawn_uplink(options.control.clone(), token, options.upload_interval)?;
     }
     let mode = if options.offline { " (offline)" } else { "" };
+    exit_when_stdin_closes();
     serve_layer3(listener, limits, downstream, mode);
     Ok(())
 }
