@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   without losing their coverage profile; `src/cli/dev.rs` goes from 22.8% to
   94% lines (#75).
 
+### Fixed
+
+- Installing advisory data while a server refreshes it no longer fails with a
+  NotFound write: each install has its own staging directory (#67).
+
 ## [0.6.0] - 2026-09-30
 
 ### Added
@@ -55,6 +60,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
     `cargo fetch --locked`. `docs/onboarding.md` covers install, setup and
     every refusal sluis gives, with what to do about it (#99).
 
+||||||| parent of 7a55379 (docs: changelog for the advisory install fix (#67))
 ## [0.5.0] - 2026-09-30
 
 ### Added
