@@ -273,3 +273,70 @@ fn without_advisory_data_artifacts_are_held() {
     );
     assert_eq!(get(proxy.port, CRATE).status, 200);
 }
+
+/// POST `body` to a proxy's npm audit endpoint, as npm does.
+fn npm_audit(port: u16, body: &[u8], gzip: bool) -> sluis_core::http::response::Response {
+    let mut headers = crate::dev::auth();
+    headers.push(("Content-Type".to_string(), "application/json".to_string()));
+    if gzip {
+        headers.push(("Content-Encoding".to_string(), "gzip".to_string()));
+    }
+    ok(sluis_core::http::client::post_plain(
+        "127.0.0.1",
+        port,
+        "/npm/-/npm/v1/security/advisories/bulk",
+        &headers,
+        body,
+        &sluis_core::http::Limits::standard(),
+    ))
+}
+
+#[test]
+fn npm_audit_is_answered_without_the_public_registry() {
+    let stack = Stack::start("gates-npm-audit");
+    let proxy = stack.proxy(0);
+    let asked = br#"{"ms":["2.1.3","2.1.4"],"left-pad":["1.3.0"]}"#;
+    let r = npm_audit(proxy.port, asked, false);
+    assert_eq!(r.status, 200, "{}", body(&r));
+    let doc = ok(sluis_core::json::parse(&r.body));
+    let Some(sluis_core::json::Value::Array(ms)) = doc.get("ms") else {
+        unreachable!("no ms in {}", body(&r))
+    };
+    assert_eq!(ms.len(), 1, "{}", body(&r));
+    let field = |name: &str| {
+        ms.first()
+            .and_then(|a| a.get(name))
+            .and_then(sluis_core::json::Value::as_str)
+            .unwrap_or("")
+            .to_string()
+    };
+    assert_eq!(field("severity"), "high");
+    assert_eq!(field("vulnerable_versions"), "2.1.3");
+    assert!(
+        field("url").ends_with("/GHSA-ms00-high0-0001"),
+        "{}",
+        field("url")
+    );
+    assert!(doc.get("left-pad").is_none(), "{}", body(&r));
+
+    // The same body gzipped, as npm sends it.
+    let gzipped = include_bytes!("../fixtures/npm-audit/bulk.json.gz");
+    let r = npm_audit(proxy.port, gzipped, true);
+    assert_eq!(r.status, 200, "{}", body(&r));
+    assert!(body(&r).contains("GHSA-ms00-high0-0001"), "{}", body(&r));
+
+    // Nothing went to the registry.
+    assert_eq!(stack.upstream.total_requests(), 0);
+}
+
+#[test]
+fn npm_audit_without_advisory_data_fails_rather_than_pass() {
+    let stack = Stack::start("gates-npm-audit-none");
+    ok(fs::remove_dir_all(
+        stack.xdg.root.join("xdg-cache/sluis/osv"),
+    ));
+    let proxy = stack.proxy(0);
+    let r = npm_audit(proxy.port, br#"{"ms":["2.1.3"]}"#, false);
+    assert_eq!(r.status, 503, "{}", body(&r));
+    assert!(body(&r).contains("can't be checked"), "{}", body(&r));
+}

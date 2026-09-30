@@ -43,6 +43,11 @@ A malware advisory (`MAL-`) always blocks; a CVE blocks at or above
 CycloneDX `vulnerabilities`, and a blocked version is left out of the
 metadata.
 
+`npm audit` through sluis is answered from the same data: layer 3 takes
+npm's POST on loopback and asks the gate about each package, so the
+dependency list never goes to the public registry. Without data it fails
+(503) rather than report nothing.
+
 The server fetches the data itself at start and every `osv-refresh-secs`
 (`server.toml`, one day by default; 0 turns it off, for a server that gets
 the data copied in). Without current data an artifact is held, not

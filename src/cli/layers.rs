@@ -71,9 +71,16 @@ pub fn serve_layer3(
     downstream: Downstream,
     mode: &'static str,
 ) {
-    serve(listener, limits, move |req| {
-        let path = req.path.clone();
-        let mut response = downstream.handle(req);
+    // Bodies are read for `npm audit`'s POST (a dependency list, gzipped);
+    // every other request is a GET.
+    let limits = Limits {
+        max_body_bytes: 16 * 1024 * 1024,
+        ..limits
+    };
+    serve_requests(listener, limits, move |req| {
+        let path = req.head.path.clone();
+        let method = req.head.method.clone();
+        let mut response = downstream.handle_request(req);
         if let Some(error) = response.header(STORE_ERROR_HEADER) {
             println!("CACHE WRITE FAILED: {error}");
         }
@@ -86,7 +93,7 @@ pub fn serve_layer3(
                 println!("GET {path} -> {} from cache{mode}", response.status)
             }
             Some(_) => println!("GET {path} -> {} fetched", response.status),
-            None => println!("GET {path} -> {}{mode}", response.status),
+            None => println!("{method} {path} -> {}{mode}", response.status),
         }
         response
     });

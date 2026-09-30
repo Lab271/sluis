@@ -31,7 +31,8 @@ use crate::policy::Policy;
 use crate::policy::baseline::{self, Advisories, Candidate, Verdict};
 use crate::policy::watch::{Reload, Watched};
 use crate::protocol::{
-    LayerAddr, PROTOCOL_VERSION, check_version_as, forward_headers_as, pass_back, require_get,
+    ADVISORIES_PATH, LayerAddr, PROTOCOL_VERSION, check_version_as, forward_headers_as, pass_back,
+    require_get,
 };
 use crate::record::{BY_POLICY, State};
 use crate::references::{
@@ -159,6 +160,93 @@ impl Gate {
         }
     }
 
+    /// What OSV's data says about versions of a package, as JSON:
+    /// `{"versions":{"2.1.3":[{"id","severity","summary"}]}}`. No data is a
+    /// 503 that says so: never an empty answer for "couldn't check".
+    #[mvl::partial]
+    fn advisories_answer(&self, rest: &str) -> Response {
+        let (target, query) = rest.split_once('?').unwrap_or((rest, ""));
+        let versions: Vec<String> = query
+            .strip_prefix("versions=")
+            .unwrap_or("")
+            .split(',')
+            .filter(|v| !v.is_empty())
+            .map(str::to_string)
+            .collect();
+        let package = match target.split_once('/') {
+            Some(("npm", name)) => npm::packument_name(&format!("/{name}")),
+            _ => None,
+        };
+        let Some(package) = package else {
+            return Refusal::not_found(format!(
+                "sluis gate: {ADVISORIES_PATH}{target} names no npm package\n"
+            ))
+            .into_response();
+        };
+        let mut found = Vec::new();
+        for (version, advisories) in
+            versions
+                .iter()
+                .zip(self.advisories_for(Registry::Npm, &package, &versions))
+        {
+            match advisories {
+                Advisories::Checked(list) => found.push((version.clone(), list)),
+                Advisories::Unavailable(why) => {
+                    return crate::http::server::text(
+                        503,
+                        "Service Unavailable",
+                        &format!(
+                            "sluis gate: the advisories of {package} can't be checked: {why}\n"
+                        ),
+                    );
+                }
+                Advisories::NotChecked => {
+                    return crate::http::server::text(
+                        503,
+                        "Service Unavailable",
+                        "sluis gate: this gate has no advisory data\n",
+                    );
+                }
+            }
+        }
+        let text = |s: &str| crate::json::Value::String(s.to_string());
+        let versions = found
+            .into_iter()
+            .map(|(version, list)| {
+                let entries = list
+                    .iter()
+                    .map(|a| {
+                        crate::json::Value::Object(vec![
+                            ("id".to_string(), text(&a.id)),
+                            (
+                                "severity".to_string(),
+                                match a.severity {
+                                    Some(s) => text(&format!("{s:?}").to_lowercase()),
+                                    None => crate::json::Value::Null,
+                                },
+                            ),
+                            ("summary".to_string(), text(&a.summary)),
+                        ])
+                    })
+                    .collect();
+                (version, crate::json::Value::Array(entries))
+            })
+            .collect();
+        let body = crate::json::Value::Object(vec![(
+            "versions".to_string(),
+            crate::json::Value::Object(versions),
+        )]);
+        Response {
+            status: 200,
+            reason: "OK".to_string(),
+            headers: vec![
+                ("Content-Type".to_string(), "application/json".to_string()),
+                ("Cache-Control".to_string(), "no-cache".to_string()),
+            ],
+            body: body.to_json().into_bytes(),
+        }
+    }
+
     /// The same gate with another clock, for tests.
     #[mvl::total]
     pub fn with_clock(self, clock: fn() -> i64) -> Gate {
@@ -193,6 +281,9 @@ impl Gate {
         // Read the policy file first if it changed: layer 1 routes this
         // request by the policy in force (its internal namespaces).
         let _ = self.policy();
+        if let Some(rest) = request.path.strip_prefix(ADVISORIES_PATH) {
+            return self.advisories_answer(rest);
+        }
         let Some((registry, rest)) = Registry::from_path(&request.path) else {
             return match self.fetch(&request.path, &self.forward(&request)) {
                 Ok(response) => pass_back(response),

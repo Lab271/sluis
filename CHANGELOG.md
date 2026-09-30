@@ -44,6 +44,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
     left out of the metadata; the advisories found go into the record as
     CycloneDX `vulnerabilities`. The server fetches the data at start and
     daily (`osv-refresh-secs`), and holds artifacts while it has none (#92).
+  - `npm audit` is answered by sluis: layer 3 takes npm's bulk advisory POST
+    (gzipped or not) on loopback and builds npm's answer from the gate's
+    advisories for each package, so the dependency list never goes to the
+    public registry; without advisory data it fails with a 503 (#92).
 
 ### Fixed
 

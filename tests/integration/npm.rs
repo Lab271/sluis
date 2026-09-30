@@ -334,3 +334,48 @@ fn npm_reports_a_nonexistent_package_cleanly() {
 
     ok(fs::remove_dir_all(&sandbox.root));
 }
+
+#[test]
+fn npm_audit_is_answered_by_sluis() {
+    let sandbox = Sandbox::new();
+    // ms 2.1.3 has a (fixture) HIGH advisory in the test data.
+    ok(fs::write(
+        sandbox.project.join("package.json"),
+        r#"{"name": "e4-s5-audit", "version": "0.1.0", "private": true, "dependencies": {"ms": "2.1.3"}}"#,
+    ));
+    let mut command = sluis_dev(&[]);
+    command.envs(sandbox.sluis_env());
+    let Spawned {
+        running: _dev,
+        port,
+        log,
+    } = spawn_dev(command);
+    sandbox.configure(port);
+    let install = npm(&sandbox, &["install", "--no-audit"]);
+    assert!(
+        install.status.success(),
+        "npm install failed:\n{}",
+        String::from_utf8_lossy(&install.stderr)
+    );
+    drain_log(&log);
+
+    let audit = npm(&sandbox, &["audit", "--json"]);
+    let report = String::from_utf8_lossy(&audit.stdout);
+    // Findings: npm exits 1, and names the advisory sluis gave it.
+    assert_eq!(
+        audit.status.code(),
+        Some(1),
+        "{report}\n{}",
+        String::from_utf8_lossy(&audit.stderr)
+    );
+    assert!(report.contains("GHSA-ms00-high0-0001"), "{report}");
+    assert!(report.contains("\"high\""), "{report}");
+    let lines = drain_log(&log);
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.starts_with("POST /npm/-/npm/v1/security/advisories/bulk -> 200")),
+        "npm audit didn't go through sluis:\n{}",
+        lines.join("\n")
+    );
+}
