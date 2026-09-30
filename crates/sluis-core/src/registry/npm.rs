@@ -30,7 +30,12 @@ pub enum Route {
 #[mvl::total]
 pub fn route(rest: &str) -> Option<Route> {
     let path = rest.strip_prefix('/')?;
+    // The only escape npm sends is a scope's slash. Any other `%` could name
+    // the same package another way and slip past a record kept under its
+    // plain name.
+    let unescaped = path.replace("%2f", "/").replace("%2F", "/");
     let valid = !path.is_empty()
+        && !unescaped.contains('%')
         && path.chars().all(is_path_char)
         && path
             .split('/')
@@ -107,7 +112,27 @@ pub fn tarball_target(rest: &str) -> Option<(String, String)> {
         return None;
     };
     let (package, file) = path.strip_prefix('/')?.split_once("/-/")?;
-    Some((package.to_string(), file.to_string()))
+    // A scope's slash may arrive escaped: one name for one package.
+    let package = package.replace("%2f", "/").replace("%2F", "/");
+    Some((package, file.to_string()))
+}
+
+/// The tarball file name npm gives a package's version: `ms-2.1.3.tgz`, and
+/// for a scoped `@scope/name`, `name-1.0.0.tgz`.
+#[mvl::total]
+pub fn tarball_file(package: &str, version: &str) -> String {
+    let base = package.rsplit('/').next().unwrap_or(package);
+    format!("{base}-{version}.tgz")
+}
+
+/// The version in a tarball file name: the inverse of [`tarball_file`].
+#[mvl::total]
+pub fn tarball_version(package: &str, file: &str) -> Option<String> {
+    let base = package.rsplit('/').next().unwrap_or(package);
+    file.strip_prefix(base)?
+        .strip_prefix('-')?
+        .strip_suffix(".tgz")
+        .map(str::to_string)
 }
 
 /// The package name of a packument path (after `/npm`): `/@scope%2fname`

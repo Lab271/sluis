@@ -22,15 +22,53 @@ pub(crate) fn ok<T, E: std::fmt::Debug>(r: Result<T, E>) -> T {
     }
 }
 
-/// Kills the child process when the test ends, pass or fail.
-pub(crate) struct Running(pub(crate) Child);
+/// Kills the child processes when the test ends, pass or fail: one for
+/// `sluis dev`, two (server, then proxy) in the split topology.
+pub(crate) struct Running(
+    pub(crate) Vec<Child>,
+    pub(crate) Vec<Arc<Mutex<String>>>,
+    /// The sandboxes the processes run in, alive as long as they are.
+    pub(crate) Vec<XdgSandbox>,
+);
 
 impl Drop for Running {
     fn drop(&mut self) {
-        if self.0.kill().is_ok() {
-            // Reap it, so no zombie outlives the test.
-            if self.0.wait().is_err() {}
+        if std::thread::panicking() {
+            // A failing test says how its sluis processes were doing.
+            for (child, errors) in self.0.iter_mut().zip(&self.1) {
+                let status = child.try_wait();
+                let stderr = errors.lock().map(|e| e.clone()).unwrap_or_default();
+                if !matches!(status, Ok(None)) || !stderr.is_empty() {
+                    eprintln!(
+                        "sluis process {}: {status:?}, stderr:\n{stderr}",
+                        child.id()
+                    );
+                }
+            }
         }
+        // Proxy first, so it isn't left talking to a server that is gone.
+        for child in self.0.iter_mut().rev() {
+            if child.kill().is_ok() {
+                // Reap it, so no zombie outlives the test.
+                if child.wait().is_err() {}
+            }
+        }
+    }
+}
+
+/// How a test's sluis is run: all layers in `sluis dev`, or the layers split
+/// into `sluis server` and `sluis proxy` (E3-S1). The E1 and E2 suites run in
+/// both: `SLUIS_TOPOLOGY=split make test-split` runs them split.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Topology {
+    Dev,
+    Split,
+}
+
+pub(crate) fn topology() -> Topology {
+    match std::env::var("SLUIS_TOPOLOGY").as_deref() {
+        Ok("split") => Topology::Split,
+        _ => Topology::Dev,
     }
 }
 
@@ -113,8 +151,20 @@ pub(crate) fn in_xdg_dirs(root: &Path, p: &Path) -> bool {
 
 /// A temporary `HOME` and XDG directories for a `sluis dev` process, so no
 /// test touches the real `~/.cache`. Removed on drop.
+#[derive(Clone)]
 pub(crate) struct XdgSandbox {
     pub(crate) root: PathBuf,
+    /// Removes the directory when the last clone goes: a `sluis` process
+    /// keeps its sandbox alive as long as it runs.
+    _remover: Arc<Remover>,
+}
+
+struct Remover(PathBuf);
+
+impl Drop for Remover {
+    fn drop(&mut self) {
+        if std::fs::remove_dir_all(&self.0).is_err() {}
+    }
 }
 
 impl XdgSandbox {
@@ -122,7 +172,10 @@ impl XdgSandbox {
         let root = ok(std::env::temp_dir().canonicalize()).join(unique(tag));
         ok(std::fs::create_dir_all(root.join("home")));
         install_test_token(&root.join("xdg-data"));
-        XdgSandbox { root }
+        XdgSandbox {
+            _remover: Arc::new(Remover(root.clone())),
+            root,
+        }
     }
 
     /// Env vars for `sluis dev`: `HOME` and every XDG variable inside the sandbox.
@@ -139,12 +192,6 @@ impl XdgSandbox {
     /// Where sluis's store lives in this sandbox.
     pub(crate) fn store(&self) -> PathBuf {
         self.root.join("xdg-cache").join("sluis")
-    }
-}
-
-impl Drop for XdgSandbox {
-    fn drop(&mut self) {
-        if std::fs::remove_dir_all(&self.root).is_err() {}
     }
 }
 
@@ -176,33 +223,55 @@ pub(crate) struct Spawned {
     pub(crate) log: Arc<Mutex<Vec<String>>>,
 }
 
-/// The layer-3 port in `sluis dev`'s startup line, `  layers: 3 on :P…`.
-fn announced_port(line: &str) -> Option<u16> {
+impl Spawned {
+    /// The sandbox this server or proxy runs in.
+    pub(crate) fn xdg(&self) -> &XdgSandbox {
+        match self.running.2.first() {
+            Some(xdg) => xdg,
+            None => unreachable!("this process was not started in a sandbox of its own"),
+        }
+    }
+}
+
+/// The port after `marker` in a startup line: `  layers: 3 on :P…` for
+/// layer 3, `  server: 2 on http://127.0.0.1:P…` for a server's gate.
+fn announced_port(line: &str, marker: &str) -> Option<u16> {
     line.trim_start()
-        .strip_prefix("layers: 3 on :")?
+        .strip_prefix(marker)?
         .split(|c: char| !c.is_ascii_digit())
         .next()?
         .parse()
         .ok()
 }
 
-/// Start `command` (a [`sluis_dev`], possibly wrapped, e.g. in
-/// `sandbox-exec`) and wait until this child announces its port. A child
-/// that exits first fails the test with its own stderr.
-pub(crate) fn spawn_dev(mut command: Command) -> Spawned {
+const LAYER3_MARKER: &str = "layers: 3 on :";
+const SERVER_MARKER: &str = "server: 2 on http://127.0.0.1:";
+
+/// One spawned process: its stdout goes to `log` (and the first line with
+/// `marker` sends its port), its stderr is kept for a failure message.
+struct Piped {
+    child: Child,
+    ports: mpsc::Receiver<u16>,
+    errors: Arc<Mutex<String>>,
+}
+
+fn spawn_piped(
+    command: &mut Command,
+    marker: &'static str,
+    log: &Arc<Mutex<Vec<String>>>,
+) -> Piped {
     let mut child = ok(command
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn());
     let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
-        unreachable!("sluis dev was spawned without piped output");
+        unreachable!("sluis was spawned without piped output");
     };
-    let log: Arc<Mutex<Vec<String>>> = Arc::default();
-    let (port_tx, port_rx) = mpsc::channel();
-    let recorder = Arc::clone(&log);
+    let (port_tx, ports) = mpsc::channel();
+    let recorder = Arc::clone(log);
     std::thread::spawn(move || {
         for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-            if let Some(port) = announced_port(&line) {
+            if let Some(port) = announced_port(&line, marker) {
                 if port_tx.send(port).is_err() {}
             }
             if let Ok(mut lines) = recorder.lock() {
@@ -220,30 +289,213 @@ pub(crate) fn spawn_dev(mut command: Command) -> Spawned {
             }
         }
     });
-    let mut running = Running(child);
+    Piped {
+        child,
+        ports,
+        errors,
+    }
+}
+
+/// Wait until `piped` announces its port. A child that exits first fails the
+/// test with its own stderr. `others` are killed by their `Running` drop.
+fn await_port(piped: &mut Piped, what: &str) -> u16 {
     let started = Instant::now();
     loop {
-        match port_rx.recv_timeout(Duration::from_millis(100)) {
-            Ok(port) => {
-                return Spawned { running, port, log };
-            }
+        match piped.ports.recv_timeout(Duration::from_millis(100)) {
+            Ok(port) => return port,
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => {
                 std::thread::sleep(Duration::from_millis(200));
-                let stderr = errors.lock().map(|e| e.clone()).unwrap_or_default();
-                unreachable!("sluis dev exited before listening:\n{stderr}");
+                let stderr = piped.errors.lock().map(|e| e.clone()).unwrap_or_default();
+                unreachable!("{what} exited before listening:\n{stderr}");
             }
         }
-        if let Ok(Some(status)) = running.0.try_wait() {
+        if let Ok(Some(status)) = piped.child.try_wait() {
             std::thread::sleep(Duration::from_millis(200));
-            let stderr = errors.lock().map(|e| e.clone()).unwrap_or_default();
-            unreachable!("sluis dev exited ({status}) before listening:\n{stderr}");
+            let stderr = piped.errors.lock().map(|e| e.clone()).unwrap_or_default();
+            unreachable!("{what} exited ({status}) before listening:\n{stderr}");
         }
         assert!(
             started.elapsed() < Duration::from_secs(10),
-            "sluis dev didn't announce a port within 10s"
+            "{what} didn't announce a port within 10s"
         );
     }
+}
+
+/// Start `command` (a [`sluis_dev`], possibly wrapped, e.g. in
+/// `sandbox-exec`) and wait until this child announces its port. A child
+/// that exits first fails the test with its own stderr. In the split
+/// topology a plain `sluis dev` command becomes a `sluis server` and a
+/// `sluis proxy` with the same environment; `--offline` starts the proxy alone.
+pub(crate) fn spawn_dev(mut command: Command) -> Spawned {
+    let log: Arc<Mutex<Vec<String>>> = Arc::default();
+    if topology() == Topology::Split && is_plain_dev(&command) {
+        return spawn_split(&command, log);
+    }
+    let mut piped = spawn_piped(&mut command, LAYER3_MARKER, &log);
+    let port = await_port(&mut piped, "sluis dev");
+    Spawned {
+        running: Running(vec![piped.child], vec![piped.errors], Vec::new()),
+        port,
+        log,
+    }
+}
+
+/// Whether `command` is `sluis dev …` itself, not a wrapper around it.
+fn is_plain_dev(command: &Command) -> bool {
+    command.get_program() == env!("CARGO_BIN_EXE_sluis")
+        && command.get_args().next().is_some_and(|a| a == "dev")
+}
+
+/// The split-topology equivalent of a `sluis dev` command: `--upstream`
+/// pairs go to the server, `--offline` and `--port` to the proxy.
+fn spawn_split(dev: &Command, log: Arc<Mutex<Vec<String>>>) -> Spawned {
+    let args: Vec<String> = dev
+        .get_args()
+        .skip(1)
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    let offline = args.iter().any(|a| a == "--offline");
+    let mut server_args = vec![
+        "server".to_string(),
+        "--listen".into(),
+        "127.0.0.1:0".into(),
+        "--control".into(),
+        "127.0.0.1:0".into(),
+    ];
+    let mut proxy_args = vec!["proxy".to_string()];
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        match arg.as_str() {
+            "--upstream" | "--port" => {
+                let value = iter.next().cloned().unwrap_or_default();
+                let target = if arg == "--upstream" {
+                    &mut server_args
+                } else {
+                    &mut proxy_args
+                };
+                target.push(arg.clone());
+                target.push(value);
+            }
+            "--offline" => proxy_args.push(arg.clone()),
+            other => unreachable!("no split equivalent for sluis dev {other}"),
+        }
+    }
+    let envs: Vec<(String, Option<String>)> = dev
+        .get_envs()
+        .map(|(k, v)| {
+            (
+                k.to_string_lossy().into_owned(),
+                v.map(|v| v.to_string_lossy().into_owned()),
+            )
+        })
+        .collect();
+    let mut children = Vec::new();
+    let mut errors = Vec::new();
+    let mut server_port = None;
+    if !offline {
+        let (child, port, stderr) = launch(&server_args, &envs, SERVER_MARKER, &log);
+        server_port = Some(port);
+        children.push(child);
+        errors.push(stderr);
+    }
+    let mut running = Running(children, errors, Vec::new());
+    if let Some(p) = server_port {
+        proxy_args.push("--server".to_string());
+        proxy_args.push(format!("http://127.0.0.1:{p}"));
+        proxy_args.push("--control".to_string());
+        proxy_args.push("http://127.0.0.1:1".to_string());
+    }
+    let (child, port, proxy_errors) = launch(&proxy_args, &envs, LAYER3_MARKER, &log);
+    running.0.push(child);
+    running.1.push(proxy_errors);
+    Spawned { running, port, log }
+}
+
+/// Start `sluis <args>` with `envs` and wait for the port it announces.
+fn launch(
+    args: &[String],
+    envs: &[(String, Option<String>)],
+    marker: &'static str,
+    log: &Arc<Mutex<Vec<String>>>,
+) -> (Child, u16, Arc<Mutex<String>>) {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_sluis"));
+    command.args(args);
+    for (key, value) in envs {
+        match value {
+            Some(value) => command.env(key, value),
+            None => command.env_remove(key),
+        };
+    }
+    let mut piped = spawn_piped(&mut command, marker, log);
+    let what = format!("sluis {}", args.first().map_or("", String::as_str));
+    let port = await_port(&mut piped, &what);
+    (piped.child, port, piped.errors)
+}
+
+/// A `sluis server` on a free loopback port, in the sandbox `xdg`, with
+/// `extra` arguments (`--upstream …`).
+pub(crate) fn spawn_server(xdg: &XdgSandbox, extra: &[String]) -> Spawned {
+    spawn_server_at(xdg, 0, 0, extra)
+}
+
+/// [`spawn_server`] on given ports (0: any free one), so that a restarted
+/// server can be found where the first one was.
+pub(crate) fn spawn_server_at(
+    xdg: &XdgSandbox,
+    listen: u16,
+    control: u16,
+    extra: &[String],
+) -> Spawned {
+    let mut args = vec![
+        "server".to_string(),
+        "--listen".to_string(),
+        format!("127.0.0.1:{listen}"),
+        "--control".to_string(),
+        format!("127.0.0.1:{control}"),
+    ];
+    args.extend_from_slice(extra);
+    let envs = sandbox_envs(xdg);
+    let log: Arc<Mutex<Vec<String>>> = Arc::default();
+    let (child, port, errors) = launch(&args, &envs, SERVER_MARKER, &log);
+    Spawned {
+        running: Running(vec![child], vec![errors], vec![xdg.clone()]),
+        port,
+        log,
+    }
+}
+
+/// A `sluis proxy` on a free loopback port in front of the server on
+/// `server_port`, in the sandbox `xdg`.
+pub(crate) fn spawn_proxy(xdg: &XdgSandbox, server_port: u16, extra: &[String]) -> Spawned {
+    let mut args = vec![
+        "proxy".to_string(),
+        "--port".to_string(),
+        "0".to_string(),
+        "--server".to_string(),
+        format!("http://127.0.0.1:{server_port}"),
+        // Nothing listens here: a proxy must never upload to whatever server
+        // happens to sit at its server's port plus one. A test that wants the
+        // upload passes its own `--control` after this one.
+        "--control".to_string(),
+        "http://127.0.0.1:1".to_string(),
+    ];
+    args.extend_from_slice(extra);
+    let envs = sandbox_envs(xdg);
+    let log: Arc<Mutex<Vec<String>>> = Arc::default();
+    let (child, port, errors) = launch(&args, &envs, LAYER3_MARKER, &log);
+    Spawned {
+        running: Running(vec![child], vec![errors], vec![xdg.clone()]),
+        port,
+        log,
+    }
+}
+
+fn sandbox_envs(xdg: &XdgSandbox) -> Vec<(String, Option<String>)> {
+    xdg.env()
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), Some(v.to_string_lossy().into_owned())))
+        .collect()
 }
 
 #[test]
@@ -312,4 +564,14 @@ fn sluis_dev_rejects_bad_arguments() {
         assert_eq!(out.status.code(), Some(2), "args {args:?}");
         assert!(String::from_utf8_lossy(&out.stderr).starts_with("sluis dev: "));
     }
+}
+
+/// The control-plane port a `sluis server` announced (`  control: on
+/// http://127.0.0.1:P`), from its startup log.
+pub(crate) fn control_port(server: &Spawned) -> u16 {
+    let lines = server.log.lock().map(|l| l.clone()).unwrap_or_default();
+    lines
+        .iter()
+        .find_map(|line| announced_port(line, "control: on http://127.0.0.1:"))
+        .unwrap_or_else(|| unreachable!("no control line in:\n{}", lines.join("\n")))
 }

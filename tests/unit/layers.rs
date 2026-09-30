@@ -237,7 +237,8 @@ fn layer1_origins_parse_and_default() {
 #[test]
 fn layer2_passes_through_to_layer1_with_the_protocol_version() {
     let (layer1, seen) = stand_in("from layer 1");
-    let r = Gate::in_front_of(layer1, Limits::standard()).handle(request(
+    let (_dir, book) = crate::book::test_book("layers-gate-a");
+    let r = Gate::in_front_of(layer1, Limits::standard(), book).handle(request(
         "/npm/ms",
         &[protocol(), ("Accept", "application/json")],
     ));
@@ -259,7 +260,8 @@ fn layer2_passes_through_to_layer1_with_the_protocol_version() {
 #[test]
 fn layer2_refuses_a_protocol_version_mismatch() {
     let (layer1, seen) = stand_in("unused");
-    let r = Gate::in_front_of(layer1, Limits::standard())
+    let (_dir, book) = crate::book::test_book("layers-gate-b");
+    let r = Gate::in_front_of(layer1, Limits::standard(), book)
         .handle(request("/npm/ms", &[(PROTOCOL_HEADER, "99")]));
     assert_eq!(r.status, 400);
     assert!(body(&r).contains("protocol version mismatch"));

@@ -42,3 +42,32 @@ fn anything_else_is_none() {
         assert_eq!(parse_rfc3339(text), None, "{text:?}");
     }
 }
+
+#[test]
+fn seconds_format_as_rfc3339_and_parse_back() {
+    use sluis_core::time::format_rfc3339;
+    assert_eq!(format_rfc3339(0), "1970-01-01T00:00:00Z");
+    assert_eq!(format_rfc3339(1_000_000_000), "2001-09-09T01:46:40Z");
+    assert_eq!(format_rfc3339(951_782_400), "2000-02-29T00:00:00Z");
+    assert_eq!(
+        format_rfc3339(1_785_000_000 - 86_400 * 100),
+        "2026-04-16T17:20:00Z"
+    );
+    assert_eq!(format_rfc3339(-5), "1970-01-01T00:00:00Z");
+    for seconds in [
+        0,
+        59,
+        86_399,
+        86_400,
+        951_782_400,
+        1_582_934_400,
+        1_700_000_000,
+        4_102_444_800,
+    ] {
+        assert_eq!(
+            parse_rfc3339(&format_rfc3339(seconds)),
+            Some(seconds),
+            "{seconds}"
+        );
+    }
+}

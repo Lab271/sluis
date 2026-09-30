@@ -5,7 +5,11 @@ use std::io::Write;
 
 mod audit;
 mod dev;
+mod layers;
 mod prefetch;
+mod proxy;
+mod records;
+mod server;
 mod setup;
 
 const USAGE: &str = "usage: sluis <command>
@@ -13,11 +17,16 @@ const USAGE: &str = "usage: sluis <command>
 commands:
   dev        run all three layers in one process (--port 7271, --upstream REGISTRY=URL,
              --offline to serve only the cache)
+  server     run layers 1 and 2 (--listen 127.0.0.1:7272, --control 127.0.0.1:7273,
+             --upstream REGISTRY=URL); or change the records:
+             recall|block|release PACKAGE_URL [--reason TEXT], verify
+  proxy      run layer 3 in front of a server (--server http://127.0.0.1:7272,
+             --control URL, --port 7271, --offline to serve only the cache)
   prefetch   cache a project's locked artifacts through sluis dev, for offline builds
              (--port 7271, DIR)
   audit      check locked dependencies against a policy, OSV and the registries
              (--standalone, --policy FILE, --offline, --format json, -q; update-db)
-  setup      point cargo and npm at sluis dev (--undo, --port 7271)
+  setup      point cargo and npm at sluis dev or sluis proxy (--undo, --port 7271)
   help       show this help
   version    show the version
 ";
@@ -34,6 +43,8 @@ pub fn run(args: &[String]) -> i32 {
         }
         Some("audit") => audit::command(args.get(1..).unwrap_or(&[])),
         Some("dev") => dev::command(args.get(1..).unwrap_or(&[])),
+        Some("proxy") => proxy::command(args.get(1..).unwrap_or(&[])),
+        Some("server") => server::command(args.get(1..).unwrap_or(&[])),
         Some("prefetch") => prefetch::command(args.get(1..).unwrap_or(&[])),
         Some("setup") => setup::command(args.get(1..).unwrap_or(&[])),
         Some("version" | "--version" | "-V") => {

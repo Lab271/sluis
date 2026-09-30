@@ -31,6 +31,28 @@ pub fn artifact_key(registry: Registry, rest: &str) -> Option<ArtifactKey> {
     }
 }
 
+/// The artifact's registry, package and version: cargo's version, or the
+/// version in an npm tarball's file name. The inverse is [`artifact_name`].
+#[mvl::total]
+pub fn artifact_id(key: &ArtifactKey) -> Option<(Registry, String, String)> {
+    let (registry, package, artifact) = key;
+    let version = match registry {
+        Registry::Cargo => Some(artifact.clone()),
+        Registry::Npm => npm::tarball_version(package, artifact),
+    }?;
+    Some((*registry, package.clone(), version))
+}
+
+/// The artifact part of a key for a package version: the inverse of
+/// [`artifact_id`].
+#[mvl::total]
+pub fn artifact_name(id: &(Registry, String, String)) -> String {
+    match id.0 {
+        Registry::Cargo => id.2.clone(),
+        Registry::Npm => npm::tarball_file(&id.1, &id.2),
+    }
+}
+
 /// The full path of the metadata that gives `key` its hash: the crate's
 /// sparse index file, or the package's packument.
 #[mvl::total]
@@ -190,6 +212,10 @@ impl References {
             return;
         };
         if let Ok(mut map) = self.0.lock() {
+            // Metadata is the authority for its own package: a version it no
+            // longer lists (held, recalled, unpublished) is no longer a
+            // reference, so nothing cached for it is served.
+            map.retain(|(r, p, _), _| !(*r == registry && *p == package));
             for (artifact, native) in entries {
                 map.insert((registry, package.clone(), artifact), native);
             }

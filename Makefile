@@ -6,7 +6,7 @@
 
 .DEFAULT_GOAL := help
 
-.PHONY: help check test test-unit test-integration test-slow lint fmt version stop clean deny vet mvl-check tools mcdc-obligations check-mcdc-fresh test-mcdc coverage
+.PHONY: help check test test-unit test-integration test-split test-slow lint fmt version stop clean deny vet mvl-check tools mcdc-obligations check-mcdc-fresh test-mcdc coverage
 
 # mvl-rust tools are not on crates.io: installed from the commit Cargo.toml pins.
 MVL_RUST_REV := $(shell sed -n 's/.*mvl-rust", rev = "\([0-9a-f]*\)".*/\1/p' Cargo.toml)
@@ -28,11 +28,15 @@ version: ## Print the workspace version
 
 ##@ Tests
 
-test: test-unit test-integration test-mcdc ## Unit + integration tests, MC/DC discharge
+test: test-unit test-integration test-split test-mcdc ## Unit + integration tests, MC/DC discharge
 test-unit: ## Unit tests (offline)
 	cargo test --locked --test unit
 test-integration: ## Integration tests
 	cargo test --locked --test integration
+# The E1 and E2 integration suites again, with sluis run as `sluis server` and
+# `sluis proxy` instead of `sluis dev` (tests/integration/dev.rs, Topology).
+test-split: ## Integration tests, split server and proxy
+	SLUIS_TOPOLOGY=split cargo test --locked --test integration
 test-slow: ## Slow adversarial tests (macOS only, ~60s each)
 	cargo test --locked --test integration -- --ignored
 test-mcdc: ## MC/DC discharge report (VERBOSE=1 for detail)

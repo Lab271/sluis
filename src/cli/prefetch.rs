@@ -7,7 +7,7 @@
 //! build. Each lockfile hash is then recorded as a reference in the state
 //! directory, which is what `sluis dev --offline` serves from.
 
-use super::dev::{references_path, token_path};
+use super::layers::{references_path, token_path};
 use sluis_core::guard;
 use sluis_core::http::Limits;
 use sluis_core::http::client::fetch_plain;

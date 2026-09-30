@@ -1,0 +1,137 @@
+//! `sluis server recall|block|release|verify`: what an administrator does to
+//! the artifact records on the server's machine (E3; the admin API and
+//! `sluis admin` arrive in E7). Each edits sidecars in the server's store and
+//! signs them again; a running server picks the change up on the next request
+//! for that artifact, since the files are the truth (ADR-0012).
+
+use super::layers::{fail, open_book};
+use sluis_core::book::ChangeError;
+use sluis_core::dirs;
+use sluis_core::record::{State, parse_package_url};
+use sluis_core::reverify;
+use sluis_core::serverconfig::ServerConfig;
+
+/// Run one of the record commands; `args` follow the command's name.
+#[mvl::partial]
+#[mvl::effect(Console, Fs)]
+pub fn command(action: &str, args: &[String]) -> i32 {
+    let name = format!("sluis server {action}");
+    let mut stderr = std::io::stderr();
+    match action {
+        "verify" => match verify(args) {
+            Ok(code) => code,
+            Err((message, code)) => fail(&mut stderr, &name, &message, code),
+        },
+        _ => match change(action, args) {
+            Ok(()) => 0,
+            Err((message, code)) => fail(&mut stderr, &name, &message, code),
+        },
+    }
+}
+
+/// The state an action puts an artifact in, and the reason if none is given.
+#[mvl::total]
+fn target(action: &str) -> Option<(State, &'static str)> {
+    match action {
+        "recall" => Some((State::Recalled, "recalled by an administrator")),
+        "block" => Some((State::Blocked, "blocked by an administrator")),
+        "release" => Some((State::Released, "released by an administrator")),
+        _ => None,
+    }
+}
+
+#[mvl::partial]
+#[mvl::effect(Console, Fs)]
+fn change(action: &str, args: &[String]) -> Result<(), (String, i32)> {
+    let (state, default_reason) =
+        target(action).ok_or_else(|| (format!("unknown action {action}"), 2))?;
+    let mut purl: Option<&str> = None;
+    let mut reason: Option<&str> = None;
+    let mut awaiting_reason = false;
+    for arg in args {
+        if awaiting_reason {
+            reason = Some(arg);
+            awaiting_reason = false;
+        } else if arg == "--reason" {
+            awaiting_reason = true;
+        } else {
+            // The one positional argument is the package URL.
+            match (arg.starts_with('-'), purl.is_some()) {
+                (false, false) => purl = Some(arg),
+                _ => return Err((format!("unexpected argument: {arg}"), 2)),
+            }
+        }
+    }
+    if awaiting_reason {
+        return Err(("--reason needs a value".to_string(), 2));
+    }
+    let purl = purl.ok_or_else(|| {
+        (
+            format!("usage: sluis server {action} PACKAGE_URL [--reason TEXT], e.g. pkg:cargo/cfg-if@1.0.0"),
+            2,
+        )
+    })?;
+    let id = parse_package_url(purl).ok_or_else(|| {
+        (
+            format!("not a package URL sluis knows (pkg:cargo/… or pkg:npm/…): {purl}"),
+            2,
+        )
+    })?;
+    let (book, _) = open_book(true).map_err(|e| (e, 1))?;
+    match book.set_state(&id, state, reason.unwrap_or(default_reason)) {
+        Ok(record) => {
+            println!(
+                "{} is now {} (revision {}): {}",
+                record.purl(),
+                record.state.name(),
+                record.revision,
+                record.reason
+            );
+            Ok(())
+        }
+        Err(ChangeError::Unknown) => Err((
+            format!(
+                "the server has no record of {purl}; an artifact is recorded when it is first fetched"
+            ),
+            1,
+        )),
+        Err(ChangeError::NoBytes) => Err((
+            format!(
+                "{purl} was refused and no bytes were kept; it is released when it is fetched again and verifies"
+            ),
+            1,
+        )),
+        Err(ChangeError::Io(e)) => Err((format!("cannot write the record: {e}"), 1)),
+    }
+}
+
+/// Re-hash every stored artifact now, at the configured rate.
+#[mvl::partial]
+#[mvl::effect(Console, Fs)]
+fn verify(args: &[String]) -> Result<i32, (String, i32)> {
+    if let Some(arg) = args.first() {
+        return Err((format!("unexpected argument: {arg}"), 2));
+    }
+    let config_path = dirs::config_dir()
+        .map(|d| d.join("server.toml"))
+        .ok_or_else(|| {
+            (
+                "$HOME is not set; no place for the configuration".to_string(),
+                1,
+            )
+        })?;
+    let config = ServerConfig::load(&config_path).map_err(|e| (e, 1))?;
+    let (book, _) = open_book(true).map_err(|e| (e, 1))?;
+    let report = reverify::run(&book, config.verify_rate_bytes_per_sec)
+        .map_err(|e| (format!("re-verification failed: {e}"), 1))?;
+    println!(
+        "verified {} artifacts ({} bytes): {} failed",
+        report.checked,
+        report.bytes,
+        report.failed.len()
+    );
+    for (purl, reason) in &report.failed {
+        println!("INTEGRITY INCIDENT: {purl}: {reason}");
+    }
+    Ok(i32::from(!report.failed.is_empty()))
+}

@@ -7,6 +7,52 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-09-30
+
+### Added
+
+- **Quarantine core (E3, #47), MVP 3: the gate verifies and keeps.**
+  - `sluis server` (layers 1 and 2) and `sluis proxy` (layer 3) as separate
+    processes on one machine, over plain HTTP on loopback; `sluis dev` keeps
+    working, and the integration suite runs in both topologies
+    (`make test-split`) (#48).
+  - Protocol versioning between the layers: adjacent versions work together,
+    two versions apart is refused with a body naming both versions and what to
+    upgrade (#49).
+  - A minimal control plane on its own listener, with limits, threads and a
+    connection cap of its own, and one endpoint: the audit-log upload with an
+    idempotency key. The data plane answers `GET` and `HEAD` only, sets no
+    cookies and serves no HTML (#50).
+  - Layer 1 keeps a raw mirror of everything fetched (fetch once, keep what is
+    used), reuses keep-alive connections to the registries, and treats an
+    upstream removal as a signal: the kept copy still answers and the removal
+    is flagged for review (#51).
+  - Quarantine: an artifact is released once it matches the hash its registry
+    publishes, or held; metadata served downward lists released versions only,
+    under an ETag that follows the set, so `cargo update` and `npm install`
+    resolve the previous version. Only `Released` bytes reach layer 3's
+    response writer (#52).
+  - The signed CycloneDX sidecar next to every stored artifact is its record:
+    no database, Ed25519 through `ring`, rewritten (temp file, fsync, rename)
+    and signed again at every change, with the index rebuilt from the sidecars
+    at startup. `sluis server recall|block|release` change a record by hand:
+    recall overrides retention (#53).
+  - Periodic re-verification of stored artifacts at a bounded rate, in the
+    background and as `sluis server verify` (#54).
+  - Three append-only JSON-lines logs (`upstream`, `served`, `decisions`) with
+    daily rotation and retention; a downstream uploads its own `served.jsonl`
+    to the control plane from a recorded offset, whole lines only, each batch
+    once (#55).
+  - `server.toml` (`verify-interval-secs`, `verify-rate-bytes-per-sec`,
+    `log-retention-days`), documented in the README.
+
+### Changed
+
+- The server's data (mirror, records, key) lives under `$XDG_DATA_HOME/sluis`;
+  layer 3's cache stays under `$XDG_CACHE_HOME/sluis`.
+- Every HTTP connection sets `TCP_NODELAY`, saving up to 40 ms on requests and
+  responses written in two pieces.
+
 ## [0.3.0] - 2026-09-30
 
 ### Added

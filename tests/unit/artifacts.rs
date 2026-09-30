@@ -156,7 +156,8 @@ fn dead_addr() -> LayerAddr {
 
 fn gate(serves: Serves) -> (Gate, StandIn) {
     let upstream = StandIn::start(serves);
-    let gate = Gate::in_front_of(upstream.addr.clone(), Limits::standard());
+    let (_dir, book) = crate::book::test_book("artifacts-gate");
+    let gate = Gate::in_front_of(upstream.addr.clone(), Limits::standard(), book);
     (gate, upstream)
 }
 
@@ -256,7 +257,8 @@ fn the_gate_refuses_what_it_cannot_serve() {
     no_version.headers.retain(|(k, _)| k != PROTOCOL_HEADER);
     assert_ne!(gate.handle(no_version).status, 200);
 
-    let unreachable = Gate::in_front_of(dead_addr(), Limits::standard());
+    let (_dir, book) = crate::book::test_book("artifacts-dead");
+    let unreachable = Gate::in_front_of(dead_addr(), Limits::standard(), book);
     let response = unreachable.handle(request(CARGO_INDEX));
     assert_eq!(response.status, 502);
     assert!(body(&response).contains("unreachable"));
@@ -280,7 +282,8 @@ fn the_gate_presents_its_token_to_layer_one() {
         host: "127.0.0.1".to_string(),
         port,
     };
-    let gate = Gate::in_front_of(addr, Limits::standard()).with_token("tok".to_string());
+    let (_dir, book) = crate::book::test_book("artifacts-token");
+    let gate = Gate::in_front_of(addr, Limits::standard(), book).with_token("tok".to_string());
     assert_eq!(gate.handle(request("/npm/x")).status, 200);
     assert_eq!(*ok(seen.lock()), vec![Some("tok".to_string())]);
 }

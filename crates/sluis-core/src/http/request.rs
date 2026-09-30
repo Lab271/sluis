@@ -148,3 +148,50 @@ pub fn read_request_head<R: BufRead>(reader: &mut R, limits: &Limits) -> Result<
         head.push_str(&line);
     }
 }
+
+/// Why a request body wasn't read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BodyError {
+    /// A body-carrying request without a `Content-Length`.
+    LengthRequired,
+    /// `Content-Length` isn't a number.
+    BadLength(String),
+    /// The body is larger than the listener's limit.
+    TooLarge,
+    /// `Transfer-Encoding` on a request: chunked request bodies aren't accepted.
+    ChunkedUnsupported,
+    /// The connection ended or failed before the whole body arrived.
+    Io(String),
+}
+
+/// Read a request's body: exactly `Content-Length` bytes, at most
+/// `limits.max_body_bytes`. No `Content-Length` means no body when `head`
+/// is a `GET` or `HEAD`, and [`BodyError::LengthRequired`] for other methods.
+#[mvl::partial]
+pub fn read_request_body<R: std::io::Read>(
+    reader: &mut R,
+    head: &RequestHead,
+    limits: &Limits,
+) -> Result<Vec<u8>, BodyError> {
+    if head.header("transfer-encoding").is_some() {
+        return Err(BodyError::ChunkedUnsupported);
+    }
+    let Some(length) = head.header("content-length") else {
+        return match head.method.as_str() {
+            "GET" | "HEAD" => Ok(Vec::new()),
+            _ => Err(BodyError::LengthRequired),
+        };
+    };
+    let length: usize = length
+        .trim()
+        .parse()
+        .map_err(|_| BodyError::BadLength(length.to_string()))?;
+    if length > limits.max_body_bytes {
+        return Err(BodyError::TooLarge);
+    }
+    let mut body = vec![0u8; length];
+    reader
+        .read_exact(&mut body)
+        .map_err(|e| BodyError::Io(e.to_string()))?;
+    Ok(body)
+}

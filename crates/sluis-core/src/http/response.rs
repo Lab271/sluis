@@ -53,6 +53,18 @@ pub fn read_response<R: BufRead>(
     limits: &Limits,
     head_only: bool,
 ) -> io::Result<Response> {
+    read_response_reusable(reader, limits, head_only).map(|(response, _)| response)
+}
+
+/// Like [`read_response`], and says whether the connection can carry another
+/// request: the body was framed by its length, by chunks, or absent, and the
+/// server didn't ask to close.
+#[mvl::partial]
+pub fn read_response_reusable<R: BufRead>(
+    reader: &mut R,
+    limits: &Limits,
+    head_only: bool,
+) -> io::Result<(Response, bool)> {
     let mut status_line = String::new();
     if reader.read_line(&mut status_line)? == 0 {
         return Err(io::Error::new(
@@ -70,9 +82,14 @@ pub fn read_response<R: BufRead>(
         body: Vec::new(),
     };
     let no_body = head_only || status == 304 || status == 204 || (100..200).contains(&status);
+    let keep_alive = !response
+        .header("connection")
+        .is_some_and(|v| v.eq_ignore_ascii_case("close"));
     if no_body {
-        return Ok(response);
+        return Ok((response, keep_alive));
     }
+    let framed = response.header("transfer-encoding").is_some()
+        || response.header("content-length").is_some();
     let body = if response
         .header("transfer-encoding")
         .is_some_and(|v| v.eq_ignore_ascii_case("chunked"))
@@ -92,7 +109,7 @@ pub fn read_response<R: BufRead>(
     } else {
         read_to_close(reader, limits.max_body_bytes)?
     };
-    Ok(Response { body, ..response })
+    Ok((Response { body, ..response }, framed && keep_alive))
 }
 
 /// Reject a response smuggling attempt (RFC 9112 section 6.3): both
@@ -176,6 +193,17 @@ fn read_to_close<R: Read>(reader: &mut R, max_body_bytes: usize) -> io::Result<V
 /// Write a response with `Content-Length` and `Connection: close`.
 #[mvl::partial]
 pub fn write_response<W: Write>(writer: &mut W, response: &Response) -> io::Result<()> {
+    write_response_as(writer, response, true)
+}
+
+/// Write `response`; with `include_body` false only the head (a `HEAD`
+/// request's answer), still with the `Content-Length` the body would have.
+#[mvl::partial]
+pub fn write_response_as<W: Write>(
+    writer: &mut W,
+    response: &Response,
+    include_body: bool,
+) -> io::Result<()> {
     let mut head = format!("HTTP/1.1 {} {}\r\n", response.status, response.reason);
     for (k, v) in &response.headers {
         head.push_str(&format!("{k}: {v}\r\n"));
@@ -185,7 +213,9 @@ pub fn write_response<W: Write>(writer: &mut W, response: &Response) -> io::Resu
         response.body.len()
     ));
     writer.write_all(head.as_bytes())?;
-    writer.write_all(&response.body)?;
+    if include_body {
+        writer.write_all(&response.body)?;
+    }
     writer.flush()
 }
 

@@ -3,18 +3,46 @@
 //! registry-specific mapping arrives with the adapters (E1-S4, E1-S5), and
 //! the mirror, retention and kill switch in E3 and E4.
 
+use crate::hash::Sha256;
 use crate::http::Limits;
-use crate::http::client::{fetch, fetch_plain};
+use crate::http::client::FetchError;
+use crate::http::client::Pool;
 use crate::http::request::RequestHead;
 use crate::http::response::Response;
 use crate::http::tls::TlsClient;
+use crate::json::Value;
+use crate::logs::JsonlLog;
+use crate::mirror::{Entry, Kind, Mirror};
 use crate::protocol::{
-    PROTOCOL_HEADER, PROTOCOL_VERSION, check_version, pass_back, registry_headers, require_get,
+    PROTOCOL_HEADER, PROTOCOL_VERSION, check_version_as, pass_back, registry_headers, require_get,
 };
 use crate::refusal::Refusal;
 use crate::registry::Registry;
 use crate::registry::cargo;
 use crate::registry::npm;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+/// The header on a response from layer 1 that says how the mirror answered:
+/// `miss` (fetched now), `hit` (kept earlier), `revalidated` (upstream said
+/// nothing changed), `stale` (upstream failed; the kept copy is served) or
+/// `removed` (upstream stopped serving it; the kept copy is served). Never
+/// forwarded to a package manager.
+pub const MIRROR_HEADER: &str = "Sluis-Mirror";
+
+/// The header on a response from layer 1 that names the URL the bytes came
+/// from, for the artifact's record. Never forwarded to a package manager.
+pub const UPSTREAM_URL_HEADER: &str = "Sluis-Upstream-Url";
+
+/// The header on a response served from the mirror after upstream stopped
+/// serving the path: the status upstream answered with. Layer 1's log flags
+/// it for review (spec 002, Req 7).
+pub const REMOVED_HEADER: &str = "Sluis-Upstream-Removed";
+
+/// The header on a response from layer 1 that is the first news of an
+/// upstream removal (not a repeat), so the server logs it once.
+pub const REMOVED_NEW_HEADER: &str = "Sluis-Upstream-Removed-New";
 
 /// Where a registry is fetched from: `https://index.crates.io`, or a plain
 /// `http://` origin for tests and internal registries.
@@ -109,6 +137,17 @@ pub struct Upstream {
     origins: Vec<(Registry, Origin)>,
     tls: TlsClient,
     limits: Limits,
+    /// The protocol version this layer speaks.
+    protocol: u32,
+    /// Keep-alive connections to the origins (spike 001, finding 9).
+    pool: Pool,
+    /// What has been fetched, kept for the next request (E3-S4).
+    mirror: Option<Mirror>,
+    /// `upstream.jsonl`: one line per fetch from a registry (E3-S8).
+    log: Option<Arc<JsonlLog>>,
+    /// One fetch per artifact at a time: the second request waits for the
+    /// first and finds it in the mirror.
+    inflight: Arc<Mutex<HashMap<String, Arc<Mutex<()>>>>>,
 }
 
 impl Upstream {
@@ -123,7 +162,43 @@ impl Upstream {
             origins,
             tls,
             limits,
+            protocol: PROTOCOL_VERSION,
+            pool: Pool::empty(),
+            mirror: None,
+            log: None,
+            inflight: Arc::new(Mutex::new(HashMap::new())),
         }
+    }
+
+    /// The same layer, keeping what it fetches in `mirror`.
+    #[mvl::total]
+    pub fn with_mirror(self, mirror: Mirror) -> Upstream {
+        Upstream {
+            mirror: Some(mirror),
+            ..self
+        }
+    }
+
+    /// The same layer, logging every fetch from a registry to `log`.
+    #[mvl::total]
+    pub fn with_log(self, log: Arc<JsonlLog>) -> Upstream {
+        Upstream {
+            log: Some(log),
+            ..self
+        }
+    }
+
+    /// How many connections to origins this layer has opened.
+    #[mvl::total]
+    pub fn connections_opened(&self) -> usize {
+        self.pool.opened()
+    }
+
+    /// The same layer, speaking another protocol version: for testing how
+    /// adjacent versions work together (E3-S2).
+    #[mvl::total]
+    pub fn with_protocol_version(self, protocol: u32) -> Upstream {
+        Upstream { protocol, ..self }
     }
 
     /// Point one registry at another origin.
@@ -164,7 +239,9 @@ impl Upstream {
     /// Answer a request from layer 2.
     #[mvl::partial]
     pub fn handle(&self, request: RequestHead) -> Response {
-        if let Err(refusal) = require_get(&request).and_then(|()| check_version(&request)) {
+        if let Err(refusal) =
+            require_get(&request).and_then(|()| check_version_as(&request, self.protocol))
+        {
             return refusal;
         }
         let Some((registry, rest)) = Registry::from_path(&request.path) else {
@@ -173,12 +250,20 @@ impl Upstream {
         };
         match registry {
             Registry::Cargo => match cargo::route(rest) {
-                Some(cargo::Route::Index(path)) => {
-                    self.fetch_from(registry, &self.origin(registry), &path, &request)
-                }
-                Some(cargo::Route::Download(path)) => {
-                    self.fetch_from(registry, &self.cargo_download_origin(), &path, &request)
-                }
+                Some(cargo::Route::Index(path)) => self.fetch_from(
+                    registry,
+                    Kind::Metadata,
+                    &self.origin(registry),
+                    &path,
+                    &request,
+                ),
+                Some(cargo::Route::Download(path)) => self.fetch_from(
+                    registry,
+                    Kind::Artifact,
+                    &self.cargo_download_origin(),
+                    &path,
+                    &request,
+                ),
                 // `config.json` is answered by the downstream layer, which
                 // knows its own address; it never reaches layer 1.
                 Some(cargo::Route::Config) | None => {
@@ -187,60 +272,318 @@ impl Upstream {
                 }
             },
             Registry::Npm => match npm::route(rest) {
-                Some(npm::Route::Packument(path) | npm::Route::Tarball(path)) => {
-                    self.fetch_from(registry, &self.origin(registry), &path, &request)
-                }
+                Some(npm::Route::Packument(path)) => self.fetch_from(
+                    registry,
+                    Kind::Metadata,
+                    &self.origin(registry),
+                    &path,
+                    &request,
+                ),
+                Some(npm::Route::Tarball(path)) => self.fetch_from(
+                    registry,
+                    Kind::Artifact,
+                    &self.origin(registry),
+                    &path,
+                    &request,
+                ),
                 None => Refusal::not_found("sluis upstream: not an npm path\n".to_string())
                     .into_response_for(Some(registry)),
             },
         }
     }
 
-    /// Fetch `path` from `origin` and pass the response back to layer 2.
+    /// Answer with `path` from `origin`: through the mirror when there is
+    /// one, else straight from the origin.
     #[mvl::partial]
     fn fetch_from(
         &self,
+        registry: Registry,
+        kind: Kind,
+        origin: &Origin,
+        path: &str,
+        request: &RequestHead,
+    ) -> Response {
+        let Some(mirror) = &self.mirror else {
+            return match self.fetch_raw(registry, origin, path, &registry_headers(request)) {
+                Ok(response) => self.pass_on(response),
+                Err(refusal) => refusal,
+            };
+        };
+        match kind {
+            Kind::Artifact => self.artifact(mirror, registry, origin, path, request),
+            Kind::Metadata => self.metadata(mirror, registry, origin, path, request),
+        }
+    }
+
+    /// An artifact: from the mirror if it's there, else fetched once (however
+    /// many layers ask at the same time) and kept. Artifacts are immutable, so
+    /// a kept one is never revalidated.
+    #[mvl::partial]
+    fn artifact(
+        &self,
+        mirror: &Mirror,
         registry: Registry,
         origin: &Origin,
         path: &str,
         request: &RequestHead,
     ) -> Response {
-        let headers = registry_headers(request);
-        let result = if origin.tls {
-            fetch(
-                &self.tls,
-                &origin.host,
-                origin.port,
-                path,
-                &headers,
-                &self.limits,
-            )
-        } else {
-            fetch_plain(&origin.host, origin.port, path, &headers, &self.limits)
+        let key = request.path.as_str();
+        let lock = self.path_lock(key);
+        let Ok(_turn) = lock.lock() else {
+            return internal_error(registry, "the fetch lock is poisoned");
         };
+        if let Ok(Some(entry)) = mirror.get(Kind::Artifact, registry, key) {
+            return self.answer_from_mirror(entry, "hit");
+        }
+        let response = match self.fetch_raw(registry, origin, path, &registry_headers(request)) {
+            Ok(response) => response,
+            Err(refusal) => return refusal,
+        };
+        if response.status != 200 {
+            return self.pass_on(response);
+        }
+        let entry = entry_of(&response, format!("{}{path}", origin.url()));
+        match mirror.put(Kind::Artifact, registry, key, &entry) {
+            Ok(_) => self.answer_from_mirror(entry, "miss"),
+            // The bytes are good even if the disk isn't: serve them.
+            Err(_) => self.pass_on(response),
+        }
+    }
+
+    /// Metadata: always asked of the origin (a new version may exist), with
+    /// the kept copy's validators, so an unchanged answer costs a `304`. If
+    /// the origin fails, or stops serving what it served before, the kept
+    /// copy answers.
+    #[mvl::partial]
+    fn metadata(
+        &self,
+        mirror: &Mirror,
+        registry: Registry,
+        origin: &Origin,
+        path: &str,
+        request: &RequestHead,
+    ) -> Response {
+        let key = metadata_key(request);
+        let kept = mirror.get(Kind::Metadata, registry, &key).ok().flatten();
+        let mut headers = registry_headers(request);
+        let conditional = request.header("if-none-match").is_some()
+            || request.header("if-modified-since").is_some();
+        if !conditional {
+            if let Some(entry) = &kept {
+                if let Some(etag) = &entry.etag {
+                    headers.push(("if-none-match".to_string(), etag.clone()));
+                } else if let Some(modified) = &entry.last_modified {
+                    headers.push(("if-modified-since".to_string(), modified.clone()));
+                }
+            }
+        }
+        match self.fetch_raw(registry, origin, path, &headers) {
+            Ok(response) if response.status == 200 => {
+                let entry = entry_of(&response, format!("{}{path}", origin.url()));
+                match mirror.put(Kind::Metadata, registry, &key, &entry) {
+                    Ok(_) => self.answer_from_mirror(entry, "miss"),
+                    Err(_) => self.pass_on(response),
+                }
+            }
+            Ok(response) if response.status == 304 => match (conditional, kept) {
+                // The caller's own conditional: it has the current copy.
+                (true, _) => self.pass_on(response),
+                (false, Some(entry)) => self.answer_from_mirror(entry, "revalidated"),
+                // A 304 nobody asked for.
+                (false, None) => self.pass_on(response),
+            },
+            Ok(response) if matches!(response.status, 404 | 410) => match kept {
+                Some(entry) => {
+                    let news = mirror
+                        .note_removed(Kind::Metadata, registry, &key, response.status)
+                        .unwrap_or(false);
+                    let mut answer = self.answer_from_mirror(entry, "removed");
+                    answer
+                        .headers
+                        .push((REMOVED_HEADER.to_string(), response.status.to_string()));
+                    if news {
+                        answer
+                            .headers
+                            .push((REMOVED_NEW_HEADER.to_string(), path.to_string()));
+                    }
+                    answer
+                }
+                None => self.pass_on(response),
+            },
+            Ok(response) => self.pass_on(response),
+            Err(refusal) => match kept {
+                Some(entry) => self.answer_from_mirror(entry, "stale"),
+                None => refusal,
+            },
+        }
+    }
+
+    /// A response answering from a mirrored entry.
+    #[mvl::total]
+    fn answer_from_mirror(&self, entry: Entry, how: &str) -> Response {
+        let mut headers = Vec::new();
+        for (name, value) in [
+            ("Content-Type", &entry.content_type),
+            ("ETag", &entry.etag),
+            ("Last-Modified", &entry.last_modified),
+        ] {
+            if let Some(value) = value {
+                headers.push((name.to_string(), value.clone()));
+            }
+        }
+        if let Some(url) = &entry.upstream_url {
+            headers.push((UPSTREAM_URL_HEADER.to_string(), url.clone()));
+        }
+        headers.push((PROTOCOL_HEADER.to_string(), self.protocol.to_string()));
+        headers.push((MIRROR_HEADER.to_string(), how.to_string()));
+        Response {
+            status: 200,
+            reason: "OK".to_string(),
+            headers,
+            body: entry.body,
+        }
+    }
+
+    /// An origin's response, reduced to what goes back to layer 2.
+    #[mvl::total]
+    fn pass_on(&self, response: Response) -> Response {
+        let mut response = pass_back(response);
+        response
+            .headers
+            .push((PROTOCOL_HEADER.to_string(), self.protocol.to_string()));
+        response
+    }
+
+    /// Fetch `path` from `origin`, or the refusal explaining why not. A `5xx`
+    /// is a refusal here; every other status is an answer.
+    #[mvl::partial]
+    fn fetch_raw(
+        &self,
+        registry: Registry,
+        origin: &Origin,
+        path: &str,
+        headers: &[(String, String)],
+    ) -> Result<Response, Response> {
+        let tls = origin.tls.then_some(&self.tls);
+        let started = Instant::now();
+        let result = self
+            .pool
+            .get(tls, &origin.host, origin.port, path, headers, &self.limits);
+        self.log_fetch(origin, path, &result, started.elapsed());
         match result {
-            Ok(response) if response.status >= 500 => Refusal::upstream_error(
+            Ok(response) if response.status >= 500 => Err(Refusal::upstream_error(
                 "sluis upstream",
                 &format!("the {} registry", registry.name()),
                 &origin.url(),
                 response.status,
                 &response.reason,
             )
-            .into_response_for(Some(registry)),
-            Ok(response) => {
-                let mut response = pass_back(response);
-                response
-                    .headers
-                    .push((PROTOCOL_HEADER.to_string(), PROTOCOL_VERSION.to_string()));
-                response
-            }
-            Err(e) => Refusal::unreachable(
+            .into_response_for(Some(registry))),
+            Ok(response) => Ok(response),
+            Err(e) => Err(Refusal::unreachable(
                 "sluis upstream",
                 &format!("the {} registry", registry.name()),
                 &origin.url(),
                 &e,
             )
-            .into_response_for(Some(registry)),
+            .into_response_for(Some(registry))),
         }
     }
+
+    /// One line in `upstream.jsonl` for a fetch from a registry: the URL, the
+    /// status, the bytes and their hash, how long it took. A fetch that
+    /// failed says why instead. Never a header, so never a credential.
+    #[mvl::partial]
+    #[mvl::effect(Fs)]
+    fn log_fetch(
+        &self,
+        origin: &Origin,
+        path: &str,
+        result: &Result<Response, FetchError>,
+        took: Duration,
+    ) {
+        let Some(log) = &self.log else {
+            return;
+        };
+        let text = |s: String| Value::String(s);
+        let mut fields = vec![
+            ("event".to_string(), text("fetch".to_string())),
+            ("url".to_string(), text(format!("{}{path}", origin.url()))),
+        ];
+        match result {
+            Ok(response) => {
+                fields.push((
+                    "status".to_string(),
+                    Value::Number(f64::from(response.status)),
+                ));
+                fields.push((
+                    "bytes".to_string(),
+                    Value::Number(response.body.len() as f64),
+                ));
+                if response.status == 200 {
+                    fields.push((
+                        "sha256".to_string(),
+                        text(Sha256::of(&response.body).hex().to_string()),
+                    ));
+                }
+            }
+            Err(e) => fields.push(("error".to_string(), text(format!("{e:?}")))),
+        }
+        fields.push((
+            "duration-ms".to_string(),
+            Value::Number(took.as_millis() as f64),
+        ));
+        match log.append(fields) {
+            Ok(()) | Err(_) => {}
+        }
+    }
+
+    /// The lock for one path: requests for it take turns.
+    #[mvl::partial]
+    fn path_lock(&self, key: &str) -> Arc<Mutex<()>> {
+        let Ok(mut locks) = self.inflight.lock() else {
+            return Arc::new(Mutex::new(()));
+        };
+        // Locks nobody holds any more are forgotten, so the map doesn't grow
+        // with every path ever asked for.
+        locks.retain(|_, lock| Arc::strong_count(lock) > 1);
+        Arc::clone(locks.entry(key.to_string()).or_default())
+    }
+}
+
+/// What the mirror keeps of a `200` fetched from `url`.
+#[mvl::total]
+fn entry_of(response: &Response, url: String) -> Entry {
+    let header = |name: &str| response.header(name).map(str::to_string);
+    Entry {
+        body: response.body.clone(),
+        content_type: header("content-type"),
+        etag: header("etag"),
+        last_modified: header("last-modified"),
+        upstream_url: Some(url),
+        removed_upstream: None,
+    }
+}
+
+/// The mirror key of a metadata request: its path and the representation
+/// asked for (`Accept`), since npm serves a full and an abbreviated
+/// packument at one path.
+#[mvl::total]
+fn metadata_key(request: &RequestHead) -> String {
+    format!(
+        "{}\naccept:{}",
+        request.path,
+        request.header("accept").unwrap_or("")
+    )
+}
+
+#[mvl::total]
+fn internal_error(registry: Registry, message: &str) -> Response {
+    Refusal::unreachable(
+        "sluis upstream",
+        "the mirror",
+        "locally",
+        &crate::http::client::FetchError::Io(message.to_string()),
+    )
+    .into_response_for(Some(registry))
 }

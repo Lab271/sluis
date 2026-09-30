@@ -9,16 +9,20 @@
 //! (ADR-0004): they are verified here again before they're stored or served.
 
 use crate::guard::{Guard, with_authorization};
+use crate::hash::Sha256;
 use crate::http::Limits;
 use crate::http::client::fetch_plain;
 use crate::http::request::RequestHead;
 use crate::http::response::Response;
 use crate::model::NativeHash;
-use crate::protocol::{LayerAddr, for_client, forward_headers, require_get};
-use crate::references::{ArtifactKey, References, artifact_key, describe};
+use crate::protocol::{
+    LayerAddr, PROTOCOL_VERSION, for_client, forward_headers_as, harden_data_plane, require_read,
+};
+use crate::references::{ArtifactKey, References, artifact_id, artifact_key, describe};
 use crate::refusal::Refusal;
 use crate::registry::Registry;
 use crate::registry::cargo;
+use crate::servedlog::ServedLog;
 use crate::store::{PutError, Store};
 use crate::verified::{VerifiedBytes, into_served, received, verify};
 
@@ -44,6 +48,10 @@ pub struct Downstream {
     offline: bool,
     /// Local protection (spec 001, Req 5): the Host check and the token.
     guard: Option<Guard>,
+    /// The protocol version sent to the gate.
+    protocol: u32,
+    /// `served.jsonl`: one line per artifact served (E3-S8).
+    served: Option<ServedLog>,
 }
 
 impl Downstream {
@@ -59,7 +67,25 @@ impl Downstream {
             references: References::default(),
             offline: false,
             guard: None,
+            protocol: PROTOCOL_VERSION,
+            served: None,
         }
+    }
+
+    /// The same downstream, recording every artifact it serves in `served`.
+    #[mvl::total]
+    pub fn with_served_log(self, served: ServedLog) -> Downstream {
+        Downstream {
+            served: Some(served),
+            ..self
+        }
+    }
+
+    /// The same downstream, speaking another protocol version: for testing
+    /// how adjacent versions work together (E3-S2).
+    #[mvl::total]
+    pub fn with_protocol_version(self, protocol: u32) -> Downstream {
+        Downstream { protocol, ..self }
     }
 
     /// The same downstream, answering only loopback requests that carry the
@@ -99,13 +125,43 @@ impl Downstream {
     /// everything else through the gate.
     #[mvl::partial]
     pub fn handle(&self, request: RequestHead) -> Response {
+        let path = request.path.clone();
+        let is_head = request.method == "HEAD";
+        let response = harden_data_plane(self.respond(request));
+        if !is_head {
+            self.record_served(&path, &response);
+        }
+        response
+    }
+
+    /// One line in `served.jsonl` for an artifact that went to a package
+    /// manager: what, and whether it came from the store or offline.
+    #[mvl::partial]
+    #[mvl::effect(Fs)]
+    fn record_served(&self, path: &str, response: &Response) {
+        let (Some(served), 200) = (&self.served, response.status) else {
+            return;
+        };
+        let Some((registry, rest)) = Registry::from_path(path) else {
+            return;
+        };
+        let Some(id) = artifact_key(registry, rest).and_then(|key| artifact_id(&key)) else {
+            return;
+        };
+        let cache = response.header(CACHE_HEADER).unwrap_or("miss");
+        served.record(&id, &Sha256::of(&response.body), cache, self.offline);
+    }
+
+    /// [`Downstream::handle`] before the data plane's last step.
+    #[mvl::partial]
+    fn respond(&self, request: RequestHead) -> Response {
         if let Some(guard) = &self.guard {
             let registry = Registry::from_path(&request.path).map(|(r, _)| r);
             if let Err(refusal) = guard.check(&request, registry) {
                 return refusal;
             }
         }
-        if let Err(refusal) = require_get(&request) {
+        if let Err(refusal) = require_read(&request) {
             return refusal;
         }
         let Some((registry, rest)) = Registry::from_path(&request.path) else {
@@ -140,7 +196,11 @@ impl Downstream {
     /// publishes, and kept in the store for offline mode.
     #[mvl::partial]
     fn metadata(&self, registry: Registry, rest: &str, request: &RequestHead) -> Response {
-        let mut response = self.through_gate(registry, &request.path, &forward_headers(request));
+        let mut response = self.through_gate(
+            registry,
+            &request.path,
+            &forward_headers_as(request, self.protocol),
+        );
         if response.status == 200 {
             self.references.observe(registry, rest, &response.body);
             if let Some(error) = self.keep_offline_copy(&request.path, &response.body) {
@@ -207,7 +267,11 @@ impl Downstream {
     fn artifact(&self, registry: Registry, key: &ArtifactKey, request: &RequestHead) -> Response {
         let mut store_error: Option<String> = None;
         let expected = self.references.expected(key, |path| {
-            let metadata = self.through_gate(registry, path, &forward_headers(&get(path)));
+            let metadata = self.through_gate(
+                registry,
+                path,
+                &forward_headers_as(&get(path), self.protocol),
+            );
             if metadata.status != 200 {
                 return None;
             }
@@ -258,7 +322,11 @@ impl Downstream {
         expected: Option<&NativeHash>,
         request: &RequestHead,
     ) -> Result<VerifiedBytes, Response> {
-        let response = self.through_gate(registry, &request.path, &forward_headers(request));
+        let response = self.through_gate(
+            registry,
+            &request.path,
+            &forward_headers_as(request, self.protocol),
+        );
         if response.status != 200 {
             return Err(response);
         }

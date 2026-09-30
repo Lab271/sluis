@@ -36,11 +36,17 @@ fn text(r: &Response) -> String {
 }
 
 /// The ports of layers 2 and 1, from `sluis dev`'s startup line
-/// `  layers: 3 on :P, 2 on :Q, 1 on :R`.
+/// `  layers: 3 on :P, 2 on :Q, 1 on :R`, or from `sluis server`'s
+/// `  server: 2 on http://127.0.0.1:Q, 1 on :R` when the layers are split.
 fn inner_ports(dev: &Dev) -> Vec<u16> {
     let log = dev.log();
-    let Some(line) = log.iter().find(|l| l.trim_start().starts_with("layers:")) else {
-        unreachable!("no layers line in:\n{}", log.join("\n"));
+    let starting = |l: &&String, prefix: &str| l.trim_start().starts_with(prefix);
+    let (line, skip) = match log.iter().find(|l| starting(l, "server:")) {
+        Some(line) => (line, 0),
+        None => match log.iter().find(|l| starting(l, "layers:")) {
+            Some(line) => (line, 1),
+            None => unreachable!("no layers line in:\n{}", log.join("\n")),
+        },
     };
     line.split(':')
         .filter_map(|part| {
@@ -49,7 +55,7 @@ fn inner_ports(dev: &Dev) -> Vec<u16> {
                 .parse()
                 .ok()
         })
-        .skip(1)
+        .skip(skip)
         .collect()
 }
 

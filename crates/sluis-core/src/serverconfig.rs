@@ -1,0 +1,92 @@
+//! The server's configuration, `$XDG_CONFIG_HOME/sluis/server.toml` (ADR-0012:
+//! configuration is TOML, edited by humans, kept in git). Every key is
+//! optional; a missing file is the defaults; anything the reader doesn't
+//! understand is an error with its line, never a guess.
+//!
+//! ```toml
+//! verify-interval-secs = 86400          # re-hash every stored artifact this often
+//! verify-rate-bytes-per-sec = 20971520  # ...reading at most this fast
+//! log-retention-days = 30               # rotated log files older than this are deleted
+//! ```
+
+use crate::toml::{self, Value};
+use std::fs;
+use std::io;
+use std::path::Path;
+
+/// What the server reads from `server.toml`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ServerConfig {
+    /// How often the background job re-hashes every stored artifact (0: never).
+    pub verify_interval_secs: u64,
+    /// The most bytes per second that job reads, so it doesn't starve the
+    /// data plane.
+    pub verify_rate_bytes_per_sec: u64,
+    /// Rotated log files older than this many days are deleted.
+    pub log_retention_days: u32,
+}
+
+impl Default for ServerConfig {
+    #[mvl::total]
+    fn default() -> ServerConfig {
+        ServerConfig {
+            verify_interval_secs: 86_400,
+            verify_rate_bytes_per_sec: 20 * 1024 * 1024,
+            log_retention_days: 30,
+        }
+    }
+}
+
+impl ServerConfig {
+    /// The configuration in `path`, or the defaults if there is no file.
+    #[mvl::partial]
+    #[mvl::effect(Fs)]
+    pub fn load(path: &Path) -> Result<ServerConfig, String> {
+        match fs::read_to_string(path) {
+            Ok(text) => ServerConfig::parse(&text).map_err(|e| format!("{}: {e}", path.display())),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(ServerConfig::default()),
+            Err(e) => Err(format!("cannot read {}: {e}", path.display())),
+        }
+    }
+
+    /// Read a configuration from text.
+    #[mvl::total]
+    pub fn parse(text: &str) -> Result<ServerConfig, String> {
+        let tables = toml::read(text).map_err(|e| format!("line {}: {}", e.line, e.what))?;
+        let mut config = ServerConfig::default();
+        for table in &tables {
+            if !table.name.is_empty() {
+                return Err(format!(
+                    "line {}: unknown section [[{}]]",
+                    table.line, table.name
+                ));
+            }
+            for field in &table.fields {
+                let Value::Int(number) = &field.value else {
+                    return Err(format!("line {}: {} takes a number", field.line, field.key));
+                };
+                let unsigned = u64::try_from(*number)
+                    .map_err(|_| format!("line {}: {} can't be negative", field.line, field.key))?;
+                match field.key.as_str() {
+                    "verify-interval-secs" => config.verify_interval_secs = unsigned,
+                    "verify-rate-bytes-per-sec" if unsigned > 0 => {
+                        config.verify_rate_bytes_per_sec = unsigned;
+                    }
+                    "verify-rate-bytes-per-sec" => {
+                        return Err(format!(
+                            "line {}: {} must be above 0",
+                            field.line, field.key
+                        ));
+                    }
+                    "log-retention-days" => {
+                        config.log_retention_days = u32::try_from(unsigned).map_err(|_| {
+                            format!("line {}: {} is too large", field.line, field.key)
+                        })?;
+                    }
+                    other => return Err(format!("line {}: unknown key {other}", field.line)),
+                }
+            }
+        }
+        Ok(config)
+    }
+}

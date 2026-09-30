@@ -1,0 +1,186 @@
+//! `sluis proxy`: layer 3 alone (ADR-0006, E3-S1). It talks to package
+//! managers on loopback and to one `sluis server`, and to nothing else
+//! (spec 001, Req 6): it holds no TLS client and no registry address.
+
+use super::layers::{
+    fail, listen, load_config, local, local_user, open_log, open_token, references_path,
+    serve_layer3, spawn_uplink,
+};
+use sluis_core::downstream::Downstream;
+use sluis_core::guard::Guard;
+use sluis_core::http::Limits;
+use sluis_core::logs::SyncPolicy;
+use sluis_core::protocol::LayerAddr;
+use sluis_core::references::References;
+use sluis_core::registry::Registry;
+use sluis_core::servedlog::ServedLog;
+use sluis_core::store::Store;
+use sluis_core::{dirs, upstream::Origin};
+use std::time::Duration;
+
+/// Options for `sluis proxy`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Options {
+    /// The loopback port package managers talk to (0: any free port).
+    pub port: u16,
+    /// The server this proxy sits in front of.
+    pub server: LayerAddr,
+    /// Serve only the cache; contact no server at all.
+    pub offline: bool,
+    /// The server's control plane, where `served.jsonl` is uploaded.
+    pub control: LayerAddr,
+    /// How often the upload looks for new log lines.
+    pub upload_interval: Duration,
+}
+
+/// `--server` takes `http://HOST:PORT`, plain HTTP on loopback until E8.
+#[mvl::total]
+fn parse_server(flag: &str, value: &str) -> Result<LayerAddr, String> {
+    let origin = Origin::parse(value).map_err(|e| format!("{flag}: {e}"))?;
+    if origin.tls {
+        return Err(format!(
+            "{flag}: https:// arrives with mTLS in E8; use http:// on loopback: {value}"
+        ));
+    }
+    // The per-user token travels in the clear until E8 brings mTLS.
+    if !matches!(origin.host.as_str(), "127.0.0.1" | "localhost" | "::1") {
+        return Err(format!(
+            "{flag}: must be a loopback address until E8 brings mTLS: {value}"
+        ));
+    }
+    Ok(LayerAddr {
+        host: origin.host,
+        port: origin.port,
+    })
+}
+
+/// Parse `sluis proxy` arguments.
+#[mvl::total]
+pub fn parse_options(args: &[String]) -> Result<Options, String> {
+    let mut port = 7271;
+    let mut server: Option<LayerAddr> = None;
+    let mut control: Option<LayerAddr> = None;
+    let mut upload_interval = Duration::from_secs(5);
+    let mut offline = false;
+    let mut awaiting: Option<&str> = None;
+    for arg in args {
+        match awaiting.take() {
+            Some("--port") => port = arg.parse().map_err(|_| format!("invalid port: {arg}"))?,
+            Some("--server") => server = Some(parse_server("--server", arg)?),
+            Some("--control") => control = Some(parse_server("--control", arg)?),
+            Some(_) => {
+                let millis: u64 = arg
+                    .parse()
+                    .map_err(|_| format!("invalid --upload-interval-ms: {arg}"))?;
+                upload_interval = Duration::from_millis(millis.max(10));
+            }
+            None => match arg.as_str() {
+                flag @ ("--port" | "--server" | "--control" | "--upload-interval-ms") => {
+                    awaiting = Some(flag);
+                }
+                "--offline" => offline = true,
+                other => return Err(format!("unknown argument for proxy: {other}")),
+            },
+        }
+    }
+    if let Some(flag) = awaiting {
+        return Err(format!("{flag} needs a value"));
+    }
+    let server = match (server, offline) {
+        (Some(server), _) => server,
+        // Offline never contacts the server, so none is needed.
+        (None, true) => LayerAddr {
+            host: "127.0.0.1".to_string(),
+            port: 0,
+        },
+        (None, false) => return Err("--server URL is required (or --offline)".to_string()),
+    };
+    // The server's control plane listens next to its data plane by default
+    // (7272 and 7273).
+    let control = control.unwrap_or_else(|| LayerAddr {
+        host: server.host.clone(),
+        port: server.port.saturating_add(1),
+    });
+    Ok(Options {
+        port,
+        server,
+        offline,
+        control,
+        upload_interval,
+    })
+}
+
+/// Run `sluis proxy` until the process is stopped. Returns an exit code only
+/// when startup fails.
+#[mvl::partial]
+#[mvl::effect(Console)]
+pub fn command(args: &[String]) -> i32 {
+    let mut stderr = std::io::stderr();
+    let options = match parse_options(args) {
+        Ok(o) => o,
+        Err(e) => return fail(&mut stderr, "sluis proxy", &e, 2),
+    };
+    match start(&options) {
+        Ok(()) => 0,
+        Err(e) => fail(&mut stderr, "sluis proxy", &e, 1),
+    }
+}
+
+#[mvl::partial]
+#[mvl::effect(Console)]
+fn start(options: &Options) -> Result<(), String> {
+    let limits = Limits::standard();
+    let store_root =
+        dirs::store_dir().ok_or_else(|| "$HOME is not set; no place for the cache".to_string())?;
+    let store = Store::open(store_root.clone())
+        .map_err(|e| format!("cannot open the cache at {}: {e}", store_root.display()))?;
+    let token = open_token()?;
+    let listener = listen("127.0.0.1", options.port)?;
+    let port = local(&listener)?.port;
+    let public = LayerAddr {
+        host: "127.0.0.1".to_string(),
+        port,
+    };
+    println!("sluis proxy {}", sluis_core::VERSION);
+    for registry in Registry::ALL {
+        println!(
+            "  {:<6} http://127.0.0.1:{}/{}/",
+            registry.name(),
+            port,
+            registry.name()
+        );
+    }
+    let served = ServedLog::new(
+        open_log(
+            "served",
+            SyncPolicy::BATCHED,
+            load_config()?.log_retention_days,
+        )?,
+        local_user(),
+    );
+    let mut downstream =
+        Downstream::in_front_of(options.server.clone(), public, limits.in_front().in_front())
+            .with_store(store)
+            .with_guard(Guard::new(token.clone()))
+            .with_served_log(served);
+    if options.offline {
+        let path = references_path()?;
+        let references =
+            References::load(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        println!(
+            "  layers: 3 on :{port} (offline: no server contacted, {} lockfile references from {})",
+            references.entries().len(),
+            path.display()
+        );
+        downstream = downstream.offline(references);
+    } else {
+        println!(
+            "  layers: 3 on :{port}, server http://{}:{}, control http://{}:{}",
+            options.server.host, options.server.port, options.control.host, options.control.port
+        );
+        spawn_uplink(options.control.clone(), token, options.upload_interval)?;
+    }
+    let mode = if options.offline { " (offline)" } else { "" };
+    serve_layer3(listener, limits, downstream, mode);
+    Ok(())
+}

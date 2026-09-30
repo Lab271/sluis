@@ -98,3 +98,25 @@ fn a_version_s_cksum_comes_from_its_first_line_only() {
     );
     assert_eq!(version_cksum(file.as_bytes(), "2.0.0"), Ok(None));
 }
+
+#[test]
+fn an_npm_package_has_one_name_whatever_the_escaping() {
+    use sluis_core::registry::npm;
+    // Only a scope's slash may be escaped; any other escape could name the
+    // same package a second way and slip past a record kept under its name.
+    assert_eq!(npm::route("/%40scope/ms/-/ms-1.0.0.tgz"), None);
+    assert_eq!(npm::route("/@sc%6fpe/ms/-/ms-1.0.0.tgz"), None);
+    assert_eq!(npm::route("/%40scope%2fms"), None);
+    assert_eq!(
+        npm::tarball_target("/@scope%2fms/-/ms-1.0.0.tgz"),
+        Some(("@scope/ms".to_string(), "ms-1.0.0.tgz".to_string()))
+    );
+    assert_eq!(
+        npm::tarball_target("/@scope/ms/-/ms-1.0.0.tgz"),
+        Some(("@scope/ms".to_string(), "ms-1.0.0.tgz".to_string()))
+    );
+    assert_eq!(
+        npm::packument_name("/@scope%2Fms"),
+        Some("@scope/ms".to_string())
+    );
+}

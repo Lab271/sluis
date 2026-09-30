@@ -7,20 +7,29 @@
 #![forbid(unsafe_code)]
 
 pub mod audit;
+pub mod clock;
 pub mod dirs;
+pub mod facts;
+pub mod filter;
+pub mod fsutil;
 pub mod guard;
 pub mod hash;
 pub mod http;
 pub mod inflate;
 pub mod json;
+pub mod keys;
 pub mod lockfile;
+pub mod logs;
+pub mod mirror;
 pub mod model;
 pub mod osv;
 pub mod policy;
 pub mod protocol;
+pub mod record;
 pub mod references;
 pub mod refusal;
 pub mod registry;
+pub mod serverconfig;
 pub mod setup;
 pub mod store;
 pub mod time;
@@ -28,14 +37,24 @@ pub mod toml;
 pub mod verified;
 pub mod zip;
 
+#[cfg(feature = "gate")]
+pub mod book;
+#[cfg(feature = "gate")]
+pub mod control;
 #[cfg(feature = "downstream")]
 pub mod downstream;
 #[cfg(feature = "gate")]
 pub mod gate;
+#[cfg(feature = "gate")]
+pub mod reverify;
+#[cfg(feature = "downstream")]
+pub mod servedlog;
+#[cfg(feature = "downstream")]
+pub mod uplink;
 #[cfg(feature = "upstream")]
 pub mod upstream;
 
 /// The version of sluis. Kept equal to `version` in Cargo.toml: both change in
 /// one release commit, and `tests/unit/version.rs` fails if they drift.
 /// (A literal, because `env!` is outside rust-limit's macro allowlist.)
-pub const VERSION: &str = "0.3.0";
+pub const VERSION: &str = "0.4.0";

@@ -1,20 +1,41 @@
-//! Layer 2, the gate (ADR-0003). It verifies every artifact against the hash
-//! its registry publishes before passing it on (ADR-0004, E2-S3): bytes from
-//! layer 1 are `Tainted`, and only [`verify`] makes them `Verified`. A
-//! mismatch, or an artifact without a published hash, is refused with an
-//! explanation and flagged as an integrity incident. Everything verified is
-//! released; the quarantine, facts and baseline arrive in E3 and E4.
+//! Layer 2, the gate (ADR-0003). Every artifact enters quarantine on first
+//! fetch and is released once it matches the hash its registry publishes
+//! (ADR-0004, spec 002, Req 1; E2-S3, E3-S5). Bytes from layer 1 are
+//! `Tainted`; only [`verify`] makes them `Verified`; only [`release`], with a
+//! [`crate::verified::ReleasePermit`] from the book of records, makes them
+//! `Released`; and the response writer takes nothing else. A mismatch, or an
+//! artifact without a published hash, is refused with an explanation, dropped
+//! from the mirror, recorded as an integrity incident and held in quarantine.
+//!
+//! Metadata served downward is built from the released set only: a version
+//! that is held, recalled or blocked doesn't appear in the index file or
+//! packument, and the ETag changes with the set.
+//!
+//! The release rule in E3 is integrity only; E4 adds the delay rule,
+//! exclusions and advisories as further conditions.
 
+use crate::book::{Book, Draft, Id, Standing};
+use crate::facts::FactsMap;
+use crate::filter::{cargo_index, etag_for, npm_packument};
 use crate::guard::with_authorization;
+use crate::hash::Sha256;
 use crate::http::Limits;
 use crate::http::client::fetch_plain;
 use crate::http::request::RequestHead;
 use crate::http::response::Response;
-use crate::protocol::{LayerAddr, check_version, forward_headers, pass_back, require_get};
-use crate::references::{ArtifactKey, References, artifact_key, describe};
+use crate::model::NativeHash;
+use crate::protocol::{
+    LayerAddr, PROTOCOL_VERSION, check_version_as, forward_headers_as, pass_back, require_get,
+};
+use crate::record::State;
+use crate::references::{
+    ArtifactKey, References, artifact_id, artifact_key, artifact_name, describe,
+};
 use crate::refusal::Refusal;
-use crate::registry::Registry;
-use crate::verified::{into_served, received, verify};
+use crate::registry::{Registry, cargo, npm};
+use crate::upstream::UPSTREAM_URL_HEADER;
+use crate::verified::{VerifiedBytes, into_response_body, received, release, verify};
+use std::sync::Arc;
 
 /// The header on a response the gate refused for integrity, so `sluis dev`
 /// can log the incident. Never forwarded to a package manager.
@@ -26,19 +47,28 @@ pub struct Gate {
     upstream: LayerAddr,
     limits: Limits,
     references: References,
+    facts: FactsMap,
     /// The per-user token, presented to layer 1 (spec 001, Req 5).
     token: Option<String>,
+    /// The protocol version this layer speaks (see [`Gate::with_protocol_version`]).
+    protocol: u32,
+    /// The signed records: what is released, held, recalled or blocked.
+    book: Arc<Book>,
 }
 
 impl Gate {
-    /// A gate in front of layer 1 at `upstream`.
+    /// A gate in front of layer 1 at `upstream`, releasing and holding
+    /// artifacts as `book` records.
     #[mvl::total]
-    pub fn in_front_of(upstream: LayerAddr, limits: Limits) -> Gate {
+    pub fn in_front_of(upstream: LayerAddr, limits: Limits, book: Arc<Book>) -> Gate {
         Gate {
             upstream,
             limits,
             references: References::default(),
+            facts: FactsMap::default(),
             token: None,
+            protocol: PROTOCOL_VERSION,
+            book,
         }
     }
 
@@ -51,70 +81,396 @@ impl Gate {
         }
     }
 
-    /// Answer a request from layer 3: artifacts verified, metadata passed
-    /// through and remembered for the hashes it publishes.
+    /// The same gate, speaking another protocol version: for testing how
+    /// adjacent versions work together (E3-S2).
+    #[mvl::total]
+    pub fn with_protocol_version(self, protocol: u32) -> Gate {
+        Gate { protocol, ..self }
+    }
+
+    /// Answer a request from layer 3: artifacts verified and released,
+    /// metadata built from the released set.
     #[mvl::partial]
     pub fn handle(&self, request: RequestHead) -> Response {
-        if let Err(refusal) = require_get(&request).and_then(|()| check_version(&request)) {
+        if let Err(refusal) =
+            require_get(&request).and_then(|()| check_version_as(&request, self.protocol))
+        {
             return refusal;
         }
-        let response = match self.fetch(&request.path, &forward_headers(&request)) {
-            Ok(response) => pass_back(response),
-            Err(refusal) => return refusal,
-        };
         let Some((registry, rest)) = Registry::from_path(&request.path) else {
-            return response;
+            return match self.fetch(&request.path, &self.forward(&request)) {
+                Ok(response) => pass_back(response),
+                Err(refusal) => refusal,
+            };
         };
-        if response.status != 200 {
-            return response;
-        }
         match artifact_key(registry, rest) {
-            Some(key) => self.verified(registry, &key, response),
-            None => {
-                self.references.observe(registry, rest, &response.body);
-                response
-            }
+            Some(key) => self.artifact(registry, &key, &request),
+            None => self.metadata(registry, rest, &request),
         }
     }
 
-    /// An artifact from layer 1, passed on only if it matches the hash
-    /// current metadata publishes for it.
+    #[mvl::total]
+    fn forward(&self, request: &RequestHead) -> Vec<(String, String)> {
+        forward_headers_as(request, self.protocol)
+    }
+
+    /// An artifact: refused if recalled or blocked, else fetched, verified
+    /// and released.
     #[mvl::partial]
-    fn verified(&self, registry: Registry, key: &ArtifactKey, response: Response) -> Response {
+    fn artifact(&self, registry: Registry, key: &ArtifactKey, request: &RequestHead) -> Response {
+        let id = artifact_id(key);
+        if let Some(id) = &id {
+            self.book.refresh(std::slice::from_ref(id));
+            if let Some(refusal) = self.withheld(registry, key, id) {
+                return refusal;
+            }
+        }
+        let response = match self.fetch(&request.path, &self.forward(request)) {
+            Ok(response) => response,
+            Err(refusal) => return refusal,
+        };
+        if response.status != 200 {
+            return self.unfetchable(registry, key, id.as_ref(), response);
+        }
+        self.verified(registry, key, id, response)
+    }
+
+    /// Layer 1 has no such artifact (any more). For one held in quarantine
+    /// that means it can't be verified again: say why it is held, rather than
+    /// only that it's gone.
+    #[mvl::partial]
+    fn unfetchable(
+        &self,
+        registry: Registry,
+        key: &ArtifactKey,
+        id: Option<&Id>,
+        response: Response,
+    ) -> Response {
+        let held = id.and_then(|id| self.book.record(id));
+        match held {
+            Some(record) if record.state == State::Quarantined => Refusal::withheld(
+                "sluis gate",
+                &describe(key),
+                "held in quarantine",
+                &format!(
+                    "{}; and it can't be fetched again to check it (the registry answered {})",
+                    record.reason, response.status
+                ),
+            )
+            .into_response_for(Some(registry)),
+            _ => pass_back(response),
+        }
+    }
+
+    /// The refusal for an artifact the book won't release, if it is one.
+    #[mvl::partial]
+    fn withheld(&self, registry: Registry, key: &ArtifactKey, id: &Id) -> Option<Response> {
+        match self.book.standing(id)? {
+            Standing::Trusted(record) => match record.state {
+                State::Recalled | State::Blocked => Some(
+                    Refusal::withheld(
+                        "sluis gate",
+                        &describe(key),
+                        record.state.name(),
+                        &record.reason,
+                    )
+                    .into_response_for(Some(registry)),
+                ),
+                State::Quarantined | State::Released => None,
+            },
+            Standing::Untrusted(why) => Some(incident(
+                Refusal::withheld(
+                    "sluis gate",
+                    &describe(key),
+                    "held",
+                    &format!("its record can't be trusted: {why}"),
+                ),
+                registry,
+            )),
+        }
+    }
+
+    /// An artifact from layer 1: released only if it matches the hash
+    /// current metadata publishes for it, and only with a signed record that
+    /// says so.
+    #[mvl::partial]
+    fn verified(
+        &self,
+        registry: Registry,
+        key: &ArtifactKey,
+        id: Option<Id>,
+        response: Response,
+    ) -> Response {
+        let Some(id) = id else {
+            return incident(
+                Refusal::unverifiable("sluis gate", &describe(key)),
+                registry,
+            );
+        };
         let Some(native) = self.references.expected(key, |path| {
-            self.fetch(path, &forward_headers(&metadata_request(path)))
+            let body = self
+                .fetch(
+                    path,
+                    &forward_headers_as(&metadata_request(path), self.protocol),
+                )
                 .ok()
                 .filter(|r| r.status == 200)
-                .map(|r| r.body)
+                .map(|r| r.body)?;
+            self.observe(registry, path, &body);
+            Some(body)
         }) else {
             return incident(
                 Refusal::unverifiable("sluis gate", &describe(key)),
                 registry,
             );
         };
+        let url = response
+            .header(UPSTREAM_URL_HEADER)
+            .unwrap_or("unknown")
+            .to_string();
         let Response {
             status,
             reason,
             headers,
             body,
         } = response;
-        match verify(received(body), &native) {
-            Ok(bytes) => Response {
-                status,
-                reason,
-                headers,
-                body: into_served(bytes),
-            },
-            Err(mismatch) => incident(
-                Refusal::integrity_mismatch(
+        let sluis_hash = Sha256::of(&body);
+        if self.book.blob_untrusted(&sluis_hash) {
+            return incident(
+                Refusal::withheld(
                     "sluis gate",
                     &describe(key),
-                    &mismatch.expected.describe(),
-                    &mismatch.actual.describe(),
+                    "held",
+                    "its record at the server can't be trusted",
                 ),
                 registry,
-            ),
+            );
         }
+        match verify(received(body), &native) {
+            Ok(bytes) => {
+                let headers = pass_back(Response {
+                    status,
+                    reason: reason.clone(),
+                    headers,
+                    body: Vec::new(),
+                })
+                .headers;
+                match self.release(registry, key, &id, &native, sluis_hash, &url, bytes) {
+                    Ok(body) => Response {
+                        status,
+                        reason,
+                        headers,
+                        body,
+                    },
+                    Err(refusal) => refusal,
+                }
+            }
+            Err(mismatch) => {
+                let what = describe(key);
+                let expected = mismatch.expected.describe();
+                let actual = mismatch.actual.describe();
+                self.quarantine(&id, &native, &url, &expected, &actual, &sluis_hash);
+                incident(
+                    Refusal::integrity_mismatch("sluis gate", &what, &expected, &actual),
+                    registry,
+                )
+            }
+        }
+    }
+
+    /// Release verified bytes: write the record if this is the first time
+    /// (or the artifact was held), check it against the record if not, and
+    /// hand the bytes on only with the record's permit.
+    #[mvl::partial]
+    #[allow(clippy::too_many_arguments)]
+    fn release(
+        &self,
+        registry: Registry,
+        key: &ArtifactKey,
+        id: &Id,
+        native: &NativeHash,
+        sluis_hash: Sha256,
+        url: &str,
+        bytes: VerifiedBytes,
+    ) -> Result<Vec<u8>, Response> {
+        let what = describe(key);
+        // A recall may have landed while these bytes were fetched.
+        self.book.refresh(std::slice::from_ref(id));
+        let released = match self.book.record(id) {
+            Some(record) if record.state == State::Released => {
+                // What was released is what is being served again.
+                if record.sluis_sha256.as_ref() != Some(&sluis_hash) {
+                    self.book.note_incident(
+                        &format!("{what}: the bytes differ from the released record"),
+                        "refused",
+                    );
+                    return Err(incident(
+                        Refusal::withheld(
+                            "sluis gate",
+                            &what,
+                            "held",
+                            "its bytes differ from what its record released",
+                        ),
+                        registry,
+                    ));
+                }
+                true
+            }
+            _ => false,
+        };
+        if !released {
+            let facts = self.facts.get(key);
+            let draft = Draft {
+                sluis_sha256: Some(sluis_hash),
+                native: native.clone(),
+                upstream_url: url.to_string(),
+                published_at: facts.published_at,
+                licence: facts.licence,
+                state: State::Released,
+                reason: "integrity checked against the hash the registry publishes".to_string(),
+            };
+            if let Err(e) = self.book.write(id, draft) {
+                // Recalled or blocked while these bytes were being fetched.
+                if let Some(refusal) = self.withheld(registry, key, id) {
+                    return Err(refusal);
+                }
+                return Err(Refusal::unreachable(
+                    "sluis gate",
+                    "the artifact record",
+                    "locally",
+                    &crate::http::client::FetchError::Io(e.to_string()),
+                )
+                .into_response_for(Some(registry)));
+            }
+        }
+        match self.book.permit(id) {
+            Some(permit) => Ok(into_response_body(release(bytes, &permit))),
+            None => Err(Refusal::withheld(
+                "sluis gate",
+                &what,
+                "held",
+                "its record no longer says released",
+            )
+            .into_response_for(Some(registry))),
+        }
+    }
+
+    /// An artifact that failed verification: its bytes leave the mirror, and
+    /// the book records it as held in quarantine, with the incident.
+    #[mvl::partial]
+    fn quarantine(
+        &self,
+        id: &Id,
+        native: &NativeHash,
+        url: &str,
+        expected: &str,
+        actual: &str,
+        sluis_hash: &Sha256,
+    ) {
+        match self.book.discard(sluis_hash) {
+            Ok(()) | Err(_) => {}
+        }
+        let reason = format!(
+            "integrity mismatch: the registry publishes {expected}, the bytes hash to {actual}"
+        );
+        let facts = self.facts.get(&(id.0, id.1.clone(), artifact_name(id)));
+        let draft = Draft {
+            sluis_sha256: None,
+            native: native.clone(),
+            upstream_url: url.to_string(),
+            published_at: facts.published_at,
+            licence: facts.licence,
+            state: State::Quarantined,
+            reason: reason.clone(),
+        };
+        let action = match self.book.write(id, draft) {
+            Ok(_) => "quarantined, bytes dropped",
+            Err(_) => "bytes dropped (the record could not be written)",
+        };
+        self.book
+            .note_incident(&format!("{} {}: {reason}", id.1, id.2), action);
+    }
+
+    /// Metadata: passed on for its hashes and facts, without the versions
+    /// the book holds, under an ETag of its own.
+    #[mvl::partial]
+    fn metadata(&self, registry: Registry, rest: &str, request: &RequestHead) -> Response {
+        // The gate answers conditional requests itself, against the metadata
+        // it serves; layer 1 gets a plain request.
+        let mut headers = self.forward(request);
+        headers.retain(|(k, _)| {
+            !k.eq_ignore_ascii_case("if-none-match") && !k.eq_ignore_ascii_case("if-modified-since")
+        });
+        let response = match self.fetch(&request.path, &headers) {
+            Ok(response) => pass_back(response),
+            Err(refusal) => return refusal,
+        };
+        if response.status != 200 {
+            return response;
+        }
+        self.observe(registry, rest, &response.body);
+        let Some(package) = package_of(registry, rest) else {
+            return response;
+        };
+        self.book.refresh_package(registry, &package);
+        let held = self.book.held(registry, &package);
+        let body = if held.is_empty() {
+            response.body.clone()
+        } else {
+            let filtered = match registry {
+                Registry::Cargo => cargo_index(&response.body, &held),
+                Registry::Npm => npm_packument(&response.body, &held),
+            };
+            match filtered {
+                Ok(body) => body,
+                Err(e) => {
+                    return Refusal::unreachable(
+                        "sluis gate",
+                        "the metadata filter",
+                        &package,
+                        &crate::http::client::FetchError::Io(format!("{e:?}")),
+                    )
+                    .into_response_for(Some(registry));
+                }
+            }
+        };
+        let etag = etag_for(&body);
+        let not_modified = request
+            .header("if-none-match")
+            .is_some_and(|offered| offered.split(',').any(|e| e.trim() == etag));
+        let mut headers: Vec<(String, String)> = response
+            .headers
+            .into_iter()
+            // The validators of the unfiltered document don't describe this one.
+            .filter(|(k, _)| {
+                !k.eq_ignore_ascii_case("etag") && !k.eq_ignore_ascii_case("last-modified")
+            })
+            .collect();
+        headers.push(("ETag".to_string(), etag));
+        if not_modified {
+            return Response {
+                status: 304,
+                reason: "Not Modified".to_string(),
+                headers,
+                body: Vec::new(),
+            };
+        }
+        Response {
+            status: 200,
+            reason: "OK".to_string(),
+            headers,
+            body,
+        }
+    }
+
+    /// Record the hashes and facts a metadata body gives.
+    #[mvl::total]
+    fn observe(&self, registry: Registry, path: &str, body: &[u8]) {
+        let rest = path
+            .strip_prefix(&format!("/{}", registry.name()))
+            .unwrap_or(path);
+        self.references.observe(registry, rest, body);
+        self.facts.observe(registry, rest, body);
     }
 
     /// GET `path` from layer 1, or the refusal explaining why it failed.
@@ -137,6 +493,18 @@ impl Gate {
             )
             .into_response()
         })
+    }
+}
+
+/// The package a metadata path (after `/cargo` or `/npm`) is about.
+#[mvl::total]
+fn package_of(registry: Registry, rest: &str) -> Option<String> {
+    match registry {
+        Registry::Cargo => match cargo::route(rest)? {
+            cargo::Route::Index(path) => path.rsplit('/').next().map(str::to_string),
+            cargo::Route::Config | cargo::Route::Download(_) => None,
+        },
+        Registry::Npm => npm::packument_name(rest),
     }
 }
 

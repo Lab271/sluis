@@ -7,7 +7,7 @@
 //! run (a bad flag, an unreadable lockfile or policy, the network).
 //! `sluis audit update-db` fetches OSV's bulk data for `--offline` (E2b-S3).
 
-use super::dev::token_path;
+use super::layers::token_path;
 use sluis_core::audit::lockfiles::{discover, read};
 use sluis_core::audit::metadata::Origin;
 use sluis_core::audit::{self, AuditError, OsvMode, report};

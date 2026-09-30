@@ -191,7 +191,7 @@ The downstream SHALL poll the layer above for policy, release-state and fact sna
 
 The downstream SHOULD record every artifact it serves (who, what, when, which snapshot, and for CI the OIDC claims) as append-only JSON lines in `$XDG_STATE_HOME/sluis/log/served.jsonl`, and upload it to the server's control plane in batches by tailing that file (ADR-0012).
 
-**Implementation:** `src/audit_log.rs`
+**Implementation:** `crates/sluis-core/src/servedlog.rs`, `crates/sluis-core/src/logs.rs`, `crates/sluis-core/src/uplink.rs`
 
 #### Scenario: logs survive an outage
 

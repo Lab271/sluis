@@ -62,17 +62,18 @@ fn tampered_entry_refetched() {
     // the verified bytes are served.
     write(&entry, &tampered(fixture(NPM_TARBALL)));
     assert_eq!(get(dev.port, TARBALL_PATH).body, fixture(NPM_TARBALL));
+    // The registry isn't asked again: layer 1's mirror has it (E3-S4).
     assert_eq!(
         server.requests(NPM_TARBALL),
-        2,
-        "the tampered entry was refetched"
+        1,
+        "the tampered entry was refetched from the mirror, not the registry"
     );
     assert_eq!(ok(fs::read(&entry)), fixture(NPM_TARBALL), "and replaced");
 
     // From now on it comes from the store.
     let log = dev.log();
     assert_eq!(get(dev.port, TARBALL_PATH).body, fixture(NPM_TARBALL));
-    assert_eq!(server.requests(NPM_TARBALL), 2);
+    assert_eq!(server.requests(NPM_TARBALL), 1);
     let log = [log, dev.log()].concat();
     assert!(
         log.iter()

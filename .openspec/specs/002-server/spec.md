@@ -13,7 +13,7 @@ The server is layer 1 (upstream) and layer 2 (gate) of sluis (ADR-0003), run as 
 
 On the first request for an artifact on the data plane, layer 1 SHALL fetch it from upstream and layer 2 SHALL place it in quarantine. The bytes SHALL be verified against the upstream-published hash (cargo index `cksum`, npm `dist.integrity`, PyPI file hashes, the Go checksum database) before they're stored; a mismatch is never stored. Metadata served downward SHALL be built from the released set only.
 
-**Implementation:** `crates/sluis-core/src/gate.rs`, `crates/sluis-core/src/verified.rs` (integrity, E2-S3); `crates/sluis-core/src/gate/quarantine.rs` (quarantine, planned for E3)
+**Implementation:** `crates/sluis-core/src/gate.rs`, `crates/sluis-core/src/verified.rs` (integrity and the `Released` label), `crates/sluis-core/src/book.rs` (the state of each artifact), `crates/sluis-core/src/filter.rs` (metadata from the released set)
 
 #### Scenario: hash mismatch is never stored
 
@@ -21,7 +21,15 @@ On the first request for an artifact on the data plane, layer 1 SHALL fetch it f
 - WHEN a downstream requests the crate
 - THEN nothing is stored, the request is refused with an integrity error, and an integrity incident is recorded
 
-**Tests:** `tests/integration/gate.rs::hash_mismatch_refused`
+**Tests:** `tests/integration/gate.rs::hash_mismatch_refused`, `tests/integration/quarantine.rs::hash_mismatch_refused`
+
+#### Scenario: a held version is missing from the metadata
+
+- GIVEN one version of a package is held in quarantine, forced by the test server
+- WHEN cargo or npm resolves the package
+- THEN the index line and the packument omit that version, its ETag has changed, and `cargo update` and `npm install` resolve the previous version
+
+**Tests:** `tests/integration/quarantine.rs::a_held_version_is_missing_from_cargos_index_and_cargo_update_resolves_the_previous_one`, `tests/integration/quarantine.rs::a_held_version_is_missing_from_the_npm_packument_and_npm_install_resolves_the_previous_one`
 
 #### Scenario: fetched once
 
@@ -115,7 +123,7 @@ The server SHALL be reachable over the public internet and SHALL refuse every un
 
 The server SHALL store every artifact once, content-addressed, in a filesystem or S3-compatible backend. The signed sidecar SHALL be the source of truth for each artifact's record: a CycloneDX document next to the artifact, signed by the server, holding its hashes, package URL, origin, licence, first-seen and publish times, facts and current state (quarantined, released, recalled or blocked), rewritten and re-signed at every change. There SHALL be no database; history of state changes SHALL be kept in the decision log (ADR-0012). Stored artifacts SHALL be re-verified periodically against their recorded hashes.
 
-**Implementation:** `crates/sluis-core/src/store.rs`, `crates/sluis-core/src/sidecar.rs`
+**Implementation:** `crates/sluis-core/src/mirror.rs` (blobs), `crates/sluis-core/src/record.rs` (the sidecar), `crates/sluis-core/src/book.rs` (writing, re-signing, the index), `crates/sluis-core/src/keys.rs`, `crates/sluis-core/src/reverify.rs`
 
 #### Scenario: the same suite passes on both backends
 
@@ -131,13 +139,29 @@ The server SHALL store every artifact once, content-addressed, in a filesystem o
 - WHEN its store entry is inspected
 - THEN a CycloneDX sidecar with its hashes, purl, origin and licence sits next to it, with a valid server signature
 
-**Tests:** `tests/integration/store.rs::signed_sidecar`
+**Tests:** `tests/integration/record.rs::sidecar_for_every_stored_artifact`
+
+#### Scenario: a tampered sidecar isn't served
+
+- GIVEN a stored artifact whose sidecar is edited by hand
+- WHEN a downstream requests the artifact, or the server restarts
+- THEN the artifact is held and the sidecar is reported as an integrity incident
+
+**Tests:** `tests/integration/record.rs::a_tampered_sidecar_is_not_served`, `tests/integration/record.rs::an_unsigned_sidecar_at_startup_is_an_incident_and_the_artifact_stays_held`
+
+#### Scenario: re-verification catches a modified blob
+
+- GIVEN a stored blob is modified on disk
+- WHEN the re-verification job runs
+- THEN the artifact is back in quarantine with an incident recorded, and the modified bytes are never served
+
+**Tests:** `tests/integration/record.rs::reverify_catches_tamper`
 
 ### Requirement 7: Survives upstream [MUST]
 
 Layer 1 SHALL keep every artifact a build has used, together with the metadata needed to resolve it, for as long as it's referenced. An upstream removal SHALL be treated as a signal, not a delete: removals for security reasons enter the exclusion list; other removals are kept and flagged for review. **Recall overrides retention:** a recalled or blocked artifact SHALL stay in the mirror as evidence and SHALL NOT be served, however long it's kept (ADR-0003).
 
-**Implementation:** `crates/sluis-core/src/upstream/retention.rs`
+**Implementation:** `crates/sluis-core/src/mirror.rs`, `crates/sluis-core/src/upstream.rs`
 
 #### Scenario: an unpublished crate keeps building
 
@@ -145,7 +169,7 @@ Layer 1 SHALL keep every artifact a build has used, together with the metadata n
 - WHEN the temporary test server stands in for an upstream that no longer serves it
 - THEN downstreams still resolve and download it, and the server flags it for review
 
-**Tests:** `tests/integration/retention.rs::unpublish_is_signal`
+**Tests:** `tests/integration/retention.rs::unpublished_crate_keeps_building`
 
 #### Scenario: a recalled artifact is kept but never served
 
@@ -153,7 +177,7 @@ Layer 1 SHALL keep every artifact a build has used, together with the metadata n
 - WHEN a downstream requests it, and when an operator inspects the mirror
 - THEN the request is refused with the advisory named, and the artifact is still in the mirror, marked recalled
 
-**Tests:** `tests/integration/retention.rs::recall_overrides_retention`
+**Tests:** `tests/integration/retention.rs::recalled_kept_never_served`
 
 ### Requirement 8: Kill switch per upstream [MUST]
 
@@ -243,7 +267,7 @@ The server SHALL publish policy, release state and facts as signed (Ed25519), ve
 
 The server SHALL separate a **data plane** on a dedicated proxy port from a **control plane** on the management port (443), with separate limits and threads (ADR-0008). The data plane SHALL be one-way and read-only: it SHALL accept only `GET` and `HEAD` for artifacts, metadata and snapshots, SHALL NOT set cookies or serve HTML, and SHALL change no server state. Every state change SHALL go through the control plane: machine calls (enrollment, the OIDC exchange for CI jobs, audit-log upload) and human access at the deployment's access level (Req 15). Browser sessions SHALL use CSRF protection and strict security headers; the CLI SHALL use bearer tokens.
 
-**Implementation:** `src/server/listeners.rs`
+**Implementation:** `crates/sluis-core/src/control.rs`, `crates/sluis-core/src/http/server.rs`, `crates/sluis-core/src/protocol.rs`
 
 #### Scenario: a flood on one port doesn't starve the other
 
@@ -251,7 +275,7 @@ The server SHALL separate a **data plane** on a dedicated proxy port from a **co
 - WHEN a downstream fetches an artifact on the proxy port
 - THEN it's served within its normal latency
 
-**Tests:** `tests/integration/listeners.rs::isolated_under_load`
+**Tests:** `tests/integration/listeners.rs::flood_does_not_starve`
 
 #### Scenario: the data plane refuses writes
 
@@ -259,7 +283,7 @@ The server SHALL separate a **data plane** on a dedicated proxy port from a **co
 - WHEN it sends a `POST`, `PUT` or `DELETE` to the proxy port
 - THEN the server responds 405 and no state changes
 
-**Tests:** `tests/integration/listeners.rs::data_plane_read_only`
+**Tests:** `tests/integration/listeners.rs::data_plane_refuses_writes`
 
 ### Requirement 15: Access cascade, enrollment and roles [MUST]
 
@@ -355,7 +379,7 @@ The server SHALL generate and protect its signing key (for snapshots and sidecar
 
 Every request between layers SHALL carry the protocol version. A downstream and a server of adjacent versions SHALL work together; an incompatible pair SHALL refuse with a body that names both versions and what to upgrade.
 
-**Implementation:** `crates/sluis-core/src/protocol/version.rs`
+**Implementation:** `crates/sluis-core/src/protocol/version.rs`, `crates/sluis-core/src/uplink.rs`
 
 #### Scenario: an old downstream meets a new server
 
@@ -363,7 +387,7 @@ Every request between layers SHALL carry the protocol version. A downstream and 
 - WHEN it fetches, polls snapshots and uploads its audit log
 - THEN everything works; two versions behind, it's refused with an upgrade message
 
-**Tests:** `tests/integration/protocol_version.rs::adjacent_versions_interoperate`
+**Tests:** `tests/integration/protocol.rs::adjacent_versions_work`, `tests/integration/protocol.rs::two_behind_refused_with_upgrade_message`
 
 ### Requirement 19: Backup and restore [MUST]
 

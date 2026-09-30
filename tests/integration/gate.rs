@@ -183,3 +183,46 @@ fn a_tampered_artifact_is_refused_before_any_bytes_are_served() {
     server.set(NPM_TARBALL, Scenario::Genuine);
     assert_eq!(get(dev.port, "/npm/ms/-/ms-2.1.3.tgz").status, 200);
 }
+
+/// The mirror (E3-S4, #51): two proxies ask one server for the same new
+/// artifact, and the registry sees one download.
+#[test]
+fn fetched_once() {
+    use crate::dev::{spawn_proxy, spawn_server};
+    use crate::split::upstream_args;
+    let upstream = UpstreamServer::start();
+    let server = spawn_server(&XdgSandbox::new("once-server"), &upstream_args(&upstream));
+    let first = spawn_proxy(&XdgSandbox::new("once-a"), server.port, &[]);
+    let second = spawn_proxy(&XdgSandbox::new("once-b"), server.port, &[]);
+
+    // One after the other...
+    for path in ["/cargo/dl/cfg-if/1.0.0/download", "/npm/ms/-/ms-2.1.3.tgz"] {
+        assert_eq!(get(first.port, path).status, 200, "{path}");
+        assert_eq!(get(second.port, path).status, 200, "{path}");
+    }
+    assert_eq!(upstream.requests(CARGO_CRATE), 1);
+    assert_eq!(upstream.requests(NPM_TARBALL), 1);
+}
+
+/// ...and at the same moment: the second request waits for the first.
+#[test]
+fn simultaneous_requests_fetch_once() {
+    use crate::dev::{spawn_proxy, spawn_server};
+    use crate::split::upstream_args;
+    let upstream = UpstreamServer::start();
+    let server = spawn_server(&XdgSandbox::new("race-server"), &upstream_args(&upstream));
+    let proxies: Vec<_> = (0..4)
+        .map(|i| spawn_proxy(&XdgSandbox::new(&format!("race-{i}")), server.port, &[]))
+        .collect();
+    let threads: Vec<_> = proxies
+        .iter()
+        .map(|p| {
+            let port = p.port;
+            std::thread::spawn(move || get(port, "/cargo/dl/cfg-if/1.0.0/download").status)
+        })
+        .collect();
+    for thread in threads {
+        assert_eq!(ok(thread.join().map_err(|_| "thread panicked")), 200);
+    }
+    assert_eq!(upstream.requests(CARGO_CRATE), 1);
+}
