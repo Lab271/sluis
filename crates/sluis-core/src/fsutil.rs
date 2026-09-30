@@ -1,5 +1,6 @@
 //! Small filesystem helpers the server's files share: user-only directories,
-//! atomic replacement (temp file, fsync, rename), and synced appends.
+//! reads where a missing file is no error, atomic replacement (temp file,
+//! fsync, rename), and synced appends.
 
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{self, Write};
@@ -15,6 +16,28 @@ static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 #[mvl::effect(Fs)]
 pub fn create_private_dir(path: &Path) -> io::Result<()> {
     DirBuilder::new().recursive(true).mode(0o700).create(path)
+}
+
+/// The bytes of `path`, or `None` if there is no such file.
+#[mvl::partial]
+#[mvl::effect(Fs)]
+pub fn read_if_present(path: &Path) -> io::Result<Option<Vec<u8>>> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// The text of `path`, or `None` if there is no such file.
+#[mvl::partial]
+#[mvl::effect(Fs)]
+pub fn read_string_if_present(path: &Path) -> io::Result<Option<String>> {
+    match fs::read_to_string(path) {
+        Ok(text) => Ok(Some(text)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
 }
 
 /// Remove a file; a missing file is fine.

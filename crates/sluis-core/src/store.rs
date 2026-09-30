@@ -14,12 +14,15 @@
 //! hash from current metadata (layer 3's reference rule), so an extra entry
 //! in a restored cache is simply never asked for.
 
+use crate::fsutil::{
+    create_private_dir, read_if_present, read_string_if_present, remove_if_present,
+};
 use crate::hash::Sha256;
 use crate::model::NativeHash;
 use crate::verified::{VerifiedBytes, into_served, received, verify};
-use std::fs::{self, DirBuilder, File, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -104,10 +107,8 @@ impl Store {
             return Ok(None);
         };
         let blob = self.blob_path(&digest);
-        let bytes = match fs::read(&blob) {
-            Ok(b) => b,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(e),
+        let Some(bytes) = read_if_present(&blob)? else {
+            return Ok(None);
         };
         if Sha256::of(&bytes) != digest {
             remove_if_present(&blob)?;
@@ -184,24 +185,21 @@ impl Store {
     #[mvl::partial]
     pub fn get_metadata(&self, path: &str) -> io::Result<Option<Vec<u8>>> {
         let pointer = self.metadata_pointer(path);
-        let digest = match fs::read_to_string(&pointer) {
-            Ok(hex) => match Sha256::from_hex(hex.trim()) {
-                Ok(d) => d,
-                Err(_) => return Ok(None),
-            },
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(e),
+        let Some(hex) = read_string_if_present(&pointer)? else {
+            return Ok(None);
+        };
+        let Ok(digest) = Sha256::from_hex(hex.trim()) else {
+            return Ok(None);
         };
         let blob = self.blob_path(&digest);
-        match fs::read(&blob) {
-            Ok(bytes) if Sha256::of(&bytes) == digest => Ok(Some(bytes)),
-            Ok(_) => {
+        match read_if_present(&blob)? {
+            Some(bytes) if Sha256::of(&bytes) == digest => Ok(Some(bytes)),
+            Some(_) => {
                 remove_if_present(&blob)?;
                 remove_if_present(&pointer)?;
                 Ok(None)
             }
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(e),
+            None => Ok(None),
         }
     }
 
@@ -225,11 +223,8 @@ impl Store {
                 let Some(alias) = self.alias_path(native) else {
                     return Ok(None);
                 };
-                match fs::read_to_string(&alias) {
-                    Ok(hex) => Ok(Sha256::from_hex(hex.trim()).ok()),
-                    Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
-                    Err(e) => Err(e),
-                }
+                Ok(read_string_if_present(&alias)?
+                    .and_then(|hex| Sha256::from_hex(hex.trim()).ok()))
             }
         }
     }
@@ -320,18 +315,4 @@ fn write_file(path: &Path, bytes: &[u8], sync: bool) -> io::Result<()> {
         file.sync_all()?;
     }
     Ok(())
-}
-
-#[mvl::partial]
-fn create_private_dir(path: &Path) -> io::Result<()> {
-    DirBuilder::new().recursive(true).mode(0o700).create(path)
-}
-
-#[mvl::partial]
-fn remove_if_present(path: &Path) -> io::Result<()> {
-    match fs::remove_file(path) {
-        Ok(()) => Ok(()),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(e),
-    }
 }

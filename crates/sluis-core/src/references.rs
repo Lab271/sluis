@@ -4,15 +4,14 @@
 //! hasn't seen it. The records live in memory only, so nothing restored from
 //! disk can forge them.
 
+use crate::fsutil::{read_string_if_present, write_atomic};
 use crate::json;
 use crate::model::NativeHash;
 use crate::registry::Registry;
 use crate::registry::cargo;
 use crate::registry::npm;
 use std::collections::HashMap;
-use std::fs::{self, DirBuilder, OpenOptions};
-use std::io::{self, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::io;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -165,10 +164,8 @@ impl References {
     #[mvl::partial]
     pub fn load(path: &Path) -> io::Result<References> {
         let refs = References::default();
-        let text = match fs::read_to_string(path) {
-            Ok(t) => t,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(refs),
-            Err(e) => return Err(e),
+        let Some(text) = read_string_if_present(path)? else {
+            return Ok(refs);
         };
         for line in text.lines() {
             let mut fields = line.split('\t');
@@ -208,23 +205,7 @@ impl References {
                 native.describe()
             ));
         }
-        let parent = path
-            .parent()
-            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no parent directory"))?;
-        DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(parent)?;
-        let temp = path.with_extension(format!("tmp-{}", std::process::id()));
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(&temp)?;
-        file.write_all(text.as_bytes())?;
-        file.sync_all()?;
-        fs::rename(&temp, path)
+        write_atomic(path, text.as_bytes())
     }
 
     /// Record every version's hash from a metadata body at `rest` (the path

@@ -8,6 +8,7 @@
 //! directory, which is what `sluis dev --offline` serves from.
 
 use super::layers::{references_path, token_path};
+use sluis_core::fsutil::read_if_present;
 use sluis_core::guard;
 use sluis_core::http::Limits;
 use sluis_core::http::client::fetch_plain;
@@ -142,12 +143,12 @@ fn run(options: &Options) -> Result<Vec<String>, String> {
 fn read_lockfiles(dir: &Path) -> Result<Vec<(Registry, LockfileEntry)>, String> {
     let mut locked = Vec::new();
     let describe = |file: &str, e: LockError| format!("{file}: {e:?}");
-    if let Some(text) = read_if_present(&dir.join("Cargo.lock"))? {
+    if let Some(text) = read_lockfile(&dir.join("Cargo.lock"))? {
         let entries = lockfile::cargo_lock(&String::from_utf8_lossy(&text))
             .map_err(|e| describe("Cargo.lock", e))?;
         locked.extend(prefetchable(entries).map(|e| (Registry::Cargo, e)));
     }
-    if let Some(bytes) = read_if_present(&dir.join("package-lock.json"))? {
+    if let Some(bytes) = read_lockfile(&dir.join("package-lock.json"))? {
         let entries =
             lockfile::package_lock(&bytes).map_err(|e| describe("package-lock.json", e))?;
         locked.extend(prefetchable(entries).map(|e| (Registry::Npm, e)));
@@ -155,19 +156,15 @@ fn read_lockfiles(dir: &Path) -> Result<Vec<(Registry, LockfileEntry)>, String> 
     Ok(locked)
 }
 
+#[mvl::partial]
+#[mvl::effect(Fs)]
+fn read_lockfile(path: &Path) -> Result<Option<Vec<u8>>, String> {
+    read_if_present(path).map_err(|e| format!("cannot read {}: {e}", path.display()))
+}
+
 #[mvl::total]
 fn prefetchable(entries: Vec<LockfileEntry>) -> impl Iterator<Item = LockfileEntry> {
     entries.into_iter().filter(|e| e.native_hash.is_some())
-}
-
-#[mvl::partial]
-#[mvl::effect(Fs)]
-fn read_if_present(path: &Path) -> Result<Option<Vec<u8>>, String> {
-    match std::fs::read(path) {
-        Ok(bytes) => Ok(Some(bytes)),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(format!("cannot read {}: {e}", path.display())),
-    }
 }
 
 /// Fetch one locked artifact through `sluis dev` (and, for cargo, the index
