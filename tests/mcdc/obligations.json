@@ -6502,7 +6502,7 @@
   {
     "id": "cli_run_6c5f2ffa",
     "file": "src/cli.rs",
-    "line": 38,
+    "line": 39,
     "decision": "match args.first().map(String::as_str) {\n        None | Some(\"help\" | \"--help\" | \"-h\") => {\n            print!(\"{USAGE}\");\n            0\n        }\n        Some(\"audit\") => audit::command(args.get(1..).unwrap_or(&[])),\n        Some(\"dev\") => dev::command(args.get(1..).unwrap_or(&[])),\n        Some(\"proxy\") => proxy::command(args.get(1..).unwrap_or(&[])),\n        Some(\"server\") => server::command(args.get(1..).unwrap_or(&[])),\n        Some(\"prefetch\") => prefetch::command(args.get(1..).unwrap_or(&[])),\n        Some(\"setup\") => setup::command(args.get(1..).unwrap_or(&[])),\n        Some(\"version\" | \"--version\" | \"-V\") => {\n            println!(\"sluis {}\", sluis_core::VERSION);\n            0\n        }\n        Some(other) => {\n            // `eprintln!` is outside rust-limit's allowlist; `writeln!` isn't.\n            // Exit code 2 either way, whether or not stderr accepted the text.\n            let mut stderr = std::io::stderr();\n            if writeln!(stderr, \"sluis: unknown command `{other}`\\n\\n{USAGE}\").is_err() {\n                return 2;\n            }\n            2\n        }\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -6512,7 +6512,7 @@
   {
     "id": "cli_run_46981a77",
     "file": "src/cli.rs",
-    "line": 57,
+    "line": 58,
     "decision": "writeln!(stderr, \"sluis: unknown command `{other}`\\n\\n{USAGE}\").is_err()",
     "conditions": 1,
     "vectors_required": 2,
