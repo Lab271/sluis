@@ -24,7 +24,7 @@ use crate::registry::Registry;
 use crate::registry::cargo;
 use crate::servedlog::ServedLog;
 use crate::store::{PutError, Store};
-use crate::verified::{VerifiedBytes, into_served, received, verify};
+use crate::verified::{VerifiedBytes, into_served, verify_artifact};
 
 /// The response header that tells the log whether an artifact came from the
 /// store (`hit`) or through the gate (`miss`). Package managers ignore it.
@@ -270,7 +270,7 @@ impl Downstream {
             let metadata = self.through_gate(
                 registry,
                 path,
-                &forward_headers_as(&get(path), self.protocol),
+                &forward_headers_as(&RequestHead::get(path), self.protocol),
             );
             if metadata.status != 200 {
                 return None;
@@ -330,20 +330,8 @@ impl Downstream {
         if response.status != 200 {
             return Err(response);
         }
-        let Some(native) = expected else {
-            return Err(
-                Refusal::unverifiable("sluis", &describe(key)).into_response_for(Some(registry))
-            );
-        };
-        verify(received(response.body), native).map_err(|mismatch| {
-            Refusal::integrity_mismatch(
-                "sluis",
-                &describe(key),
-                &mismatch.expected.describe(),
-                &mismatch.actual.describe(),
-            )
-            .into_response_for(Some(registry))
-        })
+        verify_artifact("sluis", key, expected, response.body)
+            .map_err(|rejected| rejected.refusal.into_response_for(Some(registry)))
     }
 
     #[mvl::partial]
@@ -390,15 +378,5 @@ fn artifact_response(bytes: VerifiedBytes, cache: &str) -> Response {
             (CACHE_HEADER.to_string(), cache.to_string()),
         ],
         body: into_served(bytes),
-    }
-}
-
-/// A plain GET for `path`.
-#[mvl::total]
-fn get(path: &str) -> RequestHead {
-    RequestHead {
-        method: "GET".to_string(),
-        path: path.to_string(),
-        headers: Vec::new(),
     }
 }

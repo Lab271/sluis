@@ -11,6 +11,8 @@
 
 use crate::hash::{Sha256, Sha512};
 use crate::model::NativeHash;
+use crate::references::{ArtifactKey, describe};
+use crate::refusal::Refusal;
 use mvl::{Labeled, Tainted};
 
 /// The label of artifact bytes that matched their registry's published hash.
@@ -56,6 +58,41 @@ pub fn verify(bytes: Tainted<Vec<u8>>, native: &NativeHash) -> Result<VerifiedBy
             actual,
         })
     }
+}
+
+/// Why an artifact wasn't verified: the refusal to send, and the mismatch
+/// behind it (none when there was no published hash to check against).
+#[derive(Debug)]
+pub struct Rejected {
+    pub refusal: Refusal,
+    pub mismatch: Option<Mismatch>,
+}
+
+/// The step both the gate and layer 3 take: check `body` against the hash
+/// current metadata publishes for `key`. No published hash is `unverifiable`;
+/// a mismatch is `integrity_mismatch`. `prefix` names the layer speaking.
+#[mvl::total]
+pub fn verify_artifact(
+    prefix: &str,
+    key: &ArtifactKey,
+    expected: Option<&NativeHash>,
+    body: Vec<u8>,
+) -> Result<VerifiedBytes, Rejected> {
+    let Some(native) = expected else {
+        return Err(Rejected {
+            refusal: Refusal::unverifiable(prefix, &describe(key)),
+            mismatch: None,
+        });
+    };
+    verify(received(body), native).map_err(|mismatch| Rejected {
+        refusal: Refusal::integrity_mismatch(
+            prefix,
+            &describe(key),
+            &mismatch.expected.describe(),
+            &mismatch.actual.describe(),
+        ),
+        mismatch: Some(mismatch),
+    })
 }
 
 /// Verified bytes, handed to the store or the response writer: the only

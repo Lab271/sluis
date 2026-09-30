@@ -48,11 +48,7 @@ fn public() -> LayerAddr {
 }
 
 fn get(path: &str) -> sluis_core::http::request::RequestHead {
-    sluis_core::http::request::RequestHead {
-        method: "GET".to_string(),
-        path: path.to_string(),
-        headers: Vec::new(),
-    }
+    sluis_core::http::request::RequestHead::get(path)
 }
 
 #[test]

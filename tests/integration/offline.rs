@@ -2,45 +2,23 @@
 //! the local test server: prefetch a project's lockfiles online, then build
 //! it with real cargo and npm while sluis runs offline and upstream is gone.
 
-use crate::adversarial::{body, dev_against, dev_with, get};
-use crate::cache::{blob, write};
 use crate::dev::{XdgSandbox, npmrc, ok, with_token};
+use crate::harness::{
+    blob, body, cargo_config, cargo_toml, dev_against, dev_with, get, run, succeeded, write,
+};
 use crate::upstream_server::{CARGO_CRATE, NPM_TARBALL, Scenario, UpstreamServer, fixture};
 use sluis_core::hash::{Sha256, Sha512};
 use sluis_core::model::NativeHash;
 use sluis_core::references::References;
 use sluis_core::registry::Registry;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
-
-fn run(program: &str, args: &[&str], dir: &Path, env: &[(&str, PathBuf)]) -> Output {
-    ok(Command::new(program)
-        .args(args)
-        .current_dir(dir)
-        .envs(env.iter().map(|(k, v)| (*k, v.as_os_str())))
-        .env_remove("CARGO_NET_OFFLINE")
-        .output())
-}
-
-fn succeeded(what: &str, out: &Output) {
-    assert!(
-        out.status.success(),
-        "{what} failed:\n{}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-}
+use std::process::Command;
 
 /// A project with one crate and one npm package, both configured for sluis
 /// on `port` (rewritten when sluis restarts on another port).
 fn configure(project: &Path, port: u16) {
-    write(
-        &project.join(".cargo/config.toml"),
-        format!(
-            "[source.crates-io]\nreplace-with = \"sluis\"\n\n[source.sluis]\nregistry = \"sparse+http://127.0.0.1:{port}/cargo/index/\"\n"
-        )
-        .as_bytes(),
-    );
+    cargo_config(project, port);
     write(&project.join(".npmrc"), npmrc(port).as_bytes());
 }
 
@@ -48,7 +26,7 @@ fn new_project(root: &Path, port: u16) -> PathBuf {
     let project = root.join("project");
     write(
         &project.join("Cargo.toml"),
-        b"[package]\nname = \"e2-s5-demo\"\nversion = \"0.1.0\"\nedition = \"2021\"\npublish = false\n\n[workspace]\n\n[dependencies]\ncfg-if = \"=1.0.0\"\n",
+        &cargo_toml("e2-s5-demo", "cfg-if = \"=1.0.0\""),
     );
     write(&project.join("src/main.rs"), b"fn main() {}\n");
     write(
@@ -60,13 +38,13 @@ fn new_project(root: &Path, port: u16) -> PathBuf {
     project
 }
 
-fn cargo_env(root: &Path, home: &str, port: u16) -> Vec<(&'static str, PathBuf)> {
+fn cargo_env(root: &Path, home: &str, port: u16) -> Vec<(&'static str, OsString)> {
     with_token(
         port,
         vec![
-            ("HOME", root.join("home")),
-            ("CARGO_HOME", root.join(home)),
-            ("CARGO_NET_RETRY", PathBuf::from("0")),
+            ("HOME", root.join("home").into()),
+            ("CARGO_HOME", root.join(home).into()),
+            ("CARGO_NET_RETRY", OsString::from("0")),
         ],
     )
 }

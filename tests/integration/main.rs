@@ -12,6 +12,7 @@ mod cli;
 mod dev;
 mod gate;
 mod guard;
+mod harness;
 mod listeners;
 mod npm;
 mod offline;

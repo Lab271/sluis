@@ -1,76 +1,14 @@
 //! `sluis dev` against the local test server (E2-S4): what happens when the
 //! upstream fails, stalls or cuts a body short. Loopback only.
 
-use crate::dev::{Running, Spawned, XdgSandbox, auth, ok, sluis_dev, spawn_dev};
+use crate::dev::{XdgSandbox, ok};
+use crate::harness::{body, dev_against, get};
 use crate::upstream_server::{
     CARGO_CRATE, CARGO_INDEX, NPM_PACKUMENT, NPM_TARBALL, Scenario, UpstreamServer, fixture,
 };
 use sluis_core::http::Limits;
 use sluis_core::http::client::fetch_plain;
-use sluis_core::http::response::Response;
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-
-/// A running `sluis dev`, pointed at a test server, with its log.
-pub(crate) struct Dev {
-    _running: Running,
-    pub(crate) port: u16,
-    pub(crate) xdg: XdgSandbox,
-    log: Arc<Mutex<Vec<String>>>,
-}
-
-impl Dev {
-    /// Every line logged since the last call.
-    pub(crate) fn log(&self) -> Vec<String> {
-        // sluis prints before the response is written, but the reader thread
-        // may be a scheduling tick behind.
-        std::thread::sleep(Duration::from_millis(200));
-        self.log
-            .lock()
-            .map(|mut l| std::mem::take(&mut *l))
-            .unwrap_or_default()
-    }
-
-    /// Stop `sluis dev` and keep its directories, so it can be started again
-    /// on the same store and state.
-    pub(crate) fn stop(self) -> XdgSandbox {
-        let Dev { _running, xdg, .. } = self;
-        drop(_running);
-        xdg
-    }
-}
-
-/// `sluis dev` with cargo and npm both pointed at `server`, using `xdg` for
-/// its directories (so a test can prepare the store first).
-pub(crate) fn dev_against(server: &UpstreamServer, xdg: XdgSandbox) -> Dev {
-    dev_with(server, xdg, &[])
-}
-
-/// [`dev_against`] with extra `sluis dev` arguments, such as `--offline`.
-pub(crate) fn dev_with(server: &UpstreamServer, xdg: XdgSandbox, extra: &[&str]) -> Dev {
-    let cargo = format!("cargo={}", server.origin());
-    let npm = format!("npm={}", server.origin());
-    let mut command = sluis_dev(&["--upstream", &cargo, "--upstream", &npm]);
-    command.args(extra).envs(xdg.env());
-    let Spawned { running, port, log } = spawn_dev(command);
-    Dev {
-        _running: running,
-        port,
-        xdg,
-        log,
-    }
-}
-
-/// A client like a package manager: it waits longer than layer 3 does
-/// (cargo's `http.timeout` is 30s, npm's `fetch-timeout` 5 minutes).
-pub(crate) fn get(port: u16, path: &str) -> Response {
-    let client = Limits::standard().in_front().in_front().in_front();
-    ok(fetch_plain("127.0.0.1", port, path, &auth(), &client))
-}
-
-pub(crate) fn body(r: &Response) -> String {
-    String::from_utf8_lossy(&r.body).to_string()
-}
 
 #[test]
 fn the_test_server_answers_each_scenario() {

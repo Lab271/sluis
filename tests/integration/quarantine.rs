@@ -3,9 +3,8 @@
 //! cross to layer 3. Against the split `sluis server`, with the test server
 //! standing in for an upstream that tampers.
 
-use crate::adversarial::{body, get};
-use crate::cache::write;
 use crate::dev::{XdgSandbox, npmrc, ok, with_token};
+use crate::harness::{body, cargo_config, cargo_toml, get, run, tampered, write};
 use crate::listeners::raw_request;
 use crate::record::{
     CRATE, CRATE_PURL, Stack, TARBALL, TARBALL_PURL, data, decisions, field, record_of, sidecars,
@@ -15,18 +14,10 @@ use crate::upstream_server::{
 };
 use sluis_core::hash::Sha256;
 use sluis_core::record::State;
+use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
 use std::time::Duration;
-
-fn tampered(bytes: &[u8]) -> Vec<u8> {
-    let mut out = bytes.to_vec();
-    if let Some(last) = out.last_mut() {
-        *last ^= 0xff;
-    }
-    out
-}
 
 /// Every file under the server's `store/sha256`.
 fn stored_blobs(stack: &Stack) -> Vec<PathBuf> {
@@ -167,31 +158,16 @@ fn add_cfg_if_101(stack: &Stack) {
     );
 }
 
-fn run(program: &str, args: &[&str], dir: &Path, env: &[(&str, PathBuf)]) -> Output {
-    ok(Command::new(program)
-        .args(args)
-        .current_dir(dir)
-        .envs(env.iter().map(|(k, v)| (*k, v.as_os_str())))
-        .env_remove("CARGO_NET_OFFLINE")
-        .output())
-}
-
 /// A cargo project that depends on `cfg-if = "1"`, resolving through the
 /// proxy on `port`; returns its `Cargo.lock` after `cargo generate-lockfile`.
 fn cargo_lock(root: &Path, name: &str, port: u16) -> String {
     let project = root.join(name);
     write(
         &project.join("Cargo.toml"),
-        b"[package]\nname = \"pick\"\nversion = \"0.1.0\"\nedition = \"2021\"\npublish = false\n\n[workspace]\n\n[dependencies]\ncfg-if = \"1\"\n",
+        &cargo_toml("pick", "cfg-if = \"1\""),
     );
     write(&project.join("src/main.rs"), b"fn main() {}\n");
-    write(
-        &project.join(".cargo/config.toml"),
-        format!(
-            "[source.crates-io]\nreplace-with = \"sluis\"\n\n[source.sluis]\nregistry = \"sparse+http://127.0.0.1:{port}/cargo/index/\"\n"
-        )
-        .as_bytes(),
-    );
+    cargo_config(&project, port);
     let out = run(
         "cargo",
         &["generate-lockfile"],
@@ -199,9 +175,9 @@ fn cargo_lock(root: &Path, name: &str, port: u16) -> String {
         &with_token(
             port,
             vec![
-                ("HOME", root.join("home")),
-                ("CARGO_HOME", root.join(format!("cargo-home-{name}"))),
-                ("CARGO_NET_RETRY", PathBuf::from("0")),
+                ("HOME", root.join("home").into()),
+                ("CARGO_HOME", root.join(format!("cargo-home-{name}")).into()),
+                ("CARGO_NET_RETRY", OsString::from("0")),
             ],
         ),
     );

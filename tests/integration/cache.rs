@@ -3,46 +3,23 @@
 //! only for the hash current metadata gives it, and a warm second run of real
 //! cargo and npm downloads nothing from upstream. Loopback only.
 
-use crate::adversarial::{body, dev_against, get};
 use crate::dev::{XdgSandbox, npmrc, ok, with_token};
+use crate::harness::{
+    blob, body, cargo_config, cargo_toml, dev_against, get, run, succeeded, tampered, write,
+};
 use crate::upstream_server::{CARGO_CRATE, NPM_PACKUMENT, NPM_TARBALL, UpstreamServer, fixture};
 use sluis_core::hash::{Sha256, Sha512};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 const CRATE_PATH: &str = "/cargo/dl/cfg-if/1.0.0/download";
 const TARBALL_PATH: &str = "/npm/ms/-/ms-2.1.3.tgz";
-
-/// A blob's path in the store, by its sluis SHA-256.
-pub(crate) fn blob(store: &Path, digest: &Sha256) -> PathBuf {
-    let hex = digest.hex();
-    store
-        .join("sha256")
-        .join(hex.get(..2).unwrap_or_default())
-        .join(hex)
-}
 
 /// The alias an npm integrity gets in the store.
 fn alias(store: &Path, integrity: &str) -> PathBuf {
     store
         .join("alias")
         .join(integrity.replace('/', "_").replace('+', "-"))
-}
-
-pub(crate) fn write(path: &Path, bytes: &[u8]) {
-    if let Some(parent) = path.parent() {
-        ok(fs::create_dir_all(parent));
-    }
-    ok(fs::write(path, bytes));
-}
-
-fn tampered(bytes: &[u8]) -> Vec<u8> {
-    let mut out = bytes.to_vec();
-    if let Some(last) = out.last_mut() {
-        *last ^= 0xff;
-    }
-    out
 }
 
 #[test]
@@ -135,21 +112,6 @@ fn poisoned_restore_ignored() {
     );
 }
 
-/// Run a tool in `dir` with `env`, and insist it succeeds.
-fn run(program: &str, args: &[&str], dir: &Path, env: &[(&str, PathBuf)]) {
-    let out = ok(Command::new(program)
-        .args(args)
-        .current_dir(dir)
-        .envs(env.iter().map(|(k, v)| (*k, v.as_os_str())))
-        .env_remove("CARGO_NET_OFFLINE")
-        .output());
-    assert!(
-        out.status.success(),
-        "{program} {args:?} failed:\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-}
-
 #[test]
 fn a_warm_second_cargo_fetch_downloads_nothing_from_upstream() {
     let server = UpstreamServer::start();
@@ -158,31 +120,27 @@ fn a_warm_second_cargo_fetch_downloads_nothing_from_upstream() {
     let project = root.join("project");
     write(
         &project.join("Cargo.toml"),
-        b"[package]\nname = \"e2-s2-demo\"\nversion = \"0.1.0\"\nedition = \"2021\"\npublish = false\n\n[workspace]\n\n[dependencies]\ncfg-if = \"=1.0.0\"\n",
+        &cargo_toml("e2-s2-demo", "cfg-if = \"=1.0.0\""),
     );
     write(&project.join("src/main.rs"), b"fn main() {}\n");
-    write(
-        &project.join(".cargo/config.toml"),
-        format!(
-            "[source.crates-io]\nreplace-with = \"sluis\"\n\n[source.sluis]\nregistry = \"sparse+http://127.0.0.1:{}/cargo/index/\"\n",
-            dev.port
-        )
-        .as_bytes(),
-    );
+    cargo_config(&project, dev.port);
     let home = root.join("home");
 
     // Two fresh CARGO_HOMEs, so cargo itself has nothing cached the second time.
     for (run_number, cargo_home) in [(1, "cargo-home-1"), (2, "cargo-home-2")] {
-        run(
-            "cargo",
-            &["fetch"],
-            &project,
-            &with_token(
-                dev.port,
-                vec![
-                    ("HOME", home.clone()),
-                    ("CARGO_HOME", root.join(cargo_home)),
-                ],
+        succeeded(
+            "cargo fetch",
+            &run(
+                "cargo",
+                &["fetch"],
+                &project,
+                &with_token(
+                    dev.port,
+                    vec![
+                        ("HOME", home.clone().into()),
+                        ("CARGO_HOME", root.join(cargo_home).into()),
+                    ],
+                ),
             ),
         );
         assert_eq!(server.requests(CARGO_CRATE), 1, "after run {run_number}");
@@ -216,10 +174,16 @@ fn a_warm_second_npm_ci_downloads_nothing_from_upstream() {
         ]
     };
 
-    run("npm", &["install"], &project, &env("npm-cache-1"));
+    succeeded(
+        "npm install",
+        &run("npm", &["install"], &project, &env("npm-cache-1")),
+    );
     assert_eq!(server.requests(NPM_TARBALL), 1);
     ok(fs::remove_dir_all(project.join("node_modules")));
-    run("npm", &["ci"], &project, &env("npm-cache-2"));
+    succeeded(
+        "npm ci",
+        &run("npm", &["ci"], &project, &env("npm-cache-2")),
+    );
     assert_eq!(
         server.requests(NPM_TARBALL),
         1,
