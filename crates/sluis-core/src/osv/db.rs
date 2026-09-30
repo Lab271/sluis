@@ -11,6 +11,7 @@
 use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::version::affects;
 use super::{
@@ -89,7 +90,15 @@ pub fn install(
     last_modified: &str,
 ) -> Result<Report, OsvError> {
     let dir = ecosystem_dir(root, registry);
-    let staging = dir.with_extension("new");
+    // Unique per call: a server's refresh and a manual install may run at once
+    // on one root, and neither may clear the other's half-written staging.
+    static INSTALLS: AtomicU64 = AtomicU64::new(0);
+    let tag = format!(
+        "{}-{}",
+        std::process::id(),
+        INSTALLS.fetch_add(1, Ordering::Relaxed)
+    );
+    let staging = dir.with_extension(format!("new-{tag}"));
     fs::remove_dir_all(&staging).ok();
     fs::create_dir_all(&staging).map_err(|e| db_error("create", e))?;
     fs::write(staging.join("all.zip"), archive).map_err(|e| db_error("write", e))?;
@@ -106,7 +115,7 @@ pub fn install(
     );
     fs::write(staging.join("manifest"), manifest).map_err(|e| db_error("write", e))?;
     // Move the old data aside first, so a failed swap can put it back.
-    let old = dir.with_extension("old");
+    let old = dir.with_extension(format!("old-{tag}"));
     fs::remove_dir_all(&old).ok();
     let had_old = fs::rename(&dir, &old).is_ok();
     if let Err(e) = fs::rename(&staging, &dir) {
