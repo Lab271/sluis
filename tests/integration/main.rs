@@ -16,6 +16,7 @@ mod gate;
 mod gates;
 mod guard;
 mod harness;
+mod internal_upstream;
 mod listeners;
 mod npm;
 mod offline;

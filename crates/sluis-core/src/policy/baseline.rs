@@ -7,7 +7,7 @@
 //! and to every version listed in the metadata it serves: a version the
 //! baseline doesn't release is neither served nor listed.
 
-use crate::policy::Policy;
+use crate::policy::{Policy, origin_key};
 use crate::registry::Registry;
 use crate::time::format_rfc3339;
 
@@ -21,6 +21,9 @@ pub struct Candidate {
     pub published_at: Option<i64>,
     /// Unix seconds, when the gate first saw it.
     pub first_seen: Option<i64>,
+    /// The URL it (or the metadata listing it) was fetched from, where
+    /// layer 1 says.
+    pub origin: Option<String>,
 }
 
 /// What the baseline decides.
@@ -37,7 +40,7 @@ pub enum Verdict {
 /// Why a version isn't released.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Held {
-    /// A stable rule id: `excluded`, `delay`.
+    /// A stable rule id: `dependency-confusion`, `excluded`, `delay`.
     pub rule: &'static str,
     /// Why, in words, for the refusal and the record.
     pub reason: String,
@@ -59,6 +62,22 @@ impl Verdict {
 /// publish time, so at least as strict), else from `now`.
 #[mvl::total]
 pub fn judge(policy: &Policy, candidate: &Candidate, now: i64) -> Verdict {
+    // A name in an internal namespace only ever comes from its internal
+    // registry (spec 002, Req 4 and 20). Layer 1 routes it there; this
+    // catches anything that arrived another way.
+    if let Some(internal) = policy.internal_for(candidate.registry, &candidate.package) {
+        if let Some(url) = &candidate.origin {
+            if origin_key(url) != origin_key(&internal.origin) {
+                return Verdict::Block(Held {
+                    rule: "dependency-confusion",
+                    reason: format!(
+                        "{} is in the internal namespace {}, but came from {url}, not the internal registry {}",
+                        candidate.package, internal.namespace, internal.origin
+                    ),
+                });
+            }
+        }
+    }
     if let Some(excluded) = policy
         .exclusions
         .iter()

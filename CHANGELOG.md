@@ -30,6 +30,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
     `decisions.jsonl`; an edit that doesn't parse leaves the policy in force.
     A version the policy blocked is released again when the exclusion goes;
     an administrator's block stays (#90).
+  - Internal registries and the dependency-confusion guard: the policy's
+    `[[internal]]` tables bind a cargo name prefix or an npm scope to an
+    internal registry. Layer 1 fetches those names from it only (never the
+    public registry, and never a copy the mirror kept from another origin),
+    the gate blocks one that arrives from anywhere else, and `sluis audit`
+    fails a lockfile that records one against another registry without
+    telling the public registries or OSV the internal names. Layer 1 also
+    believes a public registry's 404 for 30 s (spike 005, P15) (#91).
 
 ### Fixed
 

@@ -18,6 +18,21 @@ policy blocked or held is released again once the policy no longer holds
 it; a block an administrator made (`sluis server block`) stays until an
 administrator lifts it.
 
+## `[[internal]]`: internal registries and their namespaces
+
+A name in an internal namespace resolves from its internal registry only
+(spec 002, Req 20): never from the public registry, not even when the
+internal one doesn't have it or is down, which is what stops dependency
+confusion. The gate also refuses such a name from any other origin, and
+`sluis audit` fails a lockfile that records one against another registry
+(and doesn't ask the public registries or OSV about internal names).
+
+| Key | Value |
+|---|---|
+| `registry` | Required. `"cargo"` or `"npm"`. |
+| `namespace` | Required. For cargo a name prefix (`"acme-"`, matched as cargo matches names); for npm a scope (`"@acme"`). |
+| `origin` | Required. The internal registry, `https://host[:port]` (or `http://` on the server's own network), without a path. It serves the names' metadata and their artifacts, at the same paths as the public registry. |
+
 ## Changing the exclusion list: `sluis admin`
 
 On the server's machine, `sluis admin` edits the same file as text, keeping

@@ -139,7 +139,9 @@ pub fn spawn_layers_1_and_2(
     use sluis_core::guard::Guard;
     use sluis_core::upstream::{REMOVED_HEADER, REMOVED_NEW_HEADER};
     let (book, mirror) = open_book(false)?;
-    let upstream = upstream.with_mirror(mirror);
+    let upstream = upstream
+        .with_mirror(mirror)
+        .with_policy(std::sync::Arc::clone(&policy));
     let guard = Guard::new(token.clone());
     let layer1_addr = local(&layer1)?;
     let layer1_guard = guard.clone();

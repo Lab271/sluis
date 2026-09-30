@@ -2,6 +2,11 @@
 //! world. In MVP 1 it forwards a registry path to that registry's origin; the
 //! registry-specific mapping arrives with the adapters (E1-S4, E1-S5), and
 //! the mirror, retention and kill switch in E3 and E4.
+//!
+//! A name in an internal namespace of the policy (spec 002, Req 20) is
+//! fetched from that internal registry only: never from the public one, not
+//! even when the internal registry doesn't have it or is down, and never
+//! from a copy the mirror kept from another origin.
 
 use crate::hash::Sha256;
 use crate::http::Limits;
@@ -14,6 +19,8 @@ use crate::inflate::{InflateError, gunzip};
 use crate::json::Value;
 use crate::logs::JsonlLog;
 use crate::mirror::{Entry, Kind, Mirror};
+use crate::policy::origin_key;
+use crate::policy::watch::Watched;
 use crate::protocol::{
     PROTOCOL_HEADER, PROTOCOL_VERSION, check_version_as, pass_back, registry_headers, require_get,
 };
@@ -177,7 +184,15 @@ pub struct Upstream {
     /// One fetch per artifact at a time: the second request waits for the
     /// first and finds it in the mirror.
     inflight: Arc<Mutex<HashMap<String, Arc<Mutex<()>>>>>,
+    /// The policy, for its internal namespaces.
+    policy: Option<Arc<Watched>>,
+    /// Metadata paths a public registry answered 404 for, and when: answered
+    /// 404 again for [`NOT_FOUND_TTL`] without asking (spike 005, P15).
+    not_found: Arc<Mutex<HashMap<String, Instant>>>,
 }
+
+/// How long a public registry's "no such package" is believed.
+pub const NOT_FOUND_TTL: Duration = Duration::from_secs(30);
 
 impl Upstream {
     /// Layer 1 with every registry at its public origin.
@@ -200,7 +215,43 @@ impl Upstream {
             confirmed: Arc::new(Mutex::new(HashMap::new())),
             metadata_ttl: METADATA_TTL,
             inflight: Arc::new(Mutex::new(HashMap::new())),
+            policy: None,
+            not_found: Arc::default(),
         }
+    }
+
+    /// The same layer, routing the internal namespaces of `policy` to their
+    /// internal registries.
+    #[mvl::total]
+    pub fn with_policy(self, policy: Arc<Watched>) -> Upstream {
+        Upstream {
+            policy: Some(policy),
+            ..self
+        }
+    }
+
+    /// The internal registry that owns the package `rest` is about, if any:
+    /// its origin, or the refusal for one the policy names but that can't be
+    /// used.
+    #[mvl::partial]
+    fn internal_origin(&self, registry: Registry, rest: &str) -> Result<Option<Origin>, Response> {
+        let Some(policy) = &self.policy else {
+            return Ok(None);
+        };
+        let Some(package) = crate::references::package_name(registry, rest) else {
+            return Ok(None);
+        };
+        // The gate in front has read the file for this request.
+        let policy = policy.in_force();
+        let Some(internal) = policy.internal_for(registry, &package) else {
+            return Ok(None);
+        };
+        Origin::parse(&internal.origin).map(Some).map_err(|e| {
+            internal_error(
+                registry,
+                &format!("the internal registry for {}: {e}", internal.namespace),
+            )
+        })
     }
 
     /// The same layer, keeping what it fetches in `mirror`.
@@ -299,19 +350,21 @@ impl Upstream {
             return Refusal::not_found("sluis upstream: not a registry path\n".to_string())
                 .into_response();
         };
+        // An internal registry serves its names' metadata and artifacts both.
+        let internal = match self.internal_origin(registry, rest) {
+            Ok(internal) => internal,
+            Err(refusal) => return refusal,
+        };
+        let metadata_origin = internal.clone().unwrap_or_else(|| self.origin(registry));
         match registry {
             Registry::Cargo => match cargo::route(rest) {
-                Some(cargo::Route::Index(path)) => self.fetch_from(
-                    registry,
-                    Kind::Metadata,
-                    &self.origin(registry),
-                    &path,
-                    &request,
-                ),
+                Some(cargo::Route::Index(path)) => {
+                    self.fetch_from(registry, Kind::Metadata, &metadata_origin, &path, &request)
+                }
                 Some(cargo::Route::Download(path)) => self.fetch_from(
                     registry,
                     Kind::Artifact,
-                    &self.cargo_download_origin(),
+                    &internal.unwrap_or_else(|| self.cargo_download_origin()),
                     &path,
                     &request,
                 ),
@@ -323,20 +376,12 @@ impl Upstream {
                 }
             },
             Registry::Npm => match npm::route(rest) {
-                Some(npm::Route::Packument(path)) => self.fetch_from(
-                    registry,
-                    Kind::Metadata,
-                    &self.origin(registry),
-                    &path,
-                    &request,
-                ),
-                Some(npm::Route::Tarball(path)) => self.fetch_from(
-                    registry,
-                    Kind::Artifact,
-                    &self.origin(registry),
-                    &path,
-                    &request,
-                ),
+                Some(npm::Route::Packument(path)) => {
+                    self.fetch_from(registry, Kind::Metadata, &metadata_origin, &path, &request)
+                }
+                Some(npm::Route::Tarball(path)) => {
+                    self.fetch_from(registry, Kind::Artifact, &metadata_origin, &path, &request)
+                }
                 None => Refusal::not_found("sluis upstream: not an npm path\n".to_string())
                     .into_response_for(Some(registry)),
             },
@@ -383,7 +428,12 @@ impl Upstream {
         let Ok(_turn) = lock.lock() else {
             return internal_error(registry, "the fetch lock is poisoned");
         };
-        if let Ok(Some(entry)) = mirror.get(Kind::Artifact, registry, key) {
+        if let Some(entry) = mirror
+            .get(Kind::Artifact, registry, key)
+            .ok()
+            .flatten()
+            .filter(|e| kept_from(e, origin))
+        {
             return self.answer_from_mirror(entry, "hit");
         }
         let response =
@@ -422,7 +472,24 @@ impl Upstream {
         let Ok(_turn) = lock.lock() else {
             return internal_error(registry, "the fetch lock is poisoned");
         };
-        let kept = mirror.get(Kind::Metadata, registry, &key).ok().flatten();
+        // A copy kept from another origin (the public registry, before a
+        // namespace became internal) never stands in for this one.
+        let kept = mirror
+            .get(Kind::Metadata, registry, &key)
+            .ok()
+            .flatten()
+            .filter(|e| kept_from(e, origin));
+        let public = origin_key(&origin.url()) == origin_key(&self.origin(registry).url());
+        if let (None, true) = (&kept, public) {
+            if self.recently_not_found(&key) {
+                return Refusal::not_found(format!(
+                    "sluis upstream: the {} registry has no {path} (it said so less than {} s ago)\n",
+                    registry.name(),
+                    NOT_FOUND_TTL.as_secs()
+                ))
+                .into_response_for(Some(registry));
+            }
+        }
         let mut headers = registry_headers(request);
         let conditional = request.header("if-none-match").is_some()
             || request.header("if-modified-since").is_some();
@@ -481,7 +548,14 @@ impl Upstream {
                     }
                     answer
                 }
-                None => self.pass_on(response),
+                None => {
+                    // Only a public registry's answer is believed for a while:
+                    // an internal one's "not yet" may change any moment.
+                    if public {
+                        self.note_not_found(&key);
+                    }
+                    self.pass_on(response)
+                }
             },
             Ok(response) => self.pass_on(response),
             Err(refusal) => match kept {
@@ -756,6 +830,24 @@ impl Upstream {
         }
     }
 
+    /// Whether the public registry said "no such package" for this metadata
+    /// key less than [`NOT_FOUND_TTL`] ago.
+    #[mvl::partial]
+    fn recently_not_found(&self, key: &str) -> bool {
+        let Ok(mut seen) = self.not_found.lock() else {
+            return false;
+        };
+        seen.retain(|_, at| at.elapsed() < NOT_FOUND_TTL);
+        seen.contains_key(key)
+    }
+
+    #[mvl::partial]
+    fn note_not_found(&self, key: &str) {
+        if let Ok(mut seen) = self.not_found.lock() {
+            seen.insert(key.to_string(), Instant::now());
+        }
+    }
+
     /// The lock for one path: requests for it take turns.
     #[mvl::partial]
     fn path_lock(&self, key: &str) -> Arc<Mutex<()>> {
@@ -767,6 +859,16 @@ impl Upstream {
         locks.retain(|_, lock| Arc::strong_count(lock) > 1);
         Arc::clone(locks.entry(key.to_string()).or_default())
     }
+}
+
+/// Whether a kept entry was fetched from `origin`. An entry that doesn't say
+/// (kept before sluis recorded it) is taken as from the registry's origin.
+#[mvl::total]
+fn kept_from(entry: &Entry, origin: &Origin) -> bool {
+    entry
+        .upstream_url
+        .as_deref()
+        .is_none_or(|url| origin_key(url) == origin_key(&origin.url()))
 }
 
 /// What the mirror keeps of a `200` fetched from `url`.

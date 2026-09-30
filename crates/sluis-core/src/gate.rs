@@ -148,6 +148,9 @@ impl Gate {
         {
             return refusal;
         }
+        // Read the policy file first if it changed: layer 1 routes this
+        // request by the policy in force (its internal namespaces).
+        let _ = self.policy();
         let Some((registry, rest)) = Registry::from_path(&request.path) else {
             return match self.fetch(&request.path, &self.forward(&request)) {
                 Ok(response) => pass_back(response),
@@ -431,6 +434,7 @@ impl Gate {
             version: id.2.clone(),
             published_at: facts.published_at,
             first_seen: self.first_seen(id, facts.published_at, now),
+            origin: Some(url.to_string()),
         };
         let (state, held) = match baseline::judge(&self.policy(), &candidate, now) {
             Verdict::Release => return None,
@@ -486,6 +490,7 @@ impl Gate {
         registry: Registry,
         package: &str,
         versions: Vec<(String, facts::Facts)>,
+        origin: Option<&str>,
     ) -> Vec<String> {
         let now = (self.clock)();
         let policy = self.policy();
@@ -499,6 +504,7 @@ impl Gate {
                     version: version.clone(),
                     published_at: facts.published_at,
                     first_seen: self.first_seen(&id, facts.published_at, now),
+                    origin: origin.map(str::to_string),
                 };
                 !baseline::judge(&policy, &candidate, now).released()
             })
@@ -552,8 +558,11 @@ impl Gate {
         headers.retain(|(k, _)| {
             !k.eq_ignore_ascii_case("if-none-match") && !k.eq_ignore_ascii_case("if-modified-since")
         });
-        let response = match self.fetch(&request.path, &headers) {
-            Ok(response) => pass_back(response),
+        let (response, origin) = match self.fetch(&request.path, &headers) {
+            Ok(response) => {
+                let origin = response.header(UPSTREAM_URL_HEADER).map(str::to_string);
+                (pass_back(response), origin)
+            }
             Err(refusal) => return refusal,
         };
         if response.status != 200 {
@@ -568,7 +577,7 @@ impl Gate {
         };
         self.book.refresh_package(registry, &package);
         let mut held = self.book.held(registry, &package);
-        held.extend(self.refused_by_baseline(registry, &package, versions));
+        held.extend(self.refused_by_baseline(registry, &package, versions, origin.as_deref()));
         held.sort();
         held.dedup();
         let body = if held.is_empty() {

@@ -67,6 +67,16 @@ impl Watched {
         self.path.as_deref()
     }
 
+    /// The policy in force, without looking at the file: for a layer behind
+    /// the one that does ([`Watched::current`] and notes the change).
+    #[mvl::total]
+    pub fn in_force(&self) -> Arc<Policy> {
+        self.state
+            .lock()
+            .map(|state| Arc::clone(&state.1))
+            .unwrap_or_else(|_| Arc::new(Policy::default()))
+    }
+
     /// The policy in force now: read again first if the file changed.
     #[mvl::partial]
     #[mvl::effect(Fs)]

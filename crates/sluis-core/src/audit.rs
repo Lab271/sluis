@@ -24,7 +24,8 @@ pub mod report;
 /// One thing found about a locked package.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Finding {
-    /// A stable rule id: `source`, `excluded`, `malware`, `advisory`,
+    /// A stable rule id: `source`, `excluded`, `dependency-confusion`,
+    /// `malware`, `advisory`,
     /// `delay`, `hash`, `yanked`, `no-publish-time`, `no-registry-hash`,
     /// `not-checked`.
     pub rule: &'static str,
@@ -94,16 +95,25 @@ pub fn run(
     let policy = &options.policy;
     let mut findings = sources(locked, policy);
     findings.extend(exclusions(locked, policy));
+    findings.extend(confusion(locked, policy));
+    // Internal packages are checked against their own registry's origin
+    // only: asking the public registries or OSV about them would tell them
+    // the internal names, and compare against whatever they have instead.
+    let public: Vec<(Registry, LockfileEntry)> = locked
+        .iter()
+        .filter(|(registry, entry)| policy.internal_for(*registry, &entry.name).is_none())
+        .cloned()
+        .collect();
     let advisories = match &options.osv {
         OsvMode::Online(endpoint) => {
-            osv::audit_online(endpoint, locked, policy.cve_threshold).map_err(AuditError::Osv)?
+            osv::audit_online(endpoint, &public, policy.cve_threshold).map_err(AuditError::Osv)?
         }
         OsvMode::Offline(root) => {
-            osv::db::audit(root, locked, policy.cve_threshold).map_err(AuditError::Osv)?
+            osv::db::audit(root, &public, policy.cve_threshold).map_err(AuditError::Osv)?
         }
     };
     findings.extend(advisories.iter().map(advisory));
-    let facts = metadata::check(&options.origin, locked, policy, options.now)
+    let facts = metadata::check(&options.origin, &public, policy, options.now)
         .map_err(AuditError::Metadata)?;
     findings.extend(facts.iter().map(fact));
     findings.sort_by(|a, b| {
@@ -151,6 +161,39 @@ fn sources(locked: &[(Registry, LockfileEntry)], policy: &Policy) -> Vec<Finding
                 fails: true,
                 detail: format!("comes from `{source}`, not the registry, so no registry check applies"),
                 advice: "depend on the registry release, or add an [[allow_source]] entry with a reason to the policy".to_string(),
+            });
+        }
+    }
+    out
+}
+
+/// A locked name in an internal namespace that the lockfile records
+/// against another registry than its internal one fails: the lockfile was
+/// resolved where an attacker can publish that name (spec 002, Req 4).
+#[mvl::total]
+fn confusion(locked: &[(Registry, LockfileEntry)], policy: &Policy) -> Vec<Finding> {
+    let mut out = Vec::new();
+    for (registry, entry) in locked {
+        let Some(internal) = policy.internal_for(*registry, &entry.name) else {
+            continue;
+        };
+        let LockSource::Registry { url } = &entry.source else {
+            continue;
+        };
+        // cargo records `registry+URL` or `sparse+URL`.
+        let bare = url.split_once('+').map_or(url.as_str(), |(_, u)| u);
+        if crate::policy::origin_key(bare) != crate::policy::origin_key(&internal.origin) {
+            out.push(Finding {
+                rule: "dependency-confusion",
+                registry: *registry,
+                name: entry.name.clone(),
+                version: entry.version.clone(),
+                fails: true,
+                detail: format!(
+                    "in the internal namespace {}, but locked from {url}, not the internal registry {}",
+                    internal.namespace, internal.origin
+                ),
+                advice: "resolve it again against the internal registry (through sluis), and check what the public package did".to_string(),
             });
         }
     }

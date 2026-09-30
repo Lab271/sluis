@@ -85,6 +85,66 @@ pub fn same_name(registry: Registry, a: &str, b: &str) -> bool {
     }
 }
 
+/// An internal registry (spec 002, Req 20): the names in its namespace
+/// resolve from it and never from the public registry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Internal {
+    pub registry: Registry,
+    /// A cargo name prefix (`acme-`), or an npm scope (`@acme`).
+    pub namespace: String,
+    /// `https://host[:port]` (or `http://` for a registry on the server's
+    /// own network), without a path.
+    pub origin: String,
+}
+
+impl Internal {
+    /// Whether `name` is in this namespace.
+    #[mvl::total]
+    pub fn owns(&self, registry: Registry, name: &str) -> bool {
+        if registry != self.registry {
+            return false;
+        }
+        match registry {
+            Registry::Cargo => {
+                let fold = |s: &str| s.to_ascii_lowercase().replace('_', "-");
+                fold(name).starts_with(&fold(&self.namespace))
+            }
+            Registry::Npm => name
+                .strip_prefix(self.namespace.as_str())
+                .is_some_and(|rest| rest.starts_with('/')),
+        }
+    }
+}
+
+/// A URL's origin as `scheme://host:port`, the port spelled out, so two
+/// spellings of one origin compare equal; `None` if it isn't `http(s)://`.
+#[mvl::total]
+pub fn origin_key(url: &str) -> Option<String> {
+    let (scheme, rest, port) = if let Some(rest) = url.strip_prefix("https://") {
+        ("https", rest, 443)
+    } else {
+        ("http", url.strip_prefix("http://")?, 80)
+    };
+    let authority = rest.split('/').next().unwrap_or("");
+    // A bracketed IPv6 host keeps its colons; a port follows the bracket.
+    let (host, after) = match authority.strip_prefix('[') {
+        Some(inner) => {
+            let (host, after) = inner.split_once(']')?;
+            (format!("[{host}]"), after.to_string())
+        }
+        None => match authority.split_once(':') {
+            Some((host, p)) => (host.to_string(), format!(":{p}")),
+            None => (authority.to_string(), String::new()),
+        },
+    };
+    let port = match after.strip_prefix(':') {
+        Some(p) => p.parse::<u16>().ok()?,
+        None if after.is_empty() => port,
+        None => return None,
+    };
+    (!host.is_empty()).then(|| format!("{scheme}://{}:{port}", host.to_ascii_lowercase()))
+}
+
 /// A locked package that is allowed to come from outside the registry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AllowedSource {
@@ -105,6 +165,16 @@ pub struct Policy {
     pub on_yanked: OnYanked,
     pub exclusions: Vec<Exclusion>,
     pub allowed_sources: Vec<AllowedSource>,
+    /// Internal registries and the namespaces they own.
+    pub internal: Vec<Internal>,
+}
+
+impl Policy {
+    /// The internal registry whose namespace `name` is in, if any.
+    #[mvl::total]
+    pub fn internal_for(&self, registry: Registry, name: &str) -> Option<&Internal> {
+        self.internal.iter().find(|i| i.owns(registry, name))
+    }
 }
 
 impl Default for Policy {
@@ -116,6 +186,7 @@ impl Default for Policy {
             on_yanked: OnYanked::Warn,
             exclusions: Vec::new(),
             allowed_sources: Vec::new(),
+            internal: Vec::new(),
         }
     }
 }
@@ -137,6 +208,7 @@ pub fn parse(text: &str) -> Result<Policy, PolicyError> {
             "" => top(table, &mut policy)?,
             "exclude" => policy.exclusions.push(exclusion(table)?),
             "allow_source" => policy.allowed_sources.push(allowed_source(table)?),
+            "internal" => policy.internal.push(internal(table)?),
             other => return Err(err(table.line, format!("unknown table `{other}`"))),
         }
     }
@@ -228,6 +300,46 @@ fn allowed_source(table: &Table) -> Result<AllowedSource, PolicyError> {
         source: string(table, "source")?,
         reason: string(table, "reason")?,
     })
+}
+
+#[mvl::total]
+fn internal(table: &Table) -> Result<Internal, PolicyError> {
+    check_keys(table, &["registry", "namespace", "origin"])?;
+    let registry_name = string(table, "registry")?;
+    let registry = Registry::from_name(&registry_name)
+        .ok_or_else(|| err(table.line, "registry must be `cargo` or `npm`"))?;
+    let namespace = string(table, "namespace")?;
+    let scope_ok = match registry {
+        Registry::Npm => ![
+            namespace.starts_with('@'),
+            namespace.len() > 1,
+            !namespace.contains('/'),
+        ]
+        .contains(&false),
+        Registry::Cargo => !namespace.contains('/'),
+    };
+    if !scope_ok {
+        return Err(err(
+            table.line,
+            "an npm namespace is a scope (`@acme`), a cargo namespace a name prefix (`acme-`)",
+        ));
+    }
+    let origin = string(table, "origin")?;
+    let bare = origin
+        .split_once("://")
+        .is_some_and(|(_, rest)| !rest.trim_end_matches('/').contains('/'));
+    if ![origin_key(&origin).is_some(), bare].contains(&false) {
+        Ok(Internal {
+            registry,
+            namespace,
+            origin: origin.trim_end_matches('/').to_string(),
+        })
+    } else {
+        Err(err(
+            table.line,
+            "origin must be https://host[:port] or http://host[:port], without a path",
+        ))
+    }
 }
 
 /// Every key of `table` is one of `known`.

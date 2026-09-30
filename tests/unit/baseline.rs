@@ -33,6 +33,7 @@ fn candidate(registry: Registry, package: &str, version: &str) -> Candidate {
         version: version.to_string(),
         published_at: Some(ago(365)),
         first_seen: None,
+        origin: None,
     }
 }
 
@@ -196,4 +197,146 @@ fn an_exclusion_is_reported_before_the_delay() {
         ..candidate(Registry::Cargo, "evil-crate", "0.1.0")
     };
     assert_eq!(rule(&judge(&p, &c, NOW)), Some("excluded"));
+}
+
+fn internal_policy() -> Policy {
+    ok(policy::parse(
+        "[[internal]]\nregistry = \"cargo\"\nnamespace = \"acme-\"\norigin = \"https://crates.acme.example\"\n\n[[internal]]\nregistry = \"npm\"\nnamespace = \"@acme\"\norigin = \"https://npm.acme.example:8443/\"\n",
+    ))
+}
+
+#[test]
+fn an_internal_name_from_the_public_registry_is_blocked() {
+    let p = internal_policy();
+    let from = |registry, name: &str, url: &str| Candidate {
+        origin: Some(url.to_string()),
+        ..candidate(registry, name, "1.0.0")
+    };
+    let v = judge(
+        &p,
+        &from(
+            Registry::Cargo,
+            "acme-tools",
+            "https://static.crates.io:443/crates/acme-tools/acme-tools-1.0.0.crate",
+        ),
+        NOW,
+    );
+    let Verdict::Block(held) = &v else {
+        unreachable!("expected a block, got {v:?}")
+    };
+    assert_eq!(held.rule, "dependency-confusion");
+    assert!(
+        held.reason.contains("internal namespace acme-"),
+        "{}",
+        held.reason
+    );
+    // From the internal registry, however spelled, it passes.
+    for url in [
+        "https://crates.acme.example/crates/acme-tools/acme-tools-1.0.0.crate",
+        "https://CRATES.acme.example:443/x",
+    ] {
+        assert!(
+            judge(&p, &from(Registry::Cargo, "Acme_Tools", url), NOW).released(),
+            "{url}"
+        );
+    }
+    assert!(
+        judge(
+            &p,
+            &from(
+                Registry::Npm,
+                "@acme/utils",
+                "https://npm.acme.example:8443/@acme/utils"
+            ),
+            NOW
+        )
+        .released()
+    );
+    assert_eq!(
+        rule(&judge(
+            &p,
+            &from(
+                Registry::Npm,
+                "@acme/utils",
+                "https://registry.npmjs.org/@acme/utils"
+            ),
+            NOW
+        )),
+        Some("dependency-confusion")
+    );
+    // Outside the namespace, the origin is nobody's business here.
+    assert!(
+        judge(
+            &p,
+            &from(
+                Registry::Npm,
+                "@acmex/utils",
+                "https://registry.npmjs.org/x"
+            ),
+            NOW
+        )
+        .released()
+    );
+    assert!(
+        judge(
+            &p,
+            &from(Registry::Npm, "acme-utils", "https://registry.npmjs.org/x"),
+            NOW
+        )
+        .released()
+    );
+}
+
+#[test]
+fn internal_namespaces_are_checked_when_the_policy_is_read() {
+    for (text, why) in [
+        (
+            "[[internal]]\nregistry = \"npm\"\nnamespace = \"acme\"\norigin = \"https://a\"\n",
+            "is a scope",
+        ),
+        (
+            "[[internal]]\nregistry = \"npm\"\nnamespace = \"@acme\"\norigin = \"ftp://a\"\n",
+            "origin must be",
+        ),
+        (
+            "[[internal]]\nregistry = \"cargo\"\nnamespace = \"acme-\"\norigin = \"https://a/path\"\n",
+            "without a path",
+        ),
+        (
+            "[[internal]]\nregistry = \"cargo\"\nnamespace = \"acme-\"\n",
+            "missing `origin`",
+        ),
+    ] {
+        match policy::parse(text) {
+            Ok(p) => unreachable!("expected an error for {text:?}, got {p:?}"),
+            Err(e) => assert!(e.what.contains(why), "{text:?}: {}", e.what),
+        }
+    }
+}
+
+#[test]
+fn origin_keys_compare_spellings_of_one_origin() {
+    use sluis_core::policy::origin_key;
+    assert_eq!(
+        origin_key("https://A.example"),
+        origin_key("https://a.example:443/x")
+    );
+    assert_eq!(
+        origin_key("http://127.0.0.1:8080/p"),
+        Some("http://127.0.0.1:8080".to_string())
+    );
+    assert_eq!(
+        origin_key("http://[::1]:8080/p"),
+        Some("http://[::1]:8080".to_string())
+    );
+    assert_eq!(
+        origin_key("http://[::1]"),
+        Some("http://[::1]:80".to_string())
+    );
+    assert_ne!(
+        origin_key("http://a.example"),
+        origin_key("https://a.example")
+    );
+    assert_eq!(origin_key("ftp://a"), None);
+    assert_eq!(origin_key("https://a:notaport"), None);
 }

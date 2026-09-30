@@ -71,7 +71,7 @@ The gate SHALL enforce the security baseline, loaded from a policy file kept in 
 
 The baseline SHALL support these gates: the **delay rule** as the quarantine period (a version is released only when it's at least *N* days old, and metadata downward omits younger versions with a changed ETag; publish time from the registry's metadata, cargo's `pubtime` in the index and npm's `time` map in the full packument, falling back to the time the gate first saw the version where a registry doesn't provide one); an **exclusion list**, maintained through `sluis admin` and later the admin API (package, optional version range, reason, timestamp); **dependency confusion** (a name in an internal namespace never resolves from a public registry, only from the internal upstream, Req 20); **malware advisories** from OSV.dev (`MAL-`), always blocking; **vulnerabilities** from OSV.dev above a severity threshold; and a **typosquat score** (edit distance against the most popular names in that registry) above a threshold.
 
-**Implementation:** `crates/sluis-core/src/gate/gates.rs`, `src/admin.rs`
+**Implementation:** `crates/sluis-core/src/policy/baseline.rs`, `crates/sluis-core/src/gate.rs`, `src/cli/admin.rs`
 
 #### Scenario: a version younger than the delay isn't visible
 
@@ -87,7 +87,7 @@ The baseline SHALL support these gates: the **delay rule** as the quarantine per
 - WHEN a downstream requests `acme-tools`
 - THEN the gate never resolves it from upstream
 
-**Tests:** `tests/integration/gates.rs::dependency_confusion`
+**Tests:** `tests/integration/internal_upstream.rs::dependency_confusion`
 
 ### Requirement 5: Public, never anonymous [MUST]
 
@@ -407,7 +407,7 @@ The server SHALL support a consistent backup as a copy of its files: the store w
 
 Layer 1 SHALL support internal registries as additional upstreams, each bound to one or more internal namespaces. Names in an internal namespace SHALL resolve only from that internal upstream, and SHALL pass the same quarantine, record and audit as public artifacts.
 
-**Implementation:** `crates/sluis-core/src/upstream/internal.rs`
+**Implementation:** `crates/sluis-core/src/upstream.rs`, `crates/sluis-core/src/policy.rs::Internal`
 
 #### Scenario: an internal crate resolves from the internal registry only
 
