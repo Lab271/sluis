@@ -3,6 +3,7 @@
 //! to this file; cargo discovers `tests/integration/main.rs` as the test target
 //! `integration`. No `mod.rs`.
 
+mod admin;
 mod adversarial;
 mod audit;
 mod audit_log;

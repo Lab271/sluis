@@ -423,6 +423,26 @@ impl Book {
         }
     }
 
+    /// Record in `decisions.jsonl` that the policy file changed: `outcome`
+    /// (loaded, or refused) and `what` (where from, or why not).
+    #[mvl::partial]
+    #[mvl::effect(Console)]
+    pub fn note_policy(&self, outcome: &str, what: &str) {
+        let Some(log) = &self.decisions else {
+            return;
+        };
+        let text = |s: &str| Value::String(s.to_string());
+        let fields = vec![
+            ("event".to_string(), text("policy")),
+            ("outcome".to_string(), text(outcome)),
+            ("what".to_string(), text(what)),
+        ];
+        match log.append_at((self.clock)(), fields) {
+            Ok(()) => {}
+            Err(e) => report_log_failure(&e),
+        }
+    }
+
     /// What the book knows of `id`.
     #[mvl::total]
     pub fn standing(&self, id: &Id) -> Option<Standing> {
@@ -534,9 +554,14 @@ impl Book {
         // What is on disk now, not what the index remembers.
         self.refresh(std::slice::from_ref(id));
         let previous = self.record(id);
-        let withdrawn = previous
-            .as_ref()
-            .is_some_and(|p| matches!(p.state, State::Recalled | State::Blocked));
+        // What the baseline withdrew, the baseline may restore.
+        let withdrawn = previous.as_ref().is_some_and(|p| {
+            ![
+                matches!(p.state, State::Recalled | State::Blocked),
+                !p.by_policy(),
+            ]
+            .contains(&false)
+        });
         let lifting = matches!(draft.state, State::Released | State::Quarantined);
         if let (true, true, false) = (withdrawn, lifting, admin) {
             return Err(io::Error::other(

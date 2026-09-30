@@ -12,6 +12,8 @@ use crate::registry::Registry;
 use crate::toml::{self, Table, Value};
 
 pub mod baseline;
+pub mod edit;
+pub mod watch;
 
 /// The lowest advisory severity that fails an audit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

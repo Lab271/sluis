@@ -163,8 +163,8 @@ fn start(options: &Options) -> Result<(), String> {
             "  layers: 3 on :{}, 2 on :{}, 1 on :{}",
             port, layer2_addr.port, layer1_addr.port
         );
-        let (policy, policy_source) = load_policy(options.policy.as_deref())?;
-        println!("{}", describe_policy(&policy, &policy_source));
+        let policy = load_policy(options.policy.as_deref())?;
+        println!("{}", describe_policy(&policy));
         let book = spawn_layers_1_and_2(upstream, token, limits, policy, layer1, layer2)?;
         spawn_reverify(book, config);
         Downstream::in_front_of(layer2_addr, layer3_addr, gate_limits.in_front())

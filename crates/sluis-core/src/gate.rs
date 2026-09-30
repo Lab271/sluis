@@ -28,6 +28,7 @@ use crate::http::response::Response;
 use crate::model::NativeHash;
 use crate::policy::Policy;
 use crate::policy::baseline::{self, Candidate, Verdict};
+use crate::policy::watch::{Reload, Watched};
 use crate::protocol::{
     LayerAddr, PROTOCOL_VERSION, check_version_as, forward_headers_as, pass_back, require_get,
 };
@@ -59,8 +60,9 @@ pub struct Gate {
     protocol: u32,
     /// The signed records: what is released, held, recalled or blocked.
     book: Arc<Book>,
-    /// The security baseline (spec 002, Req 3).
-    policy: Arc<Policy>,
+    /// The security baseline (spec 002, Req 3), read again when its file
+    /// changes.
+    policy: Arc<Watched>,
     clock: fn() -> i64,
     /// When the gate first saw a version the registry gives no publish time
     /// for and that has no record yet: the delay's fallback (spec 002,
@@ -81,7 +83,7 @@ impl Gate {
             token: None,
             protocol: PROTOCOL_VERSION,
             book,
-            policy: Arc::new(Policy::default()),
+            policy: Arc::new(Watched::fixed(Policy::default())),
             clock: now_unix,
             seen: Arc::default(),
         }
@@ -90,10 +92,29 @@ impl Gate {
     /// The same gate, enforcing `policy` as its baseline.
     #[mvl::total]
     pub fn with_policy(self, policy: Policy) -> Gate {
-        Gate {
-            policy: Arc::new(policy),
-            ..self
+        self.with_watched_policy(Arc::new(Watched::fixed(policy)))
+    }
+
+    /// The same gate, enforcing the policy in a file it reads again when
+    /// the file changes.
+    #[mvl::total]
+    pub fn with_watched_policy(self, policy: Arc<Watched>) -> Gate {
+        Gate { policy, ..self }
+    }
+
+    /// The policy in force, noting in `decisions.jsonl` when its file
+    /// changed, and whether the change took.
+    #[mvl::partial]
+    fn policy(&self) -> Arc<Policy> {
+        let (policy, reload) = self.policy.current();
+        match reload {
+            Some(Reload::Loaded(from)) => self.book.note_policy("loaded", &from),
+            Some(Reload::Refused(why)) => self
+                .book
+                .note_policy("refused, the policy in force stays", &why),
+            None => {}
         }
+        policy
     }
 
     /// The same gate with another clock, for tests.
@@ -197,6 +218,9 @@ impl Gate {
     fn withheld(&self, registry: Registry, key: &ArtifactKey, id: &Id) -> Option<Response> {
         match self.book.standing(id)? {
             Standing::Trusted(record) => match record.state {
+                // A block the baseline made is judged again once the bytes
+                // are verified: the policy may no longer hold it.
+                State::Blocked if record.by_policy() => None,
                 State::Recalled | State::Blocked => Some(
                     Refusal::withheld(
                         "sluis gate",
@@ -408,7 +432,7 @@ impl Gate {
             published_at: facts.published_at,
             first_seen: self.first_seen(id, facts.published_at, now),
         };
-        let (state, held) = match baseline::judge(&self.policy, &candidate, now) {
+        let (state, held) = match baseline::judge(&self.policy(), &candidate, now) {
             Verdict::Release => return None,
             Verdict::Hold(held) => (State::Quarantined, held),
             Verdict::Block(held) => (State::Blocked, held),
@@ -464,6 +488,7 @@ impl Gate {
         versions: Vec<(String, facts::Facts)>,
     ) -> Vec<String> {
         let now = (self.clock)();
+        let policy = self.policy();
         versions
             .into_iter()
             .filter(|(version, facts)| {
@@ -475,7 +500,7 @@ impl Gate {
                     published_at: facts.published_at,
                     first_seen: self.first_seen(&id, facts.published_at, now),
                 };
-                !baseline::judge(&self.policy, &candidate, now).released()
+                !baseline::judge(&policy, &candidate, now).released()
             })
             .map(|(version, _)| version)
             .collect()

@@ -24,6 +24,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
     npm's `time`, else from when the server first saw the version. Once the
     delay has passed the version is listed and released again without an
     administrator. Metadata is served with `Cache-Control: no-cache` (#89).
+  - `sluis admin exclude|unexclude|exclusions` edits the exclusion list in the
+    policy file as text, keeping comments and everything else. The running
+    server reads the file again when it changes and notes each change in
+    `decisions.jsonl`; an edit that doesn't parse leaves the policy in force.
+    A version the policy blocked is released again when the exclusion goes;
+    an administrator's block stays (#90).
 
 ### Fixed
 

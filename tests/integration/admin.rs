@@ -1,0 +1,175 @@
+//! `sluis admin` and the exclusion list (E4-S3, #90; spec 002, Req 4): the
+//! security team edits the policy file, and the running server follows it
+//! at the next request, both ways.
+
+use crate::adversarial::{body, get};
+use crate::dev::{XdgSandbox, ok};
+use crate::record::{CRATE, CRATE_PURL, Stack, decisions, field, record_of, sluis, text};
+use sluis_core::record::State;
+use std::fs;
+use std::path::Path;
+
+fn admin(xdg: &XdgSandbox, policy: &Path, args: &[&str]) -> std::process::Output {
+    let mut all = vec!["admin"];
+    all.extend_from_slice(args);
+    let path = policy.display().to_string();
+    all.extend_from_slice(&["--policy", &path]);
+    sluis(xdg, &all)
+}
+
+#[test]
+fn exclude_and_unexclude_on_a_running_server() {
+    let holder = XdgSandbox::new("admin-policy");
+    let policy = holder.root.join("sluis-policy.toml");
+    ok(fs::write(
+        &policy,
+        "# the security team's policy\ndelay_days = 3\n",
+    ));
+    let stack = Stack::start_with(
+        "admin-exclude",
+        &["--policy".to_string(), policy.display().to_string()],
+    );
+    let proxy = stack.proxy(0);
+    assert_eq!(get(proxy.port, CRATE).status, 200);
+
+    let out = admin(
+        &holder,
+        &policy,
+        &[
+            "exclude",
+            "cargo",
+            "cfg-if",
+            "--versions",
+            "=1.0.0",
+            "--reason",
+            "compromised maintainer account",
+        ],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    let written = ok(fs::read_to_string(&policy));
+    assert!(
+        written.starts_with("# the security team's policy\ndelay_days = 3\n"),
+        "{written}"
+    );
+
+    // A fresh proxy, so the answer comes from the server, not a cache.
+    let proxy = stack.proxy(1);
+    let r = get(proxy.port, CRATE);
+    assert_eq!(r.status, 403, "{}", body(&r));
+    assert!(
+        body(&r).contains("compromised maintainer account"),
+        "{}",
+        body(&r)
+    );
+    let index = get(proxy.port, "/cargo/index/cf/g-/cfg-if");
+    assert!(
+        !body(&index).contains("\"vers\":\"1.0.0\""),
+        "{}",
+        body(&index)
+    );
+    assert_eq!(record_of(&stack.xdg, CRATE_PURL).state, State::Blocked);
+
+    let listed = admin(&holder, &policy, &["exclusions"]);
+    assert!(
+        text(&listed).contains("cargo cfg-if =1.0.0"),
+        "{}",
+        text(&listed)
+    );
+
+    let out = admin(
+        &holder,
+        &policy,
+        &["unexclude", "cargo", "cfg-if", "--versions", "=1.0.0"],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    assert_eq!(
+        ok(fs::read_to_string(&policy)),
+        "# the security team's policy\ndelay_days = 3\n"
+    );
+
+    // Released again by the policy, without an administrator's release.
+    let proxy = stack.proxy(2);
+    let r = get(proxy.port, CRATE);
+    assert_eq!(r.status, 200, "{}", body(&r));
+    assert_eq!(record_of(&stack.xdg, CRATE_PURL).state, State::Released);
+
+    let reloads: Vec<String> = decisions(&stack.xdg)
+        .iter()
+        .filter(|l| field(l, "event") == "policy")
+        .map(|l| field(l, "outcome"))
+        .collect();
+    assert_eq!(reloads, ["loaded", "loaded"], "{reloads:?}");
+}
+
+#[test]
+fn a_broken_edit_leaves_the_policy_in_force() {
+    let holder = XdgSandbox::new("admin-broken-policy");
+    let policy = holder.root.join("sluis-policy.toml");
+    ok(fs::write(&policy, ""));
+    let stack = Stack::start_with(
+        "admin-broken",
+        &["--policy".to_string(), policy.display().to_string()],
+    );
+    let out = admin(
+        &holder,
+        &policy,
+        &["exclude", "cargo", "cfg-if", "--reason", "bad"],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    let proxy = stack.proxy(0);
+    assert_eq!(get(proxy.port, CRATE).status, 403);
+
+    // A typo by hand: the server keeps the exclusion it had.
+    let mut edited = ok(fs::read_to_string(&policy));
+    edited.push_str("delay_dayz = 1\n");
+    ok(fs::write(&policy, edited));
+    let proxy = stack.proxy(1);
+    assert_eq!(get(proxy.port, CRATE).status, 403);
+    let refused = decisions(&stack.xdg)
+        .into_iter()
+        .find(|l| field(l, "event") == "policy" && field(l, "outcome").starts_with("refused"));
+    let Some(refused) = refused else {
+        unreachable!("no refused reload in {:?}", decisions(&stack.xdg))
+    };
+    assert!(
+        field(&refused, "what").contains("unknown key `delay_dayz`"),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn an_administrators_block_is_not_lifted_by_the_policy() {
+    let holder = XdgSandbox::new("admin-block-policy");
+    let policy = holder.root.join("sluis-policy.toml");
+    ok(fs::write(&policy, ""));
+    let stack = Stack::start_with(
+        "admin-block",
+        &["--policy".to_string(), policy.display().to_string()],
+    );
+    let proxy = stack.proxy(0);
+    assert_eq!(get(proxy.port, CRATE).status, 200);
+    let out = sluis(
+        &stack.xdg,
+        &["server", "block", CRATE_PURL, "--reason", "by hand"],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    // Nothing in the policy blocks it, and it stays blocked.
+    let proxy = stack.proxy(1);
+    let r = get(proxy.port, CRATE);
+    assert_eq!(r.status, 403, "{}", body(&r));
+    assert!(body(&r).contains("by hand"), "{}", body(&r));
+}
+
+#[test]
+fn exclude_needs_a_reason() {
+    let holder = XdgSandbox::new("admin-reason");
+    let policy = holder.root.join("sluis-policy.toml");
+    let out = admin(&holder, &policy, &["exclude", "npm", "left-pad"]);
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out));
+    assert!(
+        text(&out).contains("--reason is required"),
+        "{}",
+        text(&out)
+    );
+    assert!(!policy.exists());
+}

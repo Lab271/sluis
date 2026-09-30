@@ -3,6 +3,7 @@
 
 use std::io::Write;
 
+mod admin;
 mod audit;
 mod dev;
 mod layers;
@@ -24,6 +25,8 @@ commands:
              --control URL, --port 7271, --offline to serve only the cache)
   prefetch   cache a project's locked artifacts through sluis dev, for offline builds
              (--port 7271, DIR)
+  admin      change the server's policy: exclude|unexclude REGISTRY NAME
+             [--versions RANGE] [--reason TEXT], exclusions (--policy FILE)
   audit      check locked dependencies against a policy, OSV and the registries
              (--standalone, --policy FILE, --offline, --format json, -q; update-db)
   setup      point cargo and npm at sluis dev or sluis proxy (--undo, --port 7271)
@@ -41,6 +44,7 @@ pub fn run(args: &[String]) -> i32 {
             print!("{USAGE}");
             0
         }
+        Some("admin") => admin::command(args.get(1..).unwrap_or(&[])),
         Some("audit") => audit::command(args.get(1..).unwrap_or(&[])),
         Some("dev") => dev::command(args.get(1..).unwrap_or(&[])),
         Some("proxy") => proxy::command(args.get(1..).unwrap_or(&[])),

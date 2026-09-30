@@ -26,6 +26,7 @@ mod metadata_ttl;
 mod osv;
 mod osv_version;
 mod policy;
+mod policy_edit;
 mod pool;
 mod protocol_version;
 mod record;

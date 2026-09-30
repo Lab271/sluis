@@ -110,7 +110,7 @@ pub fn command(args: &[String]) -> i32 {
 fn start(options: &Options) -> Result<(), String> {
     warn_plaintext("sluis server", &options.origins);
     let config = load_config()?;
-    let (policy, policy_source) = load_policy(options.policy.as_deref())?;
+    let policy = load_policy(options.policy.as_deref())?;
     let limits = Limits::standard();
     let tls = TlsClient::with_mozilla_roots()?;
     let upstream = options
@@ -146,7 +146,7 @@ fn start(options: &Options) -> Result<(), String> {
             upstream.origin(registry).url()
         );
     }
-    println!("{}", describe_policy(&policy, &policy_source));
+    println!("{}", describe_policy(&policy));
     // Before the server line: tests wait for that one, and read this one too.
     println!(
         "  control: on http://{}:{}",

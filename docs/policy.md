@@ -11,6 +11,28 @@ serves, so the package manager resolves around it. A policy file that doesn't
 parse stops the server from starting. With no file, the defaults below apply,
 the 3-day delay included.
 
+The running server reads the file again when it changes, at the next
+request, and notes each change in `decisions.jsonl`. An edit that doesn't
+parse is refused there too, and the policy in force stays. A version the
+policy blocked or held is released again once the policy no longer holds
+it; a block an administrator made (`sluis server block`) stays until an
+administrator lifts it.
+
+## Changing the exclusion list: `sluis admin`
+
+On the server's machine, `sluis admin` edits the same file as text, keeping
+comments and everything else as they were:
+
+```sh
+sluis admin exclude npm left-pad --versions ">=1.3.0 <1.4.0" --reason "malicious release"
+sluis admin unexclude npm left-pad --versions ">=1.3.0 <1.4.0"
+sluis admin exclusions
+```
+
+`--reason` is required: it is what every refusal shows. The date is today's.
+`unexclude` takes the range exactly as it was excluded. Every command takes
+`--policy FILE`; commit the file to git afterwards.
+
 With no policy file the defaults apply: a 3-day delay, no exclusions, no
 allowlist, and CVEs and withdrawn versions warn only. An OSV `MAL-` (malware)
 advisory always fails an audit; no key turns that off.
