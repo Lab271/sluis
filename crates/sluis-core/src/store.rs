@@ -4,8 +4,11 @@
 //! that isn't a SHA-256 (npm's SHA-512) gets an alias file naming its blob.
 //! Every read re-hashes the blob against both, so neither a modified blob nor
 //! a forged alias is ever served: a mismatch deletes the entry and reads as a
-//! miss. Writes go to `tmp/` first, then fsync and rename, so a crash never
-//! leaves a servable partial entry. Everything is user-only (0600 / 0700).
+//! miss. Writes go to `tmp/` first, then rename, so a crash never leaves an
+//! entry under its final name that a reader takes for whole; and because every
+//! read re-hashes, a torn one is refused and fetched again. This is layer 3's
+//! cache, so writes are not fsynced unless asked ([`Store::with_durable_writes`]).
+//! Everything is user-only (0600 / 0700).
 //!
 //! The store never decides *which* digest to serve: callers pass the native
 //! hash from current metadata (layer 3's reference rule), so an extra entry
@@ -49,6 +52,9 @@ impl std::fmt::Debug for PutError {
 #[derive(Debug, Clone)]
 pub struct Store {
     root: PathBuf,
+    /// Whether writes are fsynced. Layer 3's store is a cache (a torn entry
+    /// is refused on read and fetched again), so by default they are not.
+    durable: bool,
 }
 
 impl Store {
@@ -59,7 +65,28 @@ impl Store {
         for dir in ["sha256", "alias", "metadata", "tmp"] {
             create_private_dir(&root.join(dir))?;
         }
-        Ok(Store { root })
+        Ok(Store {
+            root,
+            durable: false,
+        })
+    }
+
+    /// The same store, fsyncing every write: for a store that holds data no
+    /// one can fetch again. Layer 3's is a cache and doesn't need it (layer
+    /// 2's mirror, records, keys and logs sit outside this type and always
+    /// fsync, ADR-0012).
+    #[mvl::total]
+    pub fn with_durable_writes(self) -> Store {
+        Store {
+            durable: true,
+            ..self
+        }
+    }
+
+    /// Whether writes are fsynced.
+    #[mvl::total]
+    pub fn is_durable(&self) -> bool {
+        self.durable
     }
 
     /// Where the store lives.
@@ -254,7 +281,7 @@ impl Store {
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no parent directory"))?;
         create_private_dir(parent)?;
         let temp = self.temp_path();
-        let written = write_synced(&temp, bytes).and_then(|()| fs::rename(&temp, path));
+        let written = write_file(&temp, bytes, self.durable).and_then(|()| fs::rename(&temp, path));
         if written.is_err() {
             // Best effort: a leftover temp file is never read, only wasted.
             match remove_if_present(&temp) {
@@ -262,7 +289,10 @@ impl Store {
             }
             return written;
         }
-        File::open(parent)?.sync_all()
+        if self.durable {
+            File::open(parent)?.sync_all()?;
+        }
+        Ok(())
     }
 
     #[mvl::total]
@@ -279,14 +309,17 @@ impl Store {
 }
 
 #[mvl::partial]
-fn write_synced(path: &Path, bytes: &[u8]) -> io::Result<()> {
+fn write_file(path: &Path, bytes: &[u8], sync: bool) -> io::Result<()> {
     let mut file = OpenOptions::new()
         .write(true)
         .create_new(true)
         .mode(0o600)
         .open(path)?;
     file.write_all(bytes)?;
-    file.sync_all()
+    if sync {
+        file.sync_all()?;
+    }
+    Ok(())
 }
 
 #[mvl::partial]

@@ -257,3 +257,31 @@ fn an_unchanged_metadata_copy_is_not_written_again() {
     ok(t.store.put_metadata(path, newer));
     assert_eq!(ok(t.store.get_metadata(path)).as_deref(), Some(&newer[..]));
 }
+
+#[test]
+fn layer_3s_store_is_a_cache_unless_asked_to_be_durable() {
+    let t = TempStore::new("durability");
+    assert!(!t.store.is_durable(), "a cache: writes are not fsynced");
+    put(&t, &cargo_native(), CRATE);
+    assert!(read(&t, &cargo_native()).is_some());
+
+    // Durable writes behave the same way, only synced.
+    let d = TempStore::new("durability-on");
+    let durable = d.store.clone().with_durable_writes();
+    assert!(durable.is_durable());
+    ok(durable.put(&cargo_native(), verified(&cargo_native(), CRATE)));
+    assert!(ok(durable.get(&cargo_native())).is_some());
+
+    // Without fsync a crash can leave a torn entry under its final name:
+    // it is refused, deleted, and the next put stores it whole.
+    let blob = t.blob(CRATE);
+    ok(fs::write(&blob, CRATE.get(..10).unwrap_or_default()));
+    assert_eq!(read(&t, &cargo_native()), None);
+    assert!(!blob.exists());
+    put(&t, &cargo_native(), CRATE);
+    assert_eq!(
+        read(&t, &cargo_native()).as_deref(),
+        Some(CRATE),
+        "refetched and served whole"
+    );
+}
