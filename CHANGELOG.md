@@ -17,6 +17,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
     time. A version the baseline refuses is neither served nor listed in the
     metadata, and its record says why. A policy that doesn't parse stops the
     server, with the line (#88).
+  - The delay rule as the quarantine period: a version younger than
+    `delay_days` (3 by default) is left out of the index file and packument
+    the gate serves, and asked for directly it is held in quarantine with the
+    date it is released from. The delay counts from cargo's `pubtime` or
+    npm's `time`, else from when the server first saw the version. Once the
+    delay has passed the version is listed and released again without an
+    administrator. Metadata is served with `Cache-Control: no-cache` (#89).
 
 ## [0.4.1] - 2026-09-30
 

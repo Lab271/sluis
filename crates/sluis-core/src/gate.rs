@@ -31,7 +31,7 @@ use crate::policy::baseline::{self, Candidate, Verdict};
 use crate::protocol::{
     LayerAddr, PROTOCOL_VERSION, check_version_as, forward_headers_as, pass_back, require_get,
 };
-use crate::record::State;
+use crate::record::{BY_POLICY, State};
 use crate::references::{
     ArtifactKey, References, artifact_id, artifact_key, artifact_name, describe,
 };
@@ -39,7 +39,8 @@ use crate::refusal::Refusal;
 use crate::registry::{Registry, cargo, npm};
 use crate::upstream::UPSTREAM_URL_HEADER;
 use crate::verified::{VerifiedBytes, into_response_body, release, verify_artifact};
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 /// The header on a response the gate refused for integrity, so `sluis dev`
 /// can log the incident. Never forwarded to a package manager.
@@ -61,6 +62,10 @@ pub struct Gate {
     /// The security baseline (spec 002, Req 3).
     policy: Arc<Policy>,
     clock: fn() -> i64,
+    /// When the gate first saw a version the registry gives no publish time
+    /// for and that has no record yet: the delay's fallback (spec 002,
+    /// Req 4). In memory only; a restart starts it again, which is stricter.
+    seen: Arc<Mutex<HashMap<Id, i64>>>,
 }
 
 impl Gate {
@@ -78,6 +83,7 @@ impl Gate {
             book,
             policy: Arc::new(Policy::default()),
             clock: now_unix,
+            seen: Arc::default(),
         }
     }
 
@@ -394,15 +400,15 @@ impl Gate {
         url: &str,
     ) -> Option<Response> {
         let facts = self.facts.get(key);
-        let first_seen = self.book.record(id).map(|r| r.first_seen);
+        let now = (self.clock)();
         let candidate = Candidate {
             registry,
             package: id.1.clone(),
             version: id.2.clone(),
             published_at: facts.published_at,
-            first_seen,
+            first_seen: self.first_seen(id, facts.published_at, now),
         };
-        let (state, held) = match baseline::judge(&self.policy, &candidate, (self.clock)()) {
+        let (state, held) = match baseline::judge(&self.policy, &candidate, now) {
             Verdict::Release => return None,
             Verdict::Hold(held) => (State::Quarantined, held),
             Verdict::Block(held) => (State::Blocked, held),
@@ -414,7 +420,7 @@ impl Gate {
             published_at: facts.published_at,
             licence: facts.licence,
             state,
-            reason: format!("policy: {}", held.reason),
+            reason: format!("{BY_POLICY}{}", held.reason),
         };
         // Written only on a change, so a held artifact asked for again
         // doesn't rewrite its record every time.
@@ -433,11 +439,32 @@ impl Gate {
         )
     }
 
-    /// The versions a metadata body lists that the baseline doesn't release.
+    /// When the gate first saw `id`: its record's first-seen time, else, for
+    /// a version the registry gives no publish time for, the time it was
+    /// first judged here.
     #[mvl::total]
-    fn refused_by_baseline(&self, registry: Registry, package: &str, body: &[u8]) -> Vec<String> {
+    fn first_seen(&self, id: &Id, published_at: Option<i64>, now: i64) -> Option<i64> {
+        if let Some(record) = self.book.record(id) {
+            return Some(record.first_seen);
+        }
+        if published_at.is_some() {
+            return None;
+        }
+        let mut seen = self.seen.lock().ok()?;
+        Some(*seen.entry(id.clone()).or_insert(now))
+    }
+
+    /// The versions a metadata body lists (read with [`facts::versions`])
+    /// that the baseline doesn't release.
+    #[mvl::total]
+    fn refused_by_baseline(
+        &self,
+        registry: Registry,
+        package: &str,
+        versions: Vec<(String, facts::Facts)>,
+    ) -> Vec<String> {
         let now = (self.clock)();
-        facts::versions(registry, body)
+        versions
             .into_iter()
             .filter(|(version, facts)| {
                 let id = (registry, package.to_string(), version.clone());
@@ -446,7 +473,7 @@ impl Gate {
                     package: package.to_string(),
                     version: version.clone(),
                     published_at: facts.published_at,
-                    first_seen: self.book.record(&id).map(|r| r.first_seen),
+                    first_seen: self.first_seen(&id, facts.published_at, now),
                 };
                 !baseline::judge(&self.policy, &candidate, now).released()
             })
@@ -507,13 +534,16 @@ impl Gate {
         if response.status != 200 {
             return response;
         }
-        self.observe(registry, rest, &response.body);
+        // One parse of the versions, for the facts and for the baseline.
+        let versions = facts::versions(registry, &response.body);
+        self.references.observe(registry, rest, &response.body);
+        self.facts.observe_versions(registry, rest, &versions);
         let Some(package) = package_of(registry, rest) else {
             return response;
         };
         self.book.refresh_package(registry, &package);
         let mut held = self.book.held(registry, &package);
-        held.extend(self.refused_by_baseline(registry, &package, &response.body));
+        held.extend(self.refused_by_baseline(registry, &package, versions));
         held.sort();
         held.dedup();
         let body = if held.is_empty() {
@@ -543,12 +573,18 @@ impl Gate {
         let mut headers: Vec<(String, String)> = response
             .headers
             .into_iter()
-            // The validators of the unfiltered document don't describe this one.
+            // The validators of the unfiltered document don't describe this
+            // one, and its caching rules are the gate's to set.
             .filter(|(k, _)| {
-                !k.eq_ignore_ascii_case("etag") && !k.eq_ignore_ascii_case("last-modified")
+                !["etag", "last-modified", "cache-control"]
+                    .iter()
+                    .any(|h| k.eq_ignore_ascii_case(h))
             })
             .collect();
         headers.push(("ETag".to_string(), etag));
+        // What the gate lists changes with time (the delay) and with recalls:
+        // a client must ask again every time, never list from its own cache.
+        headers.push(("Cache-Control".to_string(), "no-cache".to_string()));
         if not_modified {
             return Response {
                 status: 304,

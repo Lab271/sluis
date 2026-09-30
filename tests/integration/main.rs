@@ -12,6 +12,7 @@ mod cargo;
 mod cli;
 mod dev;
 mod gate;
+mod gates;
 mod guard;
 mod harness;
 mod listeners;

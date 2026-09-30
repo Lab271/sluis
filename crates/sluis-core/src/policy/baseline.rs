@@ -9,6 +9,7 @@
 
 use crate::policy::Policy;
 use crate::registry::Registry;
+use crate::time::format_rfc3339;
 
 /// One version, and what the gate knows about it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,6 +53,10 @@ impl Verdict {
 
 /// Judge one version against the baseline. Blocking rules come first: a
 /// version both excluded and too young is reported as excluded.
+///
+/// The delay (spec 002, Req 4) counts from the publish time the registry
+/// gives, else from when the gate first saw the version (at or after the
+/// publish time, so at least as strict), else from `now`.
 #[mvl::total]
 pub fn judge(policy: &Policy, candidate: &Candidate, now: i64) -> Verdict {
     if let Some(excluded) = policy
@@ -67,6 +72,23 @@ pub fn judge(policy: &Policy, candidate: &Candidate, now: i64) -> Verdict {
             ),
         });
     }
-    let _ = now;
+    let delay = i64::from(policy.delay_days).saturating_mul(86_400);
+    let (since, basis) = match (candidate.published_at, candidate.first_seen) {
+        (Some(published), _) => (published, "published"),
+        (None, Some(seen)) => (seen, "first seen by this sluis server"),
+        (None, None) => (now, "first seen by this sluis server"),
+    };
+    let until = since.saturating_add(delay);
+    if now < until {
+        return Verdict::Hold(Held {
+            rule: "delay",
+            reason: format!(
+                "{basis} {}, younger than the {}-day delay; it is released from {}",
+                format_rfc3339(since),
+                policy.delay_days,
+                format_rfc3339(until)
+            ),
+        });
+    }
     Verdict::Release
 }

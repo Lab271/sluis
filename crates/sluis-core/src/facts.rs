@@ -40,31 +40,32 @@ impl FactsMap {
     /// after `/cargo` or `/npm`).
     #[mvl::total]
     pub fn observe(&self, registry: Registry, rest: &str, body: &[u8]) {
-        let found = match registry {
+        self.observe_versions(registry, rest, &versions(registry, body));
+    }
+
+    /// [`FactsMap::observe`] for versions already read from the body with
+    /// [`versions`], so a caller that needs them too parses it once.
+    #[mvl::total]
+    pub fn observe_versions(&self, registry: Registry, rest: &str, versions: &[(String, Facts)]) {
+        let package = match registry {
             Registry::Cargo => match cargo::route(rest) {
-                Some(cargo::Route::Index(path)) => {
-                    let package = path.rsplit('/').next().unwrap_or("").to_string();
-                    vec![(package, cargo_facts(body))]
-                }
-                _ => Vec::new(),
+                Some(cargo::Route::Index(path)) => path.rsplit('/').next().map(str::to_string),
+                _ => None,
             },
-            Registry::Npm => npm::packument_name(rest)
-                .map(|package| {
-                    let files = npm_facts(body)
-                        .into_iter()
-                        .map(|(version, facts)| (npm::tarball_file(&package, &version), facts))
-                        .collect();
-                    vec![(package, files)]
-                })
-                .unwrap_or_default(),
+            Registry::Npm => npm::packument_name(rest),
+        };
+        let Some(package) = package else {
+            return;
         };
         let Ok(mut map) = self.0.lock() else {
             return;
         };
-        for (package, versions) in found {
-            for (artifact, facts) in versions {
-                map.insert((registry, package.clone(), artifact), facts);
-            }
+        for (version, facts) in versions {
+            let artifact = match registry {
+                Registry::Cargo => version.clone(),
+                Registry::Npm => npm::tarball_file(&package, version),
+            };
+            map.insert((registry, package.clone(), artifact), facts.clone());
         }
     }
 }

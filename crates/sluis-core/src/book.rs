@@ -468,7 +468,8 @@ impl Book {
 
     /// The versions of `package` that must not appear in metadata served
     /// downward: everything the book knows that is not released, and
-    /// everything whose record can't be trusted.
+    /// everything whose record can't be trusted. A record the baseline
+    /// wrote isn't counted: the gate judges that version again itself.
     #[mvl::total]
     pub fn held(&self, registry: Registry, package: &str) -> Vec<String> {
         let Ok(entries) = self.entries.lock() else {
@@ -478,7 +479,9 @@ impl Book {
             .iter()
             .filter(|((r, p, _), _)| *r == registry && p == package)
             .filter(|(_, entry)| match &entry.standing {
-                Standing::Trusted(record) => record.state != State::Released,
+                Standing::Trusted(record) => {
+                    ![record.state == State::Released, record.by_policy()].contains(&true)
+                }
                 Standing::Untrusted(_) => true,
             })
             .map(|((_, _, version), _)| version.clone())

@@ -1,0 +1,185 @@
+//! The baseline gates in the gate (E4; spec 002, Req 4), against the split
+//! `sluis server` with the test server as the registry: here the delay rule
+//! as the quarantine period (E4-S2, #89).
+
+use crate::adversarial::{body, get};
+use crate::dev::{XdgSandbox, ok};
+use crate::record::{Stack, record_of};
+use crate::upstream_server::{
+    CARGO_CRATE, CARGO_INDEX, NPM_PACKUMENT, NPM_TARBALL, UpstreamServer, fixture,
+};
+use sluis_core::record::State;
+use sluis_core::time::format_rfc3339;
+use std::fs;
+use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+pub(crate) const YOUNG_CRATE: &str = "/cargo/dl/cfg-if/1.0.1/download";
+pub(crate) const YOUNG_TARBALL: &str = "/npm/ms/-/ms-2.1.4.tgz";
+
+fn now() -> i64 {
+    let secs = ok(SystemTime::now().duration_since(UNIX_EPOCH)).as_secs();
+    i64::try_from(secs).unwrap_or(i64::MAX)
+}
+
+/// A policy file in its own sandbox.
+pub(crate) fn policy(holder: &XdgSandbox, text: &str) -> Vec<String> {
+    let path: PathBuf = holder.root.join("sluis-policy.toml");
+    ok(fs::write(&path, text));
+    vec!["--policy".to_string(), path.display().to_string()]
+}
+
+/// cfg-if gets a 1.0.1 and ms a 2.1.4, published `age` seconds ago (or,
+/// for cargo, with no `pubtime` at all), with the bytes of the real 1.0.0
+/// and 2.1.3 so they verify. ms's `latest` points at the young version.
+pub(crate) fn young_versions(upstream: &UpstreamServer, age: Option<i64>) {
+    let when = age.map(|a| format_rfc3339(now().saturating_sub(a)));
+    let genuine = String::from_utf8_lossy(fixture(CARGO_INDEX))
+        .trim()
+        .to_string();
+    let young = match &when {
+        Some(t) => genuine
+            .replace("\"vers\":\"1.0.0\"", "\"vers\":\"1.0.1\"")
+            .replace("2020-10-06T18:44:12Z", t),
+        None => genuine
+            .replace("\"vers\":\"1.0.0\"", "\"vers\":\"1.0.1\"")
+            .replace(",\"pubtime\":\"2020-10-06T18:44:12Z\"", ""),
+    };
+    upstream.set_body(
+        CARGO_INDEX,
+        "text/plain",
+        format!("{genuine}\n{young}\n").into_bytes(),
+    );
+    upstream.set_body(
+        "/crates/cfg-if/cfg-if-1.0.1.crate",
+        "application/octet-stream",
+        fixture(CARGO_CRATE).to_vec(),
+    );
+
+    let dist = |v: &str| {
+        format!(
+            r#"{{"name":"ms","version":"{v}","dist":{{"shasum":"574c8138ce1d2b5861f0b44579dbadd60c6615b2","tarball":"https://registry.npmjs.org/ms/-/ms-{v}.tgz","integrity":"sha512-6FlzubTLZG3J2a/NVCAleEhjzq5oxgHyaCU9yYXvcLsvoVaHJq/s5xXI6/XXP6tz7R9xAOtHnSO/tXtF3WRTlA=="}}}}"#
+        )
+    };
+    let time = when.unwrap_or_else(|| format_rfc3339(now()));
+    let packument = format!(
+        r#"{{"name":"ms","dist-tags":{{"latest":"2.1.4"}},"versions":{{"2.1.3":{},"2.1.4":{}}},"time":{{"2.1.3":"2020-12-08T13:54:35.223Z","2.1.4":"{time}"}}}}"#,
+        dist("2.1.3"),
+        dist("2.1.4")
+    );
+    upstream.set_body(NPM_PACKUMENT, "application/json", packument.into_bytes());
+    upstream.set_body(
+        "/ms/-/ms-2.1.4.tgz",
+        "application/octet-stream",
+        fixture(NPM_TARBALL).to_vec(),
+    );
+}
+
+#[test]
+fn delay_hides_young_version() {
+    let holder = XdgSandbox::new("gates-delay-policy");
+    let stack = Stack::start_with("gates-delay", &policy(&holder, "delay_days = 3\n"));
+    young_versions(&stack.upstream, Some(86_400));
+    let proxy = stack.proxy(0);
+
+    // cargo resolves from the index: only 1.0.0 is listed.
+    let index = get(proxy.port, "/cargo/index/cf/g-/cfg-if");
+    assert_eq!(index.status, 200);
+    assert!(
+        body(&index).contains("\"vers\":\"1.0.0\""),
+        "{}",
+        body(&index)
+    );
+    assert!(
+        !body(&index).contains("\"vers\":\"1.0.1\""),
+        "{}",
+        body(&index)
+    );
+
+    // npm resolves `latest` from the packument: it moves back to 2.1.3.
+    let packument = get(proxy.port, "/npm/ms");
+    assert_eq!(packument.status, 200);
+    let text = body(&packument);
+    assert!(text.contains(r#""latest":"2.1.3""#), "{text}");
+    assert!(!text.contains("2.1.4"), "{text}");
+
+    // Asked for directly, the young versions are held in quarantine, and say until when.
+    for (path, purl) in [
+        (YOUNG_CRATE, "pkg:cargo/cfg-if@1.0.1"),
+        (YOUNG_TARBALL, "pkg:npm/ms@2.1.4"),
+    ] {
+        let r = get(proxy.port, path);
+        assert_eq!(r.status, 403, "{path}: {}", body(&r));
+        assert!(body(&r).contains("is quarantined"), "{}", body(&r));
+        assert!(
+            body(&r).contains("younger than the 3-day delay"),
+            "{}",
+            body(&r)
+        );
+        assert!(body(&r).contains("it is released from"), "{}", body(&r));
+        let record = record_of(&stack.xdg, purl);
+        assert_eq!(record.state, State::Quarantined, "{purl}");
+        assert!(record.by_policy(), "{}", record.reason);
+    }
+
+    // The old versions are served as before.
+    for path in ["/cargo/dl/cfg-if/1.0.0/download", "/npm/ms/-/ms-2.1.3.tgz"] {
+        assert_eq!(get(proxy.port, path).status, 200, "{path}");
+    }
+}
+
+#[test]
+fn a_held_version_is_released_once_the_delay_no_longer_holds_it() {
+    let holder = XdgSandbox::new("gates-release-policy");
+    let stack = Stack::start_with("gates-release", &policy(&holder, "delay_days = 3\n"));
+    young_versions(&stack.upstream, Some(86_400));
+    let proxy = stack.proxy(0);
+    assert_eq!(get(proxy.port, YOUNG_CRATE).status, 403);
+
+    // A shorter delay stands in for the days passing.
+    let stack = stack.restart_with(&policy(&holder, "delay_days = 0\n"));
+    let proxy = stack.proxy(1);
+    let index = get(proxy.port, "/cargo/index/cf/g-/cfg-if");
+    assert!(
+        body(&index).contains("\"vers\":\"1.0.1\""),
+        "{}",
+        body(&index)
+    );
+    let r = get(proxy.port, YOUNG_CRATE);
+    assert_eq!(r.status, 200, "{}", body(&r));
+    let record = record_of(&stack.xdg, "pkg:cargo/cfg-if@1.0.1");
+    assert_eq!(record.state, State::Released);
+    assert!(!record.by_policy(), "{}", record.reason);
+}
+
+#[test]
+fn without_a_publish_time_the_delay_counts_from_first_seen() {
+    let holder = XdgSandbox::new("gates-seen-policy");
+    let stack = Stack::start_with("gates-seen", &policy(&holder, "delay_days = 3\n"));
+    young_versions(&stack.upstream, None);
+    let proxy = stack.proxy(0);
+    let index = get(proxy.port, "/cargo/index/cf/g-/cfg-if");
+    assert!(
+        !body(&index).contains("\"vers\":\"1.0.1\""),
+        "{}",
+        body(&index)
+    );
+    let r = get(proxy.port, YOUNG_CRATE);
+    assert_eq!(r.status, 403, "{}", body(&r));
+    assert!(
+        body(&r).contains("first seen by this sluis server"),
+        "{}",
+        body(&r)
+    );
+}
+
+#[test]
+fn metadata_is_served_no_cache() {
+    let stack = Stack::start("gates-no-cache");
+    let proxy = stack.proxy(0);
+    for path in ["/cargo/index/cf/g-/cfg-if", "/npm/ms"] {
+        let r = get(proxy.port, path);
+        assert_eq!(r.status, 200, "{path}");
+        assert_eq!(r.header("cache-control"), Some("no-cache"), "{path}");
+    }
+}

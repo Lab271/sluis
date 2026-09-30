@@ -60,6 +60,11 @@ impl State {
     }
 }
 
+/// The start of the reason on a record the security baseline wrote: the
+/// gate judges such a record again at every request, and lifts it itself
+/// once the policy no longer holds the version (E4).
+pub const BY_POLICY: &str = "policy: ";
+
 /// One artifact's record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Record {
@@ -126,6 +131,13 @@ pub enum ReadError {
 const SIGNATURE_MARKER: &str = ",\"signature\":{";
 
 impl Record {
+    /// Whether the security baseline, not integrity or an administrator,
+    /// put this record in its state.
+    #[mvl::total]
+    pub fn by_policy(&self) -> bool {
+        self.reason.starts_with(BY_POLICY)
+    }
+
     /// The purl of this record's artifact.
     #[mvl::total]
     pub fn purl(&self) -> String {
