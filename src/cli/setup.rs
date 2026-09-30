@@ -159,7 +159,7 @@ fn run(options: &Options) -> Result<(), String> {
         .ok_or_else(|| "$HOME is not set".to_string())?
         .join("setup");
     // `--undo` only reverts recorded edits, so it never creates a token.
-    let token_path = super::dev::token_path()?;
+    let token_path = super::layers::token_path()?;
     let token = if options.undo {
         String::new()
     } else {

@@ -4140,10 +4140,10 @@
     "wildcard_risk": false
   },
   {
-    "id": "cli_run_0a57996e",
+    "id": "cli_run_6c5f2ffa",
     "file": "src/cli.rs",
-    "line": 30,
-    "decision": "match args.first().map(String::as_str) {\n        None | Some(\"help\" | \"--help\" | \"-h\") => {\n            print!(\"{USAGE}\");\n            0\n        }\n        Some(\"audit\") => audit::command(args.get(1..).unwrap_or(&[])),\n        Some(\"dev\") => dev::command(args.get(1..).unwrap_or(&[])),\n        Some(\"prefetch\") => prefetch::command(args.get(1..).unwrap_or(&[])),\n        Some(\"setup\") => setup::command(args.get(1..).unwrap_or(&[])),\n        Some(\"version\" | \"--version\" | \"-V\") => {\n            println!(\"sluis {}\", sluis_core::VERSION);\n            0\n        }\n        Some(other) => {\n            // `eprintln!` is outside rust-limit's allowlist; `writeln!` isn't.\n            // Exit code 2 either way, whether or not stderr accepted the text.\n            let mut stderr = std::io::stderr();\n            if writeln!(stderr, \"sluis: unknown command `{other}`\\n\\n{USAGE}\").is_err() {\n                return 2;\n            }\n            2\n        }\n    }",
+    "line": 36,
+    "decision": "match args.first().map(String::as_str) {\n        None | Some(\"help\" | \"--help\" | \"-h\") => {\n            print!(\"{USAGE}\");\n            0\n        }\n        Some(\"audit\") => audit::command(args.get(1..).unwrap_or(&[])),\n        Some(\"dev\") => dev::command(args.get(1..).unwrap_or(&[])),\n        Some(\"proxy\") => proxy::command(args.get(1..).unwrap_or(&[])),\n        Some(\"server\") => server::command(args.get(1..).unwrap_or(&[])),\n        Some(\"prefetch\") => prefetch::command(args.get(1..).unwrap_or(&[])),\n        Some(\"setup\") => setup::command(args.get(1..).unwrap_or(&[])),\n        Some(\"version\" | \"--version\" | \"-V\") => {\n            println!(\"sluis {}\", sluis_core::VERSION);\n            0\n        }\n        Some(other) => {\n            // `eprintln!` is outside rust-limit's allowlist; `writeln!` isn't.\n            // Exit code 2 either way, whether or not stderr accepted the text.\n            let mut stderr = std::io::stderr();\n            if writeln!(stderr, \"sluis: unknown command `{other}`\\n\\n{USAGE}\").is_err() {\n                return 2;\n            }\n            2\n        }\n    }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
@@ -4152,7 +4152,7 @@
   {
     "id": "cli_run_46981a77",
     "file": "src/cli.rs",
-    "line": 47,
+    "line": 55,
     "decision": "writeln!(stderr, \"sluis: unknown command `{other}`\\n\\n{USAGE}\").is_err()",
     "conditions": 1,
     "vectors_required": 2,
@@ -4412,7 +4412,7 @@
   {
     "id": "cli_dev_parse_options_301d004e",
     "file": "src/cli/dev.rs",
-    "line": 44,
+    "line": 43,
     "decision": "match awaiting.take() {\n            Some(\"--port\") => {\n                options.port = arg.parse().map_err(|_| format!(\"invalid port: {arg}\"))?;\n            }\n            Some(_) => {\n                let (name, url) = arg\n                    .split_once('=')\n                    .ok_or_else(|| format!(\"--upstream needs REGISTRY=URL, got {arg}\"))?;\n                let registry =\n                    Registry::from_name(name).ok_or_else(|| format!(\"unknown registry: {name}\"))?;\n                options.origins.push((registry, Origin::parse(url)?));\n            }\n            None => match arg.as_str() {\n                flag @ (\"--port\" | \"--upstream\") => awaiting = Some(flag),\n                \"--offline\" => options.offline = true,\n                other => return Err(format!(\"unknown argument for dev: {other}\")),\n            },\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -4422,7 +4422,7 @@
   {
     "id": "cli_dev_parse_options_f1822bc8",
     "file": "src/cli/dev.rs",
-    "line": 56,
+    "line": 55,
     "decision": "match arg.as_str() {\n                flag @ (\"--port\" | \"--upstream\") => awaiting = Some(flag),\n                \"--offline\" => options.offline = true,\n                other => return Err(format!(\"unknown argument for dev: {other}\")),\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -4432,7 +4432,7 @@
   {
     "id": "cli_dev_parse_options_f2470780",
     "file": "src/cli/dev.rs",
-    "line": 63,
+    "line": 62,
     "decision": "let Some(flag) = awaiting",
     "conditions": 1,
     "vectors_required": 2,
@@ -4442,7 +4442,7 @@
   {
     "id": "cli_dev_command_02e89505",
     "file": "src/cli/dev.rs",
-    "line": 76,
+    "line": 75,
     "decision": "match parse_options(args) {\n        Ok(o) => o,\n        Err(e) => return fail(&mut stderr, \"sluis dev\", &e, 2),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -4452,38 +4452,8 @@
   {
     "id": "cli_dev_command_02c76ab0",
     "file": "src/cli/dev.rs",
-    "line": 80,
+    "line": 79,
     "decision": "match start(&options) {\n        Ok(()) => 0,\n        Err(e) => fail(&mut stderr, \"sluis dev\", &e, 1),\n    }",
-    "conditions": 0,
-    "vectors_required": 0,
-    "compiler_void": true,
-    "wildcard_risk": false
-  },
-  {
-    "id": "cli_dev_fail_e1aa6501",
-    "file": "src/cli/dev.rs",
-    "line": 91,
-    "decision": "match writeln!(stderr, \"{prefix}: {message}\") {\n        Ok(()) | Err(_) => {}\n    }",
-    "conditions": 0,
-    "vectors_required": 0,
-    "compiler_void": true,
-    "wildcard_risk": false
-  },
-  {
-    "id": "cli_dev_start_ab7d8486",
-    "file": "src/cli/dev.rs",
-    "line": 110,
-    "decision": "warrants_plaintext_warning(origin)",
-    "conditions": 1,
-    "vectors_required": 2,
-    "compiler_void": false,
-    "wildcard_risk": false
-  },
-  {
-    "id": "cli_dev_start_ae1c313a",
-    "file": "src/cli/dev.rs",
-    "line": 111,
-    "decision": "match writeln!(\n                stderr,\n                \"sluis dev: warning: {} is pointed at a plaintext (http://) upstream: {}\",\n                registry.name(),\n                origin.url()\n            ) {\n                Ok(()) | Err(_) => {}\n            }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
@@ -4492,38 +4462,8 @@
   {
     "id": "cli_dev_start_c0f1b944",
     "file": "src/cli/dev.rs",
-    "line": 168,
+    "line": 128,
     "decision": "options.offline",
-    "conditions": 1,
-    "vectors_required": 2,
-    "compiler_void": false,
-    "wildcard_risk": false
-  },
-  {
-    "id": "cli_dev_start_aedd97c8",
-    "file": "src/cli/dev.rs",
-    "line": 189,
-    "decision": "match layer1_guard.check(&req, None) {\n                    Ok(()) => upstream.handle(req),\n                    Err(refusal) => refusal,\n                }",
-    "conditions": 0,
-    "vectors_required": 0,
-    "compiler_void": true,
-    "wildcard_risk": false
-  },
-  {
-    "id": "cli_dev_start_05e5efac",
-    "file": "src/cli/dev.rs",
-    "line": 199,
-    "decision": "let Err(refusal) = layer2_guard.check(&req, None)",
-    "conditions": 1,
-    "vectors_required": 2,
-    "compiler_void": false,
-    "wildcard_risk": false
-  },
-  {
-    "id": "cli_dev_start_705639a9",
-    "file": "src/cli/dev.rs",
-    "line": 203,
-    "decision": "let Some(incident) = response.header(INCIDENT_HEADER)",
     "conditions": 1,
     "vectors_required": 2,
     "compiler_void": false,
@@ -4532,7 +4472,7 @@
   {
     "id": "cli_dev_start_c0f1b944_2",
     "file": "src/cli/dev.rs",
-    "line": 213,
+    "line": 151,
     "decision": "options.offline",
     "conditions": 1,
     "vectors_required": 2,
@@ -4542,7 +4482,7 @@
   {
     "id": "cli_dev_start_c0f1b944_3",
     "file": "src/cli/dev.rs",
-    "line": 224,
+    "line": 162,
     "decision": "options.offline",
     "conditions": 1,
     "vectors_required": 2,
@@ -4550,9 +4490,19 @@
     "wildcard_risk": false
   },
   {
-    "id": "cli_dev_start_1f50ca2f",
-    "file": "src/cli/dev.rs",
-    "line": 228,
+    "id": "cli_layers_fail_e1aa6501",
+    "file": "src/cli/layers.rs",
+    "line": 20,
+    "decision": "match writeln!(stderr, \"{prefix}: {message}\") {\n        Ok(()) | Err(_) => {}\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_layers_serve_layer3_1f50ca2f",
+    "file": "src/cli/layers.rs",
+    "line": 77,
     "decision": "let Some(error) = response.header(STORE_ERROR_HEADER)",
     "conditions": 1,
     "vectors_required": 2,
@@ -4560,13 +4510,63 @@
     "wildcard_risk": false
   },
   {
-    "id": "cli_dev_start_e44e9417",
-    "file": "src/cli/dev.rs",
-    "line": 235,
+    "id": "cli_layers_serve_layer3_e44e9417",
+    "file": "src/cli/layers.rs",
+    "line": 84,
     "decision": "match response.header(CACHE_HEADER) {\n            Some(\"hit\" | \"offline\") => {\n                println!(\"GET {path} -> {} from cache{mode}\", response.status)\n            }\n            Some(_) => println!(\"GET {path} -> {} fetched\", response.status),\n            None => println!(\"GET {path} -> {}{mode}\", response.status),\n        }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_layers_warn_plaintext_ab7d8486",
+    "file": "src/cli/layers.rs",
+    "line": 113,
+    "decision": "warrants_plaintext_warning(origin)",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_layers_warn_plaintext_1288ea29",
+    "file": "src/cli/layers.rs",
+    "line": 114,
+    "decision": "match writeln!(\n                stderr,\n                \"{command}: warning: {} is pointed at a plaintext (http://) upstream: {}\",\n                registry.name(),\n                origin.url()\n            ) {\n                Ok(()) | Err(_) => {}\n            }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_layers_spawn_layers_1_and_2_aedd97c8",
+    "file": "src/cli/layers.rs",
+    "line": 144,
+    "decision": "match layer1_guard.check(&req, None) {\n                Ok(()) => upstream.handle(req),\n                Err(refusal) => refusal,\n            }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_layers_spawn_layers_1_and_2_f04c7299",
+    "file": "src/cli/layers.rs",
+    "line": 155,
+    "decision": "let Err(refusal) = guard.check(&req, None)",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_layers_spawn_layers_1_and_2_705639a9",
+    "file": "src/cli/layers.rs",
+    "line": 159,
+    "decision": "let Some(incident) = response.header(INCIDENT_HEADER)",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
     "wildcard_risk": false
   },
   {
@@ -4784,6 +4784,156 @@
     "file": "src/cli/prefetch.rs",
     "line": 232,
     "decision": "match writeln!(stderr, \"sluis prefetch: {message}\") {\n        Ok(()) | Err(_) => {}\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_proxy_parse_server_c3dac83d",
+    "file": "src/cli/proxy.rs",
+    "line": 30,
+    "decision": "origin.tls",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_proxy_parse_options_944460c3",
+    "file": "src/cli/proxy.rs",
+    "line": 49,
+    "decision": "match awaiting.take() {\n            Some(\"--port\") => port = arg.parse().map_err(|_| format!(\"invalid port: {arg}\"))?,\n            Some(_) => server = Some(parse_server(arg)?),\n            None => match arg.as_str() {\n                flag @ (\"--port\" | \"--server\") => awaiting = Some(flag),\n                \"--offline\" => offline = true,\n                other => return Err(format!(\"unknown argument for proxy: {other}\")),\n            },\n        }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_proxy_parse_options_a52a93ce",
+    "file": "src/cli/proxy.rs",
+    "line": 52,
+    "decision": "match arg.as_str() {\n                flag @ (\"--port\" | \"--server\") => awaiting = Some(flag),\n                \"--offline\" => offline = true,\n                other => return Err(format!(\"unknown argument for proxy: {other}\")),\n            }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_proxy_parse_options_f2470780",
+    "file": "src/cli/proxy.rs",
+    "line": 59,
+    "decision": "let Some(flag) = awaiting",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_proxy_parse_options_4d6d64c0",
+    "file": "src/cli/proxy.rs",
+    "line": 62,
+    "decision": "match (server, offline) {\n        (Some(server), _) => server,\n        // Offline never contacts the server, so none is needed.\n        (None, true) => LayerAddr {\n            host: \"127.0.0.1\".to_string(),\n            port: 0,\n        },\n        (None, false) => return Err(\"--server URL is required (or --offline)\".to_string()),\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_proxy_command_54dfe99d",
+    "file": "src/cli/proxy.rs",
+    "line": 84,
+    "decision": "match parse_options(args) {\n        Ok(o) => o,\n        Err(e) => return fail(&mut stderr, \"sluis proxy\", &e, 2),\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_proxy_command_f4d48e15",
+    "file": "src/cli/proxy.rs",
+    "line": 88,
+    "decision": "match start(&options) {\n        Ok(()) => 0,\n        Err(e) => fail(&mut stderr, \"sluis proxy\", &e, 1),\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_proxy_start_c0f1b944",
+    "file": "src/cli/proxy.rs",
+    "line": 122,
+    "decision": "options.offline",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_proxy_start_c0f1b944_2",
+    "file": "src/cli/proxy.rs",
+    "line": 138,
+    "decision": "options.offline",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_server_parse_listen_647f580a",
+    "file": "src/cli/server.rs",
+    "line": 30,
+    "decision": "match host {\n        \"127.0.0.1\" | \"localhost\" => Ok((host.to_string(), port)),\n        _ => Err(format!(\n            \"--listen must be a loopback address until E8 brings mTLS: {value}\"\n        )),\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": true
+  },
+  {
+    "id": "cli_server_parse_options_96fbab2c",
+    "file": "src/cli/server.rs",
+    "line": 47,
+    "decision": "match awaiting.take() {\n            Some(\"--listen\") => options.listen = parse_listen(arg)?,\n            Some(_) => {\n                let (name, url) = arg\n                    .split_once('=')\n                    .ok_or_else(|| format!(\"--upstream needs REGISTRY=URL, got {arg}\"))?;\n                let registry =\n                    Registry::from_name(name).ok_or_else(|| format!(\"unknown registry: {name}\"))?;\n                options.origins.push((registry, Origin::parse(url)?));\n            }\n            None => match arg.as_str() {\n                flag @ (\"--listen\" | \"--upstream\") => awaiting = Some(flag),\n                other => return Err(format!(\"unknown argument for server: {other}\")),\n            },\n        }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_server_parse_options_c23d85f8",
+    "file": "src/cli/server.rs",
+    "line": 57,
+    "decision": "match arg.as_str() {\n                flag @ (\"--listen\" | \"--upstream\") => awaiting = Some(flag),\n                other => return Err(format!(\"unknown argument for server: {other}\")),\n            }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_server_parse_options_f2470780",
+    "file": "src/cli/server.rs",
+    "line": 63,
+    "decision": "let Some(flag) = awaiting",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_server_command_fc46e21a",
+    "file": "src/cli/server.rs",
+    "line": 75,
+    "decision": "match parse_options(args) {\n        Ok(o) => o,\n        Err(e) => return fail(&mut stderr, \"sluis server\", &e, 2),\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_server_command_a73fd01f",
+    "file": "src/cli/server.rs",
+    "line": 79,
+    "decision": "match start(&options) {\n        Ok(()) => 0,\n        Err(e) => fail(&mut stderr, \"sluis server\", &e, 1),\n    }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,

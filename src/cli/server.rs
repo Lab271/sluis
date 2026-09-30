@@ -1,0 +1,120 @@
+//! `sluis server`: layers 1 and 2 in one process (ADR-0006, E3-S1). Layer 2,
+//! the gate, listens on `--listen` for `sluis proxy` (and any other layer 3);
+//! layer 1 listens on a free loopback port only the gate uses. Plain HTTP
+//! over loopback until E8.
+
+use super::layers::{fail, listen, local, open_token, spawn_layers_1_and_2, warn_plaintext};
+use sluis_core::http::Limits;
+use sluis_core::http::tls::TlsClient;
+use sluis_core::registry::Registry;
+use sluis_core::upstream::{Origin, Upstream};
+
+/// Options for `sluis server`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Options {
+    /// The loopback address the gate listens on.
+    pub listen: (String, u16),
+    /// Registries pointed at another origin (`--upstream cargo=http://...`).
+    pub origins: Vec<(Registry, Origin)>,
+}
+
+/// Split `HOST:PORT`.
+#[mvl::total]
+fn parse_listen(value: &str) -> Result<(String, u16), String> {
+    let (host, port) = value
+        .rsplit_once(':')
+        .ok_or_else(|| format!("--listen needs HOST:PORT, got {value}"))?;
+    let port = port
+        .parse::<u16>()
+        .map_err(|_| format!("invalid port in --listen: {value}"))?;
+    match host {
+        "127.0.0.1" | "localhost" => Ok((host.to_string(), port)),
+        _ => Err(format!(
+            "--listen must be a loopback address until E8 brings mTLS: {value}"
+        )),
+    }
+}
+
+/// Parse `sluis server` arguments.
+#[mvl::total]
+pub fn parse_options(args: &[String]) -> Result<Options, String> {
+    let mut options = Options {
+        listen: ("127.0.0.1".to_string(), 7272),
+        origins: Vec::new(),
+    };
+    let mut awaiting: Option<&str> = None;
+    for arg in args {
+        match awaiting.take() {
+            Some("--listen") => options.listen = parse_listen(arg)?,
+            Some(_) => {
+                let (name, url) = arg
+                    .split_once('=')
+                    .ok_or_else(|| format!("--upstream needs REGISTRY=URL, got {arg}"))?;
+                let registry =
+                    Registry::from_name(name).ok_or_else(|| format!("unknown registry: {name}"))?;
+                options.origins.push((registry, Origin::parse(url)?));
+            }
+            None => match arg.as_str() {
+                flag @ ("--listen" | "--upstream") => awaiting = Some(flag),
+                other => return Err(format!("unknown argument for server: {other}")),
+            },
+        }
+    }
+    if let Some(flag) = awaiting {
+        return Err(format!("{flag} needs a value"));
+    }
+    Ok(options)
+}
+
+/// Run `sluis server` until the process is stopped. Returns an exit code
+/// only when startup fails.
+#[mvl::partial]
+#[mvl::effect(Console)]
+pub fn command(args: &[String]) -> i32 {
+    let mut stderr = std::io::stderr();
+    let options = match parse_options(args) {
+        Ok(o) => o,
+        Err(e) => return fail(&mut stderr, "sluis server", &e, 2),
+    };
+    match start(&options) {
+        Ok(()) => 0,
+        Err(e) => fail(&mut stderr, "sluis server", &e, 1),
+    }
+}
+
+#[mvl::partial]
+#[mvl::effect(Console)]
+fn start(options: &Options) -> Result<(), String> {
+    warn_plaintext("sluis server", &options.origins);
+    let limits = Limits::standard();
+    let tls = TlsClient::with_mozilla_roots()?;
+    let upstream = options
+        .origins
+        .iter()
+        .fold(Upstream::public(tls, limits), |u, (r, o)| {
+            u.with_origin(*r, o.clone())
+        });
+    let token = open_token()?;
+    let layer2 = listen(&options.listen.0, options.listen.1)?;
+    let layer2_addr = local(&layer2)?;
+    let layer1 = listen("127.0.0.1", 0)?;
+    let layer1_addr = local(&layer1)?;
+
+    println!("sluis server {}", sluis_core::VERSION);
+    for registry in Registry::ALL {
+        println!(
+            "  {:<6} -> {}",
+            registry.name(),
+            upstream.origin(registry).url()
+        );
+    }
+    println!(
+        "  server: 2 on http://{}:{}, 1 on :{}",
+        layer2_addr.host, layer2_addr.port, layer1_addr.port
+    );
+    spawn_layers_1_and_2(upstream, token, limits, layer1, layer2)?;
+    // The layers run in their own threads; this one only keeps the process up.
+    loop {
+        std::thread::park();
+    }
+}

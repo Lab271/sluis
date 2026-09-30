@@ -14,4 +14,5 @@ mod guard;
 mod npm;
 mod offline;
 mod setup;
+mod split;
 mod upstream_server;

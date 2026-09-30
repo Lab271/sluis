@@ -2,21 +2,20 @@
 //! listen on free loopback ports and talk to each other over the same protocol
 //! they use across machines; layer 3 listens on `--port` for package managers.
 
+use super::layers::{
+    fail, listen, local, open_token, references_path, serve_layer3, spawn_layers_1_and_2,
+    warn_plaintext,
+};
 use sluis_core::dirs;
-use sluis_core::downstream::{CACHE_HEADER, Downstream, STORE_ERROR_HEADER};
-use sluis_core::gate::{Gate, INCIDENT_HEADER};
-use sluis_core::guard::{self, Guard};
+use sluis_core::downstream::Downstream;
+use sluis_core::guard::Guard;
 use sluis_core::http::Limits;
-use sluis_core::http::server::serve;
 use sluis_core::http::tls::TlsClient;
 use sluis_core::protocol::LayerAddr;
 use sluis_core::references::References;
 use sluis_core::registry::Registry;
 use sluis_core::store::Store;
 use sluis_core::upstream::{Origin, Upstream};
-use std::io::Write;
-use std::net::TcpListener;
-use std::path::PathBuf;
 
 /// Options for `sluis dev`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,41 +82,11 @@ pub fn command(args: &[String]) -> i32 {
     }
 }
 
-/// Print `{prefix}: {message}` to `stderr` and return `code` regardless of
-/// whether the write itself succeeded.
-#[mvl::total]
-#[mvl::effect(Console)]
-fn fail(stderr: &mut impl Write, prefix: &str, message: &str, code: i32) -> i32 {
-    match writeln!(stderr, "{prefix}: {message}") {
-        Ok(()) | Err(_) => {}
-    }
-    code
-}
-
-/// Whether an `--upstream` origin is plaintext and not loopback, and so
-/// deserves a warning before `sluis dev` starts.
-#[mvl::total]
-fn warrants_plaintext_warning(origin: &Origin) -> bool {
-    !origin.tls && origin.host != "127.0.0.1" && origin.host != "localhost"
-}
-
 /// Bind the three layers and serve until stopped.
 #[mvl::partial]
 #[mvl::effect(Console)]
 fn start(options: &Options) -> Result<(), String> {
-    let mut stderr = std::io::stderr();
-    for (registry, origin) in &options.origins {
-        if warrants_plaintext_warning(origin) {
-            match writeln!(
-                stderr,
-                "sluis dev: warning: {} is pointed at a plaintext (http://) upstream: {}",
-                registry.name(),
-                origin.url()
-            ) {
-                Ok(()) | Err(_) => {}
-            }
-        }
-    }
+    warn_plaintext("sluis dev", &options.origins);
     let limits = Limits::standard();
     let store_root =
         dirs::store_dir().ok_or_else(|| "$HOME is not set; no place for the cache".to_string())?;
@@ -131,16 +100,7 @@ fn start(options: &Options) -> Result<(), String> {
             u.with_origin(*r, o.clone())
         });
 
-    // The per-user token (spec 001, Req 5). Every layer requires it and
-    // refuses a foreign Host (DNS rebinding): not only web pages, but every
-    // other local process, must present it to use any sluis layer.
-    let token_path = token_path()?;
-    let token = guard::load_or_create(&token_path).map_err(|e| {
-        format!(
-            "cannot read or create the token at {}: {e}",
-            token_path.display()
-        )
-    })?;
+    let token = open_token()?;
     let guard = Guard::new(token.clone());
     let layer3 = listen("127.0.0.1", options.port)?;
     // The port layer 3 really got: `--port 0` asks the system for a free one,
@@ -183,29 +143,7 @@ fn start(options: &Options) -> Result<(), String> {
             "  layers: 3 on :{}, 2 on :{}, 1 on :{}",
             port, layer2_addr.port, layer1_addr.port
         );
-        let layer1_guard = guard.clone();
-        std::thread::spawn(move || {
-            serve(layer1, limits, move |req| {
-                match layer1_guard.check(&req, None) {
-                    Ok(()) => upstream.handle(req),
-                    Err(refusal) => refusal,
-                }
-            })
-        });
-        let gate = Gate::in_front_of(layer1_addr, gate_limits).with_token(token);
-        let layer2_guard = guard.clone();
-        std::thread::spawn(move || {
-            serve(layer2, limits, move |req| {
-                if let Err(refusal) = layer2_guard.check(&req, None) {
-                    return refusal;
-                }
-                let response = gate.handle(req);
-                if let Some(incident) = response.header(INCIDENT_HEADER) {
-                    println!("INTEGRITY INCIDENT: {incident}");
-                }
-                response
-            })
-        });
+        spawn_layers_1_and_2(upstream, token, limits, layer1, layer2)?;
         Downstream::in_front_of(layer2_addr, layer3_addr, gate_limits.in_front())
     }
     .with_store(store)
@@ -222,55 +160,6 @@ fn start(options: &Options) -> Result<(), String> {
         downstream = downstream.offline(references);
     }
     let mode = if options.offline { " (offline)" } else { "" };
-    serve(layer3, limits, move |req| {
-        let path = req.path.clone();
-        let mut response = downstream.handle(req);
-        if let Some(error) = response.header(STORE_ERROR_HEADER) {
-            println!("CACHE WRITE FAILED: {error}");
-        }
-        // Internal to sluis: the package manager doesn't need it.
-        response
-            .headers
-            .retain(|(k, _)| !k.eq_ignore_ascii_case(STORE_ERROR_HEADER));
-        match response.header(CACHE_HEADER) {
-            Some("hit" | "offline") => {
-                println!("GET {path} -> {} from cache{mode}", response.status)
-            }
-            Some(_) => println!("GET {path} -> {} fetched", response.status),
-            None => println!("GET {path} -> {}{mode}", response.status),
-        }
-        response
-    });
+    serve_layer3(layer3, limits, downstream, mode);
     Ok(())
-}
-
-/// The per-user token's file: user-only, under `$XDG_DATA_HOME/sluis`.
-#[mvl::total]
-pub fn token_path() -> Result<PathBuf, String> {
-    dirs::credentials_dir()
-        .map(|d| d.join("token"))
-        .ok_or_else(|| "$HOME is not set; no place for sluis's token".to_string())
-}
-
-/// Where `sluis prefetch` keeps lockfile references: the state directory,
-/// never the cache (a restored CI cache mustn't bring its own references).
-#[mvl::total]
-pub fn references_path() -> Result<PathBuf, String> {
-    dirs::state_dir()
-        .map(|d| d.join("references"))
-        .ok_or_else(|| "$HOME is not set; no place for sluis's state".to_string())
-}
-
-#[mvl::total]
-fn listen(host: &str, port: u16) -> Result<TcpListener, String> {
-    TcpListener::bind((host, port)).map_err(|e| format!("cannot listen on {host}:{port}: {e}"))
-}
-
-#[mvl::total]
-fn local(listener: &TcpListener) -> Result<LayerAddr, String> {
-    let addr = listener.local_addr().map_err(|e| e.to_string())?;
-    Ok(LayerAddr {
-        host: addr.ip().to_string(),
-        port: addr.port(),
-    })
 }
