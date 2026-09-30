@@ -25,6 +25,21 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+/// How long an origin that timed out or refused connections is left alone
+/// before the next request tries it again.
+const DOWN_FOR: Duration = Duration::from_secs(30);
+
+/// Consecutive failures of other kinds (a reset, a `5xx`) that also mark an
+/// origin down.
+const FAILURES_UNTIL_DOWN: u32 = 3;
+
+/// What layer 1 remembers about one origin.
+#[derive(Debug, Default, Clone, Copy)]
+struct Health {
+    failures: u32,
+    down_until: Option<Instant>,
+}
+
 /// The header on a response from layer 1 that says how the mirror answered:
 /// `miss` (fetched now), `hit` (kept earlier), `revalidated` (upstream said
 /// nothing changed), `stale` (upstream failed; the kept copy is served) or
@@ -144,6 +159,12 @@ pub struct Upstream {
     pool: Pool,
     /// What has been fetched, kept for the next request (E3-S4).
     mirror: Option<Mirror>,
+    /// Which origins are known to be down, by URL: a silent one costs the
+    /// connect timeout on every request otherwise, even when a kept copy
+    /// could answer at once.
+    health: Arc<Mutex<HashMap<String, Health>>>,
+    /// How long a down origin is left alone.
+    down_for: Duration,
     /// `upstream.jsonl`: one line per fetch from a registry (E3-S8).
     log: Option<Arc<JsonlLog>>,
     /// One fetch per artifact at a time: the second request waits for the
@@ -167,6 +188,8 @@ impl Upstream {
             pool: Pool::empty(),
             mirror: None,
             log: None,
+            health: Arc::new(Mutex::new(HashMap::new())),
+            down_for: DOWN_FOR,
             inflight: Arc::new(Mutex::new(HashMap::new())),
         }
     }
@@ -187,6 +210,12 @@ impl Upstream {
             log: Some(log),
             ..self
         }
+    }
+
+    /// The same layer, leaving a down origin alone for `down_for`: for tests.
+    #[mvl::total]
+    pub fn with_down_for(self, down_for: Duration) -> Upstream {
+        Upstream { down_for, ..self }
     }
 
     /// How many connections to origins this layer has opened.
@@ -471,12 +500,25 @@ impl Upstream {
         headers: &[(String, String)],
         gzip: bool,
     ) -> Result<Response, Response> {
+        if let Some(wait) = self.down_for_another(origin) {
+            return Err(Refusal::unreachable(
+                "sluis upstream",
+                &format!("the {} registry", registry.name()),
+                &origin.url(),
+                &FetchError::Io(format!(
+                    "it didn't answer just now; not asking again for {} s",
+                    wait.as_secs().saturating_add(1)
+                )),
+            )
+            .into_response_for(Some(registry)));
+        }
         let tls = origin.tls.then_some(&self.tls);
         let started = Instant::now();
         let result = self
             .pool
             .get(tls, &origin.host, origin.port, path, headers, &self.limits);
         self.log_fetch(origin, path, &result, started.elapsed());
+        self.note_health(origin, &result);
         match result {
             Ok(response) if response.status >= 500 => Err(Refusal::upstream_error(
                 "sluis upstream",
@@ -495,6 +537,39 @@ impl Upstream {
                 &e,
             )
             .into_response_for(Some(registry))),
+        }
+    }
+
+    /// How much longer `origin` is known to be down, if it is.
+    #[mvl::total]
+    fn down_for_another(&self, origin: &Origin) -> Option<Duration> {
+        let health = self.health.lock().ok()?;
+        let until = health.get(&origin.url())?.down_until?;
+        until.checked_duration_since(Instant::now())
+    }
+
+    /// Remember how a fetch went. A timeout or a refused connection marks the
+    /// origin down at once; resets and `5xx` answers do after a run of
+    /// them; anything that answers clears it. The next request after the
+    /// pause is the probe: if it fails, the pause starts again.
+    #[mvl::total]
+    fn note_health(&self, origin: &Origin, result: &Result<Response, FetchError>) {
+        let Ok(mut health) = self.health.lock() else {
+            return;
+        };
+        let entry = health.entry(origin.url()).or_default();
+        let (failed, at_once) = match result {
+            Ok(response) => (response.status >= 500, false),
+            Err(FetchError::Timeout | FetchError::Connect(_)) => (true, true),
+            Err(_) => (true, false),
+        };
+        if !failed {
+            *entry = Health::default();
+            return;
+        }
+        entry.failures = entry.failures.saturating_add(1);
+        if [at_once, entry.failures >= FAILURES_UNTIL_DOWN].contains(&true) {
+            entry.down_until = Instant::now().checked_add(self.down_for);
         }
     }
 

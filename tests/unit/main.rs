@@ -13,6 +13,7 @@ mod filter;
 mod guard;
 mod gzip_metadata;
 mod hash;
+mod health;
 mod http;
 mod inflate;
 mod json;
