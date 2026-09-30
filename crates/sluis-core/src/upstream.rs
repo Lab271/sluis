@@ -9,7 +9,7 @@ use crate::http::request::RequestHead;
 use crate::http::response::Response;
 use crate::http::tls::TlsClient;
 use crate::protocol::{
-    PROTOCOL_HEADER, PROTOCOL_VERSION, check_version, pass_back, registry_headers, require_get,
+    PROTOCOL_HEADER, PROTOCOL_VERSION, check_version_as, pass_back, registry_headers, require_get,
 };
 use crate::refusal::Refusal;
 use crate::registry::Registry;
@@ -109,6 +109,8 @@ pub struct Upstream {
     origins: Vec<(Registry, Origin)>,
     tls: TlsClient,
     limits: Limits,
+    /// The protocol version this layer speaks.
+    protocol: u32,
 }
 
 impl Upstream {
@@ -123,7 +125,15 @@ impl Upstream {
             origins,
             tls,
             limits,
+            protocol: PROTOCOL_VERSION,
         }
+    }
+
+    /// The same layer, speaking another protocol version: for testing how
+    /// adjacent versions work together (E3-S2).
+    #[mvl::total]
+    pub fn with_protocol_version(self, protocol: u32) -> Upstream {
+        Upstream { protocol, ..self }
     }
 
     /// Point one registry at another origin.
@@ -164,7 +174,9 @@ impl Upstream {
     /// Answer a request from layer 2.
     #[mvl::partial]
     pub fn handle(&self, request: RequestHead) -> Response {
-        if let Err(refusal) = require_get(&request).and_then(|()| check_version(&request)) {
+        if let Err(refusal) =
+            require_get(&request).and_then(|()| check_version_as(&request, self.protocol))
+        {
             return refusal;
         }
         let Some((registry, rest)) = Registry::from_path(&request.path) else {
@@ -231,7 +243,7 @@ impl Upstream {
                 let mut response = pass_back(response);
                 response
                     .headers
-                    .push((PROTOCOL_HEADER.to_string(), PROTOCOL_VERSION.to_string()));
+                    .push((PROTOCOL_HEADER.to_string(), self.protocol.to_string()));
                 response
             }
             Err(e) => Refusal::unreachable(

@@ -3,9 +3,13 @@
 //! the same way whether they run in one process (`sluis dev`) or on different
 //! machines (spec 002, Req 18).
 
+pub mod version;
+
 use crate::http::request::RequestHead;
 use crate::http::response::Response;
 use crate::refusal::Refusal;
+use crate::registry::Registry;
+use version::{Negotiation, negotiate, upgrade_message};
 
 /// The version of the inter-layer protocol this build speaks.
 pub const PROTOCOL_VERSION: u32 = 1;
@@ -25,21 +29,37 @@ pub const FORWARDED_RESPONSE_HEADERS: [&str; 5] = [
     PROTOCOL_HEADER,
 ];
 
-/// Check that a request from the layer below speaks this protocol version.
-/// Returns the refusal to send when it doesn't.
+/// Check that a request from the layer below speaks a protocol version this
+/// build works with (see [`negotiate`]). Returns the refusal to send when it
+/// doesn't.
 #[mvl::total]
 pub fn check_version(request: &RequestHead) -> Result<(), Response> {
+    check_version_as(request, PROTOCOL_VERSION)
+}
+
+/// [`check_version`] for a layer speaking `ours`.
+#[mvl::total]
+pub fn check_version_as(request: &RequestHead, ours: u32) -> Result<(), Response> {
+    // The registry decides the body's shape: npm shows only JSON messages.
+    let registry = Registry::from_path(&request.path).map(|(r, _)| r);
+    let refuse =
+        |message: String| Refusal::protocol_version_mismatch(message).into_response_for(registry);
     match request.header(PROTOCOL_HEADER) {
-        Some(v) if v.trim().parse::<u32>() == Ok(PROTOCOL_VERSION) => Ok(()),
-        Some(v) => Err(Refusal::protocol_version_mismatch(format!(
-            "sluis: protocol version mismatch: this layer speaks {PROTOCOL_HEADER}: {PROTOCOL_VERSION}, the request says {}; upgrade the older side\n",
-            v.trim()
-        ))
-        .into_response()),
-        None => Err(Refusal::protocol_version_mismatch(format!(
+        Some(v) => match v.trim().parse::<u32>() {
+            Ok(theirs) => match negotiate(ours, theirs) {
+                Negotiation::Compatible(_) => Ok(()),
+                Negotiation::Incompatible { older } => {
+                    Err(refuse(upgrade_message(ours, theirs, older)))
+                }
+            },
+            Err(_) => Err(refuse(format!(
+                "sluis: protocol version mismatch: this server speaks {PROTOCOL_HEADER}: {ours}, the request says {}, which is not a version number; upgrade the proxy\n",
+                v.trim()
+            ))),
+        },
+        None => Err(refuse(format!(
             "sluis: missing {PROTOCOL_HEADER} header; this endpoint only serves another sluis layer\n"
-        ))
-        .into_response()),
+        ))),
     }
 }
 
@@ -85,8 +105,14 @@ pub fn registry_headers(request: &RequestHead) -> Vec<(String, String)> {
 /// request, plus the protocol version.
 #[mvl::total]
 pub fn forward_headers(request: &RequestHead) -> Vec<(String, String)> {
+    forward_headers_as(request, PROTOCOL_VERSION)
+}
+
+/// [`forward_headers`] for a layer speaking `version`.
+#[mvl::total]
+pub fn forward_headers_as(request: &RequestHead, version: u32) -> Vec<(String, String)> {
     let mut headers = registry_headers(request);
-    headers.push((PROTOCOL_HEADER.to_string(), PROTOCOL_VERSION.to_string()));
+    headers.push((PROTOCOL_HEADER.to_string(), version.to_string()));
     headers
 }
 

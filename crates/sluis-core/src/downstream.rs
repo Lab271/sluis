@@ -14,7 +14,7 @@ use crate::http::client::fetch_plain;
 use crate::http::request::RequestHead;
 use crate::http::response::Response;
 use crate::model::NativeHash;
-use crate::protocol::{LayerAddr, for_client, forward_headers, require_get};
+use crate::protocol::{LayerAddr, PROTOCOL_VERSION, for_client, forward_headers_as, require_get};
 use crate::references::{ArtifactKey, References, artifact_key, describe};
 use crate::refusal::Refusal;
 use crate::registry::Registry;
@@ -44,6 +44,8 @@ pub struct Downstream {
     offline: bool,
     /// Local protection (spec 001, Req 5): the Host check and the token.
     guard: Option<Guard>,
+    /// The protocol version sent to the gate.
+    protocol: u32,
 }
 
 impl Downstream {
@@ -59,7 +61,15 @@ impl Downstream {
             references: References::default(),
             offline: false,
             guard: None,
+            protocol: PROTOCOL_VERSION,
         }
+    }
+
+    /// The same downstream, speaking another protocol version: for testing
+    /// how adjacent versions work together (E3-S2).
+    #[mvl::total]
+    pub fn with_protocol_version(self, protocol: u32) -> Downstream {
+        Downstream { protocol, ..self }
     }
 
     /// The same downstream, answering only loopback requests that carry the
@@ -140,7 +150,11 @@ impl Downstream {
     /// publishes, and kept in the store for offline mode.
     #[mvl::partial]
     fn metadata(&self, registry: Registry, rest: &str, request: &RequestHead) -> Response {
-        let mut response = self.through_gate(registry, &request.path, &forward_headers(request));
+        let mut response = self.through_gate(
+            registry,
+            &request.path,
+            &forward_headers_as(request, self.protocol),
+        );
         if response.status == 200 {
             self.references.observe(registry, rest, &response.body);
             if let Some(error) = self.keep_offline_copy(&request.path, &response.body) {
@@ -207,7 +221,11 @@ impl Downstream {
     fn artifact(&self, registry: Registry, key: &ArtifactKey, request: &RequestHead) -> Response {
         let mut store_error: Option<String> = None;
         let expected = self.references.expected(key, |path| {
-            let metadata = self.through_gate(registry, path, &forward_headers(&get(path)));
+            let metadata = self.through_gate(
+                registry,
+                path,
+                &forward_headers_as(&get(path), self.protocol),
+            );
             if metadata.status != 200 {
                 return None;
             }
@@ -258,7 +276,11 @@ impl Downstream {
         expected: Option<&NativeHash>,
         request: &RequestHead,
     ) -> Result<VerifiedBytes, Response> {
-        let response = self.through_gate(registry, &request.path, &forward_headers(request));
+        let response = self.through_gate(
+            registry,
+            &request.path,
+            &forward_headers_as(request, self.protocol),
+        );
         if response.status != 200 {
             return Err(response);
         }

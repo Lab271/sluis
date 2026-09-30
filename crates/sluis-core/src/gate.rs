@@ -10,7 +10,9 @@ use crate::http::Limits;
 use crate::http::client::fetch_plain;
 use crate::http::request::RequestHead;
 use crate::http::response::Response;
-use crate::protocol::{LayerAddr, check_version, forward_headers, pass_back, require_get};
+use crate::protocol::{
+    LayerAddr, PROTOCOL_VERSION, check_version_as, forward_headers_as, pass_back, require_get,
+};
 use crate::references::{ArtifactKey, References, artifact_key, describe};
 use crate::refusal::Refusal;
 use crate::registry::Registry;
@@ -28,6 +30,8 @@ pub struct Gate {
     references: References,
     /// The per-user token, presented to layer 1 (spec 001, Req 5).
     token: Option<String>,
+    /// The protocol version this layer speaks (see [`Gate::with_protocol_version`]).
+    protocol: u32,
 }
 
 impl Gate {
@@ -39,6 +43,7 @@ impl Gate {
             limits,
             references: References::default(),
             token: None,
+            protocol: PROTOCOL_VERSION,
         }
     }
 
@@ -51,14 +56,24 @@ impl Gate {
         }
     }
 
+    /// The same gate, speaking another protocol version: for testing how
+    /// adjacent versions work together (E3-S2).
+    #[mvl::total]
+    pub fn with_protocol_version(self, protocol: u32) -> Gate {
+        Gate { protocol, ..self }
+    }
+
     /// Answer a request from layer 3: artifacts verified, metadata passed
     /// through and remembered for the hashes it publishes.
     #[mvl::partial]
     pub fn handle(&self, request: RequestHead) -> Response {
-        if let Err(refusal) = require_get(&request).and_then(|()| check_version(&request)) {
+        if let Err(refusal) =
+            require_get(&request).and_then(|()| check_version_as(&request, self.protocol))
+        {
             return refusal;
         }
-        let response = match self.fetch(&request.path, &forward_headers(&request)) {
+        let response = match self.fetch(&request.path, &forward_headers_as(&request, self.protocol))
+        {
             Ok(response) => pass_back(response),
             Err(refusal) => return refusal,
         };
@@ -82,10 +97,13 @@ impl Gate {
     #[mvl::partial]
     fn verified(&self, registry: Registry, key: &ArtifactKey, response: Response) -> Response {
         let Some(native) = self.references.expected(key, |path| {
-            self.fetch(path, &forward_headers(&metadata_request(path)))
-                .ok()
-                .filter(|r| r.status == 200)
-                .map(|r| r.body)
+            self.fetch(
+                path,
+                &forward_headers_as(&metadata_request(path), self.protocol),
+            )
+            .ok()
+            .filter(|r| r.status == 200)
+            .map(|r| r.body)
         }) else {
             return incident(
                 Refusal::unverifiable("sluis gate", &describe(key)),

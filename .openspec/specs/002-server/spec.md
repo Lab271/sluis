@@ -363,7 +363,7 @@ Every request between layers SHALL carry the protocol version. A downstream and 
 - WHEN it fetches, polls snapshots and uploads its audit log
 - THEN everything works; two versions behind, it's refused with an upgrade message
 
-**Tests:** `tests/integration/protocol_version.rs::adjacent_versions_interoperate`
+**Tests:** `tests/integration/protocol.rs::adjacent_versions_work`, `tests/integration/protocol.rs::two_behind_refused_with_upgrade_message`
 
 ### Requirement 19: Backup and restore [MUST]
 

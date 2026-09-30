@@ -17,6 +17,7 @@ mod mcdc;
 mod osv;
 mod osv_version;
 mod policy;
+mod protocol_version;
 mod references;
 mod refusal;
 mod registry;

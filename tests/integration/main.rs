@@ -13,6 +13,7 @@ mod gate;
 mod guard;
 mod npm;
 mod offline;
+mod protocol;
 mod setup;
 mod split;
 mod upstream_server;
