@@ -15,6 +15,16 @@ pub struct RequestHead {
 }
 
 impl RequestHead {
+    /// A plain GET for `path`, with no headers.
+    #[mvl::total]
+    pub fn get(path: &str) -> RequestHead {
+        RequestHead {
+            method: "GET".to_string(),
+            path: path.to_string(),
+            headers: Vec::new(),
+        }
+    }
+
     /// The value of the first header with this name, case-insensitively.
     #[mvl::total]
     pub fn header(&self, name: &str) -> Option<&str> {

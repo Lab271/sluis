@@ -34,7 +34,7 @@ use crate::references::{
 use crate::refusal::Refusal;
 use crate::registry::{Registry, cargo, npm};
 use crate::upstream::UPSTREAM_URL_HEADER;
-use crate::verified::{VerifiedBytes, into_response_body, received, release, verify};
+use crate::verified::{VerifiedBytes, into_response_body, release, verify_artifact};
 use std::sync::Arc;
 
 /// The header on a response the gate refused for integrity, so `sluis dev`
@@ -211,7 +211,7 @@ impl Gate {
             let body = self
                 .fetch(
                     path,
-                    &forward_headers_as(&metadata_request(path), self.protocol),
+                    &forward_headers_as(&RequestHead::get(path), self.protocol),
                 )
                 .ok()
                 .filter(|r| r.status == 200)
@@ -246,7 +246,7 @@ impl Gate {
                 registry,
             );
         }
-        match verify(received(body), &native) {
+        match verify_artifact("sluis gate", key, Some(&native), body) {
             Ok(bytes) => {
                 let headers = pass_back(Response {
                     status,
@@ -265,15 +265,13 @@ impl Gate {
                     Err(refusal) => refusal,
                 }
             }
-            Err(mismatch) => {
-                let what = describe(key);
-                let expected = mismatch.expected.describe();
-                let actual = mismatch.actual.describe();
-                self.quarantine(&id, &native, &url, &expected, &actual, &sluis_hash);
-                incident(
-                    Refusal::integrity_mismatch("sluis gate", &what, &expected, &actual),
-                    registry,
-                )
+            Err(rejected) => {
+                if let Some(mismatch) = &rejected.mismatch {
+                    let expected = mismatch.expected.describe();
+                    let actual = mismatch.actual.describe();
+                    self.quarantine(&id, &native, &url, &expected, &actual, &sluis_hash);
+                }
+                incident(rejected.refusal, registry)
             }
         }
     }
@@ -505,16 +503,6 @@ fn package_of(registry: Registry, rest: &str) -> Option<String> {
             cargo::Route::Config | cargo::Route::Download(_) => None,
         },
         Registry::Npm => npm::packument_name(rest),
-    }
-}
-
-/// A plain GET for `path`, carrying only the protocol header.
-#[mvl::total]
-fn metadata_request(path: &str) -> RequestHead {
-    RequestHead {
-        method: "GET".to_string(),
-        path: path.to_string(),
-        headers: Vec::new(),
     }
 }
 
