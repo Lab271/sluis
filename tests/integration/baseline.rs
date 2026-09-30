@@ -2,8 +2,8 @@
 //! from the policy file, the same for every downstream, and applied both to
 //! artifacts and to the versions metadata lists.
 
-use crate::harness::{body, dev_with, get};
 use crate::dev::{XdgSandbox, ok};
+use crate::harness::{body, dev_with, get};
 use crate::record::{CRATE, CRATE_PURL, Stack, TARBALL, TARBALL_PURL, record_of, sluis, text};
 use crate::upstream_server::UpstreamServer;
 use sluis_core::record::State;

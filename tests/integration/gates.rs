@@ -3,8 +3,8 @@
 //! as the quarantine period (E4-S2, #89) and OSV advisories at fetch time
 //! (E4-S5, #92).
 
-use crate::harness::{body, get};
 use crate::dev::{XdgSandbox, ok};
+use crate::harness::{body, get};
 use crate::record::{CRATE, CRATE_PURL, Stack, TARBALL, TARBALL_PURL, record_of};
 use crate::upstream_server::{
     CARGO_CRATE, CARGO_INDEX, NPM_PACKUMENT, NPM_TARBALL, UpstreamServer, fixture,

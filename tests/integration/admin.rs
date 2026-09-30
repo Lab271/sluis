@@ -2,8 +2,8 @@
 //! security team edits the policy file, and the running server follows it
 //! at the next request, both ways.
 
-use crate::harness::{body, get};
 use crate::dev::{XdgSandbox, ok};
+use crate::harness::{body, get};
 use crate::record::{CRATE, CRATE_PURL, Stack, decisions, field, record_of, sluis, text};
 use sluis_core::record::State;
 use std::fs;

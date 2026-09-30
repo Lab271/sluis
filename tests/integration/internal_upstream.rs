@@ -3,8 +3,8 @@
 //! the public one, and passes the same quarantine and record. Two test
 //! servers stand in for the public registry and the internal one.
 
-use crate::harness::{body, get};
 use crate::dev::{XdgSandbox, ok, spawn_proxy, spawn_server};
+use crate::harness::{body, get};
 use crate::record::record_of;
 use crate::split::upstream_args;
 use crate::upstream_server::{CARGO_INDEX, NPM_TARBALL, UpstreamServer, fixture};

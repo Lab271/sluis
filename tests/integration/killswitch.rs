@@ -3,8 +3,8 @@
 //! resolves from the mirror, nothing new is fetched, and a request for what
 //! isn't kept is refused naming the kill switch.
 
-use crate::adversarial::{body, get};
 use crate::dev::{XdgSandbox, ok, spawn_proxy, spawn_server};
+use crate::harness::{body, get};
 use crate::record::Stack;
 use crate::upstream_server::UpstreamServer;
 use std::fs;
