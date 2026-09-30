@@ -13,6 +13,8 @@ use crate::registry::Registry;
 
 pub use crate::registry::cargo::cargo_lock;
 pub use crate::registry::npm::package_lock;
+pub use crate::registry::npm::pnpm::pnpm_lock;
+pub use crate::registry::npm::yarn::yarn_lock;
 
 /// Why a lockfile couldn't be read.
 #[derive(Debug, Clone, PartialEq, Eq)]

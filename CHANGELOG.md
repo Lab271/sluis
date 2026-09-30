@@ -32,6 +32,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
     a locked hash that differs from the one it released. The checks that
     need only the lockfile (sources, dependency confusion, look-alikes)
     still run. No package is downloaded (#97).
+  - Audit breadth: `sluis audit` reads `pnpm-lock.yaml` (lockfile versions 5
+    to 9) and `yarn.lock` (v1 and berry) next to `Cargo.lock` and
+    `package-lock.json`; git, tarball and directory sources are flagged like
+    the others. yarn berry records no registry hash, so its entries are
+    checked by name and version and the report says so. Container images
+    referenced without a digest in Dockerfiles, compose files and Kubernetes
+    manifests are reported (`images` in the JSON output), not failed (#98).
 
 ## [0.5.0] - 2026-09-30
 

@@ -24,7 +24,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 const HELP: &str = "usage: sluis audit [options] [PATH…]
        sluis audit update-db [cargo|npm]
 
-Checks the lockfiles (Cargo.lock, package-lock.json) at or under each PATH
+Checks the lockfiles (Cargo.lock, package-lock.json, pnpm-lock.yaml,
+yarn.lock) at or under each PATH
 (default: .) against the policy, OSV advisories and the registries. Prints
 nothing per package when all is well, and one summary line. Exit code 0 when
 the audit passes, 1 when a finding fails the policy, 2 when it couldn't run.
@@ -232,7 +233,7 @@ fn run(options: &Options) -> Result<i32, String> {
     let found = discover(&paths)?;
     if found.is_empty() {
         return Err(format!(
-            "no Cargo.lock or package-lock.json under {}",
+            "no Cargo.lock, package-lock.json, pnpm-lock.yaml or yarn.lock under {}",
             paths
                 .iter()
                 .map(|p| p.display().to_string())
@@ -258,8 +259,9 @@ fn run(options: &Options) -> Result<i32, String> {
             options.server_key.clone(),
             sluis_core::clock::now_unix,
         );
-        let report = audit::run_server(&locked, found.len(), &policy, &server, &follower)
+        let mut report = audit::run_server(&locked, found.len(), &policy, &server, &follower)
             .map_err(explain)?;
+        report.images = sluis_core::audit::images::scan(&paths);
         let rendered = match options.format {
             Format::Text => report::text(&report, options.quiet),
             Format::Json => report::json(&report),
@@ -281,7 +283,8 @@ fn run(options: &Options) -> Result<i32, String> {
         osv,
         now: now()?,
     };
-    let report = audit::run(&locked, found.len(), &audit_options).map_err(explain)?;
+    let mut report = audit::run(&locked, found.len(), &audit_options).map_err(explain)?;
+    report.images = sluis_core::audit::images::scan(&paths);
     let rendered = match options.format {
         Format::Text => report::text(&report, options.quiet),
         Format::Json => report::json(&report),

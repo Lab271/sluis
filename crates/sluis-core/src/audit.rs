@@ -16,6 +16,7 @@ use crate::osv::{self, Endpoint, Verdict};
 use crate::policy::{Policy, same_name};
 use crate::registry::Registry;
 
+pub mod images;
 pub mod lockfiles;
 pub mod metadata;
 pub mod ranges;
@@ -69,6 +70,8 @@ pub struct Report {
     pub delay_days: u32,
     /// Sorted by package, version, registry and rule.
     pub findings: Vec<Finding>,
+    /// Container images referenced without a digest: reported, not failed.
+    pub images: Vec<images::ImageRef>,
 }
 
 impl Report {
@@ -140,6 +143,7 @@ pub fn run(
         packages: packages.len(),
         delay_days: policy.delay_days,
         findings,
+        images: Vec::new(),
     })
 }
 
@@ -208,6 +212,7 @@ pub fn run_server(
         packages: packages.len(),
         delay_days: policy.delay_days,
         findings,
+        images: Vec::new(),
     })
 }
 
@@ -374,6 +379,11 @@ fn fact(found: &metadata::MetaFinding) -> Finding {
             "missing",
             "the registry has no package by this name".to_string(),
             "check the name: a package the registry never heard of may be a substituted or private one".to_string(),
+        ),
+        Issue::UnhashedFormat(note) => (
+            "no-lock-hash",
+            format!("{note}; checked by name and version only"),
+            "use a lockfile that records the registry's hash to have it cross-checked".to_string(),
         ),
         Issue::NoLockHash => (
             "no-lock-hash",

@@ -20,6 +20,7 @@ mod inflate;
 mod json;
 mod layers;
 mod lockfile;
+mod lockfiles_more;
 mod logs;
 mod mcdc;
 mod metadata_ttl;

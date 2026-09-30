@@ -200,6 +200,7 @@ fn locked(registry: Registry, name: &str, version: &str) -> (Registry, LockfileE
             source: LockSource::Registry {
                 url: "https://example.invalid/".to_string(),
             },
+            checksum_note: None,
         },
     )
 }
@@ -957,7 +958,8 @@ fn an_audit_that_could_not_run_is_exit_code_two() {
     let none = stand.audit(&[dir(&empty)]);
     assert_eq!(none.status.code(), Some(2));
     assert!(
-        stderr(&none).contains("no Cargo.lock or package-lock.json under"),
+        stderr(&none)
+            .contains("no Cargo.lock, package-lock.json, pnpm-lock.yaml or yarn.lock under"),
         "{}",
         stderr(&none)
     );
@@ -1067,6 +1069,7 @@ fn an_internal_name_locked_from_the_public_registry_fails_the_audit() {
                 source: LockSource::Registry {
                     url: url.to_string(),
                 },
+                checksum_note: None,
             },
         )
     };
@@ -1133,4 +1136,61 @@ fn a_lookalike_in_a_lockfile_fails_the_audit() {
         "{:?}",
         report.findings
     );
+}
+
+#[test]
+fn bypasses_flagged() {
+    let stand = Stand::new();
+    let lock = format!(
+        "version = 4\n\n\
+         [[package]]\nname = \"cfg-if\"\nversion = \"1.0.0\"\n\
+         source = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"{CKSUM}\"\n\n\
+         [[package]]\nname = \"mygit\"\nversion = \"0.1.0\"\n\
+         source = \"git+https://github.com/acme/mygit#abc\"\n"
+    );
+    let dir = project(
+        "bypasses",
+        &[
+            ("Cargo.lock", lock),
+            ("Dockerfile", "FROM debian:stable\nRUN true\n".to_string()),
+        ],
+    );
+    let out = stand.audit(&[dir.to_str().unwrap_or(".")]);
+    let text = stdout(&out);
+    assert_eq!(out.status.code(), Some(1), "{text}{}", stderr(&out));
+    assert!(text.contains("FAIL cargo:mygit@0.1.0 source"), "{text}");
+    assert!(
+        text.contains("debian:stable: not pinned by digest"),
+        "{text}"
+    );
+
+    let json = stand.audit(&["--format", "json", dir.to_str().unwrap_or(".")]);
+    let doc = json::parse(&json.stdout).expect("json");
+    let Some(Value::Array(images)) = doc.get("images") else {
+        unreachable!("no images in {}", stdout(&json))
+    };
+    assert_eq!(images.len(), 1);
+}
+
+#[test]
+fn pnpm_and_yarn_lockfiles_are_audited() {
+    let stand = Stand::new();
+    let pnpm = format!(
+        "lockfileVersion: '9.0'\n\npackages:\n\n  ms@2.1.3:\n    resolution: {{integrity: {INTEGRITY}}}\n"
+    );
+    let yarn = format!(
+        "# yarn lockfile v1\n\n\nms@^2.1.1:\n  version \"2.1.3\"\n  resolved \"https://registry.yarnpkg.com/ms/-/ms-2.1.3.tgz\"\n  integrity {INTEGRITY}\n"
+    );
+    for (name, content) in [("pnpm-lock.yaml", pnpm), ("yarn.lock", yarn)] {
+        let dir = project(&format!("more-{name}"), &[(name, content)]);
+        let out = stand.audit(&[dir.to_str().unwrap_or(".")]);
+        let text = stdout(&out);
+        // ms 2.1.3 has the fixture's HIGH advisory: reported, found through this lockfile.
+        assert!(
+            text.contains("npm:ms@2.1.3"),
+            "{name}: {text}{}",
+            stderr(&out)
+        );
+        assert!(text.contains("1 lockfiles"), "{name}: {text}");
+    }
 }

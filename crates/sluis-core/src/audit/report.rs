@@ -38,6 +38,18 @@ pub fn text(report: &Report, quiet: bool) -> String {
             }
         }
     }
+    for image in &report.images {
+        warnings = warnings.saturating_add(1);
+        if !quiet {
+            out.push_str(&format!(
+                "warn image {}:{} {}: not pinned by digest; a tag can move to other bytes, pin it as {}@sha256:…\n",
+                image.file.display(),
+                image.line,
+                image.image,
+                image.image
+            ));
+        }
+    }
     let head = format!(
         "sluis audit: {} packages · {} lockfiles · policy delay={}d · ",
         report.packages, report.lockfiles, report.delay_days
@@ -72,12 +84,25 @@ pub fn json(report: &Report) -> String {
             )
         })
         .collect();
+    let images: Vec<String> = report
+        .images
+        .iter()
+        .map(|i| {
+            format!(
+                "{{\"file\":{},\"line\":{},\"image\":{}}}",
+                json_string(&i.file.display().to_string()),
+                i.line,
+                json_string(&i.image)
+            )
+        })
+        .collect();
     format!(
-        "{{\"schema\":1,\"result\":\"{}\",\"packages\":{},\"lockfiles\":{},\"policy\":{{\"delay_days\":{}}},\"findings\":[{}]}}\n",
+        "{{\"schema\":1,\"result\":\"{}\",\"packages\":{},\"lockfiles\":{},\"policy\":{{\"delay_days\":{}}},\"findings\":[{}],\"images\":[{}]}}\n",
         if report.failed() { "fail" } else { "ok" },
         report.packages,
         report.lockfiles,
         report.delay_days,
-        findings.join(",")
+        findings.join(","),
+        images.join(",")
     )
 }

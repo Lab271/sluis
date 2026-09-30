@@ -1,10 +1,11 @@
-//! Finding and reading the lockfiles an audit covers (E2b-S5): `Cargo.lock`
-//! and `package-lock.json` under the given paths.
+//! Finding and reading the lockfiles an audit covers (E2b-S5, E4-S11):
+//! `Cargo.lock`, `package-lock.json`, `pnpm-lock.yaml` and `yarn.lock`
+//! under the given paths.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::lockfile::{cargo_lock, package_lock};
+use crate::lockfile::{cargo_lock, package_lock, pnpm_lock, yarn_lock};
 use crate::model::LockfileEntry;
 use crate::registry::Registry;
 
@@ -25,7 +26,7 @@ pub struct Found {
 fn registry_of(file_name: &str) -> Option<Registry> {
     match file_name {
         "Cargo.lock" => Some(Registry::Cargo),
-        "package-lock.json" => Some(Registry::Npm),
+        "package-lock.json" | "pnpm-lock.yaml" | "yarn.lock" => Some(Registry::Npm),
         _ => None,
     }
 }
@@ -41,7 +42,7 @@ pub fn discover(roots: &[PathBuf]) -> Result<Vec<Found>, String> {
             let name = root.file_name().and_then(|n| n.to_str()).unwrap_or("");
             let registry = registry_of(name).ok_or_else(|| {
                 format!(
-                    "{}: not a lockfile (expected Cargo.lock or package-lock.json)",
+                    "{}: not a lockfile (expected Cargo.lock, package-lock.json, pnpm-lock.yaml or yarn.lock)",
                     root.display()
                 )
             })?;
@@ -84,9 +85,17 @@ pub fn read(found: &[Found]) -> Result<Vec<(Registry, LockfileEntry)>, String> {
     let mut locked = Vec::new();
     for lockfile in found {
         let bytes = fs::read(&lockfile.path).map_err(|e| describe(&lockfile.path, e))?;
-        let entries = match lockfile.registry {
-            Registry::Cargo => cargo_lock(&String::from_utf8_lossy(&bytes)),
-            Registry::Npm => package_lock(&bytes),
+        let name = lockfile
+            .path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("");
+        let text = String::from_utf8_lossy(&bytes);
+        let entries = match (lockfile.registry, name) {
+            (Registry::Cargo, _) => cargo_lock(&text),
+            (Registry::Npm, "pnpm-lock.yaml") => pnpm_lock(&text),
+            (Registry::Npm, "yarn.lock") => yarn_lock(&text),
+            (Registry::Npm, _) => package_lock(&bytes),
         }
         .map_err(|e| describe(&lockfile.path, format!("{e:?}")))?;
         locked.extend(entries.into_iter().map(|e| (lockfile.registry, e)));

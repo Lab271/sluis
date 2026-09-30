@@ -4,6 +4,9 @@
 //! `replace-registry-host` keeps lockfiles portable and this adapter never
 //! rewrites a body.
 
+pub mod pnpm;
+pub mod yarn;
+
 use crate::hash::{HashError, Sha512};
 use crate::json::{self, Value};
 use crate::lockfile::LockError;
@@ -225,6 +228,7 @@ pub fn package_lock(bytes: &[u8]) -> Result<Vec<LockfileEntry>, LockError> {
                 source: LockSource::NonRegistry {
                     source: "unresolved".to_string(),
                 },
+                checksum_note: None,
             });
             continue;
         };
@@ -237,6 +241,7 @@ pub fn package_lock(bytes: &[u8]) -> Result<Vec<LockfileEntry>, LockError> {
                 source: LockSource::NonRegistry {
                     source: resolved.to_string(),
                 },
+                checksum_note: None,
             });
             continue;
         }
@@ -253,6 +258,7 @@ pub fn package_lock(bytes: &[u8]) -> Result<Vec<LockfileEntry>, LockError> {
             source: LockSource::Registry {
                 url: resolved.to_string(),
             },
+            checksum_note: None,
         });
     }
     Ok(entries)

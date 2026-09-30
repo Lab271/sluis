@@ -138,6 +138,10 @@ pub struct LockfileEntry {
     pub version: String,
     pub native_hash: Option<NativeHash>,
     pub source: LockSource,
+    /// Why there is no registry hash when that is how the format works (yarn
+    /// berry records a checksum of its own): the entry is then checked by
+    /// name and version only, and the report says so.
+    pub checksum_note: Option<String>,
 }
 
 #[cfg(test)]
