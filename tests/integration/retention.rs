@@ -175,7 +175,11 @@ fn recalled_kept_never_served() {
     assert_eq!(records.len(), 2, "both records verify: {records:?}");
 
     // Never served, with the reason, to a machine that asks now...
-    let second = spawn_proxy(&XdgSandbox::new("recall-second"), server.port, &[]);
+    let second = spawn_proxy(
+        &XdgSandbox::new("recall-second"),
+        server.port,
+        &["--snapshot-interval-ms".to_string(), "100".to_string()],
+    );
     let recalled = get(second.port, CRATE);
     assert_eq!(recalled.status, 403, "{}", body(&recalled));
     assert!(body(&recalled).contains("recalled"), "{}", body(&recalled));
@@ -199,7 +203,15 @@ fn recalled_kept_never_served() {
     // An administrator can release it again.
     let out = sluis(&server_xdg, &["server", "release", CRATE_PURL]);
     assert!(out.status.success(), "{}", text(&out));
-    assert_eq!(get(second.port, CRATE).status, 200);
+    // It reaches the proxy with its next snapshot.
+    let started = std::time::Instant::now();
+    while get(second.port, CRATE).status != 200 {
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "the release never arrived"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
     assert_eq!(get(second.port, INDEX).status, 200);
     assert!(!get(second.port, INDEX).body.is_empty());
 }

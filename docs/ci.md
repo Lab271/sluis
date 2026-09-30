@@ -81,6 +81,46 @@ jobs:
       - run: make build
 ```
 
+## Against a sluis server
+
+`sluis audit --server URL` asks the organization's sluis server instead of the
+registries and OSV: it verifies the server's signed snapshot, then asks the
+release state of every locked version. It fails on anything the server
+recalled, blocked or holds, a version it never saw (resolved without sluis,
+by a dependency bot say), and a locked hash that differs from the one it
+released. The checks that need only the lockfile (sources, dependency
+confusion, look-alikes) still run. Until E8 brings mTLS it runs where the
+server's per-user token is, and the server's key is pinned with
+`--server-key`, else on first use.
+
+sluis's own CI runs it in the `audit-server` job: it starts `sluis server` and
+`sluis proxy` in the job, resolves `Cargo.lock` through them into an empty
+cargo home, then audits:
+
+```yaml
+  audit-server:
+    needs: audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: |                     # install sluis as above
+          ./sluis server > server.log 2>&1 &
+          ./sluis proxy --server http://127.0.0.1:7272 > proxy.log 2>&1 &
+      - env:
+          CARGO_HOME: ${{ runner.temp }}/cargo-home
+        run: |
+          ./sluis setup
+          cargo fetch --locked
+      - run: ./sluis audit --server http://127.0.0.1:7272 Cargo.lock
+```
+
+In CI, install from the lockfile, never re-resolve: `npm ci` and
+`cargo fetch --locked` (or `cargo build --locked`) fetch exactly what the
+lockfile records, which is what the audit checked, and send fewer requests.
+
+The same job in Forgejo Actions differs only in `runs-on` and the checkout
+action's mirror, pinned by SHA, as above.
+
 ## What a failure means
 
 Each failure is one line: the package, the rule, why, and what to do.
@@ -93,6 +133,9 @@ Each failure is one line: the package, the rule, why, and what to do.
 | `FAIL … hash` | The lockfile's hash differs from the registry's. | The lockfile was altered, or the registry diverged. Regenerate it from a trusted checkout and find out who changed it. |
 | `FAIL … excluded` | The package is on the policy's exclusion list. | Move to a version outside the excluded range, or remove it. |
 | `FAIL … source` | A package comes from a git URL, a path or another off-registry source, so no registry check applies. | Use the registry release, or allowlist it in `[[allow_source]]` with a reason. |
+| `FAIL … recalled`, `blocked`, `held` | Server mode: the sluis server recalled, blocked or holds it; the detail says why. | Move to a version the server releases. See [onboarding.md](onboarding.md) for each reason. |
+| `FAIL … unknown` | Server mode: the server never saw it, so nothing checked it before it was locked. | Resolve it through sluis (`sluis setup`) and commit the lockfile that gives. |
+| `warn image …` | A container image referenced without a digest: a tag can move. | Pin it as `image@sha256:…`. |
 | `warn …` | Something worth knowing that doesn't fail the audit. | Read it; usually nothing to do. |
 
 The exit code tells a failing audit from a broken one: `1` means findings, `2`

@@ -108,6 +108,13 @@ pub struct Book {
     /// the sidecar was too damaged to name its artifact.
     untrusted_blobs: Mutex<HashSet<String>>,
     locks: Mutex<HashMap<Id, Arc<Mutex<()>>>>,
+    /// Goes up at every change the index sees (a write, or a sidecar another
+    /// process changed): what the snapshot rebuilds on (ADR-0013).
+    generation: std::sync::atomic::AtomicU64,
+    /// The stamp of `store/changed` when last looked at: an administrator's
+    /// command touches it after every change it makes, so the server knows
+    /// to read the sidecars again (see [`Book::notice_outside_changes`]).
+    outside: Mutex<Option<Stamp>>,
 }
 
 impl std::fmt::Debug for Book {
@@ -161,6 +168,8 @@ impl Book {
             entries: Mutex::new(HashMap::new()),
             untrusted_blobs: Mutex::new(HashSet::new()),
             locks: Mutex::new(HashMap::new()),
+            generation: std::sync::atomic::AtomicU64::new(0),
+            outside: Mutex::new(None),
         };
         let incidents = book.load()?;
         Ok((book, incidents))
@@ -170,6 +179,12 @@ impl Book {
     #[mvl::total]
     pub fn with_clock(self, clock: fn() -> i64) -> Book {
         Book { clock, ..self }
+    }
+
+    /// The server's key, which signs the records and the snapshots.
+    #[mvl::total]
+    pub fn key(&self) -> &ServerKey {
+        &self.key
     }
 
     /// The public key its records verify against, in hex.
@@ -361,10 +376,12 @@ impl Book {
                             path,
                         },
                     );
+                    self.bump();
                 }
                 // Removed by hand: the artifact is unknown again.
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {
                     entries.remove(id);
+                    self.bump();
                 }
                 // A read that failed for another reason (too many open
                 // files, say) says nothing about the record: keep what we know.
@@ -386,6 +403,42 @@ impl Book {
             Err(_) => return,
         };
         self.refresh(&ids);
+    }
+
+    /// The file an administrator's command touches after each change.
+    #[mvl::total]
+    fn changed_marker(&self) -> PathBuf {
+        self.mirror.root().join("store").join("changed")
+    }
+
+    /// Read every sidecar again if an administrator's command changed any
+    /// since the last look: one `stat` when nothing changed. What must see
+    /// every recall at once (the snapshot) calls this first.
+    #[mvl::partial]
+    #[mvl::effect(Fs)]
+    pub fn notice_outside_changes(&self) {
+        let now = stamp_of(&self.changed_marker());
+        let Ok(mut seen) = self.outside.lock() else {
+            return;
+        };
+        if *seen == now {
+            return;
+        }
+        *seen = now;
+        drop(seen);
+        self.refresh(&self.ids());
+    }
+
+    /// The book's generation: it goes up at every change the index sees.
+    #[mvl::total]
+    pub fn generation(&self) -> u64 {
+        self.generation.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    #[mvl::total]
+    fn bump(&self) {
+        self.generation
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     }
 
     /// Every artifact the book has a record for, trusted or not.
@@ -594,6 +647,10 @@ impl Book {
             None => self.quarantine_path(id),
         };
         write_atomic(&path, record.to_signed_json(&self.key).as_bytes())?;
+        if !self.clean_temps {
+            // Another process's change: tell the server to look.
+            write_atomic(&self.changed_marker(), format!("{now}\n").as_bytes())?;
+        }
         // The artifact's earlier sidecar, if it lives elsewhere now.
         let old_path = self
             .entries
@@ -615,6 +672,7 @@ impl Book {
                 },
             );
         }
+        self.bump();
         self.log_change(previous.as_ref(), &record);
         Ok(record)
     }

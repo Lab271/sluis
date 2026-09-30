@@ -31,6 +31,7 @@ fn entry(locked: Option<NativeHash>) -> LockfileEntry {
         version: "1.0.0".to_string(),
         native_hash: locked,
         source: LockSource::Registry { url: String::new() },
+        checksum_note: None,
     }
 }
 

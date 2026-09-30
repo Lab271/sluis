@@ -22,6 +22,10 @@ pub fn command(action: &str, args: &[String]) -> i32 {
             Ok(code) => code,
             Err((message, code)) => fail(&mut stderr, &name, &message, code),
         },
+        "rescan" => match rescan(args) {
+            Ok(code) => code,
+            Err((message, code)) => fail(&mut stderr, &name, &message, code),
+        },
         _ => match change(action, args) {
             Ok(()) => 0,
             Err((message, code)) => fail(&mut stderr, &name, &message, code),
@@ -103,6 +107,35 @@ fn change(action: &str, args: &[String]) -> Result<(), (String, i32)> {
         )),
         Err(ChangeError::Io(e)) => Err((format!("cannot write the record: {e}"), 1)),
     }
+}
+
+/// Check every stored artifact against the advisory data now, and recall
+/// what a new advisory affects (E4-S7). A running server picks the changed
+/// records up at the next request for them.
+#[mvl::partial]
+#[mvl::effect(Console, Fs)]
+fn rescan(args: &[String]) -> Result<i32, (String, i32)> {
+    let mut policy_path: Option<std::path::PathBuf> = None;
+    let mut awaiting = false;
+    for arg in args {
+        match (awaiting, arg.as_str()) {
+            (true, value) => {
+                policy_path = Some(std::path::PathBuf::from(value));
+                awaiting = false;
+            }
+            (false, "--policy") => awaiting = true,
+            (false, other) => return Err((format!("unexpected argument: {other}"), 2)),
+        }
+    }
+    if awaiting {
+        return Err(("--policy needs a value".to_string(), 2));
+    }
+    let policy = super::layers::load_policy(policy_path.as_deref()).map_err(|e| (e, 1))?;
+    let advisories = super::layers::open_advisories().map_err(|e| (e, 1))?;
+    let (book, _) = open_book(true).map_err(|e| (e, 1))?;
+    let report = super::layers::rescan(&book, &advisories, &policy.in_force(), None)
+        .ok_or_else(|| ("the rescan failed".to_string(), 1))?;
+    Ok(i32::from(!report.unchecked.is_empty()))
 }
 
 /// Re-hash every stored artifact now, at the configured rate.

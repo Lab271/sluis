@@ -82,6 +82,8 @@ pub enum Issue {
     /// The lockfile records no hash for a registry entry, so nothing can be
     /// cross-checked (a stripped `checksum` or `integrity`). Fails.
     NoLockHash,
+    /// The lockfile's format records no registry hash (yarn berry): why.
+    UnhashedFormat(String),
     /// The registry gives no publish time, so the delay can't be applied.
     NoPublishTime,
     /// The registry gives no hash to compare the lockfile's with.
@@ -141,7 +143,10 @@ pub fn evaluate(
         None => issues.push((Issue::NoPublishTime, false)),
     }
     match &entry.native_hash {
-        None => issues.push((Issue::NoLockHash, true)),
+        None => match &entry.checksum_note {
+            Some(note) => issues.push((Issue::UnhashedFormat(note.clone()), false)),
+            None => issues.push((Issue::NoLockHash, true)),
+        },
         Some(locked) => match &facts.native_hash {
             Some(registry) if registry == locked => {}
             Some(registry) => issues.push((

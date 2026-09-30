@@ -1,7 +1,7 @@
 //! `served.jsonl` (ADR-0012, E3-S8): layer 3 records every artifact it serves
 //! to a package manager: who asked, what (package URL and sluis hash), the
 //! state of its record (a downstream only serves released artifacts), the
-//! snapshot sequence (none until E4), and whether it was served offline.
+//! snapshot sequence it was served under, and whether it was served offline.
 //! A downstream uploads its own file to the server's control plane.
 
 use crate::hash::Sha256;
@@ -35,6 +35,7 @@ impl ServedLog {
         sluis_sha256: &Sha256,
         cache: &str,
         offline: bool,
+        snapshot: Option<u64>,
     ) {
         let text = |s: &str| Value::String(s.to_string());
         let fields = vec![
@@ -43,7 +44,10 @@ impl ServedLog {
             ("purl".to_string(), text(&package_url(id.0, &id.1, &id.2))),
             ("sluis-sha256".to_string(), text(sluis_sha256.hex())),
             ("state".to_string(), text("released")),
-            ("snapshot".to_string(), Value::Null),
+            (
+                "snapshot".to_string(),
+                snapshot.map_or(Value::Null, |s| Value::Number(s as f64)),
+            ),
             ("offline".to_string(), Value::Bool(offline)),
             ("cache".to_string(), text(cache)),
         ];

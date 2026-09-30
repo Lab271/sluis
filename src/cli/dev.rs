@@ -4,8 +4,8 @@
 
 use super::layers::{
     describe_policy, fail, listen, load_config, load_policy, local, local_user, open_advisories,
-    open_log, open_token, references_path, serve_layer3, spawn_layers_1_and_2, spawn_osv_refresh,
-    spawn_reverify, warn_plaintext,
+    open_follower, open_log, open_token, references_path, serve_layer3, spawn_layers_1_and_2,
+    spawn_osv_refresh, spawn_reverify, spawn_snapshot_follower, warn_plaintext,
 };
 use sluis_core::dirs;
 use sluis_core::downstream::Downstream;
@@ -32,6 +32,10 @@ pub struct Options {
     pub offline: bool,
     /// The policy file (`--policy`); `None` is the default place.
     pub policy: Option<std::path::PathBuf>,
+    /// How often layer 3 polls the gate's snapshot (ADR-0013).
+    pub snapshot_interval: std::time::Duration,
+    /// How old the snapshot may get before only cached artifacts are served.
+    pub snapshot_max_age: i64,
 }
 
 /// Parse `sluis dev` arguments.
@@ -42,6 +46,8 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
         origins: Vec::new(),
         offline: false,
         policy: None,
+        snapshot_interval: std::time::Duration::from_secs(30),
+        snapshot_max_age: sluis_core::snapshot::MAX_AGE_SECS,
     };
     // A `for` over the arguments, with the flag awaiting its value as state:
     // no `while`, so rust-total can see that the loop ends.
@@ -52,6 +58,17 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
                 options.port = arg.parse().map_err(|_| format!("invalid port: {arg}"))?;
             }
             Some("--policy") => options.policy = Some(std::path::PathBuf::from(arg)),
+            Some("--snapshot-interval-ms") => {
+                let millis: u64 = arg
+                    .parse()
+                    .map_err(|_| format!("invalid --snapshot-interval-ms: {arg}"))?;
+                options.snapshot_interval = std::time::Duration::from_millis(millis.max(10));
+            }
+            Some("--snapshot-max-age-secs") => {
+                options.snapshot_max_age = arg
+                    .parse()
+                    .map_err(|_| format!("invalid --snapshot-max-age-secs: {arg}"))?;
+            }
             Some(_) => {
                 let (name, url) = arg
                     .split_once('=')
@@ -61,7 +78,11 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
                 options.origins.push((registry, Origin::parse(url)?));
             }
             None => match arg.as_str() {
-                flag @ ("--port" | "--upstream" | "--policy") => awaiting = Some(flag),
+                flag @ ("--port"
+                | "--upstream"
+                | "--policy"
+                | "--snapshot-interval-ms"
+                | "--snapshot-max-age-secs") => awaiting = Some(flag),
                 "--offline" => options.offline = true,
                 other => return Err(format!("unknown argument for dev: {other}")),
             },
@@ -122,6 +143,7 @@ fn start(options: &Options) -> Result<(), String> {
 
     let token = open_token()?;
     let guard = Guard::new(token.clone());
+    let follower = open_follower(None, options.snapshot_max_age)?;
     let layer3 = listen("127.0.0.1", options.port)?;
     // The port layer 3 really got: `--port 0` asks the system for a free one,
     // and everything below (config.json, the log) must name the real port.
@@ -168,20 +190,27 @@ fn start(options: &Options) -> Result<(), String> {
         println!("{}", describe_policy(&policy));
         let book = spawn_layers_1_and_2(
             upstream,
-            token,
+            token.clone(),
             limits,
-            policy,
+            std::sync::Arc::clone(&policy),
             std::sync::Arc::clone(&advisories),
             layer1,
             layer2,
         )?;
-        spawn_osv_refresh(advisories, config);
+        spawn_osv_refresh(advisories, std::sync::Arc::clone(&book), policy, config);
         spawn_reverify(book, config);
+        spawn_snapshot_follower(
+            std::sync::Arc::clone(&follower),
+            layer2_addr.clone(),
+            token.clone(),
+            options.snapshot_interval,
+        );
         Downstream::in_front_of(layer2_addr, layer3_addr, gate_limits.in_front())
     }
     .with_store(store)
     .with_guard(guard)
-    .with_served_log(served);
+    .with_served_log(served)
+    .with_follower(follower);
     if options.offline {
         let path = references_path()?;
         let references =

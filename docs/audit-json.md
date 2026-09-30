@@ -22,6 +22,9 @@ standard error).
       "detail": "published 1h ago; the policy delay is 3d",
       "advice": "pin the previous version, or wait until the delay has passed"
     }
+  ],
+  "images": [
+    { "file": "deploy/app.yaml", "line": 12, "image": "ghcr.io/acme/app:1.2" }
   ]
 }
 ```
@@ -34,6 +37,7 @@ standard error).
 | `lockfiles` | How many lockfiles were read. |
 | `policy.delay_days` | The delay in force. |
 | `findings` | Every finding, failing or not, **sorted** by package, version, registry and rule, so two runs over the same input print the same bytes. |
+| `images` | Container images referenced without a digest (`FROM` in Dockerfiles and Containerfiles, `image:` in compose files and Kubernetes manifests), sorted by file and line. Reported, never failing: a tag can move to other bytes; pin it as `image@sha256:…`. |
 
 ## A finding
 
@@ -52,18 +56,29 @@ Rules:
 |---|---|
 | `source` | A package comes from outside the registry (cargo `git+` or path, npm git or `file:`) and the policy has no `[[allow_source]]` for it. |
 | `excluded` | The package and version are on the policy's `[[exclude]]` list. |
+| `dependency-confusion` | A name in an internal namespace (`[[internal]]`) is locked against another registry than its internal one. |
+| `typosquat` | The name is within `typosquat_distance` of one of the most downloaded names of its registry, and not allowed by `[[allow_name]]`. |
 | `malware` | OSV has a `MAL-` advisory for it. Always. |
 | `advisory` | OSV has another advisory at or above `cve_threshold`; otherwise it is reported with `fails: false`. With a threshold set, an advisory of unknown severity fails; with none, it is reported. |
 | `delay` | It was published less than `delay_days` ago. |
 | `hash` | The lockfile's hash differs from the registry's. |
 | `missing` | The registry has no package by that name. |
-| `no-lock-hash` | A registry entry has no hash in the lockfile, so nothing can be cross-checked. |
+| `no-lock-hash` | A registry entry has no hash in the lockfile, so nothing can be cross-checked. A yarn berry entry is reported with `fails: false`: its format records yarn's own checksum, not the registry's. |
+| `recalled`, `blocked` | Server mode: the sluis server recalled or blocked it (the detail gives the reason and the snapshot). |
+| `held` | Server mode: the sluis server holds it in quarantine (too young, advisories not yet checked, a look-alike). |
+| `unknown` | Server mode: the sluis server never saw it; it was resolved without sluis. |
+| `hash` (server mode) | The lockfile's hash differs from the one the sluis server released. |
 | `yanked` | The registry yanked it, or no longer lists it, and the policy says `on_yanked = "fail"`. |
 | `no-publish-time`, `no-registry-hash`, `not-checked` | Never: the registry gave no publish time or hash, or the package is from a registry the audit doesn't ask. Reported so nothing is skipped silently. |
 
 Withdrawn OSV advisories are dropped, not reported.
 
 ## What each mode sends
+
+With `--server`, the audit asks only the sluis server: its signed snapshot
+(verified first), and the release state of each locked package. Nothing goes
+to OSV or the registries, and the local checks (sources, dependency
+confusion, look-alikes) still run.
 
 Online (the default), the audit sends every locked registry name and version
 to api.osv.dev, and asks the registries about each package. With `--offline`

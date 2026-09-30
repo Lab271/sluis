@@ -24,7 +24,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 const HELP: &str = "usage: sluis audit [options] [PATH…]
        sluis audit update-db [cargo|npm]
 
-Checks the lockfiles (Cargo.lock, package-lock.json) at or under each PATH
+Checks the lockfiles (Cargo.lock, package-lock.json, pnpm-lock.yaml,
+yarn.lock) at or under each PATH
 (default: .) against the policy, OSV advisories and the registries. Prints
 nothing per package when all is well, and one summary line. Exit code 0 when
 the audit passes, 1 when a finding fails the policy, 2 when it couldn't run.
@@ -33,6 +34,10 @@ options:
   --standalone       ask the registries directly, never a running sluis dev
                      (without it, a sluis dev on --port is trusted for metadata
                      and is sent the sluis token; use it in CI)
+  --server URL       audit against a sluis server (http://127.0.0.1:7272):
+                     fail on anything it recalled, blocked or holds, or never
+                     saw; its snapshot is verified first
+  --server-key HEX   the server's public key (else pinned on first use)
   --policy FILE      the policy (default: ./sluis-policy.toml if it exists)
   --offline          read OSV's bulk data (`sluis audit update-db`) instead of
                      asking api.osv.dev, so the dependency list stays local
@@ -65,6 +70,8 @@ struct Options {
     osv: Option<Endpoint>,
     cargo: Option<Endpoint>,
     npm: Option<Endpoint>,
+    server: Option<Endpoint>,
+    server_key: Option<String>,
     paths: Vec<PathBuf>,
 }
 
@@ -72,7 +79,7 @@ struct Options {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Parsed {
     Help,
-    Audit(Options),
+    Audit(Box<Options>),
 }
 
 #[mvl::total]
@@ -103,6 +110,29 @@ fn take_value(options: &mut Options, flag: &str, value: &str) -> Result<(), Stri
                 .map_err(|_| format!("invalid port: {value}"))?;
         }
         "--osv" => options.osv = Some(endpoint(value)?),
+        "--server" => {
+            let server = endpoint(value)?;
+            // The per-user token travels in the clear until E8 brings mTLS.
+            let loopback = matches!(server.host.as_str(), "127.0.0.1" | "localhost" | "::1");
+            if [!server.tls, loopback].contains(&false) {
+                return Err(format!(
+                    "--server must be http:// on loopback until E8 brings mTLS: {value}"
+                ));
+            }
+            options.server = Some(server);
+        }
+        "--server-key" => {
+            let valid = [
+                value.len() == 64,
+                value.chars().all(|c| c.is_ascii_hexdigit()),
+            ];
+            if valid.contains(&false) {
+                return Err(format!(
+                    "--server-key takes the server's public key in hex: {value}"
+                ));
+            }
+            options.server_key = Some(value.to_ascii_lowercase());
+        }
         _ => {
             let (name, url) = value
                 .split_once('=')
@@ -130,6 +160,8 @@ fn parse(args: &[String]) -> Result<Parsed, String> {
         osv: None,
         cargo: None,
         npm: None,
+        server: None,
+        server_key: None,
         paths: Vec::new(),
     };
     // A flag that takes a value waits here for the next argument.
@@ -149,6 +181,8 @@ fn parse(args: &[String]) -> Result<Parsed, String> {
             "--port" => pending = Some("--port"),
             "--osv" => pending = Some("--osv"),
             "--upstream" => pending = Some("--upstream"),
+            "--server" => pending = Some("--server"),
+            "--server-key" => pending = Some("--server-key"),
             flag if flag.starts_with('-') => {
                 return Err(format!("unknown argument for audit: {flag}"));
             }
@@ -158,7 +192,12 @@ fn parse(args: &[String]) -> Result<Parsed, String> {
     if let Some(flag) = pending {
         return Err(format!("{flag} needs a value"));
     }
-    Ok(Parsed::Audit(options))
+    if let (Some(_), true) = (&options.server, options.standalone || options.offline) {
+        return Err(
+            "--server asks the server; it doesn't go with --standalone or --offline".to_string(),
+        );
+    }
+    Ok(Parsed::Audit(Box::new(options)))
 }
 
 /// Run `sluis audit …` and return the exit code.
@@ -173,7 +212,7 @@ pub fn command(args: &[String]) -> i32 {
             print!("{HELP}");
             return 0;
         }
-        Ok(Parsed::Audit(o)) => o,
+        Ok(Parsed::Audit(o)) => *o,
         Err(e) => return fail(&format!("{e}\n\n{HELP}")),
     };
     match run(&options) {
@@ -194,7 +233,7 @@ fn run(options: &Options) -> Result<i32, String> {
     let found = discover(&paths)?;
     if found.is_empty() {
         return Err(format!(
-            "no Cargo.lock or package-lock.json under {}",
+            "no Cargo.lock, package-lock.json, pnpm-lock.yaml or yarn.lock under {}",
             paths
                 .iter()
                 .map(|p| p.display().to_string())
@@ -203,6 +242,33 @@ fn run(options: &Options) -> Result<i32, String> {
         ));
     }
     let locked: Vec<(Registry, LockfileEntry)> = read(&found)?;
+    if let Some(endpoint) = &options.server {
+        let token = token_path()
+            .ok()
+            .and_then(|p| guard::read_token(&p).ok().flatten())
+            .ok_or("no sluis token on this machine: --server needs the server's per-user token until E8")?;
+        let server = sluis_core::audit::server::Server {
+            host: endpoint.host.clone(),
+            port: endpoint.port,
+            token,
+        };
+        let state = sluis_core::dirs::state_dir()
+            .ok_or("cannot find a state directory: set HOME or XDG_STATE_HOME")?;
+        let follower = sluis_core::snapshot::Follower::open(
+            &state,
+            options.server_key.clone(),
+            sluis_core::clock::now_unix,
+        );
+        let mut report = audit::run_server(&locked, found.len(), &policy, &server, &follower)
+            .map_err(explain)?;
+        report.images = sluis_core::audit::images::scan(&paths);
+        let rendered = match options.format {
+            Format::Text => report::text(&report, options.quiet),
+            Format::Json => report::json(&report),
+        };
+        print!("{rendered}");
+        return Ok(i32::from(report.failed()));
+    }
     let osv = if options.offline {
         OsvMode::Offline(
             db::default_root()
@@ -217,7 +283,8 @@ fn run(options: &Options) -> Result<i32, String> {
         osv,
         now: now()?,
     };
-    let report = audit::run(&locked, found.len(), &audit_options).map_err(explain)?;
+    let mut report = audit::run(&locked, found.len(), &audit_options).map_err(explain)?;
+    report.images = sluis_core::audit::images::scan(&paths);
     let rendered = match options.format {
         Format::Text => report::text(&report, options.quiet),
         Format::Json => report::json(&report),
@@ -333,6 +400,13 @@ fn explain(error: AuditError) -> String {
             format!("the registry answered {status} for {path}; retry")
         }
         AuditError::Metadata(other) => format!("registry metadata: {other:?}"),
+        AuditError::Server(sluis_core::audit::server::ServerError::Snapshot(what)) => {
+            format!("the server's snapshot can't be trusted: {what}")
+        }
+        AuditError::Server(sluis_core::audit::server::ServerError::Network(what)) => {
+            format!("cannot reach the sluis server ({what}); retry")
+        }
+        AuditError::Server(other) => format!("the sluis server: {other:?}"),
     }
 }
 

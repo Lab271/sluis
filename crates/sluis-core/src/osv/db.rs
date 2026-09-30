@@ -53,6 +53,9 @@ fn db_error(what: &str, e: impl std::fmt::Debug) -> OsvError {
 pub struct Report {
     pub advisories: usize,
     pub bytes: usize,
+    /// The packages whose advisories differ from the data this replaced;
+    /// `None` when there was no data before (everything is new).
+    pub changed: Option<Vec<String>>,
 }
 
 /// Download `registry`'s `all.zip` from `endpoint`, check every entry, build
@@ -92,6 +95,9 @@ pub fn install(
     fs::write(staging.join("all.zip"), archive).map_err(|e| db_error("write", e))?;
     let advisories = build_index(&staging, registry)?;
     let index = fs::read(staging.join("index")).map_err(|e| db_error("read index", e))?;
+    let changed = fs::read(dir.join("index"))
+        .ok()
+        .map(|old| changed_packages(&old, &index));
     let manifest = format!(
         "sha256 = \"{}\"\nindex_sha256 = \"{}\"\nadvisories = {advisories}\nlast_modified = \"{}\"\n",
         Sha256::of(archive).hex(),
@@ -113,7 +119,38 @@ pub fn install(
     Ok(Report {
         advisories,
         bytes: archive.len(),
+        changed,
     })
+}
+
+/// The packages whose advisory IDs differ between two indexes
+/// (`package<TAB>id` lines): what a rescan must look at (E4-S7).
+#[mvl::total]
+pub fn changed_packages(old: &[u8], new: &[u8]) -> Vec<String> {
+    let read = |bytes: &[u8]| {
+        let mut map: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for line in String::from_utf8_lossy(bytes).lines() {
+            if let Some((name, id)) = line.split_once('\t') {
+                map.entry(name.to_string())
+                    .or_default()
+                    .push(id.to_string());
+            }
+        }
+        for ids in map.values_mut() {
+            ids.sort();
+        }
+        map
+    };
+    let (old, new) = (read(old), read(new));
+    let mut names: Vec<String> = old
+        .keys()
+        .chain(new.keys())
+        .filter(|name| old.get(*name) != new.get(*name))
+        .cloned()
+        .collect();
+    names.sort();
+    names.dedup();
+    names
 }
 
 /// The data's age, from its manifest: when `update-db` last replaced it.

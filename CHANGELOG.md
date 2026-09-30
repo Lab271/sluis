@@ -7,6 +7,47 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-09-30
+
+### Added
+
+- **Protection and audit, wave B (E4, #100): decisions reach downstreams
+  and CI.**
+  - ADR-0013, the snapshot format (#87).
+  - Rescans and recall: after each OSV refresh the server rescans the
+    released artifacts of the packages whose advisories changed, and recalls
+    one a new malware advisory (or a CVE at or above the threshold) affects;
+    the rescan lifts its own recall when the advisory goes, an administrator's
+    stays. `sluis server rescan` does it by hand (#94).
+  - Signed snapshots (ADR-0013): the server publishes what is withdrawn and
+    its policy's digest at `/-/sluis/snapshot`, signed, with a new sequence
+    only when either changes. Every proxy (and `sluis dev`) polls it every
+    30 s, refuses a withdrawn artifact even from its own cache, rejects a
+    forged or older snapshot, pins the server's key on first use (or takes
+    `--server-key`), serves only cached artifacts once its snapshot is 10
+    minutes old, and after reconnecting reports what it served offline that
+    is withdrawn since. `served.jsonl` records the snapshot sequence (#96).
+  - `sluis audit --server URL`: the audit against a sluis server. It verifies
+    the server's snapshot (key pinned on first use, or `--server-key`), then
+    asks the gate the release state of every locked version, and fails on
+    anything recalled, blocked or held, a version the server never saw, and
+    a locked hash that differs from the one it released. The checks that
+    need only the lockfile (sources, dependency confusion, look-alikes)
+    still run. No package is downloaded (#97).
+  - Audit breadth: `sluis audit` reads `pnpm-lock.yaml` (lockfile versions 5
+    to 9) and `yarn.lock` (v1 and berry) next to `Cargo.lock` and
+    `package-lock.json`; git, tarball and directory sources are flagged like
+    the others. yarn berry records no registry hash, so its entries are
+    checked by name and version and the report says so. Container images
+    referenced without a digest in Dockerfiles, compose files and Kubernetes
+    manifests are reported (`images` in the JSON output), not failed (#98).
+  - CI and onboarding: sluis's own CI runs `sluis audit --server` in a new
+    `audit-server` job, against a `sluis server` and `sluis proxy` it starts
+    and resolves `Cargo.lock` through; `docs/ci.md` has the server-mode job
+    for GitHub and Forgejo Actions, and says to install with `npm ci` and
+    `cargo fetch --locked`. `docs/onboarding.md` covers install, setup and
+    every refusal sluis gives, with what to do about it (#99).
+
 ## [0.5.0] - 2026-09-30
 
 ### Added

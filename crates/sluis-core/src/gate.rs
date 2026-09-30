@@ -73,6 +73,8 @@ pub struct Gate {
     /// OSV's data, checked for every artifact before it is released (spec
     /// 002, Req 4); `None` in a gate built without it.
     advisories: Option<Arc<AdvisoryData>>,
+    /// The snapshots every downstream polls for (ADR-0013).
+    issuer: Arc<crate::snapshot::Issuer>,
 }
 
 impl Gate {
@@ -80,6 +82,9 @@ impl Gate {
     /// artifacts as `book` records.
     #[mvl::total]
     pub fn in_front_of(upstream: LayerAddr, limits: Limits, book: Arc<Book>) -> Gate {
+        let issuer = Arc::new(crate::snapshot::Issuer::in_dir(
+            book.root().join("snapshots"),
+        ));
         Gate {
             upstream,
             limits,
@@ -92,6 +97,7 @@ impl Gate {
             clock: now_unix,
             seen: Arc::default(),
             advisories: None,
+            issuer,
         }
     }
 
@@ -157,6 +163,96 @@ impl Gate {
                 };
                 vec![Advisories::Unavailable(why); versions.len()]
             }
+        }
+    }
+
+    /// The release state of versions of a package, as JSON (ADR-0013):
+    /// `{"versions":{"1.0.0":{"state","native","reason"}}}`, `unknown` for a
+    /// version the gate never saw.
+    #[mvl::partial]
+    fn state_answer(&self, rest: &str) -> Response {
+        let (target, query) = rest.split_once('?').unwrap_or((rest, ""));
+        let versions: Vec<String> = query
+            .strip_prefix("versions=")
+            .unwrap_or("")
+            .split(',')
+            .filter(|v| !v.is_empty())
+            .map(str::to_string)
+            .collect();
+        let package = match target.split_once('/') {
+            Some(("npm", name)) => {
+                npm::packument_name(&format!("/{name}")).map(|n| (Registry::Npm, n))
+            }
+            Some(("cargo", name)) => {
+                let valid = name
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'));
+                (valid && !name.is_empty()).then(|| (Registry::Cargo, name.to_ascii_lowercase()))
+            }
+            _ => None,
+        };
+        let Some((registry, package)) = package else {
+            return Refusal::not_found(format!(
+                "sluis gate: {}{target} names no package\n",
+                crate::protocol::STATE_PATH
+            ))
+            .into_response();
+        };
+        self.book.notice_outside_changes();
+        let text = |s: &str| crate::json::Value::String(s.to_string());
+        let answers = versions
+            .into_iter()
+            .map(|version| {
+                let id = (registry, package.clone(), version.clone());
+                self.book.refresh(std::slice::from_ref(&id));
+                let fields = match self.book.standing(&id) {
+                    Some(Standing::Trusted(record)) => vec![
+                        ("state".to_string(), text(record.state.name())),
+                        ("native".to_string(), text(&record.native.describe())),
+                        ("reason".to_string(), text(&record.reason)),
+                    ],
+                    Some(Standing::Untrusted(why)) => vec![
+                        ("state".to_string(), text("quarantined")),
+                        (
+                            "reason".to_string(),
+                            text(&format!("its record can't be trusted: {why}")),
+                        ),
+                    ],
+                    None => vec![("state".to_string(), text("unknown"))],
+                };
+                (version, crate::json::Value::Object(fields))
+            })
+            .collect();
+        let body = crate::json::Value::Object(vec![(
+            "versions".to_string(),
+            crate::json::Value::Object(answers),
+        )]);
+        json_response(200, "OK", body.to_json().into_bytes(), "application/json")
+    }
+
+    /// The current snapshot, or a `304` for a downstream that holds it.
+    #[mvl::partial]
+    fn snapshot(&self, request: &RequestHead) -> Response {
+        let policy = self.policy();
+        match self.issuer.current(&self.book, &policy, (self.clock)()) {
+            Ok((sequence, text)) => {
+                let etag = format!("\"sluis-snapshot-{sequence}\"");
+                let held = request
+                    .header("if-none-match")
+                    .is_some_and(|offered| offered.split(',').any(|e| e.trim() == etag));
+                let mut response = if held {
+                    json_response(304, "Not Modified", Vec::new(), "application/json")
+                } else {
+                    json_response(200, "OK", text.into_bytes(), "application/json")
+                };
+                response.headers.push(("ETag".to_string(), etag));
+                response
+            }
+            Err(e) => crate::http::server::text(
+                503,
+                "Service Unavailable",
+                &format!("sluis gate: the snapshot can't be issued: {e}\n"),
+            ),
         }
     }
 
@@ -283,6 +379,20 @@ impl Gate {
         let _ = self.policy();
         if let Some(rest) = request.path.strip_prefix(ADVISORIES_PATH) {
             return self.advisories_answer(rest);
+        }
+        if let Some(rest) = request.path.strip_prefix(crate::protocol::STATE_PATH) {
+            return self.state_answer(rest);
+        }
+        if request.path == crate::snapshot::SNAPSHOT_PATH {
+            return self.snapshot(&request);
+        }
+        if request.path == crate::snapshot::KEY_PATH {
+            return json_response(
+                200,
+                "OK",
+                self.book.public_hex().as_bytes().to_vec(),
+                "text/plain",
+            );
         }
         let Some((registry, rest)) = Registry::from_path(&request.path) else {
             return match self.fetch(&request.path, &self.forward(&request)) {
@@ -843,6 +953,20 @@ fn package_of(registry: Registry, rest: &str) -> Option<String> {
             cargo::Route::Config | cargo::Route::Download(_) => None,
         },
         Registry::Npm => npm::packument_name(rest),
+    }
+}
+
+/// A response with `body`, never cached by a client.
+#[mvl::total]
+fn json_response(status: u16, reason: &str, body: Vec<u8>, content_type: &str) -> Response {
+    Response {
+        status,
+        reason: reason.to_string(),
+        headers: vec![
+            ("Content-Type".to_string(), content_type.to_string()),
+            ("Cache-Control".to_string(), "no-cache".to_string()),
+        ],
+        body,
     }
 }
 

@@ -1,0 +1,269 @@
+//! Snapshots (E4-S9, #96; spec 002, Req 13; spec 001, Req 7): the server
+//! publishes what is withdrawn, signed; every proxy polls for it, refuses a
+//! withdrawn artifact even from its own cache, refuses forged and older
+//! snapshots, and stops taking uncached artifacts when it hasn't heard from
+//! the server for too long.
+
+use crate::dev::{Spawned, TEST_TOKEN, XdgSandbox, ok, spawn_proxy};
+use crate::harness::{body, get};
+use crate::record::{CRATE, CRATE_PURL, Stack, TARBALL, gate_get, sluis, text};
+use sluis_core::http::Limits;
+use sluis_core::http::response::Response;
+use sluis_core::http::server::serve;
+use sluis_core::keys::ServerKey;
+use sluis_core::record::State;
+use sluis_core::snapshot::{KEY_PATH, SNAPSHOT_PATH, Snapshot, Withdrawn};
+use std::net::TcpListener;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+/// A proxy in front of `server_port` that polls every 100 ms.
+fn fast_proxy(tag: &str, server_port: u16, extra: &[&str]) -> Spawned {
+    let mut args = vec!["--snapshot-interval-ms".to_string(), "100".to_string()];
+    args.extend(extra.iter().map(|s| s.to_string()));
+    spawn_proxy(&XdgSandbox::new(tag), server_port, &args)
+}
+
+fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
+    let started = Instant::now();
+    while !done() {
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "timed out waiting for {what}"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+fn logged(spawned: &Spawned, needle: &str) -> bool {
+    spawned
+        .log
+        .lock()
+        .map(|l| l.iter().any(|line| line.contains(needle)))
+        .unwrap_or(false)
+}
+
+#[test]
+fn unchanged_is_304() {
+    let stack = Stack::start("snapshot-304");
+    let first = gate_get(stack.server.port, SNAPSHOT_PATH);
+    assert_eq!(first.status, 200, "{}", body(&first));
+    let etag = first.header("etag").unwrap_or("").to_string();
+    assert!(etag.contains("sluis-snapshot-1"), "{etag}");
+    let key = gate_get(stack.server.port, KEY_PATH);
+    let snapshot = ok(Snapshot::from_signed_json(&body(&first), &body(&key)));
+    assert!(snapshot.withdrawn.is_empty());
+
+    let again = ok(sluis_core::http::client::fetch_plain(
+        "127.0.0.1",
+        stack.server.port,
+        SNAPSHOT_PATH,
+        &[
+            ("Authorization".to_string(), TEST_TOKEN.to_string()),
+            (
+                sluis_core::protocol::PROTOCOL_HEADER.to_string(),
+                "1".to_string(),
+            ),
+            ("If-None-Match".to_string(), etag),
+        ],
+        &Limits::standard(),
+    ));
+    assert_eq!(again.status, 304);
+    assert!(again.body.is_empty());
+}
+
+#[test]
+fn a_recall_reaches_a_proxy_that_has_it_cached() {
+    let stack = Stack::start("snapshot-recall");
+    let proxy = fast_proxy("snapshot-recall-proxy", stack.server.port, &[]);
+    assert_eq!(get(proxy.port, CRATE).status, 200);
+    assert_eq!(get(proxy.port, CRATE).status, 200, "from its own cache");
+
+    let out = sluis(
+        &stack.xdg,
+        &["server", "recall", CRATE_PURL, "--reason", "compromised"],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    wait_for("the proxy to refuse its cached copy", || {
+        get(proxy.port, CRATE).status == 403
+    });
+    let r = get(proxy.port, CRATE);
+    assert!(body(&r).contains("is recalled"), "{}", body(&r));
+    assert!(
+        body(&r).contains("compromised (snapshot 2)"),
+        "{}",
+        body(&r)
+    );
+    assert!(logged(&proxy, "SNAPSHOT: sequence 2 (1 withdrawn)"));
+}
+
+/// A stand-in for a server's gate: its key, and the snapshot `serve` says.
+fn fake_gate(key_hex: String, serving: Arc<Mutex<String>>) -> u16 {
+    let listener = ok(TcpListener::bind("127.0.0.1:0"));
+    let port = ok(listener.local_addr()).port();
+    std::thread::spawn(move || {
+        serve(listener, Limits::standard(), move |req| {
+            let body = match req.path.as_str() {
+                KEY_PATH => key_hex.clone(),
+                SNAPSHOT_PATH => serving.lock().map(|s| s.clone()).unwrap_or_default(),
+                _ => String::new(),
+            };
+            Response {
+                status: if body.is_empty() { 404 } else { 200 },
+                reason: "OK".to_string(),
+                headers: vec![("Content-Type".to_string(), "application/json".to_string())],
+                body: body.into_bytes(),
+            }
+        })
+    });
+    port
+}
+
+fn signed(key: &ServerKey, sequence: u64) -> String {
+    Snapshot {
+        sequence,
+        issued: 1_790_000_000,
+        policy: "sha256:00".to_string(),
+        withdrawn: vec![Withdrawn {
+            purl: CRATE_PURL.to_string(),
+            sha256: None,
+            state: State::Recalled,
+            reason: format!("sequence {sequence}"),
+            since: 1_790_000_000,
+        }],
+    }
+    .to_signed_json(key)
+}
+
+fn server_key(tag: &str) -> (XdgSandbox, ServerKey) {
+    let holder = XdgSandbox::new(tag);
+    let key = ok(ServerKey::load_or_create(&holder.root.join("keys")));
+    (holder, key)
+}
+
+#[test]
+fn bad_signature_rejected() {
+    let (_a, genuine) = server_key("snapshot-forged-genuine");
+    let (_b, forger) = server_key("snapshot-forged-forger");
+    let serving = Arc::new(Mutex::new(signed(&forger, 7)));
+    let port = fake_gate(genuine.public_hex().to_string(), Arc::clone(&serving));
+    let proxy = fast_proxy("snapshot-forged-proxy", port, &[]);
+    wait_for("the rejection", || logged(&proxy, "REJECTED"));
+    assert!(logged(&proxy, "BadSignature"));
+    assert!(!logged(&proxy, "SNAPSHOT: sequence 7"));
+}
+
+#[test]
+fn rollback_rejected() {
+    let (_a, key) = server_key("snapshot-rollback-key");
+    let serving = Arc::new(Mutex::new(signed(&key, 42)));
+    let port = fake_gate(key.public_hex().to_string(), Arc::clone(&serving));
+    let proxy = fast_proxy("snapshot-rollback-proxy", port, &[]);
+    wait_for("sequence 42", || logged(&proxy, "SNAPSHOT: sequence 42"));
+    if let Ok(mut s) = serving.lock() {
+        *s = signed(&key, 41);
+    }
+    wait_for("the rejection", || {
+        logged(&proxy, "Rollback { held: 42, offered: 41 }")
+    });
+    assert!(!logged(&proxy, "SNAPSHOT: sequence 41"));
+}
+
+#[test]
+fn a_pinned_key_is_not_replaced() {
+    let (_a, key) = server_key("snapshot-pin-key");
+    let (_b, other) = server_key("snapshot-pin-other");
+    let serving = Arc::new(Mutex::new(signed(&other, 3)));
+    let port = fake_gate(other.public_hex().to_string(), Arc::clone(&serving));
+    let pinned = key.public_hex().to_string();
+    let proxy = fast_proxy("snapshot-pin-proxy", port, &["--server-key", &pinned]);
+    wait_for("the rejection", || logged(&proxy, "REJECTED"));
+    assert!(!logged(&proxy, "SNAPSHOT: sequence 3"));
+}
+
+#[test]
+fn stale_fails_closed() {
+    let stack = Stack::start("snapshot-stale");
+    let proxy = fast_proxy(
+        "snapshot-stale-proxy",
+        stack.server.port,
+        &["--snapshot-max-age-secs", "1"],
+    );
+    assert_eq!(get(proxy.port, CRATE).status, 200);
+    let Stack { server, .. } = stack;
+    drop(server);
+    std::thread::sleep(Duration::from_millis(2500));
+    // Cached: still served.
+    assert_eq!(get(proxy.port, CRATE).status, 200);
+    // Not cached: refused, saying why.
+    let r = get(proxy.port, TARBALL);
+    assert_eq!(r.status, 502, "{}", body(&r));
+    assert!(
+        body(&r).contains("hasn't had a current snapshot"),
+        "{}",
+        body(&r)
+    );
+}
+
+#[test]
+fn what_was_served_offline_is_checked_again_on_reconnect() {
+    let stack = Stack::start("snapshot-retro");
+    let proxy_xdg = XdgSandbox::new("snapshot-retro-proxy");
+    // A line from an earlier offline run, as `served.jsonl` records it.
+    let log = proxy_xdg.root.join("xdg-state/sluis/log");
+    ok(std::fs::create_dir_all(&log));
+    ok(std::fs::write(
+        log.join("served.jsonl"),
+        format!(
+            "{{\"schema\":1,\"ts\":\"2026-09-30T10:00:00Z\",\"event\":\"served\",\"purl\":\"{CRATE_PURL}\",\"offline\":true}}\n"
+        ),
+    ));
+    let first = fast_proxy("snapshot-retro-warm", stack.server.port, &[]);
+    assert_eq!(get(first.port, CRATE).status, 200);
+    let out = sluis(
+        &stack.xdg,
+        &[
+            "server",
+            "recall",
+            CRATE_PURL,
+            "--reason",
+            "found out later",
+        ],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    let proxy = spawn_proxy(
+        &proxy_xdg,
+        stack.server.port,
+        &["--snapshot-interval-ms".to_string(), "100".to_string()],
+    );
+    wait_for("the retro-check", || logged(&proxy, "RETRO-CHECK"));
+    assert!(logged(
+        &proxy,
+        &format!(
+            "RETRO-CHECK: {CRATE_PURL} was served offline at 2026-09-30T10:00:00Z, and is recalled since: found out later"
+        )
+    ));
+}
+
+#[test]
+fn served_lines_carry_the_snapshot_sequence() {
+    let stack = Stack::start("snapshot-served");
+    let xdg = XdgSandbox::new("snapshot-served-proxy");
+    let proxy = spawn_proxy(
+        &xdg,
+        stack.server.port,
+        &["--snapshot-interval-ms".to_string(), "100".to_string()],
+    );
+    wait_for("the first snapshot", || {
+        logged(&proxy, "SNAPSHOT: sequence 1")
+    });
+    assert_eq!(get(proxy.port, CRATE).status, 200);
+    let served = xdg.root.join("xdg-state/sluis/log/served.jsonl");
+    let seen = AtomicU64::new(0);
+    wait_for("the served line", || {
+        let text = std::fs::read_to_string(&served).unwrap_or_default();
+        seen.store(text.lines().count() as u64, Ordering::SeqCst);
+        text.contains("\"snapshot\":1")
+    });
+}

@@ -299,6 +299,7 @@ fn cargo_entry(fields: &[(String, String)], line: usize) -> Result<LockfileEntry
             source: LockSource::Registry {
                 url: source.to_string(),
             },
+            checksum_note: None,
         });
     }
     Ok(LockfileEntry {
@@ -309,6 +310,7 @@ fn cargo_entry(fields: &[(String, String)], line: usize) -> Result<LockfileEntry
         source: LockSource::NonRegistry {
             source: if source.is_empty() { "path" } else { source }.to_string(),
         },
+        checksum_note: None,
     })
 }
 

@@ -16,10 +16,12 @@ use crate::osv::{self, Endpoint, Verdict};
 use crate::policy::{Policy, same_name};
 use crate::registry::Registry;
 
+pub mod images;
 pub mod lockfiles;
 pub mod metadata;
 pub mod ranges;
 pub mod report;
+pub mod server;
 
 /// One thing found about a locked package.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,6 +70,8 @@ pub struct Report {
     pub delay_days: u32,
     /// Sorted by package, version, registry and rule.
     pub findings: Vec<Finding>,
+    /// Container images referenced without a digest: reported, not failed.
+    pub images: Vec<images::ImageRef>,
 }
 
 impl Report {
@@ -83,6 +87,8 @@ impl Report {
 pub enum AuditError {
     Osv(osv::OsvError),
     Metadata(metadata::MetaError),
+    /// Server mode: the server couldn't be asked, or its snapshot trusted.
+    Server(server::ServerError),
 }
 
 /// Audit `locked` (from `lockfiles` lockfiles) under the options' policy.
@@ -137,6 +143,7 @@ pub fn run(
         packages: packages.len(),
         delay_days: policy.delay_days,
         findings,
+        images: Vec::new(),
     })
 }
 
@@ -166,6 +173,47 @@ fn sources(locked: &[(Registry, LockfileEntry)], policy: &Policy) -> Vec<Finding
         }
     }
     out
+}
+
+/// Audit `locked` against a sluis server (E4-S10): what the server decided
+/// about every locked version, plus the checks that need nothing but the
+/// lockfile and the local policy (non-registry sources, dependency
+/// confusion, look-alikes). The advisories, the delay and the exclusions are
+/// the server's to judge: its answer includes them.
+#[mvl::partial]
+pub fn run_server(
+    locked: &[(Registry, LockfileEntry)],
+    lockfiles: usize,
+    policy: &Policy,
+    server: &server::Server,
+    follower: &crate::snapshot::Follower,
+) -> Result<Report, AuditError> {
+    let mut findings = sources(locked, policy);
+    findings.extend(confusion(locked, policy));
+    findings.extend(lookalikes(locked, policy));
+    findings.extend(server::check(server, follower, locked).map_err(AuditError::Server)?);
+    findings.sort_by(|a, b| {
+        (&a.name, &a.version, a.registry.name(), a.rule).cmp(&(
+            &b.name,
+            &b.version,
+            b.registry.name(),
+            b.rule,
+        ))
+    });
+    findings.dedup();
+    let mut packages: Vec<(&str, &str, &str)> = locked
+        .iter()
+        .map(|(r, e)| (r.name(), e.name.as_str(), e.version.as_str()))
+        .collect();
+    packages.sort();
+    packages.dedup();
+    Ok(Report {
+        lockfiles,
+        packages: packages.len(),
+        delay_days: policy.delay_days,
+        findings,
+        images: Vec::new(),
+    })
 }
 
 /// A locked name in an internal namespace that the lockfile records
@@ -331,6 +379,11 @@ fn fact(found: &metadata::MetaFinding) -> Finding {
             "missing",
             "the registry has no package by this name".to_string(),
             "check the name: a package the registry never heard of may be a substituted or private one".to_string(),
+        ),
+        Issue::UnhashedFormat(note) => (
+            "no-lock-hash",
+            format!("{note}; checked by name and version only"),
+            "use a lockfile that records the registry's hash to have it cross-checked".to_string(),
         ),
         Issue::NoLockHash => (
             "no-lock-hash",

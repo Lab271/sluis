@@ -80,6 +80,12 @@ npm's POST on loopback and asks the gate about each package, so the
 dependency list never goes to the public registry. Without data it fails
 (503) rather than report nothing.
 
+After each refresh the server **rescans** the artifacts it already
+released, for the packages whose advisories changed, and **recalls** one a
+new advisory now affects: kept, never served, and gone from the metadata.
+When the advisory is withdrawn, the next rescan releases it again (a recall
+by an administrator stays). `sluis server rescan` rescans everything now.
+
 The server fetches the data itself at start and every `osv-refresh-secs`
 (`server.toml`, one day by default; 0 turns it off, for a server that gets
 the data copied in). Without current data an artifact is held, not
