@@ -4,7 +4,7 @@
 
 A *sluis* is a Dutch canal lock: boats get in, but only through a chamber where the water level is checked and set before the next gate opens. sluis does that for packages. Every crate, npm package, wheel or Go module reaches your build through a quarantine where it's verified, then kept, before it's released downstream.
 
-> **Status: early.** MVP 2 is done (v0.2.0); the quarantine core of MVP 3 (the layers as `sluis server` and `sluis proxy`, the mirror, quarantine and signed artifact records) is on its way to a release. `sluis dev` passes cargo and npm traffic through all three layers to the real registries, verifies every crate and tarball against the hash its registry publishes before storing or serving it, and keeps a content-addressed cache that works offline after `sluis prefetch`. It answers only loopback requests that carry your per-user token. Next is M2, the gate: quarantine, the delay rule and the lockfile audit. See the [roadmap](#roadmap).
+> **Status: early.** MVP 3, the quarantine core, is done (v0.4.0): the layers run as `sluis server` and `sluis proxy`, with a mirror, quarantine and signed artifact records. MVP 2 was v0.2.0. `sluis dev` passes cargo and npm traffic through all three layers to the real registries, verifies every crate and tarball against the hash its registry publishes before storing or serving it, and keeps a content-addressed cache that works offline after `sluis prefetch`. It answers only loopback requests that carry your per-user token. Next is M2, the gate: quarantine, the delay rule and the lockfile audit. See the [roadmap](#roadmap).
 
 ## Why
 
