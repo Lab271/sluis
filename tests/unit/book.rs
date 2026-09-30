@@ -413,3 +413,70 @@ fn concurrent_changes_to_one_artifact_take_turns() {
     assert_eq!(final_record.revision, 9);
     assert_eq!(sidecars(&f.dir).len(), 1);
 }
+
+#[test]
+fn a_release_never_overwrites_a_recall_that_landed_meanwhile() {
+    let f = Fixture::new("book-race");
+    let (book, _) = f.open();
+    ok(book.write(&id("1.0.0"), draft("1.0.0", State::Released, Some(b"x"))));
+    // An administrator's process recalls it: the file changes under this book.
+    let (admin, _) = {
+        let mirror = ok(Mirror::open(f.dir.path().to_path_buf()));
+        ok(Book::open_for_admin(mirror, key(&f.dir), None))
+    };
+    ok(admin.set_state(&id("1.0.0"), State::Recalled, "malware"));
+    // A fetch that started before the recall now finishes: it may not lift it.
+    assert!(
+        book.write(&id("1.0.0"), draft("1.0.0", State::Released, Some(b"x")))
+            .is_err()
+    );
+    assert!(
+        book.write(&id("1.0.0"), draft("1.0.0", State::Quarantined, None))
+            .is_err()
+    );
+    assert_eq!(
+        book.record(&id("1.0.0")).map(|r| r.state),
+        Some(State::Recalled)
+    );
+    // An administrator can.
+    ok(book.set_state(&id("1.0.0"), State::Released, "reviewed"));
+    assert_eq!(
+        book.record(&id("1.0.0")).map(|r| r.state),
+        Some(State::Released)
+    );
+}
+
+#[test]
+fn a_release_by_hand_needs_bytes_that_were_kept() {
+    let f = Fixture::new("book-nobytes");
+    let (book, _) = f.open();
+    ok(book.write(&id("2.0.0"), draft("2.0.0", State::Quarantined, None)));
+    assert!(matches!(
+        book.set_state(&id("2.0.0"), State::Released, "x"),
+        Err(ChangeError::NoBytes)
+    ));
+    // Blocking it is fine.
+    ok(book.set_state(&id("2.0.0"), State::Blocked, "policy"));
+}
+
+#[test]
+fn an_untrusted_sidecar_is_kept_and_keeps_its_artifact_held() {
+    let f = Fixture::new("book-keep-untrusted");
+    let (book, _) = f.open();
+    ok(book.write(&id("1.0.0"), draft("1.0.0", State::Quarantined, None)));
+    ok(book.write(&id("1.0.0"), draft("1.0.0", State::Released, Some(b"a"))));
+    let path = book.sidecar_path(&Sha256::of(b"a"));
+    // A stale, validly signed copy sits elsewhere, the current one is damaged.
+    let good = ok(fs::read_to_string(&path));
+    let copy = f.dir.path().join("store/quarantine/copy.cdx.json");
+    ok(fs::write(&copy, &good));
+    ok(fs::write(&path, good.replace("test: released", "tampered")));
+    drop(book);
+    let (book, incidents) = f.open();
+    assert_eq!(incidents.len(), 1);
+    assert!(matches!(
+        book.standing(&id("1.0.0")),
+        Some(Standing::Untrusted(_))
+    ));
+    assert!(path.exists() && copy.exists(), "no evidence is deleted");
+}

@@ -53,8 +53,11 @@ pub struct Uplink {
     limits: Limits,
     protocol: u32,
     id: String,
-    /// The inode of the file being uploaded, and how far.
+    /// The inode of the file being uploaded, and how far. `turn` names this
+    /// file's turn: a new one at every switch, so an inode the filesystem
+    /// reuses for a later file never makes two batches look alike.
     inode: u64,
+    turn: String,
     offset: u64,
     /// Lines the server refused as invalid and that were skipped, with its
     /// reason; taken by [`Uplink::take_skipped`].
@@ -75,6 +78,7 @@ impl Uplink {
             protocol: PROTOCOL_VERSION,
             id: String::new(),
             inode: 0,
+            turn: String::new(),
             offset: 0,
             skipped: Vec::new(),
         };
@@ -91,6 +95,11 @@ impl Uplink {
                         _ => 0,
                     };
                     uplink.inode = number("inode");
+                    uplink.turn = state
+                        .get("turn")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string();
                     uplink.offset = number("offset");
                 }
             }
@@ -138,9 +147,46 @@ impl Uplink {
         let state = Value::Object(vec![
             ("id".to_string(), Value::String(self.id.clone())),
             ("inode".to_string(), Value::Number(self.inode as f64)),
+            ("turn".to_string(), Value::String(self.turn.clone())),
             ("offset".to_string(), Value::Number(self.offset as f64)),
         ]);
         write_atomic(&self.state_path(), state.to_json().as_bytes())
+    }
+
+    /// Start on the file with `inode`, from its beginning, under a new turn.
+    #[mvl::partial]
+    #[mvl::effect(Fs)]
+    fn switch_to(&mut self, inode: u64) -> Result<(), UplinkError> {
+        let mut bytes = [0u8; 4];
+        SystemRandom::new()
+            .fill(&mut bytes)
+            .map_err(|_| UplinkError::Local(io::Error::other("no system randomness")))?;
+        self.turn = crate::hash::to_hex(&bytes);
+        self.inode = inode;
+        self.offset = 0;
+        self.save().map_err(UplinkError::Local)
+    }
+
+    /// The oldest rotated file named after `after` (or, with `None`, the
+    /// oldest there is): the one to read next, with its inode. Rotated files
+    /// are named for their day, so name order is time order.
+    #[mvl::partial]
+    #[mvl::effect(Fs)]
+    fn next_rotated(&self, after: Option<&str>) -> io::Result<Option<u64>> {
+        let mut found: Vec<(String, u64)> = Vec::new();
+        for entry in fs::read_dir(&self.dir)? {
+            let entry = entry?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let rotated = ![name.starts_with("served-"), name.ends_with(".jsonl")].contains(&false);
+            if rotated {
+                found.push((name, entry.metadata()?.ino()));
+            }
+        }
+        found.sort();
+        Ok(found
+            .into_iter()
+            .find(|(name, _)| after.is_none_or(|a| name.as_str() > a))
+            .map(|(_, ino)| ino))
     }
 
     /// The rotated file (`served-<date>.jsonl`) with this inode, if there is
@@ -175,9 +221,7 @@ impl Uplink {
                 Err(e) => return Err(UplinkError::Local(e)),
             };
             if self.inode == 0 {
-                self.inode = live_inode;
-                self.offset = 0;
-                self.save().map_err(UplinkError::Local)?;
+                self.switch_to(live_inode)?;
             }
             let (file, rotated) = if self.inode == live_inode {
                 (live, false)
@@ -189,10 +233,9 @@ impl Uplink {
                     Some(path) => (path, true),
                     None => {
                         // The file we were reading is gone (deleted by
-                        // retention): what is left is in the live file.
-                        self.inode = live_inode;
-                        self.offset = 0;
-                        self.save().map_err(UplinkError::Local)?;
+                        // retention): on with the oldest that is left.
+                        let next = self.next_rotated(None).map_err(UplinkError::Local)?;
+                        self.switch_to(next.unwrap_or(live_inode))?;
                         continue;
                     }
                 }
@@ -202,10 +245,17 @@ impl Uplink {
                 if !rotated {
                     return Ok(sent);
                 }
-                // The rotated file is finished: on to the new one.
-                self.inode = live_inode;
-                self.offset = 0;
-                self.save().map_err(UplinkError::Local)?;
+                // The rotated file is finished: on to the next one, and after
+                // the last rotated one, the live file. Several rotations can
+                // have happened while the server was away.
+                let finished = file
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                let next = self
+                    .next_rotated(Some(&finished))
+                    .map_err(UplinkError::Local)?;
+                self.switch_to(next.unwrap_or(live_inode))?;
                 continue;
             }
             sent = sent.saturating_add(self.send_batches(&lines)?);
@@ -309,7 +359,10 @@ impl Uplink {
         }
         // The batch's identity: the file and where it starts. Sent again, it
         // is the same batch.
-        let key = format!("{}-{}-{}{key_suffix}", self.id, self.inode, self.offset);
+        let key = format!(
+            "{}-{}-{}-{}{key_suffix}",
+            self.id, self.turn, self.inode, self.offset
+        );
         let headers = with_authorization(
             &[
                 (PROTOCOL_HEADER.to_string(), self.protocol.to_string()),

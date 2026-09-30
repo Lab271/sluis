@@ -294,6 +294,8 @@ impl Gate {
         bytes: VerifiedBytes,
     ) -> Result<Vec<u8>, Response> {
         let what = describe(key);
+        // A recall may have landed while these bytes were fetched.
+        self.book.refresh(std::slice::from_ref(id));
         let released = match self.book.record(id) {
             Some(record) if record.state == State::Released => {
                 // What was released is what is being served again.
@@ -328,6 +330,10 @@ impl Gate {
                 reason: "integrity checked against the hash the registry publishes".to_string(),
             };
             if let Err(e) = self.book.write(id, draft) {
+                // Recalled or blocked while these bytes were being fetched.
+                if let Some(refusal) = self.withheld(registry, key, id) {
+                    return Err(refusal);
+                }
                 return Err(Refusal::unreachable(
                     "sluis gate",
                     "the artifact record",

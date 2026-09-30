@@ -82,7 +82,8 @@ pub fn npm_packument(body: &[u8], held: &[String]) -> Result<Vec<u8>, FilterErro
 }
 
 /// A dist-tag after held versions are gone: unchanged, moved to the highest
-/// release that remains, or dropped.
+/// version that remains at or below the one it pointed at (so a tag never
+/// jumps to a newer line than it was on), or dropped.
 #[mvl::total]
 fn retarget(
     tag: String,
@@ -90,24 +91,23 @@ fn retarget(
     is_held: &impl Fn(&str) -> bool,
     remaining: &[String],
 ) -> Option<(String, Value)> {
-    let held_target = target.as_str().is_some_and(is_held);
-    if !held_target {
+    let Some(held) = target.as_str().filter(|t| is_held(t)) else {
         return Some((tag, target));
-    }
-    highest(remaining).map(|v| (tag, Value::String(v)))
+    };
+    highest_below(remaining, held).map(|v| (tag, Value::String(v)))
 }
 
-/// The highest version by semver, preferring releases to pre-releases.
+/// The highest version by semver at or below `limit`, preferring releases to
+/// pre-releases; none if every remaining version is newer.
 #[mvl::total]
-fn highest(versions: &[String]) -> Option<String> {
-    let parsed = |v: &&String| Version::parse(v).map(|p| (p, v.contains('-')));
+fn highest_below(versions: &[String], limit: &str) -> Option<String> {
+    let ceiling = Version::parse(limit)?;
     let best = |pre: bool| {
         versions
             .iter()
             .filter_map(|v| {
-                parsed(&v)
-                    .filter(|(_, p)| *p == pre)
-                    .map(|(p, _)| (p, v.clone()))
+                let parsed = Version::parse(v)?;
+                (v.contains('-') == pre && parsed <= ceiling).then(|| (parsed, v.clone()))
             })
             .max_by(|a, b| a.0.cmp(&b.0))
             .map(|(_, v)| v)

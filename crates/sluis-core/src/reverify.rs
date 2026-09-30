@@ -106,7 +106,7 @@ pub fn run(book: &Book, rate_bytes_per_sec: u64) -> io::Result<Report> {
         let Some(reason) = reason else { continue };
         book.discard(&expected)?;
         let purl = record.purl();
-        book.write(
+        let written = book.write(
             &id,
             Draft {
                 sluis_sha256: Some(expected),
@@ -117,7 +117,11 @@ pub fn run(book: &Book, rate_bytes_per_sec: u64) -> io::Result<Report> {
                 state: State::Quarantined,
                 reason: reason.clone(),
             },
-        )?;
+        );
+        // Recalled or blocked meanwhile: that stands, and is stricter.
+        if written.is_err() {
+            continue;
+        }
         book.note_incident(&format!("{purl}: {reason}"), "quarantined, bytes dropped");
         report.failed.push((purl, reason));
     }

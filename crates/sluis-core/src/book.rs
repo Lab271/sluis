@@ -69,6 +69,8 @@ pub struct Draft {
 pub enum ChangeError {
     /// No trusted record for the artifact.
     Unknown,
+    /// A release by hand of an artifact whose bytes were never kept.
+    NoBytes,
     /// The change couldn't be written.
     Io(io::Error),
 }
@@ -93,6 +95,8 @@ fn stamp_of(path: &Path) -> Option<Stamp> {
 
 /// The book.
 pub struct Book {
+    /// Whether this process is the server, which owns leftover temp files.
+    clean_temps: bool,
     mirror: Mirror,
     key: ServerKey,
     decisions: Option<Arc<JsonlLog>>,
@@ -121,8 +125,33 @@ impl Book {
         key: ServerKey,
         decisions: Option<Arc<JsonlLog>>,
     ) -> io::Result<(Book, Vec<Incident>)> {
+        Book::open_as(mirror, key, decisions, true)
+    }
+
+    /// [`Book::open`] for a process that is not the server (an administrator's
+    /// command): it leaves alone the temp files of writes in progress, which
+    /// belong to the running server.
+    #[mvl::partial]
+    #[mvl::effect(Fs)]
+    pub fn open_for_admin(
+        mirror: Mirror,
+        key: ServerKey,
+        decisions: Option<Arc<JsonlLog>>,
+    ) -> io::Result<(Book, Vec<Incident>)> {
+        Book::open_as(mirror, key, decisions, false)
+    }
+
+    #[mvl::partial]
+    #[mvl::effect(Fs)]
+    fn open_as(
+        mirror: Mirror,
+        key: ServerKey,
+        decisions: Option<Arc<JsonlLog>>,
+        clean_temps: bool,
+    ) -> io::Result<(Book, Vec<Incident>)> {
         create_private_dir(&quarantine_dir(&mirror))?;
         let book = Book {
+            clean_temps,
             mirror,
             key,
             decisions,
@@ -228,30 +257,39 @@ impl Book {
         let Ok(mut entries) = self.entries.lock() else {
             return;
         };
+        // An untrusted sidecar keeps its artifact held: a valid record found
+        // elsewhere doesn't lift that, and neither file is deleted.
         let newer = match entries.get(&id) {
+            None => Some(true),
             Some(Entry {
                 standing: Standing::Trusted(existing),
                 ..
-            }) => existing.revision < record.revision,
-            _ => true,
+            }) => Some(existing.revision < record.revision),
+            Some(Entry {
+                standing: Standing::Untrusted(_),
+                ..
+            }) => None,
         };
-        if newer {
-            if let Some(old) = entries.insert(
-                id,
-                Entry {
-                    standing: Standing::Trusted(record),
-                    stamp: stamp_of(&path),
-                    path,
-                },
-            ) {
-                match remove_if_present(&old.path) {
-                    Ok(()) | Err(_) => {}
+        match newer {
+            Some(true) => {
+                if let Some(old) = entries.insert(
+                    id,
+                    Entry {
+                        standing: Standing::Trusted(record),
+                        stamp: stamp_of(&path),
+                        path,
+                    },
+                ) {
+                    match remove_if_present(&old.path) {
+                        Ok(()) | Err(_) => {}
+                    }
                 }
             }
-        } else {
-            match remove_if_present(&path) {
+            // An older duplicate of a record we hold.
+            Some(false) => match remove_if_present(&path) {
                 Ok(()) | Err(_) => {}
-            }
+            },
+            None => {}
         }
     }
 
@@ -273,8 +311,11 @@ impl Book {
                     dirs.push(path);
                 } else if is_temp_name(&name) {
                     // A write that didn't finish: the sidecar it was
-                    // replacing is still there, whole.
-                    remove_if_present(&path)?;
+                    // replacing is still there, whole. Only the server
+                    // clears them: elsewhere they may be in progress.
+                    if self.clean_temps {
+                        remove_if_present(&path)?;
+                    }
                 } else if name.ends_with(".cdx.json") {
                     found.push(path);
                 }
@@ -320,9 +361,12 @@ impl Book {
                     );
                 }
                 // Removed by hand: the artifact is unknown again.
-                Err(_) => {
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {
                     entries.remove(id);
                 }
+                // A read that failed for another reason (too many open
+                // files, say) says nothing about the record: keep what we know.
+                Err(_) => {}
             }
         }
     }
@@ -470,11 +514,32 @@ impl Book {
     #[mvl::partial]
     #[mvl::effect(Fs)]
     pub fn write(&self, id: &Id, draft: Draft) -> io::Result<Record> {
+        self.write_as(id, draft, false)
+    }
+
+    /// [`Book::write`]; `admin` says an administrator asked, who may lift a
+    /// recall or a block. Anything else (a release after verification, a
+    /// quarantine after a failed re-check) never overwrites one: a recall
+    /// that lands while a fetch is in flight stays.
+    #[mvl::partial]
+    #[mvl::effect(Fs)]
+    fn write_as(&self, id: &Id, draft: Draft, admin: bool) -> io::Result<Record> {
         let lock = self.lock_for(id);
         let _turn = lock
             .lock()
             .map_err(|_| io::Error::other("the artifact's lock is poisoned"))?;
+        // What is on disk now, not what the index remembers.
+        self.refresh(std::slice::from_ref(id));
         let previous = self.record(id);
+        let withdrawn = previous
+            .as_ref()
+            .is_some_and(|p| matches!(p.state, State::Recalled | State::Blocked));
+        let lifting = matches!(draft.state, State::Released | State::Quarantined);
+        if let (true, true, false) = (withdrawn, lifting, admin) {
+            return Err(io::Error::other(
+                "the artifact was recalled or blocked meanwhile; only an administrator lifts that",
+            ));
+        }
         let now = (self.clock)();
         let record = Record {
             registry: id.0,
@@ -529,7 +594,12 @@ impl Book {
     #[mvl::effect(Fs)]
     pub fn set_state(&self, id: &Id, state: State, reason: &str) -> Result<Record, ChangeError> {
         let record = self.record(id).ok_or(ChangeError::Unknown)?;
-        self.write(
+        if let (State::Released, None) = (state, &record.sluis_sha256) {
+            // No bytes were kept: it is released by being fetched again and
+            // verified, not by a word.
+            return Err(ChangeError::NoBytes);
+        }
+        self.write_as(
             id,
             Draft {
                 sluis_sha256: record.sluis_sha256,
@@ -540,6 +610,7 @@ impl Book {
                 state,
                 reason: reason.to_string(),
             },
+            true,
         )
         .map_err(ChangeError::Io)
     }

@@ -244,3 +244,31 @@ fn batches_are_bounded_and_a_damaged_line_does_not_block_the_rest() {
     assert!(!received(&plane).iter().any(|l| l == "not json"));
     assert_eq!(ok(uplink.tick()), 0);
 }
+
+#[test]
+fn several_rotations_while_the_server_was_away_are_all_uploaded_in_order() {
+    let server = TempDir::new("uplink-multi-server");
+    let (addr, plane) = control_plane(server.path().to_path_buf());
+    let dir = TempDir::new("uplink-multi-client");
+    let log = ok(JsonlLog::open(dir.path(), "served", SyncPolicy::Every));
+    let mut uplink = ok(Uplink::open(dir.path(), addr, "token".to_string()));
+    ok(log.append_at(START + 5, entry(0)));
+    assert_eq!(ok(uplink.tick()), 1);
+    // Three days pass with nothing uploaded, a file per day.
+    for day in 1..=3usize {
+        ok(log.append_at(START + day as i64 * DAY + 5, entry(day)));
+        ok(log.append_at(START + day as i64 * DAY + 6, entry(day * 10)));
+    }
+    assert_eq!(ok(uplink.tick()), 6);
+    let ns: Vec<String> = received(&plane)
+        .iter()
+        .map(|l| {
+            l.split("\"n\":")
+                .nth(1)
+                .unwrap_or("")
+                .trim_end_matches('}')
+                .to_string()
+        })
+        .collect();
+    assert_eq!(ns, ["0", "1", "10", "2", "20", "3", "30"]);
+}

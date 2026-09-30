@@ -180,8 +180,18 @@ impl ControlPlane {
             ));
         }
         let mut log = open_append(&self.received_path())?;
-        log.write_all(batch.as_bytes())?;
-        log.sync_all()
+        let before = log.metadata()?.len();
+        let written = log
+            .write_all(batch.as_bytes())
+            .and_then(|()| log.sync_all());
+        if written.is_err() {
+            // A batch that failed part-way is taken back out: the retry
+            // stores it whole, and the file never holds two copies.
+            match log.set_len(before) {
+                Ok(()) | Err(_) => {}
+            }
+        }
+        written
     }
 }
 

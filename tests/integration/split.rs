@@ -112,6 +112,14 @@ fn server_and_proxy_reject_bad_arguments() {
         &["server", "--bogus"],
         &["proxy"],
         &["proxy", "--server", "https://127.0.0.1:1"],
+        &["proxy", "--server", "http://server.example:7272"],
+        &[
+            "proxy",
+            "--server",
+            "http://127.0.0.1:1",
+            "--control",
+            "http://server.example:1",
+        ],
         &["proxy", "--server", "http://127.0.0.1:1", "--bogus"],
     ] {
         let out = ok(Command::new(env!("CARGO_BIN_EXE_sluis"))

@@ -77,7 +77,7 @@ fn change(action: &str, args: &[String]) -> Result<(), (String, i32)> {
             2,
         )
     })?;
-    let (book, _) = open_book().map_err(|e| (e, 1))?;
+    let (book, _) = open_book(true).map_err(|e| (e, 1))?;
     match book.set_state(&id, state, reason.unwrap_or(default_reason)) {
         Ok(record) => {
             println!(
@@ -92,6 +92,12 @@ fn change(action: &str, args: &[String]) -> Result<(), (String, i32)> {
         Err(ChangeError::Unknown) => Err((
             format!(
                 "the server has no record of {purl}; an artifact is recorded when it is first fetched"
+            ),
+            1,
+        )),
+        Err(ChangeError::NoBytes) => Err((
+            format!(
+                "{purl} was refused and no bytes were kept; it is released when it is fetched again and verifies"
             ),
             1,
         )),
@@ -115,7 +121,7 @@ fn verify(args: &[String]) -> Result<i32, (String, i32)> {
             )
         })?;
     let config = ServerConfig::load(&config_path).map_err(|e| (e, 1))?;
-    let (book, _) = open_book().map_err(|e| (e, 1))?;
+    let (book, _) = open_book(true).map_err(|e| (e, 1))?;
     let report = reverify::run(&book, config.verify_rate_bytes_per_sec)
         .map_err(|e| (format!("re-verification failed: {e}"), 1))?;
     println!(

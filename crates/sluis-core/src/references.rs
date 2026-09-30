@@ -212,6 +212,10 @@ impl References {
             return;
         };
         if let Ok(mut map) = self.0.lock() {
+            // Metadata is the authority for its own package: a version it no
+            // longer lists (held, recalled, unpublished) is no longer a
+            // reference, so nothing cached for it is served.
+            map.retain(|(r, p, _), _| !(*r == registry && *p == package));
             for (artifact, native) in entries {
                 map.insert((registry, package.clone(), artifact), native);
             }

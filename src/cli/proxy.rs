@@ -42,6 +42,12 @@ fn parse_server(flag: &str, value: &str) -> Result<LayerAddr, String> {
             "{flag}: https:// arrives with mTLS in E8; use http:// on loopback: {value}"
         ));
     }
+    // The per-user token travels in the clear until E8 brings mTLS.
+    if !matches!(origin.host.as_str(), "127.0.0.1" | "localhost" | "::1") {
+        return Err(format!(
+            "{flag}: must be a loopback address until E8 brings mTLS: {value}"
+        ));
+    }
     Ok(LayerAddr {
         host: origin.host,
         port: origin.port,

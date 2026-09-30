@@ -110,3 +110,36 @@ fn saves_and_loads_references_skipping_bad_lines() {
     );
     ok(fs::remove_dir_all(&dir));
 }
+
+#[test]
+fn metadata_that_no_longer_lists_a_version_drops_its_reference() {
+    use sluis_core::references::References;
+    use sluis_core::registry::Registry;
+    let refs = References::default();
+    let index = |versions: &[(&str, &str)]| {
+        versions
+            .iter()
+            .map(|(v, c)| {
+                format!(
+                    "{{\"name\":\"x\",\"vers\":\"{v}\",\"cksum\":\"{}\"}}\n",
+                    c.repeat(64)
+                )
+            })
+            .collect::<String>()
+    };
+    refs.observe(
+        Registry::Cargo,
+        "/index/1/x",
+        index(&[("1.0.0", "a"), ("1.1.0", "b")]).as_bytes(),
+    );
+    let key = |v: &str| (Registry::Cargo, "x".to_string(), v.to_string());
+    assert!(refs.lookup(&key("1.0.0")).is_some() && refs.lookup(&key("1.1.0")).is_some());
+    // 1.1.0 was recalled: the metadata leaves it out, and it is no longer served.
+    refs.observe(
+        Registry::Cargo,
+        "/index/1/x",
+        index(&[("1.0.0", "a")]).as_bytes(),
+    );
+    assert!(refs.lookup(&key("1.0.0")).is_some());
+    assert!(refs.lookup(&key("1.1.0")).is_none());
+}

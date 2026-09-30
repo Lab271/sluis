@@ -137,7 +137,7 @@ pub fn spawn_layers_1_and_2(
     use sluis_core::gate::{Gate, INCIDENT_HEADER};
     use sluis_core::guard::Guard;
     use sluis_core::upstream::{REMOVED_HEADER, REMOVED_NEW_HEADER};
-    let (book, mirror) = open_book()?;
+    let (book, mirror) = open_book(false)?;
     let upstream = upstream.with_mirror(mirror);
     let guard = Guard::new(token.clone());
     let layer1_addr = local(&layer1)?;
@@ -205,7 +205,9 @@ pub fn spawn_control_plane(
 /// held (spec 002, Req 6).
 #[mvl::partial]
 #[mvl::effect(Console, Fs)]
-pub fn open_book() -> Result<
+pub fn open_book(
+    admin: bool,
+) -> Result<
     (
         std::sync::Arc<sluis_core::book::Book>,
         sluis_core::mirror::Mirror,
@@ -227,8 +229,12 @@ pub fn open_book() -> Result<
         JsonlLog::open(&log_dir, "decisions", SyncPolicy::Every)
             .map_err(|e| format!("cannot open decisions.jsonl: {e}"))?,
     );
-    let (book, incidents) = Book::open(mirror.clone(), key, Some(decisions))
-        .map_err(|e| format!("cannot read the artifact records: {e}"))?;
+    let opened = if admin {
+        Book::open_for_admin(mirror.clone(), key, Some(decisions))
+    } else {
+        Book::open(mirror.clone(), key, Some(decisions))
+    };
+    let (book, incidents) = opened.map_err(|e| format!("cannot read the artifact records: {e}"))?;
     for incident in &incidents {
         println!(
             "INTEGRITY INCIDENT: the record {} can't be trusted: {}; its artifact stays held",

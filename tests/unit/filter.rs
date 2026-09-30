@@ -81,12 +81,21 @@ fn a_tag_with_nothing_left_to_point_at_goes() {
 }
 
 #[test]
-fn only_prereleases_left_means_the_tag_points_at_the_highest_of_them() {
+fn a_tag_never_jumps_to_a_newer_line_than_it_was_on() {
+    // latest pointed at 2.0.0; everything at or below it is held: the tag
+    // goes, rather than moving up to the 3.0 pre-release.
     let doc = ok(json::parse(&ok(npm_packument(
         &packument(),
         &held(&["1.0.0", "1.5.0", "2.0.0"]),
     ))));
-    assert_eq!(tag(&doc, "latest").as_deref(), Some("3.0.0-beta.1"));
+    assert_eq!(tag(&doc, "latest"), None);
+    assert_eq!(tag(&doc, "next").as_deref(), Some("3.0.0-beta.1"));
+    // A release is preferred to a pre-release at or below the held version.
+    let doc = ok(json::parse(&ok(npm_packument(
+        &packument(),
+        &held(&["3.0.0-beta.1"]),
+    ))));
+    assert_eq!(tag(&doc, "next").as_deref(), Some("2.0.0"));
 }
 
 #[test]
