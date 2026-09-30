@@ -56,8 +56,15 @@ pub fn state_dir() -> Option<PathBuf> {
     .map(|p| p.join("sluis"))
 }
 
+/// Where the append-only logs live: `$XDG_STATE_HOME/sluis/log` (ADR-0012).
+#[mvl::total]
+pub fn log_dir() -> Option<PathBuf> {
+    state_dir().map(|p| p.join("log"))
+}
+
 /// `$XDG_DATA_HOME/sluis` (default `~/.local/share/sluis`): credentials, mode
-/// 0600 unless the OS keychain is used.
+/// 0600 unless the OS keychain is used, and the server's retained data (its
+/// store, upstream metadata and keys, ADR-0012).
 #[mvl::total]
 pub fn credentials_dir() -> Option<PathBuf> {
     pick(

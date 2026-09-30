@@ -96,6 +96,20 @@ pub fn post_json_plain(
 }
 
 /// One request and its response, over TLS if `tls` is given.
+/// A `POST` of `body` (JSON lines or JSON) over plain HTTP with extra
+/// `headers`: for the calls between sluis's own layers.
+#[mvl::partial]
+pub fn post_plain(
+    host: &str,
+    port: u16,
+    path: &str,
+    headers: &[(String, String)],
+    body: &[u8],
+    limits: &Limits,
+) -> Result<Response, FetchError> {
+    exchange(None, "POST", host, port, path, headers, body, limits)
+}
+
 #[mvl::partial]
 #[allow(clippy::too_many_arguments)]
 fn exchange(

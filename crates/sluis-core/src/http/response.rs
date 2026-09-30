@@ -176,6 +176,17 @@ fn read_to_close<R: Read>(reader: &mut R, max_body_bytes: usize) -> io::Result<V
 /// Write a response with `Content-Length` and `Connection: close`.
 #[mvl::partial]
 pub fn write_response<W: Write>(writer: &mut W, response: &Response) -> io::Result<()> {
+    write_response_as(writer, response, true)
+}
+
+/// Write `response`; with `include_body` false only the head (a `HEAD`
+/// request's answer), still with the `Content-Length` the body would have.
+#[mvl::partial]
+pub fn write_response_as<W: Write>(
+    writer: &mut W,
+    response: &Response,
+    include_body: bool,
+) -> io::Result<()> {
     let mut head = format!("HTTP/1.1 {} {}\r\n", response.status, response.reason);
     for (k, v) in &response.headers {
         head.push_str(&format!("{k}: {v}\r\n"));
@@ -185,7 +196,9 @@ pub fn write_response<W: Write>(writer: &mut W, response: &Response) -> io::Resu
         response.body.len()
     ));
     writer.write_all(head.as_bytes())?;
-    writer.write_all(&response.body)?;
+    if include_body {
+        writer.write_all(&response.body)?;
+    }
     writer.flush()
 }
 

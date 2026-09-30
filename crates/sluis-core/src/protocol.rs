@@ -73,7 +73,7 @@ pub struct LayerAddr {
     pub port: u16,
 }
 
-/// The data plane is read-only (ADR-0008): refuse anything but `GET`.
+/// Layers 1 and 2 answer the layer in front of them with `GET` only.
 #[mvl::total]
 pub fn require_get(request: &RequestHead) -> Result<(), Response> {
     if request.method == "GET" {
@@ -84,6 +84,20 @@ pub fn require_get(request: &RequestHead) -> Result<(), Response> {
             request.method
         ))
         .into_response())
+    }
+}
+
+/// The data plane is read-only (ADR-0008): layer 3 answers `GET` and `HEAD`
+/// and refuses every other method, so no request from a package manager
+/// changes anything.
+#[mvl::total]
+pub fn require_read(request: &RequestHead) -> Result<(), Response> {
+    match request.method.as_str() {
+        "GET" | "HEAD" => Ok(()),
+        other => Err(Refusal::method_not_allowed(format!(
+            "sluis: {other} is not served here; the data plane only answers GET and HEAD\n"
+        ))
+        .into_response()),
     }
 }
 
@@ -144,5 +158,41 @@ pub fn pass_back(upstream: Response) -> Response {
     Response {
         headers,
         ..upstream
+    }
+}
+
+/// Whether a `Content-Type` value names an HTML document.
+#[mvl::total]
+fn is_html(content_type: &str) -> bool {
+    let mime = content_type
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    matches!(mime.as_str(), "text/html" | "application/xhtml+xml")
+}
+
+/// The data plane's last step (ADR-0008): a response sets no cookies and is
+/// never HTML, whatever a registry sent. An HTML body (an error page from a
+/// proxy in front of a registry, say) is relabelled plain text, and browsers
+/// are told not to sniff it back into HTML.
+#[mvl::total]
+pub fn harden_data_plane(response: Response) -> Response {
+    let mut headers: Vec<(String, String)> = response
+        .headers
+        .into_iter()
+        .filter(|(k, _)| !k.eq_ignore_ascii_case("set-cookie"))
+        .map(
+            |(k, v)| match (k.eq_ignore_ascii_case("content-type"), is_html(&v)) {
+                (true, true) => (k, "text/plain; charset=utf-8".to_string()),
+                _ => (k, v),
+            },
+        )
+        .collect();
+    headers.push(("X-Content-Type-Options".to_string(), "nosniff".to_string()));
+    Response {
+        headers,
+        ..response
     }
 }

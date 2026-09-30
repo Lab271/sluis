@@ -14,7 +14,9 @@ use crate::http::client::fetch_plain;
 use crate::http::request::RequestHead;
 use crate::http::response::Response;
 use crate::model::NativeHash;
-use crate::protocol::{LayerAddr, PROTOCOL_VERSION, for_client, forward_headers_as, require_get};
+use crate::protocol::{
+    LayerAddr, PROTOCOL_VERSION, for_client, forward_headers_as, harden_data_plane, require_read,
+};
 use crate::references::{ArtifactKey, References, artifact_key, describe};
 use crate::refusal::Refusal;
 use crate::registry::Registry;
@@ -109,13 +111,19 @@ impl Downstream {
     /// everything else through the gate.
     #[mvl::partial]
     pub fn handle(&self, request: RequestHead) -> Response {
+        harden_data_plane(self.respond(request))
+    }
+
+    /// [`Downstream::handle`] before the data plane's last step.
+    #[mvl::partial]
+    fn respond(&self, request: RequestHead) -> Response {
         if let Some(guard) = &self.guard {
             let registry = Registry::from_path(&request.path).map(|(r, _)| r);
             if let Err(refusal) = guard.check(&request, registry) {
                 return refusal;
             }
         }
-        if let Err(refusal) = require_get(&request) {
+        if let Err(refusal) = require_read(&request) {
             return refusal;
         }
         let Some((registry, rest)) = Registry::from_path(&request.path) else {

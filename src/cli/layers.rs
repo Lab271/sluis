@@ -5,7 +5,7 @@
 use sluis_core::dirs;
 use sluis_core::downstream::{CACHE_HEADER, Downstream, STORE_ERROR_HEADER};
 use sluis_core::http::Limits;
-use sluis_core::http::server::serve;
+use sluis_core::http::server::{serve, serve_requests};
 use sluis_core::protocol::LayerAddr;
 use sluis_core::upstream::Origin;
 use std::io::Write;
@@ -163,4 +163,25 @@ pub fn spawn_layers_1_and_2(
         })
     });
     Ok(())
+}
+
+/// Serve the control plane on `listener`: machine calls only, with its own
+/// limits and its own threads (ADR-0008), behind the same token and Host
+/// check as every layer.
+#[mvl::partial]
+#[mvl::effect(Console)]
+pub fn spawn_control_plane(
+    listener: TcpListener,
+    token: String,
+    plane: sluis_core::control::ControlPlane,
+) {
+    let guard = sluis_core::guard::Guard::new(token);
+    std::thread::spawn(move || {
+        serve_requests(listener, Limits::control(), move |req| {
+            match guard.check(&req.head, None) {
+                Ok(()) => plane.handle(req),
+                Err(refusal) => refusal,
+            }
+        })
+    });
 }

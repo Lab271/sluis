@@ -17,6 +17,9 @@ pub struct Limits {
     pub io_timeout: Duration,
     /// How long a whole upstream exchange may take.
     pub total_timeout: Duration,
+    /// How many connections a listener serves at once; further ones get a
+    /// quick `503`, so a flood on one listener can't exhaust the machine.
+    pub max_connections: usize,
 }
 
 impl Limits {
@@ -31,6 +34,21 @@ impl Limits {
             connect_timeout: Duration::from_secs(5),
             io_timeout: Duration::from_secs(10),
             total_timeout: Duration::from_secs(120),
+            max_connections: 256,
+        }
+    }
+
+    /// The limits of the control plane (ADR-0008): machine calls only, so a
+    /// small body, short timeouts and few connections. Independent of the
+    /// data plane's limits, so a flood on one doesn't starve the other.
+    #[mvl::total]
+    pub fn control() -> Limits {
+        Limits {
+            max_body_bytes: 1024 * 1024,
+            io_timeout: Duration::from_secs(5),
+            total_timeout: Duration::from_secs(30),
+            max_connections: 8,
+            ..Limits::standard()
         }
     }
 }

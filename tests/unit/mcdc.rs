@@ -30,7 +30,7 @@ fn err<T, E>(r: Result<T, E>) -> E {
     }
 }
 
-// == downstream_handle_12259b4c: registry == Cargo && route(rest) == Config ==
+// == downstream_respond_12259b4c: registry == Cargo && route(rest) == Config ==
 
 fn closed_port() -> LayerAddr {
     let port = ok(ok(TcpListener::bind("127.0.0.1:0")).local_addr()).port();
@@ -60,7 +60,7 @@ fn get(path: &str) -> sluis_core::http::request::RequestHead {
     non_snake_case,
     reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
 )]
-fn mcdc__downstream_handle_12259b4c__v1_cargo_and_config() {
+fn mcdc__downstream_respond_12259b4c__v1_cargo_and_config() {
     let r = Downstream::in_front_of(closed_port(), public(), Limits::standard())
         .handle(get("/cargo/index/config.json"));
     assert_eq!(r.status, 200);
@@ -71,7 +71,7 @@ fn mcdc__downstream_handle_12259b4c__v1_cargo_and_config() {
     non_snake_case,
     reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
 )]
-fn mcdc__downstream_handle_12259b4c__v2_cargo_but_not_config() {
+fn mcdc__downstream_respond_12259b4c__v2_cargo_but_not_config() {
     let r = Downstream::in_front_of(closed_port(), public(), Limits::standard())
         .handle(get("/cargo/index/it/oa/itoa"));
     assert_eq!(r.status, 502, "falls through to the (unreachable) gate");
@@ -82,7 +82,7 @@ fn mcdc__downstream_handle_12259b4c__v2_cargo_but_not_config() {
     non_snake_case,
     reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
 )]
-fn mcdc__downstream_handle_12259b4c__v3_not_cargo() {
+fn mcdc__downstream_respond_12259b4c__v3_not_cargo() {
     let r =
         Downstream::in_front_of(closed_port(), public(), Limits::standard()).handle(get("/npm/ms"));
     assert_eq!(r.status, 502, "falls through to the (unreachable) gate");

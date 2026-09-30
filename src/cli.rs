@@ -16,7 +16,8 @@ const USAGE: &str = "usage: sluis <command>
 commands:
   dev        run all three layers in one process (--port 7271, --upstream REGISTRY=URL,
              --offline to serve only the cache)
-  server     run layers 1 and 2 (--listen 127.0.0.1:7272, --upstream REGISTRY=URL)
+  server     run layers 1 and 2 (--listen 127.0.0.1:7272, --control 127.0.0.1:7273,
+             --upstream REGISTRY=URL)
   proxy      run layer 3 in front of a server (--server http://127.0.0.1:7272,
              --port 7271, --offline to serve only the cache)
   prefetch   cache a project's locked artifacts through sluis dev, for offline builds

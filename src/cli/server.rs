@@ -3,7 +3,11 @@
 //! layer 1 listens on a free loopback port only the gate uses. Plain HTTP
 //! over loopback until E8.
 
-use super::layers::{fail, listen, local, open_token, spawn_layers_1_and_2, warn_plaintext};
+use super::layers::{
+    fail, listen, local, open_token, spawn_control_plane, spawn_layers_1_and_2, warn_plaintext,
+};
+use sluis_core::control::ControlPlane;
+use sluis_core::dirs;
 use sluis_core::http::Limits;
 use sluis_core::http::tls::TlsClient;
 use sluis_core::registry::Registry;
@@ -12,25 +16,27 @@ use sluis_core::upstream::{Origin, Upstream};
 /// Options for `sluis server`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Options {
-    /// The loopback address the gate listens on.
+    /// The loopback address the gate listens on (the data plane).
     pub listen: (String, u16),
+    /// The loopback address of the control plane (ADR-0008).
+    pub control: (String, u16),
     /// Registries pointed at another origin (`--upstream cargo=http://...`).
     pub origins: Vec<(Registry, Origin)>,
 }
 
 /// Split `HOST:PORT`.
 #[mvl::total]
-fn parse_listen(value: &str) -> Result<(String, u16), String> {
+fn parse_listen(flag: &str, value: &str) -> Result<(String, u16), String> {
     let (host, port) = value
         .rsplit_once(':')
-        .ok_or_else(|| format!("--listen needs HOST:PORT, got {value}"))?;
+        .ok_or_else(|| format!("{flag} needs HOST:PORT, got {value}"))?;
     let port = port
         .parse::<u16>()
-        .map_err(|_| format!("invalid port in --listen: {value}"))?;
+        .map_err(|_| format!("invalid port in {flag}: {value}"))?;
     match host {
         "127.0.0.1" | "localhost" => Ok((host.to_string(), port)),
         _ => Err(format!(
-            "--listen must be a loopback address until E8 brings mTLS: {value}"
+            "{flag} must be a loopback address until E8 brings mTLS: {value}"
         )),
     }
 }
@@ -40,12 +46,14 @@ fn parse_listen(value: &str) -> Result<(String, u16), String> {
 pub fn parse_options(args: &[String]) -> Result<Options, String> {
     let mut options = Options {
         listen: ("127.0.0.1".to_string(), 7272),
+        control: ("127.0.0.1".to_string(), 7273),
         origins: Vec::new(),
     };
     let mut awaiting: Option<&str> = None;
     for arg in args {
         match awaiting.take() {
-            Some("--listen") => options.listen = parse_listen(arg)?,
+            Some("--listen") => options.listen = parse_listen("--listen", arg)?,
+            Some("--control") => options.control = parse_listen("--control", arg)?,
             Some(_) => {
                 let (name, url) = arg
                     .split_once('=')
@@ -55,7 +63,7 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
                 options.origins.push((registry, Origin::parse(url)?));
             }
             None => match arg.as_str() {
-                flag @ ("--listen" | "--upstream") => awaiting = Some(flag),
+                flag @ ("--listen" | "--control" | "--upstream") => awaiting = Some(flag),
                 other => return Err(format!("unknown argument for server: {other}")),
             },
         }
@@ -99,6 +107,13 @@ fn start(options: &Options) -> Result<(), String> {
     let layer2_addr = local(&layer2)?;
     let layer1 = listen("127.0.0.1", 0)?;
     let layer1_addr = local(&layer1)?;
+    let control = listen(&options.control.0, options.control.1)?;
+    let control_addr = local(&control)?;
+    let received = dirs::log_dir()
+        .ok_or_else(|| "$HOME is not set; no place for the logs".to_string())?
+        .join("received");
+    let plane = ControlPlane::open(received.clone())
+        .map_err(|e| format!("cannot open {}: {e}", received.display()))?;
 
     println!("sluis server {}", sluis_core::VERSION);
     for registry in Registry::ALL {
@@ -108,10 +123,16 @@ fn start(options: &Options) -> Result<(), String> {
             upstream.origin(registry).url()
         );
     }
+    // Before the server line: tests wait for that one, and read this one too.
+    println!(
+        "  control: on http://{}:{}",
+        control_addr.host, control_addr.port
+    );
     println!(
         "  server: 2 on http://{}:{}, 1 on :{}",
         layer2_addr.host, layer2_addr.port, layer1_addr.port
     );
+    spawn_control_plane(control, token.clone(), plane);
     spawn_layers_1_and_2(upstream, token, limits, layer1, layer2)?;
     // The layers run in their own threads; this one only keeps the process up.
     loop {

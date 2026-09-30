@@ -8,6 +8,7 @@
 
 pub mod audit;
 pub mod dirs;
+pub mod fsutil;
 pub mod guard;
 pub mod hash;
 pub mod http;
@@ -28,6 +29,8 @@ pub mod toml;
 pub mod verified;
 pub mod zip;
 
+#[cfg(feature = "gate")]
+pub mod control;
 #[cfg(feature = "downstream")]
 pub mod downstream;
 #[cfg(feature = "gate")]

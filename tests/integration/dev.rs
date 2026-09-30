@@ -323,6 +323,8 @@ fn spawn_split(dev: &Command, log: Arc<Mutex<Vec<String>>>) -> Spawned {
         "server".to_string(),
         "--listen".into(),
         "127.0.0.1:0".into(),
+        "--control".into(),
+        "127.0.0.1:0".into(),
     ];
     let mut proxy_args = vec!["proxy".to_string()];
     let mut iter = args.iter();
@@ -395,6 +397,8 @@ pub(crate) fn spawn_server(xdg: &XdgSandbox, extra: &[String]) -> Spawned {
     let mut args = vec![
         "server".to_string(),
         "--listen".to_string(),
+        "127.0.0.1:0".to_string(),
+        "--control".to_string(),
         "127.0.0.1:0".to_string(),
     ];
     args.extend_from_slice(extra);
@@ -502,4 +506,14 @@ fn sluis_dev_rejects_bad_arguments() {
         assert_eq!(out.status.code(), Some(2), "args {args:?}");
         assert!(String::from_utf8_lossy(&out.stderr).starts_with("sluis dev: "));
     }
+}
+
+/// The control-plane port a `sluis server` announced (`  control: on
+/// http://127.0.0.1:P`), from its startup log.
+pub(crate) fn control_port(server: &Spawned) -> u16 {
+    let lines = server.log.lock().map(|l| l.clone()).unwrap_or_default();
+    lines
+        .iter()
+        .find_map(|line| announced_port(line, "control: on http://127.0.0.1:"))
+        .unwrap_or_else(|| unreachable!("no control line in:\n{}", lines.join("\n")))
 }

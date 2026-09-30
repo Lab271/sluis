@@ -5,6 +5,7 @@
 mod artifacts;
 mod audit_metadata;
 mod audit_ranges;
+mod control;
 mod dirs;
 mod guard;
 mod hash;
@@ -24,5 +25,6 @@ mod registry;
 mod setup;
 mod store;
 mod time;
+mod tmp;
 mod version;
 mod zip;
