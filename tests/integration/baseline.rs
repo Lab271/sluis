@@ -2,7 +2,7 @@
 //! from the policy file, the same for every downstream, and applied both to
 //! artifacts and to the versions metadata lists.
 
-use crate::adversarial::{body, dev_with, get};
+use crate::harness::{body, dev_with, get};
 use crate::dev::{XdgSandbox, ok};
 use crate::record::{CRATE, CRATE_PURL, Stack, TARBALL, TARBALL_PURL, record_of, sluis, text};
 use crate::upstream_server::UpstreamServer;

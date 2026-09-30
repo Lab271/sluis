@@ -432,7 +432,7 @@ impl Upstream {
             .get(Kind::Artifact, registry, key)
             .ok()
             .flatten()
-            .filter(|e| kept_from(e, origin))
+            .filter(|e| self.may_stand_in(e, registry, origin))
         {
             return self.answer_from_mirror(entry, "hit");
         }
@@ -472,13 +472,11 @@ impl Upstream {
         let Ok(_turn) = lock.lock() else {
             return internal_error(registry, "the fetch lock is poisoned");
         };
-        // A copy kept from another origin (the public registry, before a
-        // namespace became internal) never stands in for this one.
         let kept = mirror
             .get(Kind::Metadata, registry, &key)
             .ok()
             .flatten()
-            .filter(|e| kept_from(e, origin));
+            .filter(|e| self.may_stand_in(e, registry, origin));
         let public = origin_key(&origin.url()) == origin_key(&self.origin(registry).url());
         if let (None, true) = (&kept, public) {
             if self.recently_not_found(&key) {
@@ -828,6 +826,22 @@ impl Upstream {
             },
             Some(_) => refuse("it answered in a content coding nobody asked for"),
         }
+    }
+
+    /// Whether a kept entry may answer for `origin`. For an internal
+    /// registry only a copy kept from it may: one kept from the public
+    /// registry (before the namespace became internal) never stands in.
+    #[mvl::total]
+    fn may_stand_in(&self, entry: &Entry, registry: Registry, origin: &Origin) -> bool {
+        let wanted = origin_key(&origin.url());
+        let internal = self.policy.as_ref().is_some_and(|policy| {
+            policy
+                .in_force()
+                .internal
+                .iter()
+                .any(|i| i.registry == registry && origin_key(&i.origin) == wanted)
+        });
+        !internal || kept_from(entry, origin)
     }
 
     /// Whether the public registry said "no such package" for this metadata

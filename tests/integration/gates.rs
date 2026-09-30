@@ -3,7 +3,7 @@
 //! as the quarantine period (E4-S2, #89) and OSV advisories at fetch time
 //! (E4-S5, #92).
 
-use crate::adversarial::{body, get};
+use crate::harness::{body, get};
 use crate::dev::{XdgSandbox, ok};
 use crate::record::{CRATE, CRATE_PURL, Stack, TARBALL, TARBALL_PURL, record_of};
 use crate::upstream_server::{
@@ -271,7 +271,8 @@ fn without_advisory_data_artifacts_are_held() {
         include_bytes!("../fixtures/osv/crates.io/all.zip"),
         include_bytes!("../fixtures/osv/npm/all.zip"),
     );
-    assert_eq!(get(proxy.port, CRATE).status, 200);
+    let r = get(proxy.port, CRATE);
+    assert_eq!(r.status, 200, "{}", body(&r));
 }
 
 /// POST `body` to a proxy's npm audit endpoint, as npm does.
