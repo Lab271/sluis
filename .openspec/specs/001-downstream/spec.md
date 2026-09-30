@@ -159,7 +159,7 @@ The downstream SHALL NOT contact any public registry. It SHALL fetch artifacts, 
 
 ### Requirement 7: Snapshot pull and staleness [MUST]
 
-The downstream SHALL poll the layer above for policy, release-state and fact snapshots every 30 to 60 seconds with conditional GET, SHALL reject snapshots with an invalid signature or a lower sequence number, and SHALL stop serving uncached artifacts when its snapshot is older than 10 minutes (ADR-0002).
+The downstream SHALL poll the layer above for policy, release-state and fact snapshots every 30 to 60 seconds with conditional GET, SHALL reject snapshots with an invalid signature or a lower sequence number, and SHALL stop serving uncached artifacts when its snapshot is older than 10 minutes (ADR-0002; the format is ADR-0013).
 
 **Implementation:** `crates/sluis-core/src/snapshot.rs`
 

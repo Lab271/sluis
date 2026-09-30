@@ -251,7 +251,7 @@ The gate SHOULD compute, once per artifact version, beyond the baseline facts of
 
 ### Requirement 13: Snapshots [MUST]
 
-The server SHALL publish policy, release state and facts as signed (Ed25519), versioned snapshots with monotonically increasing sequence numbers, served as static, cacheable metadata with `ETag` for conditional polling (ADR-0002).
+The server SHALL publish policy, release state and facts as signed (Ed25519), versioned snapshots with monotonically increasing sequence numbers, served as static, cacheable metadata with `ETag` for conditional polling (ADR-0002). What a snapshot holds, and how release state is asked for per package, is ADR-0013.
 
 **Implementation:** `crates/sluis-core/src/snapshot.rs`
 
