@@ -120,3 +120,18 @@ fn an_npm_package_has_one_name_whatever_the_escaping() {
         Some("@scope/ms".to_string())
     );
 }
+
+#[test]
+fn a_tarball_url_names_its_file_unless_it_ends_in_a_slash() {
+    use sluis_core::registry::npm;
+    assert_eq!(
+        npm::tarball_name_from_url("https://registry.npmjs.org/ms/-/ms-2.1.3.tgz"),
+        Some("ms-2.1.3.tgz")
+    );
+    assert_eq!(
+        npm::tarball_name_from_url("ms-2.1.3.tgz"),
+        Some("ms-2.1.3.tgz")
+    );
+    assert_eq!(npm::tarball_name_from_url("https://example.org/ms/"), None);
+    assert_eq!(npm::tarball_name_from_url(""), None);
+}

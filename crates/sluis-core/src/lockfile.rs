@@ -8,8 +8,8 @@
 use crate::hash::HashError;
 use crate::json::JsonError;
 use crate::model::{LockSource, LockfileEntry, NativeHash};
-use crate::references::ArtifactKey;
-use crate::registry::Registry;
+use crate::references::{ArtifactKey, artifact_key};
+use crate::registry::{Registry, npm};
 
 pub use crate::registry::cargo::cargo_lock;
 pub use crate::registry::npm::package_lock;
@@ -27,17 +27,28 @@ pub enum LockError {
     Hash(HashError),
 }
 
-/// The reference a lockfile entry gives: which artifact, and its hash.
+/// The registry path (after `/cargo` or `/npm`) that downloads a lockfile
+/// entry: what a package manager asks sluis for. `None` for an entry that
+/// doesn't come from the registry.
 #[mvl::total]
-pub fn reference(registry: Registry, entry: &LockfileEntry) -> Option<(ArtifactKey, NativeHash)> {
+pub fn artifact_path(registry: Registry, entry: &LockfileEntry) -> Option<String> {
     let LockSource::Registry { url } = &entry.source else {
         return None;
     };
+    match registry {
+        Registry::Cargo => Some(format!("/dl/{}/{}/download", entry.name, entry.version)),
+        Registry::Npm => Some(format!(
+            "/{}/-/{}",
+            entry.name,
+            npm::tarball_name_from_url(url)?
+        )),
+    }
+}
+
+/// The reference a lockfile entry gives: which artifact, and its hash.
+#[mvl::total]
+pub fn reference(registry: Registry, entry: &LockfileEntry) -> Option<(ArtifactKey, NativeHash)> {
     let native = entry.native_hash.clone()?;
-    // The same key `references::artifact_key` builds from a request.
-    let (package, artifact) = match registry {
-        Registry::Cargo => (entry.name.to_ascii_lowercase(), entry.version.clone()),
-        Registry::Npm => (entry.name.clone(), url.rsplit('/').next()?.to_string()),
-    };
-    Some(((registry, package, artifact), native))
+    let key = artifact_key(registry, &artifact_path(registry, entry)?)?;
+    Some((key, native))
 }

@@ -49,7 +49,7 @@ impl FactsMap {
     pub fn observe_versions(&self, registry: Registry, rest: &str, versions: &[(String, Facts)]) {
         let package = match registry {
             Registry::Cargo => match cargo::route(rest) {
-                Some(cargo::Route::Index(path)) => path.rsplit('/').next().map(str::to_string),
+                Some(cargo::Route::Index(path)) => Some(cargo::index_name(&path).to_string()),
                 _ => None,
             },
             Registry::Npm => npm::packument_name(rest),
@@ -65,7 +65,14 @@ impl FactsMap {
                 Registry::Cargo => version.clone(),
                 Registry::Npm => npm::tarball_file(&package, version),
             };
-            map.insert((registry, package.clone(), artifact), facts.clone());
+            map.insert(
+                ArtifactKey {
+                    registry,
+                    package: package.clone(),
+                    artifact,
+                },
+                facts.clone(),
+            );
         }
     }
 }

@@ -10,7 +10,7 @@ use sluis_core::http::request::RequestHead;
 use sluis_core::http::response::Response;
 use sluis_core::http::server::{serve, text};
 use sluis_core::protocol::{LayerAddr, PROTOCOL_HEADER};
-use sluis_core::references::References;
+use sluis_core::references::{ArtifactKey, References};
 use sluis_core::store::Store;
 use std::net::TcpListener;
 use std::path::PathBuf;
@@ -402,11 +402,11 @@ fn offline_downstream_serves_only_what_the_store_and_references_hold() {
     // References as `sluis prefetch` would have written them.
     let references_file = dir.0.join("references");
     let references = References::default();
-    let key = (
-        sluis_core::registry::Registry::Npm,
-        "ms".to_string(),
-        "ms-2.1.3.tgz".to_string(),
-    );
+    let key = ArtifactKey {
+        registry: sluis_core::registry::Registry::Npm,
+        package: "ms".to_string(),
+        artifact: "ms-2.1.3.tgz".to_string(),
+    };
     let native = some(
         sluis_core::registry::npm::tarball_integrities(&ok(sluis_core::json::parse(MS_PACKUMENT)))
             .ok()

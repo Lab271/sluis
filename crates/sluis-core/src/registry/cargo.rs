@@ -84,6 +84,13 @@ pub fn index_cksums(index_file: &[u8]) -> Result<Vec<(String, NativeHash)>, Inde
     Ok(out)
 }
 
+/// The crate name a sparse index path (after `/index`) ends in: the inverse
+/// of [`index_path`], up to case.
+#[mvl::total]
+pub fn index_name(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
+}
+
 /// A crate's sparse index path (after `/index`), per cargo's layout: `/1/a`,
 /// `/2/ab`, `/3/a/abc`, `/ab/cd/abcd…`, lower case.
 #[mvl::total]

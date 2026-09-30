@@ -8,13 +8,14 @@
 //! directory, which is what `sluis dev --offline` serves from.
 
 use super::layers::{references_path, token_path};
+use sluis_core::fsutil::read_if_present;
 use sluis_core::guard;
 use sluis_core::http::Limits;
 use sluis_core::http::client::fetch_plain;
 use sluis_core::lockfile::{self, LockError};
-use sluis_core::model::{LockSource, LockfileEntry};
-use sluis_core::references::References;
-use sluis_core::registry::{Registry, cargo};
+use sluis_core::model::LockfileEntry;
+use sluis_core::references::{References, artifact_key, metadata_path};
+use sluis_core::registry::Registry;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -142,12 +143,12 @@ fn run(options: &Options) -> Result<Vec<String>, String> {
 fn read_lockfiles(dir: &Path) -> Result<Vec<(Registry, LockfileEntry)>, String> {
     let mut locked = Vec::new();
     let describe = |file: &str, e: LockError| format!("{file}: {e:?}");
-    if let Some(text) = read_if_present(&dir.join("Cargo.lock"))? {
+    if let Some(text) = read_lockfile(&dir.join("Cargo.lock"))? {
         let entries = lockfile::cargo_lock(&String::from_utf8_lossy(&text))
             .map_err(|e| describe("Cargo.lock", e))?;
         locked.extend(prefetchable(entries).map(|e| (Registry::Cargo, e)));
     }
-    if let Some(bytes) = read_if_present(&dir.join("package-lock.json"))? {
+    if let Some(bytes) = read_lockfile(&dir.join("package-lock.json"))? {
         let entries =
             lockfile::package_lock(&bytes).map_err(|e| describe("package-lock.json", e))?;
         locked.extend(prefetchable(entries).map(|e| (Registry::Npm, e)));
@@ -155,19 +156,15 @@ fn read_lockfiles(dir: &Path) -> Result<Vec<(Registry, LockfileEntry)>, String> 
     Ok(locked)
 }
 
+#[mvl::partial]
+#[mvl::effect(Fs)]
+fn read_lockfile(path: &Path) -> Result<Option<Vec<u8>>, String> {
+    read_if_present(path).map_err(|e| format!("cannot read {}: {e}", path.display()))
+}
+
 #[mvl::total]
 fn prefetchable(entries: Vec<LockfileEntry>) -> impl Iterator<Item = LockfileEntry> {
     entries.into_iter().filter(|e| e.native_hash.is_some())
-}
-
-#[mvl::partial]
-#[mvl::effect(Fs)]
-fn read_if_present(path: &Path) -> Result<Option<Vec<u8>>, String> {
-    match std::fs::read(path) {
-        Ok(bytes) => Ok(Some(bytes)),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(format!("cannot read {}: {e}", path.display())),
-    }
 }
 
 /// Fetch one locked artifact through `sluis dev` (and, for cargo, the index
@@ -180,24 +177,23 @@ fn prefetch_one(
     registry: Registry,
     entry: &LockfileEntry,
 ) -> Result<(), String> {
-    let artifact_path = match registry {
-        Registry::Cargo => {
-            get(
-                port,
-                token,
-                &format!("/cargo/index{}", cargo::index_path(&entry.name)),
-            )?;
-            format!("/cargo/dl/{}/{}/download", entry.name, entry.version)
-        }
-        Registry::Npm => {
-            let url = match &entry.source {
-                LockSource::Registry { url } => url.as_str(),
-                LockSource::NonRegistry { source } => source.as_str(),
-            };
-            let file = url.rsplit('/').next().unwrap_or("");
-            format!("/npm/{}/-/{file}", entry.name)
-        }
-    };
+    let rest = lockfile::artifact_path(registry, entry).ok_or_else(|| {
+        format!(
+            "{} has no registry tarball to fetch in the lockfile",
+            entry.name
+        )
+    })?;
+    if registry == Registry::Cargo {
+        // The index file cargo will ask for offline.
+        let key = artifact_key(registry, &rest)
+            .ok_or_else(|| format!("{} {} is not a cargo artifact", entry.name, entry.version))?;
+        get(
+            port,
+            token,
+            &format!("/{}{}", registry.name(), metadata_path(&key)),
+        )?;
+    }
+    let artifact_path = format!("/{}{rest}", registry.name());
     let body = get(port, token, &artifact_path)?;
     match &entry.native_hash {
         Some(native) if native.verify(&body) => Ok(()),

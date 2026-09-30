@@ -9,14 +9,15 @@
 //! `config.json`, with the `cargo:token` provider), npm as a bearer token
 //! (`_authToken`). It is never logged or echoed in a refusal.
 
+use crate::fsutil::{create_private_dir, read_string_if_present};
 use crate::http::request::RequestHead;
 use crate::http::response::Response;
 use crate::refusal::Refusal;
 use crate::registry::Registry;
 use ring::rand::{SecureRandom, SystemRandom};
-use std::fs::{self, DirBuilder, OpenOptions};
+use std::fs::OpenOptions;
 use std::io::{self, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
 /// The one path layer 3 answers without a token: cargo fetches its sparse
@@ -40,10 +41,7 @@ pub fn load_or_create(path: &Path) -> io::Result<String> {
     let parent = path
         .parent()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no parent directory"))?;
-    DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(parent)?;
+    create_private_dir(parent)?;
     match OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -66,15 +64,11 @@ pub fn load_or_create(path: &Path) -> io::Result<String> {
 /// The token in `path`, if it holds a valid one.
 #[mvl::partial]
 pub fn read_token(path: &Path) -> io::Result<Option<String>> {
-    match fs::read_to_string(path) {
-        Ok(text) => {
-            let token = text.trim();
-            let valid = token.len() == 64 && token.chars().all(|c| c.is_ascii_hexdigit());
-            Ok(valid.then(|| token.to_string()))
-        }
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(e),
-    }
+    Ok(read_string_if_present(path)?.and_then(|text| {
+        let token = text.trim();
+        let valid = token.len() == 64 && token.chars().all(|c| c.is_ascii_hexdigit());
+        valid.then(|| token.to_string())
+    }))
 }
 
 /// Whether a request's `Host` names loopback: `127.0.0.1` or `localhost`,

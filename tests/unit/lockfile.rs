@@ -2,9 +2,9 @@
 //! records for offline mode.
 
 use sluis_core::hash::{Sha256, Sha512};
-use sluis_core::lockfile::{LockError, cargo_lock, package_lock, reference};
+use sluis_core::lockfile::{LockError, artifact_path, cargo_lock, package_lock, reference};
 use sluis_core::model::{LockSource, NativeHash};
-use sluis_core::references::References;
+use sluis_core::references::{ArtifactKey, References};
 use sluis_core::registry::Registry;
 
 const CKSUM: &str = "baf1de4339761588bc0619e3cbc0120ee582ebb74b53b4efbf79117bd2da40fd";
@@ -52,8 +52,20 @@ fn cargo_lock_lists_registry_packages_with_their_checksums() {
     };
     assert_eq!(
         key,
-        (Registry::Cargo, "cfg-if".to_string(), "1.0.0".to_string())
+        ArtifactKey {
+            registry: Registry::Cargo,
+            package: "cfg-if".to_string(),
+            artifact: "1.0.0".to_string(),
+        }
     );
+    assert_eq!(
+        artifact_path(Registry::Cargo, entry).as_deref(),
+        Some("/dl/cfg-if/1.0.0/download")
+    );
+    let Some(path_package) = entries.get(1) else {
+        unreachable!("the path package is listed");
+    };
+    assert_eq!(artifact_path(Registry::Cargo, path_package), None);
 }
 
 #[test]
@@ -84,7 +96,7 @@ fn package_lock_names_nested_and_scoped_packages() {
     let keys: Vec<_> = entries
         .iter()
         .filter_map(|e| reference(Registry::Npm, e))
-        .map(|(k, _)| (k.1, k.2))
+        .map(|(k, _)| (k.package, k.artifact))
         .collect();
     assert_eq!(
         keys,
@@ -199,12 +211,16 @@ fn references_survive_a_save_and_load() {
         ok(std::env::temp_dir().canonicalize()).join(format!("sluis-refs-{}", std::process::id()));
     let path = dir.join("state").join("references");
     let refs = References::default();
-    let cargo_key = (Registry::Cargo, "cfg-if".to_string(), "1.0.0".to_string());
-    let npm_key = (
-        Registry::Npm,
-        "@scope/pkg".to_string(),
-        "pkg-1.0.0.tgz".to_string(),
-    );
+    let cargo_key = ArtifactKey {
+        registry: Registry::Cargo,
+        package: "cfg-if".to_string(),
+        artifact: "1.0.0".to_string(),
+    };
+    let npm_key = ArtifactKey {
+        registry: Registry::Npm,
+        package: "@scope/pkg".to_string(),
+        artifact: "pkg-1.0.0.tgz".to_string(),
+    };
     refs.insert(
         cargo_key.clone(),
         NativeHash::Cargo(ok(Sha256::from_hex(CKSUM))),
