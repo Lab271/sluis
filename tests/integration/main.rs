@@ -15,6 +15,7 @@ mod listeners;
 mod npm;
 mod offline;
 mod protocol;
+mod retention;
 mod setup;
 mod split;
 mod upstream_server;

@@ -136,20 +136,37 @@ pub fn spawn_layers_1_and_2(
 ) -> Result<(), String> {
     use sluis_core::gate::{Gate, INCIDENT_HEADER};
     use sluis_core::guard::Guard;
+    use sluis_core::upstream::{REMOVED_HEADER, REMOVED_NEW_HEADER};
+    let root =
+        dirs::data_dir().ok_or_else(|| "$HOME is not set; no place for the mirror".to_string())?;
+    let mirror = sluis_core::mirror::Mirror::open(root.clone())
+        .map_err(|e| format!("cannot open the mirror at {}: {e}", root.display()))?;
+    let upstream = upstream.with_mirror(mirror.clone());
     let guard = Guard::new(token.clone());
     let layer1_addr = local(&layer1)?;
     let layer1_guard = guard.clone();
     std::thread::spawn(move || {
         serve(layer1, limits, move |req| {
             match layer1_guard.check(&req, None) {
-                Ok(()) => upstream.handle(req),
+                Ok(()) => {
+                    let response = upstream.handle(req);
+                    if let Some(path) = response.header(REMOVED_NEW_HEADER) {
+                        let status = response.header(REMOVED_HEADER).unwrap_or("404");
+                        println!(
+                            "UPSTREAM REMOVED: {path} now answers {status}; kept in the mirror, flagged for review"
+                        );
+                    }
+                    response
+                }
                 Err(refusal) => refusal,
             }
         })
     });
     // Each layer waits longer than the one behind it, so a stalled registry's
     // refusal from layer 1 reaches the client instead of a layer-2 timeout.
-    let gate = Gate::in_front_of(layer1_addr, limits.in_front()).with_token(token);
+    let gate = Gate::in_front_of(layer1_addr, limits.in_front())
+        .with_token(token)
+        .with_mirror(mirror);
     std::thread::spawn(move || {
         serve(layer2, limits, move |req| {
             if let Err(refusal) = guard.check(&req, None) {

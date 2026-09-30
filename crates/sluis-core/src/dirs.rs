@@ -62,9 +62,16 @@ pub fn log_dir() -> Option<PathBuf> {
     state_dir().map(|p| p.join("log"))
 }
 
+/// The server's retained data, in `$XDG_DATA_HOME/sluis`: the store with its
+/// sidecars, the mirror and the keys (ADR-0012). The server's mirror is data
+/// that must survive (spec 002, Req 7), so it isn't under `$XDG_CACHE_HOME`.
+#[mvl::total]
+pub fn data_dir() -> Option<PathBuf> {
+    credentials_dir()
+}
+
 /// `$XDG_DATA_HOME/sluis` (default `~/.local/share/sluis`): credentials, mode
-/// 0600 unless the OS keychain is used, and the server's retained data (its
-/// store, upstream metadata and keys, ADR-0012).
+/// 0600 unless the OS keychain is used.
 #[mvl::total]
 pub fn credentials_dir() -> Option<PathBuf> {
     pick(

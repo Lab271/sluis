@@ -172,7 +172,8 @@ fn linger(stream: &mut TcpStream, limits: &Limits) {
     // A bound on the number of reads, which bounds the bytes too.
     let reads = limits
         .max_body_bytes
-        .min(16 * 1024 * 1024)
+        .saturating_mul(4)
+        .min(64 * 1024 * 1024)
         .div_euclid(chunk.len());
     for _ in 0..reads {
         if Instant::now() >= deadline {

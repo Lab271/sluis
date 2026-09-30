@@ -6,10 +6,12 @@
 //! released; the quarantine, facts and baseline arrive in E3 and E4.
 
 use crate::guard::with_authorization;
+use crate::hash::Sha256;
 use crate::http::Limits;
 use crate::http::client::fetch_plain;
 use crate::http::request::RequestHead;
 use crate::http::response::Response;
+use crate::mirror::Mirror;
 use crate::protocol::{
     LayerAddr, PROTOCOL_VERSION, check_version_as, forward_headers_as, pass_back, require_get,
 };
@@ -32,6 +34,9 @@ pub struct Gate {
     token: Option<String>,
     /// The protocol version this layer speaks (see [`Gate::with_protocol_version`]).
     protocol: u32,
+    /// Layer 1's mirror, from which an artifact that failed verification is
+    /// removed, so it is fetched again rather than served again (E3-S4).
+    mirror: Option<Mirror>,
 }
 
 impl Gate {
@@ -44,6 +49,16 @@ impl Gate {
             references: References::default(),
             token: None,
             protocol: PROTOCOL_VERSION,
+            mirror: None,
+        }
+    }
+
+    /// The same gate, removing artifacts that fail verification from `mirror`.
+    #[mvl::total]
+    pub fn with_mirror(self, mirror: Mirror) -> Gate {
+        Gate {
+            mirror: Some(mirror),
+            ..self
         }
     }
 
@@ -116,6 +131,7 @@ impl Gate {
             headers,
             body,
         } = response;
+        let sluis_hash = Sha256::of(&body);
         match verify(received(body), &native) {
             Ok(bytes) => Response {
                 status,
@@ -123,15 +139,30 @@ impl Gate {
                 headers,
                 body: into_served(bytes),
             },
-            Err(mismatch) => incident(
-                Refusal::integrity_mismatch(
-                    "sluis gate",
-                    &describe(key),
-                    &mismatch.expected.describe(),
-                    &mismatch.actual.describe(),
-                ),
-                registry,
-            ),
+            Err(mismatch) => {
+                self.discard(&sluis_hash);
+                incident(
+                    Refusal::integrity_mismatch(
+                        "sluis gate",
+                        &describe(key),
+                        &mismatch.expected.describe(),
+                        &mismatch.actual.describe(),
+                    ),
+                    registry,
+                )
+            }
+        }
+    }
+
+    /// Remove bytes that failed verification from the mirror. A failure to
+    /// remove them changes nothing for the client (the refusal stands); the
+    /// bytes are never served either way.
+    #[mvl::partial]
+    fn discard(&self, digest: &Sha256) {
+        if let Some(mirror) = &self.mirror {
+            match mirror.discard(digest) {
+                Ok(()) | Err(_) => {}
+            }
         }
     }
 

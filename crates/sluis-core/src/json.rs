@@ -45,6 +45,90 @@ impl Value {
             _ => None,
         }
     }
+
+    /// This value as compact JSON, with object fields in insertion order, so
+    /// the same value always serializes to the same bytes (a signature is
+    /// made over them). Integers up to 2^53 print without a fraction.
+    #[mvl::total]
+    pub fn to_json(&self) -> String {
+        let mut out = String::new();
+        write_value(self, &mut out);
+        out
+    }
+}
+
+/// A string as a JSON string literal, quotes included.
+#[mvl::total]
+pub fn quote(text: &str) -> String {
+    let mut out = String::with_capacity(text.len().saturating_add(2));
+    write_string(text, &mut out);
+    out
+}
+
+#[mvl::total]
+fn write_string(text: &str, out: &mut String) {
+    out.push('"');
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if u32::from(c) < 0x20 => out.push_str(&format!("\\u{:04x}", u32::from(c))),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+}
+
+#[mvl::total]
+fn write_value(value: &Value, out: &mut String) {
+    match value {
+        Value::Null => out.push_str("null"),
+        Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+        Value::Number(n) => out.push_str(&format_number(*n)),
+        Value::String(s) => write_string(s, out),
+        Value::Array(items) => write_array(items, out),
+        Value::Object(fields) => write_object(fields, out),
+    }
+}
+
+#[mvl::total]
+fn write_array(items: &[Value], out: &mut String) {
+    out.push('[');
+    for (index, item) in items.iter().enumerate() {
+        if index > 0 {
+            out.push(',');
+        }
+        write_value(item, out);
+    }
+    out.push(']');
+}
+
+#[mvl::total]
+fn write_object(fields: &[(String, Value)], out: &mut String) {
+    out.push('{');
+    for (index, (key, item)) in fields.iter().enumerate() {
+        if index > 0 {
+            out.push(',');
+        }
+        write_string(key, out);
+        out.push(':');
+        write_value(item, out);
+    }
+    out.push('}');
+}
+
+/// JSON has no NaN or infinity; they become `null`.
+#[mvl::total]
+fn format_number(n: f64) -> String {
+    let integral = ![n.fract() == 0.0, n.abs() < 9_007_199_254_740_992.0].contains(&false);
+    match (n.is_finite(), integral) {
+        (false, _) => "null".to_string(),
+        (true, true) => format!("{n:.0}"),
+        (true, false) => format!("{n}"),
+    }
 }
 
 /// Why parsing failed.

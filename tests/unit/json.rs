@@ -1,7 +1,7 @@
 //! The in-tree JSON parser (ADR-0001): every value kind, every escape, and
 //! every way hostile input is refused without a panic.
 
-use sluis_core::json::{JsonError, Value, parse};
+use sluis_core::json::{self, JsonError, Value, parse};
 
 fn string(s: &str) -> Value {
     Value::String(s.to_string())
@@ -88,4 +88,34 @@ fn refuses_bad_utf8_and_deep_nesting() {
     assert_eq!(parse(&[b'"', 0xff, b'"']), Err(JsonError::InvalidUtf8));
     let deep = format!("{}1{}", "{\"a\":".repeat(100), "}".repeat(100));
     assert_eq!(parse(deep.as_bytes()), Err(JsonError::TooDeep));
+}
+
+#[test]
+fn a_value_serializes_to_compact_deterministic_json() {
+    let value = Value::Object(vec![
+        ("b".to_string(), Value::Number(1.0)),
+        (
+            "a".to_string(),
+            Value::Array(vec![Value::Null, Value::Bool(true), Value::Number(-2.5)]),
+        ),
+        (
+            "s".to_string(),
+            Value::String("q\"\\\n\t\u{1}é".to_string()),
+        ),
+    ]);
+    let text = value.to_json();
+    assert_eq!(
+        text,
+        "{\"b\":1,\"a\":[null,true,-2.5],\"s\":\"q\\\"\\\\\\n\\t\\u0001é\"}"
+    );
+    assert_eq!(parse(text.as_bytes()), Ok(value));
+}
+
+#[test]
+fn numbers_that_json_cannot_write_become_null() {
+    assert_eq!(Value::Number(f64::NAN).to_json(), "null");
+    assert_eq!(Value::Number(f64::INFINITY).to_json(), "null");
+    assert_eq!(Value::Number(1e300).to_json(), format!("{}", 1e300));
+    assert_eq!(Value::Number(1_700_000_000.0).to_json(), "1700000000");
+    assert_eq!(json::quote("a\"b"), "\"a\\\"b\"");
 }

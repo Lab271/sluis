@@ -15,6 +15,7 @@ pub mod http;
 pub mod inflate;
 pub mod json;
 pub mod lockfile;
+pub mod mirror;
 pub mod model;
 pub mod osv;
 pub mod policy;
