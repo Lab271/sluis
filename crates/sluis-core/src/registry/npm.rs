@@ -96,8 +96,8 @@ pub fn tarball_integrities(packument: &Value) -> Result<Vec<(String, NativeHash)
         let integrity = dist
             .and_then(|d| d.get("integrity"))
             .and_then(Value::as_str);
-        if let (Some(tarball), Some(integrity)) = (tarball, integrity) {
-            let file = tarball.rsplit('/').next().unwrap_or(tarball);
+        if let (Some(file), Some(integrity)) = (tarball.and_then(tarball_name_from_url), integrity)
+        {
             out.push((
                 file.to_string(),
                 NativeHash::Npm(Sha512::from_integrity(integrity)?),
@@ -126,6 +126,13 @@ pub fn tarball_target(rest: &str) -> Option<(String, String)> {
 pub fn tarball_file(package: &str, version: &str) -> String {
     let base = package.rsplit('/').next().unwrap_or(package);
     format!("{base}-{version}.tgz")
+}
+
+/// The tarball file name at the end of a tarball URL, if it has one: a URL
+/// ending in `/` names none.
+#[mvl::total]
+pub fn tarball_name_from_url(url: &str) -> Option<&str> {
+    url.rsplit('/').next().filter(|file| !file.is_empty())
 }
 
 /// The version in a tarball file name: the inverse of [`tarball_file`].

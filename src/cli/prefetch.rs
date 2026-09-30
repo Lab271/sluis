@@ -14,7 +14,7 @@ use sluis_core::http::client::fetch_plain;
 use sluis_core::lockfile::{self, LockError};
 use sluis_core::model::{LockSource, LockfileEntry};
 use sluis_core::references::References;
-use sluis_core::registry::{Registry, cargo};
+use sluis_core::registry::{Registry, cargo, npm};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -194,7 +194,8 @@ fn prefetch_one(
                 LockSource::Registry { url } => url.as_str(),
                 LockSource::NonRegistry { source } => source.as_str(),
             };
-            let file = url.rsplit('/').next().unwrap_or("");
+            let file = npm::tarball_name_from_url(url)
+                .ok_or_else(|| format!("{} has no tarball file name in {url}", entry.name))?;
             format!("/npm/{}/-/{file}", entry.name)
         }
     };

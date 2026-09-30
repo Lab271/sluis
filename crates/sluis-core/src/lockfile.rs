@@ -9,7 +9,7 @@ use crate::hash::HashError;
 use crate::json::JsonError;
 use crate::model::{LockSource, LockfileEntry, NativeHash};
 use crate::references::ArtifactKey;
-use crate::registry::Registry;
+use crate::registry::{Registry, npm};
 
 pub use crate::registry::cargo::cargo_lock;
 pub use crate::registry::npm::package_lock;
@@ -37,7 +37,10 @@ pub fn reference(registry: Registry, entry: &LockfileEntry) -> Option<(ArtifactK
     // The same key `references::artifact_key` builds from a request.
     let (package, artifact) = match registry {
         Registry::Cargo => (entry.name.to_ascii_lowercase(), entry.version.clone()),
-        Registry::Npm => (entry.name.clone(), url.rsplit('/').next()?.to_string()),
+        Registry::Npm => (
+            entry.name.clone(),
+            npm::tarball_name_from_url(url)?.to_string(),
+        ),
     };
     Some((
         ArtifactKey {
