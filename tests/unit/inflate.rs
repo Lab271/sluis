@@ -72,3 +72,56 @@ fn crc32_matches_the_standard_check_value() {
     assert_eq!(crc32(b"123456789"), 0xCBF4_3926);
     assert_eq!(crc32(b""), 0);
 }
+
+const HELLO_GZ: &[u8] = include_bytes!("../fixtures/gzip/hello.gz");
+const NAMED_GZ: &[u8] = include_bytes!("../fixtures/gzip/named.gz");
+const BOMB_GZ: &[u8] = include_bytes!("../fixtures/gzip/bomb.gz");
+
+#[test]
+fn gunzip_reads_a_member_and_checks_its_trailer() {
+    use sluis_core::inflate::gunzip;
+    assert_eq!(
+        gunzip(HELLO_GZ, 1 << 20),
+        Ok(b"{\"name\":\"ms\"}\n".repeat(50))
+    );
+    // A member with a file name in its header.
+    assert_eq!(gunzip(NAMED_GZ, 1 << 20), Ok(b"named member".to_vec()));
+}
+
+#[test]
+fn gunzip_refuses_what_is_not_a_clean_member() {
+    use sluis_core::inflate::{InflateError, gunzip};
+    assert_eq!(gunzip(b"", 100), Err(InflateError::BadGzip));
+    assert_eq!(gunzip(b"not gzip at all", 100), Err(InflateError::BadGzip));
+    // A flipped byte in the trailer's CRC, and in the length.
+    for from_end in [8, 4] {
+        let mut broken = HELLO_GZ.to_vec();
+        let at = broken.len() - from_end;
+        if let Some(b) = broken.get_mut(at) {
+            *b ^= 0xff;
+        }
+        assert_eq!(
+            gunzip(&broken, 1 << 20),
+            Err(InflateError::BadGzip),
+            "trailer byte {from_end}"
+        );
+    }
+    // Cut short, at every length.
+    for len in 0..HELLO_GZ.len() {
+        assert!(
+            gunzip(HELLO_GZ.get(..len).unwrap_or_default(), 1 << 20).is_err(),
+            "{len}"
+        );
+    }
+}
+
+#[test]
+fn a_gzip_bomb_is_too_large_not_a_crash() {
+    use sluis_core::inflate::{InflateError, gunzip};
+    assert!(BOMB_GZ.len() < 20_000, "a few KB that expand to 8 MiB");
+    assert_eq!(gunzip(BOMB_GZ, 1024 * 1024), Err(InflateError::TooLarge));
+    assert_eq!(
+        gunzip(BOMB_GZ, 16 * 1024 * 1024).map(|v| v.len()),
+        Ok(8 * 1024 * 1024)
+    );
+}

@@ -11,6 +11,7 @@ mod crash;
 mod dirs;
 mod filter;
 mod guard;
+mod gzip_metadata;
 mod hash;
 mod http;
 mod inflate;

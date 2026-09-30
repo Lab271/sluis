@@ -10,6 +10,7 @@ use crate::http::client::Pool;
 use crate::http::request::RequestHead;
 use crate::http::response::Response;
 use crate::http::tls::TlsClient;
+use crate::inflate::{InflateError, gunzip};
 use crate::json::Value;
 use crate::logs::JsonlLog;
 use crate::mirror::{Entry, Kind, Mirror};
@@ -304,7 +305,7 @@ impl Upstream {
         request: &RequestHead,
     ) -> Response {
         let Some(mirror) = &self.mirror else {
-            return match self.fetch_raw(registry, origin, path, &registry_headers(request)) {
+            return match self.fetch_raw(registry, origin, path, &registry_headers(request), false) {
                 Ok(response) => self.pass_on(response),
                 Err(refusal) => refusal,
             };
@@ -335,10 +336,11 @@ impl Upstream {
         if let Ok(Some(entry)) = mirror.get(Kind::Artifact, registry, key) {
             return self.answer_from_mirror(entry, "hit");
         }
-        let response = match self.fetch_raw(registry, origin, path, &registry_headers(request)) {
-            Ok(response) => response,
-            Err(refusal) => return refusal,
-        };
+        let response =
+            match self.fetch_raw(registry, origin, path, &registry_headers(request), false) {
+                Ok(response) => response,
+                Err(refusal) => return refusal,
+            };
         if response.status != 200 {
             return self.pass_on(response);
         }
@@ -377,7 +379,11 @@ impl Upstream {
                 }
             }
         }
-        match self.fetch_raw(registry, origin, path, &headers) {
+        // Metadata is asked for compressed: npm's full packument is 7.8 times
+        // smaller on the wire. Artifacts never are (they are compressed
+        // already, and their bytes are what the hash is over).
+        headers.push(("accept-encoding".to_string(), "gzip".to_string()));
+        match self.fetch_raw(registry, origin, path, &headers, true) {
             Ok(response) if response.status == 200 => {
                 let entry = entry_of(&response, format!("{}{path}", origin.url()));
                 match mirror.put(Kind::Metadata, registry, &key, &entry) {
@@ -463,6 +469,7 @@ impl Upstream {
         origin: &Origin,
         path: &str,
         headers: &[(String, String)],
+        gzip: bool,
     ) -> Result<Response, Response> {
         let tls = origin.tls.then_some(&self.tls);
         let started = Instant::now();
@@ -479,6 +486,7 @@ impl Upstream {
                 &response.reason,
             )
             .into_response_for(Some(registry))),
+            Ok(response) if gzip => self.decoded(registry, origin, response),
             Ok(response) => Ok(response),
             Err(e) => Err(Refusal::unreachable(
                 "sluis upstream",
@@ -535,6 +543,54 @@ impl Upstream {
         ));
         match log.append(fields) {
             Ok(()) | Err(_) => {}
+        }
+    }
+
+    /// A metadata response with its coding undone: what the mirror keeps and
+    /// the layers above read is always the plain document. A coding other
+    /// than gzip (nobody asked for one), a stream that isn't clean gzip, and
+    /// one that expands past the body limit (a bomb) are refused.
+    #[mvl::total]
+    fn decoded(
+        &self,
+        registry: Registry,
+        origin: &Origin,
+        response: Response,
+    ) -> Result<Response, Response> {
+        let coding = response
+            .header("content-encoding")
+            .map(|c| c.trim().to_ascii_lowercase());
+        let refuse = |why: &str| {
+            Err(Refusal::upstream_error(
+                "sluis upstream",
+                &format!("the {} registry", registry.name()),
+                &origin.url(),
+                200,
+                why,
+            )
+            .into_response_for(Some(registry)))
+        };
+        match coding.as_deref() {
+            None | Some("" | "identity") => Ok(response),
+            Some("gzip" | "x-gzip") => match gunzip(&response.body, self.limits.max_body_bytes) {
+                Ok(body) => {
+                    let headers = response
+                        .headers
+                        .into_iter()
+                        .filter(|(k, _)| !k.eq_ignore_ascii_case("content-encoding"))
+                        .collect();
+                    Ok(Response {
+                        headers,
+                        body,
+                        ..response
+                    })
+                }
+                Err(InflateError::TooLarge) => {
+                    refuse("it sent a compressed document that expands past the size limit")
+                }
+                Err(_) => refuse("it sent a compressed document that is not valid gzip"),
+            },
+            Some(_) => refuse("it answered in a content coding nobody asked for"),
         }
     }
 

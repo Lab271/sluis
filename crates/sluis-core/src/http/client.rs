@@ -168,8 +168,18 @@ fn request_head(
     keep_alive: bool,
 ) -> String {
     let connection = if keep_alive { "keep-alive" } else { "close" };
+    // Identity unless the caller asks for a coding (metadata, which it then
+    // decodes within a size cap).
+    let coding = if headers
+        .iter()
+        .any(|(k, _)| k.eq_ignore_ascii_case("accept-encoding"))
+    {
+        ""
+    } else {
+        "Accept-Encoding: identity\r\n"
+    };
     let mut request = format!(
-        "{method} {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: sluis/{}\r\nAccept-Encoding: identity\r\nConnection: {connection}\r\n",
+        "{method} {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: sluis/{}\r\n{coding}Connection: {connection}\r\n",
         crate::VERSION
     );
     if method == "POST" {

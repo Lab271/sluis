@@ -20,6 +20,9 @@ pub enum InflateError {
     BadDistance,
     /// The output would exceed the allowed size.
     TooLarge,
+    /// Not a gzip member: a bad header, a checksum or a length that doesn't
+    /// match (or another member after it).
+    BadGzip,
 }
 
 const MAX_BITS: usize = 15;
@@ -336,6 +339,52 @@ fn codes(
         }
     }
     Err(InflateError::Truncated)
+}
+
+/// Decompress one gzip member (RFC 1952) to at most `max_out` bytes, and check
+/// its trailer: the CRC-32 and the length of what came out.
+#[mvl::total]
+pub fn gunzip(input: &[u8], max_out: usize) -> Result<Vec<u8>, InflateError> {
+    let bad = InflateError::BadGzip;
+    let byte = |i: usize| input.get(i).copied().ok_or(InflateError::BadGzip);
+    if [byte(0)? != 0x1f, byte(1)? != 0x8b, byte(2)? != 8].contains(&true) {
+        return Err(bad);
+    }
+    let flags = byte(3)?;
+    // Past the fixed part: MTIME (4), XFL, OS.
+    let mut at: usize = 10;
+    if flags & 0x04 != 0 {
+        let len = usize::from(byte(at)?) | (usize::from(byte(at.saturating_add(1))?) << 8);
+        at = at.saturating_add(2).saturating_add(len);
+    }
+    for flag in [0x08u8, 0x10] {
+        // FNAME, FCOMMENT: zero-terminated.
+        if flags & flag != 0 {
+            let rest = input.get(at..).ok_or(InflateError::BadGzip)?;
+            let end = rest
+                .iter()
+                .position(|b| *b == 0)
+                .ok_or(InflateError::BadGzip)?;
+            at = at.saturating_add(end).saturating_add(1);
+        }
+    }
+    if flags & 0x02 != 0 {
+        at = at.saturating_add(2);
+    }
+    let trailer = input.len().checked_sub(8).ok_or(InflateError::BadGzip)?;
+    let deflated = input.get(at..trailer).ok_or(InflateError::BadGzip)?;
+    let out = inflate(deflated, max_out)?;
+    let word = |i: usize| -> Result<u32, InflateError> {
+        Ok(u32::from(byte(i)?)
+            | (u32::from(byte(i.saturating_add(1))?) << 8)
+            | (u32::from(byte(i.saturating_add(2))?) << 16)
+            | (u32::from(byte(i.saturating_add(3))?) << 24))
+    };
+    let length_matches = u32::try_from(out.len()).ok() == Some(word(trailer.saturating_add(4))?);
+    if [word(trailer)? != crc32(&out), !length_matches].contains(&true) {
+        return Err(bad);
+    }
+    Ok(out)
 }
 
 /// The CRC-32 (IEEE, as zip uses) of `bytes`.
