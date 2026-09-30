@@ -214,3 +214,46 @@ fn a_failed_write_hands_the_verified_bytes_back() {
     }
     assert_eq!(read(&t, &cargo_native()), None, "and nothing was stored");
 }
+
+#[test]
+fn an_unchanged_metadata_copy_is_not_written_again() {
+    use std::os::unix::fs::MetadataExt;
+    let t = TempStore::new("metadata-unchanged");
+    let path = "/cargo/index/it/oa/itoa";
+    let body = b"{\"vers\":\"1.0.0\"}\n";
+    ok(t.store.put_metadata(path, body));
+    let files = |t: &TempStore| -> Vec<(PathBuf, u64)> {
+        let mut found = Vec::new();
+        for dir in ["sha256", "metadata"] {
+            let mut stack = vec![t.dir.join(dir)];
+            while let Some(d) = stack.pop() {
+                for entry in fs::read_dir(&d).into_iter().flatten().flatten() {
+                    let p = entry.path();
+                    if p.is_dir() {
+                        stack.push(p);
+                    } else {
+                        found.push((p.clone(), ok(fs::metadata(&p)).ino()));
+                    }
+                }
+            }
+        }
+        found.sort();
+        found
+    };
+    let before = files(&t);
+    assert_eq!(before.len(), 2, "a blob and a pointer");
+    ok(t.store.put_metadata(path, body));
+    assert_eq!(files(&t), before, "no file was replaced");
+    assert_eq!(ok(t.store.get_metadata(path)).as_deref(), Some(&body[..]));
+
+    // A changed document is written; and a torn copy is still found on read
+    // and replaced by the next put.
+    let newer = b"{\"vers\":\"1.0.1\"}\n";
+    ok(t.store.put_metadata(path, newer));
+    assert_eq!(ok(t.store.get_metadata(path)).as_deref(), Some(&newer[..]));
+    let blob = t.blob(newer);
+    ok(fs::write(&blob, b"torn"));
+    assert_eq!(ok(t.store.get_metadata(path)), None);
+    ok(t.store.put_metadata(path, newer));
+    assert_eq!(ok(t.store.get_metadata(path)).as_deref(), Some(&newer[..]));
+}

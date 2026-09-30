@@ -139,8 +139,18 @@ impl Store {
     #[mvl::partial]
     pub fn put_metadata(&self, path: &str, bytes: &[u8]) -> io::Result<()> {
         let digest = Sha256::of(bytes);
-        self.write_atomic(&self.blob_path(&digest), bytes)?;
-        self.write_atomic(&self.metadata_pointer(path), digest.hex().as_bytes())
+        // The same document again (the usual case: a revalidation that found
+        // nothing new) writes nothing. The blob is content-addressed, and
+        // `get_metadata` still checks it against its hash on every read.
+        let blob = self.blob_path(&digest);
+        if !blob.exists() {
+            self.write_atomic(&blob, bytes)?;
+        }
+        let pointer = self.metadata_pointer(path);
+        if fs::read(&pointer).ok().as_deref() != Some(digest.hex().as_bytes()) {
+            self.write_atomic(&pointer, digest.hex().as_bytes())?;
+        }
+        Ok(())
     }
 
     /// The last metadata body kept for `path`, if its blob is intact.
