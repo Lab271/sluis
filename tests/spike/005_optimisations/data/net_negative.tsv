@@ -1,0 +1,13 @@
+object iter total_time size code
+index_unknown_crate 1 0.029628 307 404
+npm_unknown_package 1 0.281007 21 404
+index_unknown_crate 2 0.030232 307 404
+npm_unknown_package 2 0.063556 21 404
+index_unknown_crate 3 0.037914 307 404
+npm_unknown_package 3 0.073243 21 404
+index_unknown_crate 4 0.036765 307 404
+npm_unknown_package 4 0.056917 21 404
+index_unknown_crate 5 0.033004 307 404
+npm_unknown_package 5 0.057355 21 404
+index_unknown_crate 6 0.035751 307 404
+npm_unknown_package 6 0.064033 21 404

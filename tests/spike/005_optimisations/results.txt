@@ -1,0 +1,173 @@
+== environment
+curl: curl 8.7.1 (x86_64-apple-darwin25.0) libcurl/8.7.1 (SecureTransport) LibreSSL/3.3.6 zlib/1.2.12 nghttp2/1.68.1
+date: 2026-09-30T08:42:28Z
+uname: Darwin 25.6.0 arm64
+openssl: OpenSSL 3.6.4 25 Aug 2026 (Library: OpenSSL 3.6.4 25 Aug 2026)
+http3 support in this curl:
+0
+
+== connection cost: cold (new TCP+TLS) versus warm (reused), median of runs, ms
+host                 variant runs     dns     tcp     tls cold-first-byte warm-first-byte handshake-saved
+index.crates.io      h2/2      6     6.6     6.2    12.7            32.6             5.8            26.8
+index.crates.io      h1/1.1    6     7.0     5.4    13.2            32.8             6.1            26.8
+index.crates.io      tls12/1.1    6     6.0     5.9    19.4            38.0             6.2            31.7
+registry.npmjs.org   h2/2      6     7.5     6.3    22.8            64.5            23.8            40.8
+registry.npmjs.org   h1/1.1    6     8.0     5.6    25.7            67.6            27.3            40.3
+registry.npmjs.org   tls12/1.1    6     7.1     5.8    23.5            64.2            26.6            37.6
+   (first-byte times include the DNS lookup; the warm request reuses the connection and skips DNS, TCP and TLS.)
+
+== transfer size by content coding (bytes on the wire, --raw)
+object                   variant   identity       gzip         br       zstd  gzip/identity  best/identity
+index_tokio              full        832837     832837     832837     832837          1.000          1.000  honoured: none
+packument_typescript     full      15735824    2013715   15735824   15735824          0.128          0.128  honoured: gzip
+packument_typescript     corgi      8709910    1692948    1643298    8709910          0.194          0.189  honoured: gzip,br
+   (a column shows what came back for that Accept-Encoding; an origin that ignores a coding sends identity, so the number repeats.)
+
+== transfer time by content coding, single request, new connection (ms)
+index_tokio full                 identity=118  gzip=97  br=96  zstd=105
+packument_typescript full        identity=1063  gzip=312  br=1112  zstd=1187
+packument_typescript corgi       identity=666  gzip=232  br=260  zstd=689
+
+== compression at rest, local (bytes)
+packument.json       raw=15735824  gzip-6=2019741  zstd-3=1917006  zstd-19=1844699  brotli-5=1818195
+index_tokio.jsonl    raw=832837  gzip-6=22044  zstd-3=18254  zstd-19=14698  brotli-5=14639
+corgi.json           raw=8709910  gzip-6=1697839  zstd-3=1640050  zstd-19=1594876  brotli-5=1582534
+
+== conditional request on a warm connection, median ms
+object                            full 200     304  full bytes  304 bytes
+index_tokio                           99.6     5.5      832837          0  (codes ['200']/['304'])
+packument_typescript_corgi           293.5    23.9     1692902          0  (codes ['200']/['304'])
+
+== fan-out: six index files at once, wall ms (median of runs, includes curl start-up)
+h2-multiplexed                  108.8
+h1-parallel                     117.9
+h1-sequential-keepalive         151.1
+
+== negative answers, new connection, median ms
+index_unknown_crate             34.4  status ['404']
+npm_unknown_package             63.8  status ['404']
+
+== packument trimming potential (typescript, identity bytes)
+full packument                         15735824  (3839 versions)
+same, compact re-serialisation         15735824
+minus readme                           15735792
+minus readme and per-version noise     11561461
+abbreviated (corgi) document            8709910
+largest top-level fields: versions=15547597, time=182372, users=4660, maintainers=429, dist-tags=179, description=71, repository=70, keywords=61
+largest per-version fields (all versions): devDependencies=4655381, dist=3295502, scripts=1470883, maintainers=1137603, _npmOperationalInternal=421783, browser=400466
+sparse index tokio: 832837 bytes, 195 entries, 4271.0 bytes/entry
+
+== sluis scenarios (wall time ms unless noted; runs = repetitions, median shown)
+scenario                           variant                      runs    median       min       max  note
+large-packument                    direct-new-connection-gzip      3     461.1     458.4     496.7  status 200, 2013964 bytes on the wire
+large-crate                        direct-new-connection           2     654.4     578.1     730.6  status 200, 6898368 bytes
+index-tokio                        direct-new-connection           3     122.6     118.3     124.5  status 200, 832837 bytes
+large-packument                    sluis-cold-mirror-miss          2    1474.7    1374.0    1575.4  status 200, 15735824 bytes, round 1
+large-packument                    sluis-warm-revalidated         10     350.6     335.1     364.5  status 200, 15735824 bytes
+large-packument                    sluis-warm-client-conditional   10     210.5     190.7     221.7  status 304, 0 bytes
+large-crate-index                  sluis-cold-mirror-miss          2     102.5      96.5     108.4  status 200, 56608 bytes
+large-crate                        sluis-cold-mirror-miss          2     645.8     639.9     651.6  status 200, 6898368 bytes, round 1
+large-crate                        sluis-warm-proxy-store         10      12.7      11.3      30.3  status 200, 6898368 bytes; re-hashed on read
+large-crate                        sluis-warm-server-mirror        6      66.2      51.2      94.2  status 200, 6898368 bytes; re-hashed on both layers
+index-tokio                        sluis-cold-mirror-miss          1     123.3     123.3     123.3  status 200, 832837 bytes
+index-tokio                        sluis-warm-revalidated          5      71.7      68.3      80.0  status 200, 832837 bytes
+upstream-unreachable               stale-if-error packument (kept)    1     334.8     334.8     334.8  status 200, 15735824 bytes
+upstream-unreachable               stale-if-error index tokio (kept)    1      37.9      37.9      37.9  status 200, 832837 bytes
+upstream-unreachable               stale-if-error index big crate (kept)    1      21.2      21.2      21.2  status 200, 56608 bytes
+upstream-unreachable               artifact from mirror (kept)     1      66.7      66.7      66.7  status 200, 6898368 bytes
+upstream-unreachable               unknown package (never seen)    1       0.8       0.8       0.8  status 502: {"error":"sluis upstream: the npm registry at http://127.0.0.1:1 is unreachable:
+upstream-unreachable               unknown crate (never seen)      1       0.7       0.7       0.7  status 502: sluis upstream: the cargo registry at http://127.0.0.1:1 is unreachable: the con
+upstream-silent                    stale-if-error index tokio, request 1    1    5063.0    5063.0    5063.0  status 200, 832837 bytes
+upstream-silent                    stale-if-error index tokio, request 2    1    5065.7    5065.7    5065.7  status 200, 832837 bytes
+upstream-silent                    unknown package (never seen)    1    5011.9    5011.9    5011.9  status 502
+concurrent-16-same-crate           sluis-cold (wall, all 16)       1     305.0     305.0     305.0  statuses [200], 1 upstream log lines for 16 downstream requests
+concurrent-16-same-crate           sluis-cold (slowest client)     1     247.1     247.1     247.1  
+concurrent-16-same-crate           sluis-cold (fastest client)     1     131.3     131.3     131.3  
+concurrent-16-same-crate           sluis-warm (one client after)    1       7.0       7.0       7.0  status 200
+concurrent-16-same-metadata        sluis-warm-revalidated (wall, all 16)    1     360.1     360.1     360.1  statuses [200], 16 upstream log lines for 16 downstream requests
+negative-answer                    unknown crate via sluis (404 from upstream each time)    5      15.9      12.8      23.1  status 404
+concurrent-16-same-crate           direct (one client, new connection)    1     111.6     111.6     111.6  status 200, 254170 bytes
+per-request-overhead               small crate (12 KB) via layer 3, its store   30       0.7       0.6       7.2  status 200, 15935 bytes
+per-request-overhead               small crate (12 KB) at layer 2 directly   30       0.6       0.5       1.3  status 200, 15935 bytes
+per-request-overhead               small index file (9 KB) via layers 3+2   30      34.0      25.9      41.8  status 200, 9473 bytes
+per-request-overhead               small index file (9 KB) at layer 2 directly   30       8.6       6.0      14.3  status 200, 9473 bytes
+cold-resolve-npm                   direct                          2    2885.2     730.8    5039.7  npm install chalk@4.1.2, rc 0
+cold-resolve-cargo                 direct                          2     395.4     263.5     527.4  generate-lockfile 276 + fetch 251, rc 0/0
+warm-resolve-lockfile-npm          direct                          2     547.5     539.0     556.1  npm ci, empty client cache, rc 0
+warm-resolve-lockfile-cargo        direct                          2     250.7     219.2     282.2  cargo fetch --locked, empty client cache, rc 0
+cold-resolve-npm                   sluis-cold-mirror-miss          2    1850.7    1387.7    2313.7  npm install chalk@4.1.2, rc 0
+cold-resolve-cargo                 sluis-cold-mirror-miss          2     938.6     742.8    1134.4  generate-lockfile 366 + fetch 377, rc 0/0
+warm-resolve-lockfile-npm          sluis-warm-server-mirror        4     634.2     588.0     714.3  npm ci, empty client cache, rc 0
+warm-resolve-lockfile-cargo        sluis-warm-server-mirror        4     549.5     465.2     778.2  cargo fetch --locked, empty client cache, rc 0
+large-crate                        no-store-fsync: sluis-cold-mirror-miss    1     569.0     569.0     569.0  status 200, 6898368 bytes
+large-crate                        no-store-fsync: sluis-warm-server-mirror    3      54.9      50.5      70.8  status 200, 6898368 bytes
+cold-resolve-npm                   no-store-fsync: sluis-cold-mirror-miss    2    1070.6     962.7    1178.5  npm install chalk@4.1.2, rc 0
+cold-resolve-cargo                 no-store-fsync: sluis-cold-mirror-miss    2     671.8     479.6     864.0  generate-lockfile 177 + fetch 303, rc 0/0
+warm-resolve-lockfile-npm          no-store-fsync: sluis-warm-server-mirror    4     471.2     462.5     500.4  npm ci, empty client cache, rc 0
+warm-resolve-lockfile-cargo        no-store-fsync: sluis-warm-server-mirror    4     245.2     140.0     332.6  cargo fetch --locked, empty client cache, rc 0
+per-request-overhead               skip-unchanged-metadata: small crate (12 KB) via layer 3, its store   30       0.7       0.5       8.1  status 200, 15935 bytes
+per-request-overhead               skip-unchanged-metadata: small crate (12 KB) at layer 2 directly   30       0.9       0.5       1.4  status 200, 15935 bytes
+per-request-overhead               skip-unchanged-metadata: small index file (9 KB) via layers 3+2   30       7.5       5.9      17.9  status 200, 9473 bytes
+per-request-overhead               skip-unchanged-metadata: small index file (9 KB) at layer 2 directly   30       7.3       5.5      16.0  status 200, 9473 bytes
+large-packument                    skip-unchanged-metadata: sluis-cold-mirror-miss    1    1547.0    1547.0    1547.0  status 200, 15735824 bytes
+large-packument                    skip-unchanged-metadata: sluis-warm-revalidated    5     318.4     311.4     327.5  status 200, 15735824 bytes
+index-tokio                        skip-unchanged-metadata: sluis-cold-mirror-miss    1     302.8     302.8     302.8  status 200, 832837 bytes
+index-tokio                        skip-unchanged-metadata: sluis-warm-revalidated    5      48.0      46.6      79.5  status 200, 832837 bytes
+
+== idle connection kept open by the origin (one connection per cell; layer 1 drops after 20 s)
+index.crates.io        10s:alive_200  20s:alive_200  40s:alive_200  65s:alive_200  95s:alive_200
+registry.npmjs.org     10s:alive_200  20s:alive_200  40s:alive_200  65s:alive_200  95s:alive_200
+
+== client settings through a warm sluis (new layer 3 per run; median of runs)
+variant                                                  runs  median ms      min      max  artifacts served  upstream fetches
+npm ci, audit and fund on (npm default)                     4      667.5    655.9    799.6                 6                 6
+npm ci, --no-audit --no-fund                                4      651.8    635.7    666.0                 6                 6
+npm ci, --no-audit --no-fund, maxsockets=5                  4      666.4    649.2    694.5                 6                 6
+npm ci, --no-audit --no-fund, maxsockets=50                 4      610.9    559.4    658.8                 6                 6
+npm ci, layer 3 store warm (restored CI cache)              4      346.9    339.9    352.9                 6                 0
+cargo fetch --locked, layer 3 store warm (restored CI cache)    4      345.1    201.6    501.7                 3                 3
+npm install, warm npm cache, default                        4      329.8    318.3    365.3                 0                 0
+npm install, warm npm cache, --prefer-offline               4      334.3    327.3    353.2                 0                 0
+cargo fetch --locked, multiplexing on (default)             4      326.8    300.2    651.9                 3                 3
+cargo fetch --locked, http.multiplexing=false               4      425.5    286.4    590.5                 3                 3
+cargo generate-lockfile, multiplexing on (default)          4      219.7    203.1    226.1                 0                 3
+cargo generate-lockfile, http.multiplexing=false            4      205.1    171.4    814.0                 0                 3
+
+== what layer 3 tells clients about caching (data/sluis_response_headers.txt)
+GET /npm/ms -> 200, 92208 bytes
+    connection: close
+    etag: "sluis-a594a3e5b5e1adc7c4453ea84815f1d2"
+GET /cargo/index/it/oa/itoa -> 200, 9473 bytes
+    connection: close
+    etag: "sluis-5e275f1d7a32dd49bc850af460efbf99"
+GET /cargo/dl/itoa/1.0.18/download -> 200, 15935 bytes
+    connection: close
+GET /npm/ms/-/ms-2.1.3.tgz -> 200, 2967 bytes
+    connection: close
+
+== local file system and CPU (no network; median ms over runs)
+platform: darwin, F_FULLFSYNC yes, tmp /var/folders/lv/jzpz148d0hs357twhd64v1r00000gp/T/sluis-spike005-fs-fh7f2kpg
+group    measurement                                                                 median       min       max  note
+write    9 KB index file, full                                                       10.000     7.930    13.127  
+write    9 KB index file, fsync                                                       1.571     0.952     4.726  
+write    9 KB index file, none                                                        0.883     0.621     2.652  
+write    9 KB index file, put_metadata shape (blob + 64-byte pointer, synced)        20.936    19.566    24.971  
+write    833 KB index file (tokio), full                                             11.047    10.944    17.951  
+write    833 KB index file (tokio), fsync                                             2.469     1.328     4.858  
+write    833 KB index file (tokio), none                                              0.860     0.572     1.971  
+write    833 KB index file (tokio), put_metadata shape (blob + 64-byte pointer, synced)    23.035    20.647    27.833  
+write    15.7 MB packument (typescript), full                                        19.974    14.741    22.086  
+write    15.7 MB packument (typescript), fsync                                        9.861     7.867    16.743  
+write    15.7 MB packument (typescript), none                                         5.958     2.783     9.443  
+write    15.7 MB packument (typescript), put_metadata shape (blob + 64-byte pointer, synced)    28.058    25.892    59.383  
+hash     sha256 of 16 MiB (hashlib, reference)                                        5.048     4.840     5.368  3170 MiB/s
+hash     sha512 of 16 MiB (hashlib, reference)                                        8.694     8.624     8.753  1840 MiB/s
+install  6.9 MB file: copy (shutil.copyfile)                                          1.287     1.129     4.898  
+install  6.9 MB file: hardlink (os.link)                                              0.278     0.249     0.373  
+install  6.9 MB file: clonefile (cp -c)                                               5.804     4.244  2130.861  
+install  6.9 MB file: cp (process spawn baseline)                                     6.682     5.483     7.080  
+install  tree 2000 files x 2 KB: copy (cp -R)                                      2189.781  1028.924  2691.506  
+install  tree 2000 files x 2 KB: clonefile (cp -cR)                                 620.166   617.032  1718.810  
+install  tree 2000 files x 2 KB: hardlink each file                                 640.247   586.851   642.768  
+serve    6.9 MB file over loopback: read+sendall                                      4.805     4.565    13.184  
+serve    6.9 MB file over loopback: sendfile                                          4.281     4.149     4.610  

@@ -1,0 +1,24 @@
+{"group": "env", "name": "platform", "note": "darwin, F_FULLFSYNC yes, tmp /var/folders/lv/jzpz148d0hs357twhd64v1r00000gp/T/sluis-spike005-fs-fh7f2kpg"}
+{"group": "write", "name": "9 KB index file, full", "runs": 15, "median_ms": 10.0, "min_ms": 7.93, "max_ms": 13.127, "note": ""}
+{"group": "write", "name": "9 KB index file, fsync", "runs": 15, "median_ms": 1.571, "min_ms": 0.952, "max_ms": 4.726, "note": ""}
+{"group": "write", "name": "9 KB index file, none", "runs": 15, "median_ms": 0.883, "min_ms": 0.621, "max_ms": 2.652, "note": ""}
+{"group": "write", "name": "9 KB index file, put_metadata shape (blob + 64-byte pointer, synced)", "runs": 15, "median_ms": 20.936, "min_ms": 19.566, "max_ms": 24.971, "note": ""}
+{"group": "write", "name": "833 KB index file (tokio), full", "runs": 15, "median_ms": 11.047, "min_ms": 10.944, "max_ms": 17.951, "note": ""}
+{"group": "write", "name": "833 KB index file (tokio), fsync", "runs": 15, "median_ms": 2.469, "min_ms": 1.328, "max_ms": 4.858, "note": ""}
+{"group": "write", "name": "833 KB index file (tokio), none", "runs": 15, "median_ms": 0.86, "min_ms": 0.572, "max_ms": 1.971, "note": ""}
+{"group": "write", "name": "833 KB index file (tokio), put_metadata shape (blob + 64-byte pointer, synced)", "runs": 15, "median_ms": 23.035, "min_ms": 20.647, "max_ms": 27.833, "note": ""}
+{"group": "write", "name": "15.7 MB packument (typescript), full", "runs": 8, "median_ms": 19.974, "min_ms": 14.741, "max_ms": 22.086, "note": ""}
+{"group": "write", "name": "15.7 MB packument (typescript), fsync", "runs": 8, "median_ms": 9.861, "min_ms": 7.867, "max_ms": 16.743, "note": ""}
+{"group": "write", "name": "15.7 MB packument (typescript), none", "runs": 8, "median_ms": 5.958, "min_ms": 2.783, "max_ms": 9.443, "note": ""}
+{"group": "write", "name": "15.7 MB packument (typescript), put_metadata shape (blob + 64-byte pointer, synced)", "runs": 8, "median_ms": 28.058, "min_ms": 25.892, "max_ms": 59.383, "note": ""}
+{"group": "hash", "name": "sha256 of 16 MiB (hashlib, reference)", "runs": 8, "median_ms": 5.048, "min_ms": 4.84, "max_ms": 5.368, "note": "3170 MiB/s"}
+{"group": "hash", "name": "sha512 of 16 MiB (hashlib, reference)", "runs": 8, "median_ms": 8.694, "min_ms": 8.624, "max_ms": 8.753, "note": "1840 MiB/s"}
+{"group": "install", "name": "6.9 MB file: copy (shutil.copyfile)", "runs": 15, "median_ms": 1.287, "min_ms": 1.129, "max_ms": 4.898, "note": ""}
+{"group": "install", "name": "6.9 MB file: hardlink (os.link)", "runs": 15, "median_ms": 0.278, "min_ms": 0.249, "max_ms": 0.373, "note": ""}
+{"group": "install", "name": "6.9 MB file: clonefile (cp -c)", "runs": 15, "median_ms": 5.804, "min_ms": 4.244, "max_ms": 2130.861, "note": ""}
+{"group": "install", "name": "6.9 MB file: cp (process spawn baseline)", "runs": 15, "median_ms": 6.682, "min_ms": 5.483, "max_ms": 7.08, "note": ""}
+{"group": "install", "name": "tree 2000 files x 2 KB: copy (cp -R)", "runs": 5, "median_ms": 2189.781, "min_ms": 1028.924, "max_ms": 2691.506, "note": ""}
+{"group": "install", "name": "tree 2000 files x 2 KB: clonefile (cp -cR)", "runs": 5, "median_ms": 620.166, "min_ms": 617.032, "max_ms": 1718.81, "note": ""}
+{"group": "install", "name": "tree 2000 files x 2 KB: hardlink each file", "runs": 5, "median_ms": 640.247, "min_ms": 586.851, "max_ms": 642.768, "note": ""}
+{"group": "serve", "name": "6.9 MB file over loopback: read+sendall", "runs": 15, "median_ms": 4.805, "min_ms": 4.565, "max_ms": 13.184, "note": ""}
+{"group": "serve", "name": "6.9 MB file over loopback: sendfile", "runs": 15, "median_ms": 4.281, "min_ms": 4.149, "max_ms": 4.61, "note": ""}

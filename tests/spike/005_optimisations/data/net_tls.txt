@@ -1,0 +1,355 @@
+### index.crates.io tls1.3 -reconnect
+OCSP responses: number of responses: 1
+OCSP Response Data:
+    OCSP Response Status: successful (0x0)
+    Response Type: Basic OCSP Response
+        Subject: C=BE, O=GlobalSign nv-sa, CN=GlobalSign Atlas R3 DV TLS CA 2025 Q4 - OCSP Responder
+            OCSP No Check: 
+                OCSP Signing
+Peer signature type: rsa_pss_rsae_sha256
+Verification: OK
+New, TLSv1.3, Cipher is TLS_AES_128_GCM_SHA256
+Protocol: TLSv1.3
+Server public key is 2048 bit
+No ALPN negotiated
+OCSP responses: number of responses: 1
+OCSP Response Data:
+    OCSP Response Status: successful (0x0)
+    Response Type: Basic OCSP Response
+        Subject: C=BE, O=GlobalSign nv-sa, CN=GlobalSign Atlas R3 DV TLS CA 2025 Q4 - OCSP Responder
+            OCSP No Check: 
+                OCSP Signing
+Verification: OK
+New, TLSv1.3, Cipher is TLS_AES_128_GCM_SHA256
+Protocol: TLSv1.3
+No ALPN negotiated
+OCSP responses: number of responses: 1
+OCSP Response Data:
+    OCSP Response Status: successful (0x0)
+    Response Type: Basic OCSP Response
+        Subject: C=BE, O=GlobalSign nv-sa, CN=GlobalSign Atlas R3 DV TLS CA 2025 Q4 - OCSP Responder
+            OCSP No Check: 
+                OCSP Signing
+Verification: OK
+New, TLSv1.3, Cipher is TLS_AES_128_GCM_SHA256
+Protocol: TLSv1.3
+No ALPN negotiated
+OCSP responses: number of responses: 1
+OCSP Response Data:
+    OCSP Response Status: successful (0x0)
+    Response Type: Basic OCSP Response
+        Subject: C=BE, O=GlobalSign nv-sa, CN=GlobalSign Atlas R3 DV TLS CA 2025 Q4 - OCSP Responder
+            OCSP No Check: 
+                OCSP Signing
+Verification: OK
+New, TLSv1.3, Cipher is TLS_AES_128_GCM_SHA256
+Protocol: TLSv1.3
+No ALPN negotiated
+OCSP responses: number of responses: 1
+OCSP Response Data:
+    OCSP Response Status: successful (0x0)
+    Response Type: Basic OCSP Response
+        Subject: C=BE, O=GlobalSign nv-sa, CN=GlobalSign Atlas R3 DV TLS CA 2025 Q4 - OCSP Responder
+            OCSP No Check: 
+                OCSP Signing
+Verification: OK
+New, TLSv1.3, Cipher is TLS_AES_128_GCM_SHA256
+Protocol: TLSv1.3
+No ALPN negotiated
+OCSP responses: number of responses: 1
+OCSP Response Data:
+    OCSP Response Status: successful (0x0)
+    Response Type: Basic OCSP Response
+        Subject: C=BE, O=GlobalSign nv-sa, CN=GlobalSign Atlas R3 DV TLS CA 2025 Q4 - OCSP Responder
+            OCSP No Check: 
+                OCSP Signing
+Verification: OK
+New, TLSv1.3, Cipher is TLS_AES_128_GCM_SHA256
+Protocol: TLSv1.3
+No ALPN negotiated
+    Protocol  : TLSv1.3
+    Cipher    : TLS_AES_128_GCM_SHA256
+    Session-ID: B874F3488747FFE38733D22556F417089137DA8267B625CD9EF5267744073915
+    TLS session ticket lifetime hint: 86400 (seconds)
+    TLS session ticket:
+### index.crates.io tls1.2 -reconnect
+New, TLSv1.2, Cipher is ECDHE-RSA-CHACHA20-POLY1305
+Protocol: TLSv1.2
+    Protocol  : TLSv1.2
+    Cipher    : ECDHE-RSA-CHACHA20-POLY1305
+    Session-ID: 6FE68E5138386CFE1B2CD5E1A2CF6C2AAFC7CFB7445FBB9FB21905797AD6B580
+    TLS session ticket lifetime hint: 86400 (seconds)
+    TLS session ticket:
+Reused, TLSv1.2, Cipher is ECDHE-RSA-CHACHA20-POLY1305
+Protocol: TLSv1.2
+    Protocol  : TLSv1.2
+    Cipher    : ECDHE-RSA-CHACHA20-POLY1305
+    Session-ID: 6FE68E5138386CFE1B2CD5E1A2CF6C2AAFC7CFB7445FBB9FB21905797AD6B580
+    TLS session ticket lifetime hint: 86400 (seconds)
+    TLS session ticket:
+Reused, TLSv1.2, Cipher is ECDHE-RSA-CHACHA20-POLY1305
+Protocol: TLSv1.2
+    Protocol  : TLSv1.2
+    Cipher    : ECDHE-RSA-CHACHA20-POLY1305
+    Session-ID: 6FE68E5138386CFE1B2CD5E1A2CF6C2AAFC7CFB7445FBB9FB21905797AD6B580
+    TLS session ticket lifetime hint: 86400 (seconds)
+    TLS session ticket:
+Reused, TLSv1.2, Cipher is ECDHE-RSA-CHACHA20-POLY1305
+Protocol: TLSv1.2
+    Protocol  : TLSv1.2
+    Cipher    : ECDHE-RSA-CHACHA20-POLY1305
+    Session-ID: 6FE68E5138386CFE1B2CD5E1A2CF6C2AAFC7CFB7445FBB9FB21905797AD6B580
+    TLS session ticket lifetime hint: 86400 (seconds)
+    TLS session ticket:
+Reused, TLSv1.2, Cipher is ECDHE-RSA-CHACHA20-POLY1305
+Protocol: TLSv1.2
+    Protocol  : TLSv1.2
+    Cipher    : ECDHE-RSA-CHACHA20-POLY1305
+    Session-ID: 6FE68E5138386CFE1B2CD5E1A2CF6C2AAFC7CFB7445FBB9FB21905797AD6B580
+    TLS session ticket lifetime hint: 86400 (seconds)
+    TLS session ticket:
+Reused, TLSv1.2, Cipher is ECDHE-RSA-CHACHA20-POLY1305
+Protocol: TLSv1.2
+    Protocol  : TLSv1.2
+    Cipher    : ECDHE-RSA-CHACHA20-POLY1305
+    Session-ID: 6FE68E5138386CFE1B2CD5E1A2CF6C2AAFC7CFB7445FBB9FB21905797AD6B580
+    TLS session ticket lifetime hint: 86400 (seconds)
+    TLS session ticket:
+### index.crates.io certificate
+        Issuer: C=BE, O=GlobalSign nv-sa, CN=GlobalSign Atlas R3 DV TLS CA 2025 Q4
+            Not After : Jan  5 14:13:20 2027 GMT
+        Subject: CN=index.crates.io
+            Public Key Algorithm: rsaEncryption
+                Public-Key: (2048 bit)
+### static.crates.io tls1.3 -reconnect
+OCSP responses: number of responses: 1
+OCSP Response Data:
+    OCSP Response Status: successful (0x0)
+    Response Type: Basic OCSP Response
+        Subject: C=BE, O=GlobalSign nv-sa, CN=GlobalSign Atlas R46 DV TLS CA 2026 Q3 - OCSP Signer
+            OCSP No Check: 
+                OCSP Signing
+Peer signature type: rsa_pss_rsae_sha256
+Verification: OK
+New, TLSv1.3, Cipher is TLS_AES_128_GCM_SHA256
+Protocol: TLSv1.3
+Server public key is 2048 bit
+No ALPN negotiated
+OCSP responses: number of responses: 1
+OCSP Response Data:
+    OCSP Response Status: successful (0x0)
+    Response Type: Basic OCSP Response
+        Subject: C=BE, O=GlobalSign nv-sa, CN=GlobalSign Atlas R46 DV TLS CA 2026 Q3 - OCSP Signer
+            OCSP No Check: 
+                OCSP Signing
+Verification: OK
+New, TLSv1.3, Cipher is TLS_AES_128_GCM_SHA256
+Protocol: TLSv1.3
+No ALPN negotiated
+OCSP responses: number of responses: 1
+OCSP Response Data:
+    OCSP Response Status: successful (0x0)
+    Response Type: Basic OCSP Response
+        Subject: C=BE, O=GlobalSign nv-sa, CN=GlobalSign Atlas R46 DV TLS CA 2026 Q3 - OCSP Signer
+            OCSP No Check: 
+                OCSP Signing
+Verification: OK
+New, TLSv1.3, Cipher is TLS_AES_128_GCM_SHA256
+Protocol: TLSv1.3
+No ALPN negotiated
+OCSP responses: number of responses: 1
+OCSP Response Data:
+    OCSP Response Status: successful (0x0)
+    Response Type: Basic OCSP Response
+        Subject: C=BE, O=GlobalSign nv-sa, CN=GlobalSign Atlas R46 DV TLS CA 2026 Q3 - OCSP Signer
+            OCSP No Check: 
+                OCSP Signing
+Verification: OK
+New, TLSv1.3, Cipher is TLS_AES_128_GCM_SHA256
+Protocol: TLSv1.3
+No ALPN negotiated
+OCSP responses: number of responses: 1
+OCSP Response Data:
+    OCSP Response Status: successful (0x0)
+    Response Type: Basic OCSP Response
+        Subject: C=BE, O=GlobalSign nv-sa, CN=GlobalSign Atlas R46 DV TLS CA 2026 Q3 - OCSP Signer
+            OCSP No Check: 
+                OCSP Signing
+Verification: OK
+New, TLSv1.3, Cipher is TLS_AES_128_GCM_SHA256
+Protocol: TLSv1.3
+No ALPN negotiated
+OCSP responses: number of responses: 1
+OCSP Response Data:
+    OCSP Response Status: successful (0x0)
+    Response Type: Basic OCSP Response
+        Subject: C=BE, O=GlobalSign nv-sa, CN=GlobalSign Atlas R46 DV TLS CA 2026 Q3 - OCSP Signer
+            OCSP No Check: 
+                OCSP Signing
+Verification: OK
+New, TLSv1.3, Cipher is TLS_AES_128_GCM_SHA256
+Protocol: TLSv1.3
+No ALPN negotiated
+    Protocol  : TLSv1.3
+    Cipher    : TLS_AES_128_GCM_SHA256
+    Session-ID: F2ED43A2FACBFFFBA5E9F71DFC2386334D42367D8E2C343449A0B22DA0520529
+    TLS session ticket lifetime hint: 86400 (seconds)
+    TLS session ticket:
+### static.crates.io tls1.2 -reconnect
+New, TLSv1.2, Cipher is ECDHE-RSA-CHACHA20-POLY1305
+Protocol: TLSv1.2
+    Protocol  : TLSv1.2
+    Cipher    : ECDHE-RSA-CHACHA20-POLY1305
+    Session-ID: 2D28A575B932155A35EC98F73526B4BD35EC6BAD2DB94619724BE462D431D8A4
+    TLS session ticket lifetime hint: 86400 (seconds)
+    TLS session ticket:
+Reused, TLSv1.2, Cipher is ECDHE-RSA-CHACHA20-POLY1305
+Protocol: TLSv1.2
+    Protocol  : TLSv1.2
+    Cipher    : ECDHE-RSA-CHACHA20-POLY1305
+    Session-ID: 2D28A575B932155A35EC98F73526B4BD35EC6BAD2DB94619724BE462D431D8A4
+    TLS session ticket lifetime hint: 86400 (seconds)
+    TLS session ticket:
+Reused, TLSv1.2, Cipher is ECDHE-RSA-CHACHA20-POLY1305
+Protocol: TLSv1.2
+    Protocol  : TLSv1.2
+    Cipher    : ECDHE-RSA-CHACHA20-POLY1305
+    Session-ID: 2D28A575B932155A35EC98F73526B4BD35EC6BAD2DB94619724BE462D431D8A4
+    TLS session ticket lifetime hint: 86400 (seconds)
+    TLS session ticket:
+Reused, TLSv1.2, Cipher is ECDHE-RSA-CHACHA20-POLY1305
+Protocol: TLSv1.2
+    Protocol  : TLSv1.2
+    Cipher    : ECDHE-RSA-CHACHA20-POLY1305
+    Session-ID: 2D28A575B932155A35EC98F73526B4BD35EC6BAD2DB94619724BE462D431D8A4
+    TLS session ticket lifetime hint: 86400 (seconds)
+    TLS session ticket:
+Reused, TLSv1.2, Cipher is ECDHE-RSA-CHACHA20-POLY1305
+Protocol: TLSv1.2
+    Protocol  : TLSv1.2
+    Cipher    : ECDHE-RSA-CHACHA20-POLY1305
+    Session-ID: 2D28A575B932155A35EC98F73526B4BD35EC6BAD2DB94619724BE462D431D8A4
+    TLS session ticket lifetime hint: 86400 (seconds)
+    TLS session ticket:
+Reused, TLSv1.2, Cipher is ECDHE-RSA-CHACHA20-POLY1305
+Protocol: TLSv1.2
+    Protocol  : TLSv1.2
+    Cipher    : ECDHE-RSA-CHACHA20-POLY1305
+    Session-ID: 2D28A575B932155A35EC98F73526B4BD35EC6BAD2DB94619724BE462D431D8A4
+    TLS session ticket lifetime hint: 86400 (seconds)
+    TLS session ticket:
+### static.crates.io certificate
+        Issuer: C=BE, O=GlobalSign nv-sa, CN=GlobalSign Atlas R46 DV TLS CA 2026 Q3
+            Not After : Mar  8 09:36:16 2027 GMT
+        Subject: CN=static.crates.io
+            Public Key Algorithm: rsaEncryption
+                Public-Key: (2048 bit)
+### registry.npmjs.org tls1.3 -reconnect
+OCSP response: no OCSP response received
+Peer signature type: ecdsa_secp256r1_sha256
+Verification: OK
+New, TLSv1.2, Cipher is ECDHE-ECDSA-CHACHA20-POLY1305
+Protocol: TLSv1.2
+Server public key is 256 bit
+No ALPN negotiated
+    Protocol  : TLSv1.2
+    Cipher    : ECDHE-ECDSA-CHACHA20-POLY1305
+    Session-ID: 50CB12993BCB430FAF83A3916B0F11A08D56156794A8512EFE53AE8FCB650341
+    TLS session ticket lifetime hint: 64800 (seconds)
+    TLS session ticket:
+Verification: OK
+Reused, TLSv1.2, Cipher is ECDHE-ECDSA-CHACHA20-POLY1305
+Protocol: TLSv1.2
+No ALPN negotiated
+    Protocol  : TLSv1.2
+    Cipher    : ECDHE-ECDSA-CHACHA20-POLY1305
+    Session-ID: 50CB12993BCB430FAF83A3916B0F11A08D56156794A8512EFE53AE8FCB650341
+    TLS session ticket lifetime hint: 64800 (seconds)
+    TLS session ticket:
+Verification: OK
+Reused, TLSv1.2, Cipher is ECDHE-ECDSA-CHACHA20-POLY1305
+Protocol: TLSv1.2
+No ALPN negotiated
+    Protocol  : TLSv1.2
+    Cipher    : ECDHE-ECDSA-CHACHA20-POLY1305
+    Session-ID: 50CB12993BCB430FAF83A3916B0F11A08D56156794A8512EFE53AE8FCB650341
+    TLS session ticket lifetime hint: 64800 (seconds)
+    TLS session ticket:
+Verification: OK
+Reused, TLSv1.2, Cipher is ECDHE-ECDSA-CHACHA20-POLY1305
+Protocol: TLSv1.2
+No ALPN negotiated
+    Protocol  : TLSv1.2
+    Cipher    : ECDHE-ECDSA-CHACHA20-POLY1305
+    Session-ID: 50CB12993BCB430FAF83A3916B0F11A08D56156794A8512EFE53AE8FCB650341
+    TLS session ticket lifetime hint: 64800 (seconds)
+    TLS session ticket:
+Verification: OK
+Reused, TLSv1.2, Cipher is ECDHE-ECDSA-CHACHA20-POLY1305
+Protocol: TLSv1.2
+No ALPN negotiated
+    Protocol  : TLSv1.2
+    Cipher    : ECDHE-ECDSA-CHACHA20-POLY1305
+    Session-ID: 50CB12993BCB430FAF83A3916B0F11A08D56156794A8512EFE53AE8FCB650341
+    TLS session ticket lifetime hint: 64800 (seconds)
+    TLS session ticket:
+Verification: OK
+Reused, TLSv1.2, Cipher is ECDHE-ECDSA-CHACHA20-POLY1305
+Protocol: TLSv1.2
+No ALPN negotiated
+    Protocol  : TLSv1.2
+    Cipher    : ECDHE-ECDSA-CHACHA20-POLY1305
+    Session-ID: 50CB12993BCB430FAF83A3916B0F11A08D56156794A8512EFE53AE8FCB650341
+    TLS session ticket lifetime hint: 64800 (seconds)
+    TLS session ticket:
+### registry.npmjs.org tls1.2 -reconnect
+New, TLSv1.2, Cipher is ECDHE-ECDSA-CHACHA20-POLY1305
+Protocol: TLSv1.2
+    Protocol  : TLSv1.2
+    Cipher    : ECDHE-ECDSA-CHACHA20-POLY1305
+    Session-ID: 965B85D4BB156914A325B95A4FF0F2EAF759B7A463E74A8B28BBE47FA1F75831
+    TLS session ticket lifetime hint: 64800 (seconds)
+    TLS session ticket:
+Reused, TLSv1.2, Cipher is ECDHE-ECDSA-CHACHA20-POLY1305
+Protocol: TLSv1.2
+    Protocol  : TLSv1.2
+    Cipher    : ECDHE-ECDSA-CHACHA20-POLY1305
+    Session-ID: 965B85D4BB156914A325B95A4FF0F2EAF759B7A463E74A8B28BBE47FA1F75831
+    TLS session ticket lifetime hint: 64800 (seconds)
+    TLS session ticket:
+Reused, TLSv1.2, Cipher is ECDHE-ECDSA-CHACHA20-POLY1305
+Protocol: TLSv1.2
+    Protocol  : TLSv1.2
+    Cipher    : ECDHE-ECDSA-CHACHA20-POLY1305
+    Session-ID: 965B85D4BB156914A325B95A4FF0F2EAF759B7A463E74A8B28BBE47FA1F75831
+    TLS session ticket lifetime hint: 64800 (seconds)
+    TLS session ticket:
+Reused, TLSv1.2, Cipher is ECDHE-ECDSA-CHACHA20-POLY1305
+Protocol: TLSv1.2
+    Protocol  : TLSv1.2
+    Cipher    : ECDHE-ECDSA-CHACHA20-POLY1305
+    Session-ID: 965B85D4BB156914A325B95A4FF0F2EAF759B7A463E74A8B28BBE47FA1F75831
+    TLS session ticket lifetime hint: 64800 (seconds)
+    TLS session ticket:
+Reused, TLSv1.2, Cipher is ECDHE-ECDSA-CHACHA20-POLY1305
+Protocol: TLSv1.2
+    Protocol  : TLSv1.2
+    Cipher    : ECDHE-ECDSA-CHACHA20-POLY1305
+    Session-ID: 965B85D4BB156914A325B95A4FF0F2EAF759B7A463E74A8B28BBE47FA1F75831
+    TLS session ticket lifetime hint: 64800 (seconds)
+    TLS session ticket:
+Reused, TLSv1.2, Cipher is ECDHE-ECDSA-CHACHA20-POLY1305
+Protocol: TLSv1.2
+    Protocol  : TLSv1.2
+    Cipher    : ECDHE-ECDSA-CHACHA20-POLY1305
+    Session-ID: 965B85D4BB156914A325B95A4FF0F2EAF759B7A463E74A8B28BBE47FA1F75831
+    TLS session ticket lifetime hint: 64800 (seconds)
+    TLS session ticket:
+### registry.npmjs.org certificate
+        Issuer: C=US, O=Google Trust Services, CN=WE1
+            Not After : Nov 22 02:49:24 2026 GMT
+        Subject: CN=npmjs.org
+            Public Key Algorithm: id-ecPublicKey
+                Public-Key: (256 bit)
+                ASN1 OID: prime256v1
+                NIST CURVE: P-256

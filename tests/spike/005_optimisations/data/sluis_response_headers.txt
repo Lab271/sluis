@@ -1,0 +1,27 @@
+### GET /npm/ms -> 200, 92208 bytes
+connection: close
+content-length: 92208
+content-type: application/json
+etag: "sluis-a594a3e5b5e1adc7c4453ea84815f1d2"
+x-content-type-options: nosniff
+
+### GET /cargo/index/it/oa/itoa -> 200, 9473 bytes
+connection: close
+content-length: 9473
+content-type: text/plain
+etag: "sluis-5e275f1d7a32dd49bc850af460efbf99"
+x-content-type-options: nosniff
+
+### GET /cargo/dl/itoa/1.0.18/download -> 200, 15935 bytes
+connection: close
+content-length: 15935
+content-type: application/octet-stream
+sluis-cache: miss
+x-content-type-options: nosniff
+
+### GET /npm/ms/-/ms-2.1.3.tgz -> 200, 2967 bytes
+connection: close
+content-length: 2967
+content-type: application/octet-stream
+sluis-cache: miss
+x-content-type-options: nosniff

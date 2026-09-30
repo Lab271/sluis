@@ -1,0 +1,53 @@
+{
+  "packument_bytes": 15735824,
+  "packument_versions": 3839,
+  "packument_top_level_bytes": {
+    "versions": 15547597,
+    "time": 182372,
+    "users": 4660,
+    "maintainers": 429,
+    "dist-tags": 179,
+    "description": 71,
+    "repository": 70,
+    "keywords": 61
+  },
+  "per_version_field_bytes_total": {
+    "devDependencies": 4655381,
+    "dist": 3295502,
+    "scripts": 1470883,
+    "maintainers": 1137603,
+    "_npmOperationalInternal": 421783,
+    "browser": 400466,
+    "description": 272562,
+    "repository": 268179,
+    "keywords": 234186,
+    "_npmUser": 225834,
+    "bugs": 215039,
+    "bin": 168447
+  },
+  "compact_full_bytes": 15735824,
+  "trim_readme_top": 15735792,
+  "trim_readme_and_per_version_noise": 11561461,
+  "corgi_bytes": 8709910,
+  "corgi_top_level_keys": [
+    "name",
+    "dist-tags",
+    "versions",
+    "modified"
+  ],
+  "index_bytes": 832837,
+  "index_entries": 195,
+  "index_entry_keys": [
+    "cksum",
+    "deps",
+    "features",
+    "features2",
+    "name",
+    "pubtime",
+    "rust_version",
+    "v",
+    "vers",
+    "yanked"
+  ],
+  "index_bytes_per_entry": 4271.0
+}

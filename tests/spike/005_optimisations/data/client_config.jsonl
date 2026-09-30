@@ -1,0 +1,48 @@
+{"variant": "npm ci, audit and fund on (npm default)", "ms": 655.9, "artifacts": 6, "upstream_fetches": 6, "note": "rc 0"}
+{"variant": "npm ci, audit and fund on (npm default)", "ms": 799.6, "artifacts": 6, "upstream_fetches": 6, "note": "rc 0"}
+{"variant": "npm ci, audit and fund on (npm default)", "ms": 666.9, "artifacts": 6, "upstream_fetches": 6, "note": "rc 0"}
+{"variant": "npm ci, audit and fund on (npm default)", "ms": 668.2, "artifacts": 6, "upstream_fetches": 6, "note": "rc 0"}
+{"variant": "npm ci, --no-audit --no-fund", "ms": 642.3, "artifacts": 6, "upstream_fetches": 6, "note": "rc 0"}
+{"variant": "npm ci, --no-audit --no-fund", "ms": 666.0, "artifacts": 6, "upstream_fetches": 6, "note": "rc 0"}
+{"variant": "npm ci, --no-audit --no-fund", "ms": 635.7, "artifacts": 6, "upstream_fetches": 6, "note": "rc 0"}
+{"variant": "npm ci, --no-audit --no-fund", "ms": 661.3, "artifacts": 6, "upstream_fetches": 6, "note": "rc 0"}
+{"variant": "npm ci, --no-audit --no-fund, maxsockets=5", "ms": 649.2, "artifacts": 6, "upstream_fetches": 6, "note": "rc 0"}
+{"variant": "npm ci, --no-audit --no-fund, maxsockets=5", "ms": 694.5, "artifacts": 6, "upstream_fetches": 6, "note": "rc 0"}
+{"variant": "npm ci, --no-audit --no-fund, maxsockets=5", "ms": 657.7, "artifacts": 6, "upstream_fetches": 6, "note": "rc 0"}
+{"variant": "npm ci, --no-audit --no-fund, maxsockets=5", "ms": 675.1, "artifacts": 6, "upstream_fetches": 6, "note": "rc 0"}
+{"variant": "npm ci, --no-audit --no-fund, maxsockets=50", "ms": 604.6, "artifacts": 6, "upstream_fetches": 6, "note": "rc 0"}
+{"variant": "npm ci, --no-audit --no-fund, maxsockets=50", "ms": 658.8, "artifacts": 6, "upstream_fetches": 6, "note": "rc 0"}
+{"variant": "npm ci, --no-audit --no-fund, maxsockets=50", "ms": 559.4, "artifacts": 6, "upstream_fetches": 6, "note": "rc 0"}
+{"variant": "npm ci, --no-audit --no-fund, maxsockets=50", "ms": 617.1, "artifacts": 6, "upstream_fetches": 6, "note": "rc 0"}
+{"variant": "npm ci, layer 3 store warm (restored CI cache)", "ms": 352.9, "artifacts": 6, "upstream_fetches": 0, "note": "rc 0"}
+{"variant": "npm ci, layer 3 store warm (restored CI cache)", "ms": 341.6, "artifacts": 6, "upstream_fetches": 0, "note": "rc 0"}
+{"variant": "npm ci, layer 3 store warm (restored CI cache)", "ms": 352.1, "artifacts": 6, "upstream_fetches": 0, "note": "rc 0"}
+{"variant": "npm ci, layer 3 store warm (restored CI cache)", "ms": 339.9, "artifacts": 6, "upstream_fetches": 0, "note": "rc 0"}
+{"variant": "cargo fetch --locked, layer 3 store warm (restored CI cache)", "ms": 471.2, "artifacts": 3, "upstream_fetches": 3, "note": "rc 0"}
+{"variant": "cargo fetch --locked, layer 3 store warm (restored CI cache)", "ms": 201.6, "artifacts": 3, "upstream_fetches": 3, "note": "rc 0"}
+{"variant": "cargo fetch --locked, layer 3 store warm (restored CI cache)", "ms": 218.9, "artifacts": 3, "upstream_fetches": 3, "note": "rc 0"}
+{"variant": "cargo fetch --locked, layer 3 store warm (restored CI cache)", "ms": 501.7, "artifacts": 3, "upstream_fetches": 3, "note": "rc 0"}
+{"variant": "npm install, warm npm cache, default", "ms": 318.3, "artifacts": 0, "upstream_fetches": 0, "note": "rc 0"}
+{"variant": "npm install, warm npm cache, default", "ms": 327.7, "artifacts": 0, "upstream_fetches": 0, "note": "rc 0"}
+{"variant": "npm install, warm npm cache, default", "ms": 331.9, "artifacts": 0, "upstream_fetches": 0, "note": "rc 0"}
+{"variant": "npm install, warm npm cache, default", "ms": 365.3, "artifacts": 0, "upstream_fetches": 0, "note": "rc 0"}
+{"variant": "npm install, warm npm cache, --prefer-offline", "ms": 327.3, "artifacts": 0, "upstream_fetches": 0, "note": "rc 0"}
+{"variant": "npm install, warm npm cache, --prefer-offline", "ms": 333.7, "artifacts": 0, "upstream_fetches": 0, "note": "rc 0"}
+{"variant": "npm install, warm npm cache, --prefer-offline", "ms": 334.9, "artifacts": 0, "upstream_fetches": 0, "note": "rc 0"}
+{"variant": "npm install, warm npm cache, --prefer-offline", "ms": 353.2, "artifacts": 0, "upstream_fetches": 0, "note": "rc 0"}
+{"variant": "cargo fetch --locked, multiplexing on (default)", "ms": 300.2, "artifacts": 3, "upstream_fetches": 3, "note": "rc 0"}
+{"variant": "cargo fetch --locked, multiplexing on (default)", "ms": 325.6, "artifacts": 3, "upstream_fetches": 3, "note": "rc 0"}
+{"variant": "cargo fetch --locked, multiplexing on (default)", "ms": 327.9, "artifacts": 3, "upstream_fetches": 3, "note": "rc 0"}
+{"variant": "cargo fetch --locked, multiplexing on (default)", "ms": 651.9, "artifacts": 3, "upstream_fetches": 3, "note": "rc 0"}
+{"variant": "cargo fetch --locked, http.multiplexing=false", "ms": 286.4, "artifacts": 3, "upstream_fetches": 3, "note": "rc 0"}
+{"variant": "cargo fetch --locked, http.multiplexing=false", "ms": 590.5, "artifacts": 3, "upstream_fetches": 3, "note": "rc 0"}
+{"variant": "cargo fetch --locked, http.multiplexing=false", "ms": 542.0, "artifacts": 3, "upstream_fetches": 3, "note": "rc 0"}
+{"variant": "cargo fetch --locked, http.multiplexing=false", "ms": 309.0, "artifacts": 3, "upstream_fetches": 3, "note": "rc 0"}
+{"variant": "cargo generate-lockfile, multiplexing on (default)", "ms": 226.1, "artifacts": 0, "upstream_fetches": 3, "note": "rc 0"}
+{"variant": "cargo generate-lockfile, multiplexing on (default)", "ms": 216.3, "artifacts": 0, "upstream_fetches": 3, "note": "rc 0"}
+{"variant": "cargo generate-lockfile, multiplexing on (default)", "ms": 223.0, "artifacts": 0, "upstream_fetches": 3, "note": "rc 0"}
+{"variant": "cargo generate-lockfile, multiplexing on (default)", "ms": 203.1, "artifacts": 0, "upstream_fetches": 3, "note": "rc 0"}
+{"variant": "cargo generate-lockfile, http.multiplexing=false", "ms": 209.8, "artifacts": 0, "upstream_fetches": 3, "note": "rc 0"}
+{"variant": "cargo generate-lockfile, http.multiplexing=false", "ms": 200.3, "artifacts": 0, "upstream_fetches": 3, "note": "rc 0"}
+{"variant": "cargo generate-lockfile, http.multiplexing=false", "ms": 171.4, "artifacts": 0, "upstream_fetches": 3, "note": "rc 0"}
+{"variant": "cargo generate-lockfile, http.multiplexing=false", "ms": 814.0, "artifacts": 0, "upstream_fetches": 3, "note": "rc 0"}
