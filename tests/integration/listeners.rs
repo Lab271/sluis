@@ -2,8 +2,8 @@
 //! the control plane takes machine calls only, with limits and threads of its
 //! own so a flood on one doesn't starve the other.
 
-use crate::adversarial::{body, get};
 use crate::dev::{TEST_TOKEN, XdgSandbox, control_port, ok, spawn_proxy, spawn_server};
+use crate::harness::{body, get};
 use crate::split::upstream_args;
 use crate::upstream_server::{NPM_PACKUMENT, UpstreamServer};
 use sluis_core::control::{AUDIT_LOG_PATH, IDEMPOTENCY_HEADER, original_line};

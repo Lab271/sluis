@@ -3,8 +3,8 @@
 //! E1 and E2 suites also run split (`SLUIS_TOPOLOGY=split`, `make test-split`);
 //! these tests cover what only the split has.
 
-use crate::adversarial::get;
 use crate::dev::{XdgSandbox, ok, spawn_proxy, spawn_server};
+use crate::harness::get;
 use crate::upstream_server::{
     CARGO_CRATE, CARGO_INDEX, NPM_PACKUMENT, NPM_TARBALL, UpstreamServer, fixture,
 };

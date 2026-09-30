@@ -2,8 +2,8 @@
 //! CycloneDX sidecar next to every stored artifact, rewritten and signed again
 //! at every change, and trusted only if it verifies.
 
-use crate::adversarial::{body, get};
 use crate::dev::{XdgSandbox, control_port, ok, spawn_proxy, spawn_server};
+use crate::harness::{body, get};
 use crate::split::upstream_args;
 use crate::upstream_server::{CARGO_CRATE, NPM_TARBALL, UpstreamServer, fixture};
 use sluis_core::hash::Sha256;

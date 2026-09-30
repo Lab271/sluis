@@ -1,8 +1,8 @@
 //! The three append-only logs and the audit-log upload (E3-S8, #55): what the
 //! layers write, what the downstream sends up, and what never appears.
 
-use crate::adversarial::get;
 use crate::dev::{TEST_TOKEN, XdgSandbox, ok, spawn_proxy, spawn_server_at};
+use crate::harness::get;
 use crate::record::{CRATE, CRATE_PURL, Stack, TARBALL, TARBALL_PURL, decisions, field, sluis};
 use crate::split::upstream_args;
 use crate::upstream_server::{CARGO_CRATE, NPM_TARBALL, Scenario, UpstreamServer, fixture};

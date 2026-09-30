@@ -1,8 +1,8 @@
 //! Keeping what is used (E3-S4, #51; spec 002, Req 7): a package unpublished
 //! upstream still resolves and downloads, and the server flags it for review.
 
-use crate::adversarial::{body, get};
 use crate::dev::{XdgSandbox, ok, spawn_proxy, spawn_server};
+use crate::harness::{body, get};
 use crate::split::upstream_args;
 use crate::upstream_server::{
     CARGO_CRATE, CARGO_INDEX, NPM_PACKUMENT, NPM_TARBALL, Scenario, UpstreamServer, fixture,

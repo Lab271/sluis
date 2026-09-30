@@ -3,27 +3,17 @@
 //! tampered crate and a tampered tarball. Real cargo and npm must fail with
 //! sluis's own integrity message, and nothing may reach the store.
 
-use crate::adversarial::{body, dev_against, get};
-use crate::cache::write;
 use crate::dev::{XdgSandbox, npmrc, ok, with_token};
+use crate::harness::{
+    MS_INTEGRITY, body, cargo_config, cargo_toml, dev_against, get, ms_lock, run, write,
+};
 use crate::upstream_server::{CARGO_CRATE, NPM_TARBALL, Scenario, UpstreamServer, fixture};
+use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
-
-const MS_INTEGRITY: &str = "sha512-6FlzubTLZG3J2a/NVCAleEhjzq5oxgHyaCU9yYXvcLsvoVaHJq/s5xXI6/XXP6tz7R9xAOtHnSO/tXtF3WRTlA==";
 
 /// The words every integrity refusal carries, whichever layer sends it.
 const INTEGRITY_MESSAGE: &str = "doesn't match its published hash";
-
-fn run(program: &str, args: &[&str], dir: &Path, env: &[(&str, PathBuf)]) -> Output {
-    ok(Command::new(program)
-        .args(args)
-        .current_dir(dir)
-        .envs(env.iter().map(|(k, v)| (*k, v.as_os_str())))
-        .env_remove("CARGO_NET_OFFLINE")
-        .output())
-}
 
 /// Every file in the store's blob and alias directories.
 fn stored_files(store: &Path) -> Vec<PathBuf> {
@@ -54,17 +44,10 @@ fn hash_mismatch_refused() {
     let crate_project = root.join("cargo-project");
     write(
         &crate_project.join("Cargo.toml"),
-        b"[package]\nname = \"e2-s3-demo\"\nversion = \"0.1.0\"\nedition = \"2021\"\npublish = false\n\n[workspace]\n\n[dependencies]\ncfg-if = \"=1.0.0\"\n",
+        &cargo_toml("e2-s3-demo", "cfg-if = \"=1.0.0\""),
     );
     write(&crate_project.join("src/main.rs"), b"fn main() {}\n");
-    write(
-        &crate_project.join(".cargo/config.toml"),
-        format!(
-            "[source.crates-io]\nreplace-with = \"sluis\"\n\n[source.sluis]\nregistry = \"sparse+http://127.0.0.1:{}/cargo/index/\"\n",
-            dev.port
-        )
-        .as_bytes(),
-    );
+    cargo_config(&crate_project, dev.port);
     let cargo = run(
         "cargo",
         &["build"],
@@ -72,10 +55,10 @@ fn hash_mismatch_refused() {
         &with_token(
             dev.port,
             vec![
-                ("HOME", root.join("home")),
-                ("CARGO_HOME", root.join("cargo-home")),
+                ("HOME", root.join("home").into()),
+                ("CARGO_HOME", root.join("cargo-home").into()),
                 // A refusal is final; cargo's retries would only slow the test.
-                ("CARGO_NET_RETRY", PathBuf::from("0")),
+                ("CARGO_NET_RETRY", OsString::from("0")),
             ],
         ),
     );
@@ -97,10 +80,7 @@ fn hash_mismatch_refused() {
     );
     write(
         &npm_project.join("package-lock.json"),
-        format!(
-            r#"{{"name":"e2-s3-demo","version":"1.0.0","lockfileVersion":3,"requires":true,"packages":{{"":{{"name":"e2-s3-demo","version":"1.0.0","dependencies":{{"ms":"2.1.3"}}}},"node_modules/ms":{{"version":"2.1.3","resolved":"https://registry.npmjs.org/ms/-/ms-2.1.3.tgz","integrity":"{MS_INTEGRITY}"}}}}}}"#
-        )
-        .as_bytes(),
+        ms_lock("e2-s3-demo", MS_INTEGRITY).as_bytes(),
     );
     write(&npm_project.join(".npmrc"), npmrc(dev.port).as_bytes());
     write(&root.join("npmrc"), b"");

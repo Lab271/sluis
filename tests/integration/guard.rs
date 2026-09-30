@@ -2,9 +2,10 @@
 //! token, every layer refuses a foreign `Host`, and `sluis setup` configures
 //! real cargo and npm with the token and takes it all back with `--undo`.
 
-use crate::adversarial::{Dev, dev_against};
-use crate::cache::write;
 use crate::dev::{TEST_TOKEN, XdgSandbox, ok};
+use crate::harness::{
+    Dev, MS_INTEGRITY, body, cargo_toml, dev_against, ms_lock, run, succeeded, write,
+};
 use crate::upstream_server::UpstreamServer;
 use sluis_core::http::Limits;
 use sluis_core::http::response::{Response, read_response};
@@ -12,9 +13,6 @@ use std::io::{BufReader, Write};
 use std::net::TcpStream;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
-
-const MS_INTEGRITY: &str = "sha512-6FlzubTLZG3J2a/NVCAleEhjzq5oxgHyaCU9yYXvcLsvoVaHJq/s5xXI6/XXP6tz7R9xAOtHnSO/tXtF3WRTlA==";
 
 /// A GET written by hand, so a test controls every header, `Host` included.
 fn raw_get(port: u16, path: &str, host: &str, authorization: Option<&str>) -> Response {
@@ -29,10 +27,6 @@ fn raw_get(port: u16, path: &str, host: &str, authorization: Option<&str>) -> Re
         &Limits::standard(),
         false,
     ))
-}
-
-fn text(r: &Response) -> String {
-    String::from_utf8_lossy(&r.body).to_string()
 }
 
 /// The ports of layers 2 and 1, from `sluis dev`'s startup line
@@ -70,9 +64,9 @@ fn no_token_refused() {
     ] {
         let r = raw_get(dev.port, path, "127.0.0.1", auth);
         assert_eq!(r.status, 401, "{path}");
-        assert!(text(&r).contains("sluis setup"), "{path}: {}", text(&r));
+        assert!(body(&r).contains("sluis setup"), "{path}: {}", body(&r));
         assert!(
-            !text(&r).contains(TEST_TOKEN),
+            !body(&r).contains(TEST_TOKEN),
             "a refusal never shows the token"
         );
     }
@@ -82,9 +76,9 @@ fn no_token_refused() {
     let config = raw_get(dev.port, "/cargo/index/config.json", "localhost:1234", None);
     assert_eq!(config.status, 200);
     assert!(
-        text(&config).contains(r#""auth-required":true"#),
+        body(&config).contains(r#""auth-required":true"#),
         "{}",
-        text(&config)
+        body(&config)
     );
 
     // With the token, raw (cargo) or as a bearer token (npm), it's served.
@@ -149,30 +143,6 @@ fn foreign_host_refused() {
     assert_eq!(server.total_requests(), 0);
 }
 
-/// Run a program with only `env` deciding where cargo and npm keep their
-/// config: the developer's own CARGO_HOME and npm userconfig are removed
-/// first, so no test ever touches them.
-fn run(program: &str, args: &[&str], dir: &Path, env: &[(&str, PathBuf)]) -> Output {
-    ok(Command::new(program)
-        .args(args)
-        .current_dir(dir)
-        .env_remove("CARGO_HOME")
-        .env_remove("NPM_CONFIG_USERCONFIG")
-        .env_remove("npm_config_userconfig")
-        .env_remove("CARGO_NET_OFFLINE")
-        .envs(env.iter().map(|(k, v)| (*k, v.as_os_str())))
-        .output())
-}
-
-fn succeeded(what: &str, out: &Output) {
-    assert!(
-        out.status.success(),
-        "{what} failed:\n{}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-}
-
 fn mode(path: &Path) -> u32 {
     ok(std::fs::metadata(path)).permissions().mode() & 0o777
 }
@@ -217,7 +187,7 @@ fn sluis_setup_configures_real_cargo_and_npm_with_the_token() {
     let project = root.join("project");
     write(
         &project.join("Cargo.toml"),
-        b"[package]\nname = \"e2-s6-demo\"\nversion = \"0.1.0\"\nedition = \"2021\"\npublish = false\n\n[workspace]\n\n[dependencies]\ncfg-if = \"=1.0.0\"\n",
+        &cargo_toml("e2-s6-demo", "cfg-if = \"=1.0.0\""),
     );
     write(&project.join("src/main.rs"), b"fn main() {}\n");
     write(
@@ -226,10 +196,7 @@ fn sluis_setup_configures_real_cargo_and_npm_with_the_token() {
     );
     write(
         &project.join("package-lock.json"),
-        format!(
-            r#"{{"name":"e2-s6-demo","version":"1.0.0","lockfileVersion":3,"requires":true,"packages":{{"":{{"name":"e2-s6-demo","version":"1.0.0","dependencies":{{"ms":"2.1.3"}}}},"node_modules/ms":{{"version":"2.1.3","resolved":"https://registry.npmjs.org/ms/-/ms-2.1.3.tgz","integrity":"{MS_INTEGRITY}"}}}}}}"#
-        )
-        .as_bytes(),
+        ms_lock("e2-s6-demo", MS_INTEGRITY).as_bytes(),
     );
     succeeded(
         "cargo build",

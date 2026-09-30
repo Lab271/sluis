@@ -2,8 +2,8 @@
 //! The real `sluis` binaries speak protocol 1; the other end of each test is
 //! a layer built in-process that speaks another version.
 
-use crate::adversarial::{body, get};
 use crate::dev::{TEST_TOKEN, XdgSandbox, ok, spawn_proxy, spawn_server};
+use crate::harness::{body, get};
 use crate::split::upstream_args;
 use crate::upstream_server::{CARGO_CRATE, NPM_TARBALL, UpstreamServer, fixture};
 use sluis_core::book::Book;

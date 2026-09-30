@@ -6,6 +6,7 @@ use sluis_core::http::client::fetch_plain;
 use sluis_core::http::request::RequestHead;
 use sluis_core::http::server::{serve, text};
 use sluis_core::protocol::PROTOCOL_HEADER;
+use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
@@ -114,13 +115,13 @@ pub(crate) fn cargo_token_env(port: u16) -> Vec<(&'static str, String)> {
 /// `env` for a cargo run, plus [`cargo_token_env`] for sluis on `port`.
 pub(crate) fn with_token(
     port: u16,
-    env: Vec<(&'static str, PathBuf)>,
-) -> Vec<(&'static str, PathBuf)> {
+    env: Vec<(&'static str, OsString)>,
+) -> Vec<(&'static str, OsString)> {
     let mut env = env;
     env.extend(
         cargo_token_env(port)
             .into_iter()
-            .map(|(k, v)| (k, PathBuf::from(v))),
+            .map(|(k, v)| (k, OsString::from(v))),
     );
     env
 }
