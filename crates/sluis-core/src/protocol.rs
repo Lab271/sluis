@@ -20,6 +20,11 @@ pub const PROTOCOL_VERSION: u32 = 1;
 /// `npm audit` from it.
 pub const ADVISORIES_PATH: &str = "/-/sluis/advisories/";
 
+/// Where the gate answers the release state of versions of a package
+/// (ADR-0013): `{STATE_PATH}<registry>/<name as in a packument path>?versions=a,b`,
+/// for `sluis audit --server`.
+pub const STATE_PATH: &str = "/-/sluis/state/";
+
 /// The header that carries the protocol version on every inter-layer request.
 pub const PROTOCOL_HEADER: &str = "Sluis-Protocol";
 

@@ -227,7 +227,7 @@ The downstream SHALL apply its team's rules on top of what the gate released, as
 
 `sluis audit` SHALL check every locked name, version and hash (`Cargo.lock`, `package-lock.json`, pnpm and yarn lockfiles, later `uv.lock`, hash-pinned requirements and `go.sum`) and SHALL fail on any entry that is recalled, excluded, blocked, younger than the delay, or not known to the gate, even when every artifact is already cached. It SHALL flag cargo git dependencies, which bypass every registry, and container image references without a digest in Dockerfiles, compose files and Kubernetes manifests. It SHALL work in two modes: against the latest snapshot from the server, and **standalone**, without a server, against OSV advisories, publish age and the exclusion list from the policy repository. It SHALL download no package: it reads lockfiles and asks only for metadata, so it can run as a CI step with no cache and no proxy (ADR-0007). Standalone advisories come from OSV.dev either online (`querybatch`, which sends the dependency list to api.osv.dev) or offline from bulk data that `sluis audit update-db` fetched earlier into the cache, which sends nothing; the audit itself never downloads the bulk data, and an ecosystem with no verified data fails the audit rather than pass it.
 
-**Implementation:** `src/cli/audit.rs`
+**Implementation:** `src/cli/audit.rs`, `crates/sluis-core/src/audit/server.rs`
 
 #### Scenario: a recalled crate in a warm cache fails the audit
 
@@ -235,7 +235,7 @@ The downstream SHALL apply its team's rules on top of what the gate released, as
 - WHEN `sluis audit` runs
 - THEN it fails, naming the crate, the version and the advisory
 
-**Tests:** `tests/integration/audit.rs::recalled_crate_fails_audit`
+**Tests:** `tests/integration/audit_server.rs::recalled_crate_fails_audit`
 
 #### Scenario: a dependency bot's lockfile change
 

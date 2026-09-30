@@ -7,6 +7,7 @@ mod admin;
 mod adversarial;
 mod audit;
 mod audit_log;
+mod audit_server;
 mod baseline;
 mod cache;
 mod cargo;

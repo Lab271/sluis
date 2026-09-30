@@ -1,0 +1,198 @@
+//! `sluis audit --server` (E4-S10; spec 001, Req 10; ADR-0013): every locked
+//! name, version and hash checked against what the sluis server decided.
+//! The snapshot is fetched and verified first (signature against the pinned
+//! key, sequence against the one this machine held); then the gate is asked
+//! the release state of each locked package. A version that is recalled,
+//! blocked, held, or never seen by the gate fails, and so does a locked hash
+//! that differs from the one the gate released. No package is downloaded.
+
+use super::Finding;
+use crate::guard::with_authorization;
+use crate::http::Limits;
+use crate::http::client::fetch_plain;
+use crate::http::request::RequestHead;
+use crate::json::{self, Value};
+use crate::model::{LockSource, LockfileEntry};
+use crate::protocol::{PROTOCOL_VERSION, STATE_PATH, forward_headers_as};
+use crate::record::package_url;
+use crate::registry::Registry;
+use crate::snapshot::{Accepted, Follower, KEY_PATH, SNAPSHOT_PATH, Snapshot};
+use std::collections::BTreeMap;
+
+/// A sluis server's gate, and the per-user token it requires (until E8).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Server {
+    pub host: String,
+    pub port: u16,
+    pub token: String,
+}
+
+/// Why the server couldn't be asked, or its answer couldn't be trusted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ServerError {
+    Network(String),
+    Status {
+        path: String,
+        status: u16,
+    },
+    /// The snapshot was forged, rolled back, or signed by another key.
+    Snapshot(String),
+    Malformed(String),
+}
+
+impl Server {
+    #[mvl::partial]
+    fn get(&self, path: &str) -> Result<Vec<u8>, ServerError> {
+        let headers = forward_headers_as(&RequestHead::get(path), PROTOCOL_VERSION);
+        let headers = with_authorization(&headers, Some(&self.token));
+        let response = fetch_plain(&self.host, self.port, path, &headers, &Limits::standard())
+            .map_err(|e| ServerError::Network(format!("{e:?}")))?;
+        if response.status != 200 {
+            return Err(ServerError::Status {
+                path: path.to_string(),
+                status: response.status,
+            });
+        }
+        Ok(response.body)
+    }
+}
+
+/// The current snapshot, verified: the server's key pinned on first use (or
+/// as given), the signature and the sequence checked.
+#[mvl::partial]
+pub fn snapshot(server: &Server, follower: &Follower) -> Result<Snapshot, ServerError> {
+    if follower.key().is_none() {
+        let key = server.get(KEY_PATH)?;
+        follower
+            .pin(String::from_utf8_lossy(&key).trim())
+            .map_err(ServerError::Snapshot)?;
+    }
+    let text = server.get(SNAPSHOT_PATH)?;
+    match follower.accept(&String::from_utf8_lossy(&text)) {
+        Ok(Accepted::Newer(snapshot)) => Ok(snapshot),
+        Ok(Accepted::Same) => Snapshot::from_signed_json(
+            &String::from_utf8_lossy(&text),
+            &follower.key().unwrap_or_default(),
+        )
+        .map_err(|e| ServerError::Snapshot(format!("{e:?}"))),
+        Err(e) => Err(ServerError::Snapshot(format!("{e:?}"))),
+    }
+}
+
+/// The findings for `locked` against the server: one per locked registry
+/// entry that the server hasn't released as locked.
+#[mvl::partial]
+pub fn check(
+    server: &Server,
+    follower: &Follower,
+    locked: &[(Registry, LockfileEntry)],
+) -> Result<Vec<Finding>, ServerError> {
+    let snapshot = snapshot(server, follower)?;
+    // Versions by package, asked once per package.
+    let mut asked: BTreeMap<(&'static str, String), Vec<String>> = BTreeMap::new();
+    for (registry, entry) in locked {
+        if matches!(entry.source, LockSource::Registry { .. }) {
+            asked
+                .entry((registry.name(), entry.name.clone()))
+                .or_default()
+                .push(entry.version.clone());
+        }
+    }
+    let mut states: BTreeMap<(String, String, String), Value> = BTreeMap::new();
+    for ((registry, name), mut versions) in asked {
+        versions.sort();
+        versions.dedup();
+        let encoded = name.replacen('/', "%2f", 1);
+        let path = format!(
+            "{STATE_PATH}{registry}/{encoded}?versions={}",
+            versions.join(",")
+        );
+        let body = server.get(&path)?;
+        let doc =
+            json::parse(&body).map_err(|e| ServerError::Malformed(format!("{path}: {e:?}")))?;
+        let Some(Value::Object(found)) = doc.get("versions") else {
+            return Err(ServerError::Malformed(format!("{path}: no versions")));
+        };
+        for (version, state) in found {
+            states.insert(
+                (registry.to_string(), name.clone(), version.clone()),
+                state.clone(),
+            );
+        }
+    }
+    let mut findings = Vec::new();
+    for (registry, entry) in locked {
+        if !matches!(entry.source, LockSource::Registry { .. }) {
+            continue;
+        }
+        let key = (
+            registry.name().to_string(),
+            entry.name.clone(),
+            entry.version.clone(),
+        );
+        let state = states.get(&key);
+        let field = |name: &str| {
+            state
+                .and_then(|s| s.get(name))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string()
+        };
+        let purl = package_url(*registry, &entry.name, &entry.version);
+        let finding = |rule: &'static str, detail: String, advice: &str| Finding {
+            rule,
+            registry: *registry,
+            name: entry.name.clone(),
+            version: entry.version.clone(),
+            fails: true,
+            detail,
+            advice: advice.to_string(),
+        };
+        if let Some(withdrawn) = snapshot.withdrawn(&purl) {
+            findings.push(finding(
+                if withdrawn.state.name() == "blocked" {
+                    "blocked"
+                } else {
+                    "recalled"
+                },
+                format!(
+                    "{} by the sluis server (snapshot {}): {}",
+                    withdrawn.state.name(),
+                    snapshot.sequence,
+                    withdrawn.reason
+                ),
+                "move to a version the server releases, or remove the package",
+            ));
+            continue;
+        }
+        match field("state").as_str() {
+            "released" => {
+                let locked_hash = entry.native_hash.as_ref().map(|h| h.describe());
+                let released = field("native");
+                if let Some(locked_hash) = locked_hash.filter(|h| *h != released) {
+                    findings.push(finding(
+                        "hash",
+                        format!("locked as {locked_hash}, but the server released {released}"),
+                        "the lockfile doesn't describe the bytes sluis serves: resolve it again through sluis",
+                    ));
+                }
+            }
+            "recalled" | "blocked" => findings.push(finding(
+                if field("state") == "blocked" { "blocked" } else { "recalled" },
+                format!("{} by the sluis server: {}", field("state"), field("reason")),
+                "move to a version the server releases, or remove the package",
+            )),
+            "quarantined" => findings.push(finding(
+                "held",
+                format!("held by the sluis server: {}", field("reason")),
+                "wait until the server releases it, or move to a version it releases",
+            )),
+            _ => findings.push(finding(
+                "unknown",
+                "not known to the sluis server: it was never resolved through it".to_string(),
+                "resolve it through sluis (`sluis setup`), so the gate checks it before it is locked",
+            )),
+        }
+    }
+    Ok(findings)
+}

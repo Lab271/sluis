@@ -25,6 +25,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
     `--server-key`), serves only cached artifacts once its snapshot is 10
     minutes old, and after reconnecting reports what it served offline that
     is withdrawn since. `served.jsonl` records the snapshot sequence (#96).
+  - `sluis audit --server URL`: the audit against a sluis server. It verifies
+    the server's snapshot (key pinned on first use, or `--server-key`), then
+    asks the gate the release state of every locked version, and fails on
+    anything recalled, blocked or held, a version the server never saw, and
+    a locked hash that differs from the one it released. The checks that
+    need only the lockfile (sources, dependency confusion, look-alikes)
+    still run. No package is downloaded (#97).
 
 ## [0.5.0] - 2026-09-30
 

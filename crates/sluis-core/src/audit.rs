@@ -20,6 +20,7 @@ pub mod lockfiles;
 pub mod metadata;
 pub mod ranges;
 pub mod report;
+pub mod server;
 
 /// One thing found about a locked package.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,6 +84,8 @@ impl Report {
 pub enum AuditError {
     Osv(osv::OsvError),
     Metadata(metadata::MetaError),
+    /// Server mode: the server couldn't be asked, or its snapshot trusted.
+    Server(server::ServerError),
 }
 
 /// Audit `locked` (from `lockfiles` lockfiles) under the options' policy.
@@ -166,6 +169,46 @@ fn sources(locked: &[(Registry, LockfileEntry)], policy: &Policy) -> Vec<Finding
         }
     }
     out
+}
+
+/// Audit `locked` against a sluis server (E4-S10): what the server decided
+/// about every locked version, plus the checks that need nothing but the
+/// lockfile and the local policy (non-registry sources, dependency
+/// confusion, look-alikes). The advisories, the delay and the exclusions are
+/// the server's to judge: its answer includes them.
+#[mvl::partial]
+pub fn run_server(
+    locked: &[(Registry, LockfileEntry)],
+    lockfiles: usize,
+    policy: &Policy,
+    server: &server::Server,
+    follower: &crate::snapshot::Follower,
+) -> Result<Report, AuditError> {
+    let mut findings = sources(locked, policy);
+    findings.extend(confusion(locked, policy));
+    findings.extend(lookalikes(locked, policy));
+    findings.extend(server::check(server, follower, locked).map_err(AuditError::Server)?);
+    findings.sort_by(|a, b| {
+        (&a.name, &a.version, a.registry.name(), a.rule).cmp(&(
+            &b.name,
+            &b.version,
+            b.registry.name(),
+            b.rule,
+        ))
+    });
+    findings.dedup();
+    let mut packages: Vec<(&str, &str, &str)> = locked
+        .iter()
+        .map(|(r, e)| (r.name(), e.name.as_str(), e.version.as_str()))
+        .collect();
+    packages.sort();
+    packages.dedup();
+    Ok(Report {
+        lockfiles,
+        packages: packages.len(),
+        delay_days: policy.delay_days,
+        findings,
+    })
 }
 
 /// A locked name in an internal namespace that the lockfile records
