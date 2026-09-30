@@ -25,6 +25,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
     delay has passed the version is listed and released again without an
     administrator. Metadata is served with `Cache-Control: no-cache` (#89).
 
+### Fixed
+
+- The audit-log upload could lose lines. When the server stored a batch but
+  its answer was lost (the server stopped, say), the next attempt sent a
+  larger batch from the same offset under the same idempotency key, and the
+  server took it for the one it had, dropping the lines added since. A batch
+  whose answer was lost is now sent again as exactly that batch (its end is
+  recorded in `served.upload`), and the key names where a batch ends as well
+  as where it starts.
+
 ## [0.4.1] - 2026-09-30
 
 ### Changed

@@ -272,3 +272,99 @@ fn several_rotations_while_the_server_was_away_are_all_uploaded_in_order() {
         .collect();
     assert_eq!(ns, ["0", "1", "10", "2", "20", "3", "30"]);
 }
+
+/// A relay in front of `plane` that, for the first connection only, lets the
+/// plane answer and then drops the answer: the batch is stored, and the
+/// uploader never hears so.
+fn losing_the_first_answer(plane: LayerAddr) -> LayerAddr {
+    use std::io::Read;
+    let listener = ok(TcpListener::bind("127.0.0.1:0"));
+    let port = ok(listener.local_addr()).port();
+    std::thread::spawn(move || {
+        for (n, client) in listener.incoming().enumerate() {
+            let Ok(mut client) = client else { continue };
+            let Ok(mut upstream) = std::net::TcpStream::connect(("127.0.0.1", plane.port)) else {
+                continue;
+            };
+            let (Ok(mut client_in), Ok(mut upstream_out)) =
+                (client.try_clone(), upstream.try_clone())
+            else {
+                continue;
+            };
+            std::thread::spawn(
+                move || match std::io::copy(&mut client_in, &mut upstream_out) {
+                    Ok(_) | Err(_) => {}
+                },
+            );
+            if n == 0 {
+                let mut first = [0u8; 1];
+                match upstream.read(&mut first) {
+                    Ok(_) | Err(_) => {}
+                }
+                match client.shutdown(std::net::Shutdown::Both) {
+                    Ok(_) | Err(_) => {}
+                }
+            } else {
+                std::thread::spawn(move || match std::io::copy(&mut upstream, &mut client) {
+                    Ok(_) | Err(_) => {}
+                });
+            }
+        }
+    });
+    LayerAddr {
+        host: "127.0.0.1".to_string(),
+        port,
+    }
+}
+
+#[test]
+fn a_batch_whose_answer_was_lost_is_sent_again_as_that_batch() {
+    let server = TempDir::new("uplink-lost-server");
+    let (addr, plane) = control_plane(server.path().to_path_buf());
+    let dir = TempDir::new("uplink-lost-client");
+    let log = ok(JsonlLog::open(dir.path(), "served", SyncPolicy::Every));
+    let mut uplink = ok(Uplink::open(
+        dir.path(),
+        losing_the_first_answer(addr),
+        "token".to_string(),
+    ));
+
+    ok(log.append_at(START, entry(0)));
+    // Stored, but the answer never arrives.
+    assert!(matches!(uplink.tick(), Err(UplinkError::Server(_))));
+    assert_eq!(received(&plane).len(), 1);
+
+    // More is written before the next attempt: the lost batch goes again as
+    // it was (stored once), and the new lines after it.
+    for n in 1..5 {
+        ok(log.append_at(START, entry(n)));
+    }
+    assert_eq!(ok(uplink.tick()), 5);
+    assert_eq!(received(&plane), local(&dir));
+    assert_eq!(received(&plane).len(), 5);
+}
+
+#[test]
+fn a_lost_answer_survives_a_restart_of_the_downstream() {
+    let server = TempDir::new("uplink-lost-restart-server");
+    let (addr, plane) = control_plane(server.path().to_path_buf());
+    let dir = TempDir::new("uplink-lost-restart-client");
+    let log = ok(JsonlLog::open(dir.path(), "served", SyncPolicy::Every));
+    let mut uplink = ok(Uplink::open(
+        dir.path(),
+        losing_the_first_answer(addr.clone()),
+        "token".to_string(),
+    ));
+    for n in 0..2 {
+        ok(log.append_at(START, entry(n)));
+    }
+    assert!(matches!(uplink.tick(), Err(UplinkError::Server(_))));
+    drop(uplink);
+
+    for n in 2..4 {
+        ok(log.append_at(START, entry(n)));
+    }
+    let mut uplink = ok(Uplink::open(dir.path(), addr, "token".to_string()));
+    assert_eq!(ok(uplink.tick()), 4);
+    assert_eq!(received(&plane), local(&dir));
+}

@@ -5920,10 +5920,10 @@
     "wildcard_risk": false
   },
   {
-    "id": "uplink_open_8585c611",
+    "id": "uplink_open_01559a91",
     "file": "crates/sluis-core/src/uplink.rs",
-    "line": 85,
-    "decision": "match fs::read(uplink.state_path()) {\n            Ok(bytes) => {\n                if let Ok(state) = json::parse(&bytes) {\n                    uplink.id = state\n                        .get(\"id\")\n                        .and_then(Value::as_str)\n                        .unwrap_or(\"\")\n                        .to_string();\n                    let number = |name: &str| match state.get(name) {\n                        Some(Value::Number(n)) => *n as u64,\n                        _ => 0,\n                    };\n                    uplink.inode = number(\"inode\");\n                    uplink.turn = state\n                        .get(\"turn\")\n                        .and_then(Value::as_str)\n                        .unwrap_or(\"\")\n                        .to_string();\n                    uplink.offset = number(\"offset\");\n                }\n            }\n            Err(e) if e.kind() == io::ErrorKind::NotFound => {}\n            Err(e) => return Err(e),\n        }",
+    "line": 94,
+    "decision": "match fs::read(uplink.state_path()) {\n            Ok(bytes) => {\n                if let Ok(state) = json::parse(&bytes) {\n                    uplink.id = state\n                        .get(\"id\")\n                        .and_then(Value::as_str)\n                        .unwrap_or(\"\")\n                        .to_string();\n                    let number = |name: &str| match state.get(name) {\n                        Some(Value::Number(n)) => *n as u64,\n                        _ => 0,\n                    };\n                    uplink.inode = number(\"inode\");\n                    uplink.turn = state\n                        .get(\"turn\")\n                        .and_then(Value::as_str)\n                        .unwrap_or(\"\")\n                        .to_string();\n                    uplink.offset = number(\"offset\");\n                    uplink.pending = number(\"pending\");\n                }\n            }\n            Err(e) if e.kind() == io::ErrorKind::NotFound => {}\n            Err(e) => return Err(e),\n        }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
@@ -5932,7 +5932,7 @@
   {
     "id": "uplink_open_20fc5e15",
     "file": "crates/sluis-core/src/uplink.rs",
-    "line": 106,
+    "line": 116,
     "decision": "e.kind() == io::ErrorKind::NotFound",
     "conditions": 1,
     "vectors_required": 2,
@@ -5942,7 +5942,7 @@
   {
     "id": "uplink_open_b4537a5f",
     "file": "crates/sluis-core/src/uplink.rs",
-    "line": 87,
+    "line": 96,
     "decision": "let Ok(state) = json::parse(&bytes)",
     "conditions": 1,
     "vectors_required": 2,
@@ -5952,7 +5952,7 @@
   {
     "id": "uplink_open_0e52ca5b",
     "file": "crates/sluis-core/src/uplink.rs",
-    "line": 93,
+    "line": 102,
     "decision": "match state.get(name) {\n                        Some(Value::Number(n)) => *n as u64,\n                        _ => 0,\n                    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -5962,7 +5962,7 @@
   {
     "id": "uplink_open_a653ebcb",
     "file": "crates/sluis-core/src/uplink.rs",
-    "line": 109,
+    "line": 119,
     "decision": "uplink.id.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -5972,7 +5972,7 @@
   {
     "id": "uplink_next_rotated_f1e9bfc9",
     "file": "crates/sluis-core/src/uplink.rs",
-    "line": 181,
+    "line": 193,
     "decision": "rotated",
     "conditions": 1,
     "vectors_required": 2,
@@ -5982,7 +5982,7 @@
   {
     "id": "uplink_rotated_with_inode_dac9695e",
     "file": "crates/sluis-core/src/uplink.rs",
-    "line": 201,
+    "line": 213,
     "decision": "let (true, true) = (rotated, entry.metadata()?.ino() == inode)",
     "conditions": 1,
     "vectors_required": 2,
@@ -5992,7 +5992,7 @@
   {
     "id": "uplink_tick_e84e34f8",
     "file": "crates/sluis-core/src/uplink.rs",
-    "line": 217,
+    "line": 229,
     "decision": "match fs::metadata(&live) {\n                Ok(meta) => meta.ino(),\n                // Nothing logged yet.\n                Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(sent),\n                Err(e) => return Err(UplinkError::Local(e)),\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -6002,7 +6002,7 @@
   {
     "id": "uplink_tick_20fc5e15",
     "file": "crates/sluis-core/src/uplink.rs",
-    "line": 220,
+    "line": 232,
     "decision": "e.kind() == io::ErrorKind::NotFound",
     "conditions": 1,
     "vectors_required": 2,
@@ -6012,7 +6012,7 @@
   {
     "id": "uplink_tick_8526604a",
     "file": "crates/sluis-core/src/uplink.rs",
-    "line": 223,
+    "line": 235,
     "decision": "self.inode == 0",
     "conditions": 1,
     "vectors_required": 2,
@@ -6022,7 +6022,7 @@
   {
     "id": "uplink_tick_fa216143",
     "file": "crates/sluis-core/src/uplink.rs",
-    "line": 226,
+    "line": 238,
     "decision": "self.inode == live_inode",
     "conditions": 1,
     "vectors_required": 2,
@@ -6032,7 +6032,7 @@
   {
     "id": "uplink_tick_6b5b73b7",
     "file": "crates/sluis-core/src/uplink.rs",
-    "line": 229,
+    "line": 241,
     "decision": "match self\n                    .rotated_with_inode(self.inode)\n                    .map_err(UplinkError::Local)?\n                {\n                    Some(path) => (path, true),\n                    None => {\n                        // The file we were reading is gone (deleted by\n                        // retention): on with the oldest that is left.\n                        let next = self.next_rotated(None).map_err(UplinkError::Local)?;\n                        self.switch_to(next.unwrap_or(live_inode))?;\n                        continue;\n                    }\n                }",
     "conditions": 0,
     "vectors_required": 0,
@@ -6042,7 +6042,7 @@
   {
     "id": "uplink_tick_1f61db20",
     "file": "crates/sluis-core/src/uplink.rs",
-    "line": 244,
+    "line": 256,
     "decision": "lines.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -6052,7 +6052,7 @@
   {
     "id": "uplink_tick_c472624d",
     "file": "crates/sluis-core/src/uplink.rs",
-    "line": 245,
+    "line": 257,
     "decision": "!rotated",
     "conditions": 1,
     "vectors_required": 2,
@@ -6060,9 +6060,19 @@
     "wildcard_risk": false
   },
   {
+    "id": "uplink_send_batches_4fb1ba9c",
+    "file": "crates/sluis-core/src/uplink.rs",
+    "line": 292,
+    "decision": "match resend_to {\n                Some(end) => at >= end,\n                None => [\n                    batch.len() >= MAX_BATCH_LINES,\n                    batch_bytes.saturating_add(line.len()) > MAX_BATCH_BYTES,\n                ]\n                .contains(&true),\n            }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
     "id": "uplink_send_batches_a7d35a06",
     "file": "crates/sluis-core/src/uplink.rs",
-    "line": 281,
+    "line": 301,
     "decision": "let (true, false) = (full, batch.is_empty())",
     "conditions": 1,
     "vectors_required": 2,
@@ -6072,7 +6082,7 @@
   {
     "id": "uplink_send_batches_7dd52f39",
     "file": "crates/sluis-core/src/uplink.rs",
-    "line": 289,
+    "line": 310,
     "decision": "!batch.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -6082,7 +6092,7 @@
   {
     "id": "uplink_send_one_fb2b7441",
     "file": "crates/sluis-core/src/uplink.rs",
-    "line": 301,
+    "line": 326,
     "decision": "match self.post(batch, \"\")? {\n            Verdict::Accepted => {\n                self.advance(batch)?;\n                Ok(batch.len())\n            }\n            Verdict::Invalid(_) if batch.len() > 1 => {\n                let mut sent = 0usize;\n                for (index, line) in batch.iter().enumerate() {\n                    let suffix = format!(\"-l{index}\");\n                    match self.post(&[line], &suffix)? {\n                        Verdict::Accepted => sent = sent.saturating_add(1),\n                        Verdict::Invalid(why) => self.skipped.push(why),\n                        Verdict::Failed(why) => {\n                            // Where it stopped is where the next try starts.\n                            self.save().map_err(UplinkError::Local)?;\n                            return Err(UplinkError::Server(why));\n                        }\n                    }\n                    self.move_past(&[line]);\n                }\n                self.save().map_err(UplinkError::Local)?;\n                Ok(sent)\n            }\n            // A single line the server won't take: skipped.\n            Verdict::Invalid(why) => {\n                self.skipped.push(why);\n                self.advance(batch)?;\n                Ok(0)\n            }\n            Verdict::Failed(why) => Err(UplinkError::Server(why)),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -6092,7 +6102,7 @@
   {
     "id": "uplink_send_one_c1bab531",
     "file": "crates/sluis-core/src/uplink.rs",
-    "line": 306,
+    "line": 331,
     "decision": "batch.len() > 1",
     "conditions": 1,
     "vectors_required": 2,
@@ -6102,7 +6112,7 @@
   {
     "id": "uplink_send_one_6acf7621",
     "file": "crates/sluis-core/src/uplink.rs",
-    "line": 310,
+    "line": 335,
     "decision": "match self.post(&[line], &suffix)? {\n                        Verdict::Accepted => sent = sent.saturating_add(1),\n                        Verdict::Invalid(why) => self.skipped.push(why),\n                        Verdict::Failed(why) => {\n                            // Where it stopped is where the next try starts.\n                            self.save().map_err(UplinkError::Local)?;\n                            return Err(UplinkError::Server(why));\n                        }\n                    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -6112,7 +6122,7 @@
   {
     "id": "uplink_of_4c461a71",
     "file": "crates/sluis-core/src/uplink.rs",
-    "line": 401,
+    "line": 434,
     "decision": "match status {\n            200 => Verdict::Accepted,\n            400 if !text.contains(\"protocol version\") => Verdict::Invalid(text.trim().to_string()),\n            other => Verdict::Failed(format!(\"the server answered {other}: {}\", text.trim())),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -6122,7 +6132,7 @@
   {
     "id": "uplink_of_094d063e",
     "file": "crates/sluis-core/src/uplink.rs",
-    "line": 403,
+    "line": 436,
     "decision": "!text.contains(\"protocol version\")",
     "conditions": 1,
     "vectors_required": 2,
