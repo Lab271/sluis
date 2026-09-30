@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- `sluis dev`, `server` and `proxy` exit when their stdin closes if
+  `SLUIS_EXIT_ON_STDIN_EOF` is set, so the integration tests can stop them
+  without losing their coverage profile; `src/cli/dev.rs` goes from 22.8% to
+  94% lines (#75).
+
 ## [0.6.0] - 2026-09-30
 
 ### Added

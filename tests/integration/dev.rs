@@ -49,12 +49,31 @@ impl Drop for Running {
         }
         // Proxy first, so it isn't left talking to a server that is gone.
         for child in self.0.iter_mut().rev() {
+            if exits_when_stdin_closes(child) {
+                continue;
+            }
             if child.kill().is_ok() {
                 // Reap it, so no zombie outlives the test.
                 if child.wait().is_err() {}
             }
         }
     }
+}
+
+/// Close `child`'s stdin and wait a few seconds for it to exit on its own,
+/// which unlike a kill lets it write its coverage profile (#75). False if it
+/// has no piped stdin or is still running after the wait.
+fn exits_when_stdin_closes(child: &mut Child) -> bool {
+    if child.stdin.take().is_none() {
+        return false;
+    }
+    for _ in 0..100 {
+        if matches!(child.try_wait(), Ok(Some(_))) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    false
 }
 
 /// How a test's sluis is run: all layers in `sluis dev`, or the layers split
@@ -304,6 +323,8 @@ fn spawn_piped(
     log: &Arc<Mutex<Vec<String>>>,
 ) -> Piped {
     let mut child = ok(command
+        .env("SLUIS_EXIT_ON_STDIN_EOF", "1")
+        .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn());
