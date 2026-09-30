@@ -410,9 +410,17 @@ fn spawn_split(dev: &Command, log: Arc<Mutex<Vec<String>>>) -> Spawned {
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
         match arg.as_str() {
-            "--upstream" | "--policy" | "--port" => {
+            "--upstream"
+            | "--policy"
+            | "--port"
+            | "--snapshot-interval-ms"
+            | "--snapshot-max-age-secs" => {
                 let value = iter.next().cloned().unwrap_or_default();
-                let target = if arg == "--port" {
+                let to_proxy = matches!(
+                    arg.as_str(),
+                    "--port" | "--snapshot-interval-ms" | "--snapshot-max-age-secs"
+                );
+                let target = if to_proxy {
                     &mut proxy_args
                 } else {
                     &mut server_args

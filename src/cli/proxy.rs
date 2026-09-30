@@ -3,8 +3,8 @@
 //! (spec 001, Req 6): it holds no TLS client and no registry address.
 
 use super::layers::{
-    fail, listen, load_config, local, local_user, open_log, open_token, references_path,
-    serve_layer3, spawn_uplink,
+    fail, listen, load_config, local, local_user, open_follower, open_log, open_token,
+    references_path, serve_layer3, spawn_snapshot_follower, spawn_uplink,
 };
 use sluis_core::downstream::Downstream;
 use sluis_core::guard::Guard;
@@ -31,6 +31,13 @@ pub struct Options {
     pub control: LayerAddr,
     /// How often the upload looks for new log lines.
     pub upload_interval: Duration,
+    /// How often the server's snapshot is polled (ADR-0013).
+    pub snapshot_interval: Duration,
+    /// How old the last snapshot may get before only cached artifacts are
+    /// served, in seconds.
+    pub snapshot_max_age: i64,
+    /// The server's public key, pinned instead of trusted on first use.
+    pub server_key: Option<String>,
 }
 
 /// `--server` takes `http://HOST:PORT`, plain HTTP on loopback until E8.
@@ -61,6 +68,9 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
     let mut server: Option<LayerAddr> = None;
     let mut control: Option<LayerAddr> = None;
     let mut upload_interval = Duration::from_secs(5);
+    let mut snapshot_interval = Duration::from_secs(30);
+    let mut snapshot_max_age = sluis_core::snapshot::MAX_AGE_SECS;
+    let mut server_key: Option<String> = None;
     let mut offline = false;
     let mut awaiting: Option<&str> = None;
     for arg in args {
@@ -68,6 +78,26 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
             Some("--port") => port = arg.parse().map_err(|_| format!("invalid port: {arg}"))?,
             Some("--server") => server = Some(parse_server("--server", arg)?),
             Some("--control") => control = Some(parse_server("--control", arg)?),
+            Some("--snapshot-interval-ms") => {
+                let millis: u64 = arg
+                    .parse()
+                    .map_err(|_| format!("invalid --snapshot-interval-ms: {arg}"))?;
+                snapshot_interval = Duration::from_millis(millis.max(10));
+            }
+            Some("--snapshot-max-age-secs") => {
+                snapshot_max_age = arg
+                    .parse()
+                    .map_err(|_| format!("invalid --snapshot-max-age-secs: {arg}"))?;
+            }
+            Some("--server-key") => {
+                let valid = [arg.len() == 64, arg.chars().all(|c| c.is_ascii_hexdigit())];
+                if valid.contains(&false) {
+                    return Err(format!(
+                        "--server-key takes the server's public key in hex: {arg}"
+                    ));
+                }
+                server_key = Some(arg.to_ascii_lowercase());
+            }
             Some(_) => {
                 let millis: u64 = arg
                     .parse()
@@ -75,7 +105,13 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
                 upload_interval = Duration::from_millis(millis.max(10));
             }
             None => match arg.as_str() {
-                flag @ ("--port" | "--server" | "--control" | "--upload-interval-ms") => {
+                flag @ ("--port"
+                | "--server"
+                | "--control"
+                | "--upload-interval-ms"
+                | "--snapshot-interval-ms"
+                | "--snapshot-max-age-secs"
+                | "--server-key") => {
                     awaiting = Some(flag);
                 }
                 "--offline" => offline = true,
@@ -107,6 +143,9 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
         offline,
         control,
         upload_interval,
+        snapshot_interval,
+        snapshot_max_age,
+        server_key,
     })
 }
 
@@ -158,11 +197,13 @@ fn start(options: &Options) -> Result<(), String> {
         )?,
         local_user(),
     );
+    let follower = open_follower(options.server_key.clone(), options.snapshot_max_age)?;
     let mut downstream =
         Downstream::in_front_of(options.server.clone(), public, limits.in_front().in_front())
             .with_store(store)
             .with_guard(Guard::new(token.clone()))
-            .with_served_log(served);
+            .with_served_log(served)
+            .with_follower(std::sync::Arc::clone(&follower));
     if options.offline {
         let path = references_path()?;
         let references =
@@ -177,6 +218,12 @@ fn start(options: &Options) -> Result<(), String> {
         println!(
             "  layers: 3 on :{port}, server http://{}:{}, control http://{}:{}",
             options.server.host, options.server.port, options.control.host, options.control.port
+        );
+        spawn_snapshot_follower(
+            follower,
+            options.server.clone(),
+            token.clone(),
+            options.snapshot_interval,
         );
         spawn_uplink(options.control.clone(), token, options.upload_interval)?;
     }

@@ -17,6 +17,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
     one a new malware advisory (or a CVE at or above the threshold) affects;
     the rescan lifts its own recall when the advisory goes, an administrator's
     stays. `sluis server rescan` does it by hand (#94).
+  - Signed snapshots (ADR-0013): the server publishes what is withdrawn and
+    its policy's digest at `/-/sluis/snapshot`, signed, with a new sequence
+    only when either changes. Every proxy (and `sluis dev`) polls it every
+    30 s, refuses a withdrawn artifact even from its own cache, rejects a
+    forged or older snapshot, pins the server's key on first use (or takes
+    `--server-key`), serves only cached artifacts once its snapshot is 10
+    minutes old, and after reconnecting reports what it served offline that
+    is withdrawn since. `served.jsonl` records the snapshot sequence (#96).
 
 ## [0.5.0] - 2026-09-30
 

@@ -22,7 +22,8 @@ commands:
              --upstream REGISTRY=URL, --policy FILE); or change the records:
              recall|block|release PACKAGE_URL [--reason TEXT], verify, rescan
   proxy      run layer 3 in front of a server (--server http://127.0.0.1:7272,
-             --control URL, --port 7271, --offline to serve only the cache)
+             --control URL, --port 7271, --server-key HEX to pin the server's key,
+             --offline to serve only the cache)
   prefetch   cache a project's locked artifacts through sluis dev, for offline builds
              (--port 7271, DIR)
   admin      change the server's policy: exclude|unexclude REGISTRY NAME

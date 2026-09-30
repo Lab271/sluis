@@ -66,6 +66,9 @@ pub struct Downstream {
     protocol: u32,
     /// `served.jsonl`: one line per artifact served (E3-S8).
     served: Option<ServedLog>,
+    /// The server's snapshots (ADR-0013): what is withdrawn, and whether it
+    /// has been heard from recently enough to take new artifacts.
+    follower: Option<std::sync::Arc<crate::snapshot::Follower>>,
 }
 
 impl Downstream {
@@ -83,6 +86,17 @@ impl Downstream {
             guard: None,
             protocol: PROTOCOL_VERSION,
             served: None,
+            follower: None,
+        }
+    }
+
+    /// The same downstream, refusing what the server's snapshots withdraw,
+    /// and taking no new artifacts when they are stale.
+    #[mvl::total]
+    pub fn with_follower(self, follower: std::sync::Arc<crate::snapshot::Follower>) -> Downstream {
+        Downstream {
+            follower: Some(follower),
+            ..self
         }
     }
 
@@ -290,7 +304,14 @@ impl Downstream {
             return;
         };
         let cache = response.header(CACHE_HEADER).unwrap_or("miss");
-        served.record(&id, &Sha256::of(&response.body), cache, self.offline);
+        let snapshot = self.follower.as_ref().and_then(|f| f.sequence());
+        served.record(
+            &id,
+            &Sha256::of(&response.body),
+            cache,
+            self.offline,
+            snapshot,
+        );
     }
 
     /// [`Downstream::handle`] before the data plane's last step.
@@ -324,6 +345,11 @@ impl Downstream {
                 headers: vec![("Content-Type".to_string(), "application/json".to_string())],
                 body: cargo::config_json(&self.public, self.guard.is_some()).into_bytes(),
             };
+        }
+        if let Some(refusal) =
+            artifact_key(registry, rest).and_then(|key| self.withdrawn(registry, &key))
+        {
+            return refusal;
         }
         match (artifact_key(registry, rest), self.offline) {
             (Some(key), false) => self.artifact(registry, &key, &request),
@@ -402,6 +428,24 @@ impl Downstream {
         }
     }
 
+    /// The refusal for an artifact the snapshot held withdraws, from the
+    /// cache as much as through the gate.
+    #[mvl::partial]
+    fn withdrawn(&self, registry: Registry, key: &ArtifactKey) -> Option<Response> {
+        let id = artifact_id(key)?;
+        let purl = crate::record::package_url(id.0, &id.1, &id.2);
+        let (sequence, withdrawn) = self.follower.as_ref()?.withdrawn(&purl)?;
+        Some(
+            Refusal::withheld(
+                "sluis",
+                &describe(key),
+                withdrawn.state.name(),
+                &format!("{} (snapshot {sequence})", withdrawn.reason),
+            )
+            .into_response_for(Some(registry)),
+        )
+    }
+
     /// An artifact: from the store if current metadata references a verified
     /// entry, else through the gate, verified here and then stored.
     #[mvl::partial]
@@ -423,6 +467,17 @@ impl Downstream {
             if let Ok(Some(bytes)) = store.get(native) {
                 return artifact_response(bytes, "hit");
             }
+        }
+        // Not cached: taken only while the server's snapshots are current.
+        if let Some(age) = self.follower.as_ref().and_then(|f| f.stale()) {
+            return Refusal::new(
+                crate::refusal::Reason::Unreachable,
+                format!(
+                    "sluis: {} isn't cached here, and this sluis hasn't had a current snapshot from its server for {age} s; until it does, only cached artifacts are served\n",
+                    describe(key)
+                ),
+            )
+            .into_response_for(Some(registry));
         }
         let verified = match self.fetch_verified(registry, key, expected.as_ref(), request) {
             Ok(verified) => verified,

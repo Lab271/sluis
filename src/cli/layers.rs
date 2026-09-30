@@ -473,6 +473,154 @@ pub fn local_user() -> String {
         .unwrap_or_else(|| "unknown".to_string())
 }
 
+/// The downstream's follower of the server's snapshots (ADR-0013), kept
+/// under `$XDG_STATE_HOME/sluis`, with `key` pinned when given.
+#[mvl::partial]
+#[mvl::effect(Fs, Clock)]
+pub fn open_follower(
+    key: Option<String>,
+    max_age: i64,
+) -> Result<std::sync::Arc<sluis_core::snapshot::Follower>, String> {
+    let dir = dirs::state_dir()
+        .ok_or_else(|| "$HOME is not set; no place for sluis's state".to_string())?;
+    Ok(std::sync::Arc::new(
+        sluis_core::snapshot::Follower::open(&dir, key, sluis_core::clock::now_unix)
+            .with_max_age(max_age),
+    ))
+}
+
+/// Poll the server's snapshot every `interval`, in a thread of its own: pin
+/// its key on first contact (unless one is pinned), take newer snapshots,
+/// refuse forged or older ones, and after a new one check what was served
+/// offline against it (the retro-check).
+#[mvl::partial]
+#[mvl::effect(Console, Net, Fs)]
+pub fn spawn_snapshot_follower(
+    follower: std::sync::Arc<sluis_core::snapshot::Follower>,
+    gate: LayerAddr,
+    token: String,
+    interval: std::time::Duration,
+) {
+    std::thread::spawn(move || {
+        let mut complaint: Option<String> = None;
+        let mut reported: std::collections::HashSet<String> = std::collections::HashSet::new();
+        loop {
+            match follow_once(&follower, &gate, &token) {
+                Ok(Some(snapshot)) => {
+                    println!(
+                        "SNAPSHOT: sequence {} ({} withdrawn)",
+                        snapshot.sequence,
+                        snapshot.withdrawn.len()
+                    );
+                    for line in retro_check(&snapshot) {
+                        if reported.insert(line.clone()) {
+                            println!("RETRO-CHECK: {line}");
+                        }
+                    }
+                    complaint = None;
+                }
+                Ok(None) => complaint = None,
+                Err(why) => {
+                    if complaint.as_ref() != Some(&why) {
+                        println!("SNAPSHOT: {why}");
+                        complaint = Some(why);
+                    }
+                }
+            }
+            std::thread::sleep(interval);
+        }
+    });
+}
+
+/// One poll: the new snapshot if there is one, `None` if the one held is
+/// still current, or why the poll failed.
+#[mvl::partial]
+#[mvl::effect(Net, Fs)]
+fn follow_once(
+    follower: &sluis_core::snapshot::Follower,
+    gate: &LayerAddr,
+    token: &str,
+) -> Result<Option<sluis_core::snapshot::Snapshot>, String> {
+    use sluis_core::http::request::RequestHead;
+    use sluis_core::protocol::{PROTOCOL_VERSION, forward_headers_as};
+    use sluis_core::snapshot::{Accepted, KEY_PATH, SNAPSHOT_PATH};
+    let get = |path: &str, extra: Vec<(String, String)>| {
+        let mut headers = forward_headers_as(&RequestHead::get(path), PROTOCOL_VERSION);
+        headers.extend(extra);
+        let headers = sluis_core::guard::with_authorization(&headers, Some(token));
+        sluis_core::http::client::fetch_plain(
+            &gate.host,
+            gate.port,
+            path,
+            &headers,
+            &Limits::control(),
+        )
+        .map_err(|e| {
+            format!("the server can't be reached ({e:?}); the snapshot held stays in force")
+        })
+    };
+    if follower.key().is_none() {
+        let key = get(KEY_PATH, Vec::new())?;
+        if key.status != 200 {
+            return Err(format!("the server answered {} for its key", key.status));
+        }
+        follower.pin(String::from_utf8_lossy(&key.body).trim())?;
+    }
+    let held = follower
+        .sequence()
+        .map(|s| {
+            vec![(
+                "If-None-Match".to_string(),
+                format!("\"sluis-snapshot-{s}\""),
+            )]
+        })
+        .unwrap_or_default();
+    let response = get(SNAPSHOT_PATH, held)?;
+    match response.status {
+        304 => {
+            follower.confirm();
+            Ok(None)
+        }
+        200 => match follower.accept(&String::from_utf8_lossy(&response.body)) {
+            Ok(Accepted::Newer(snapshot)) => Ok(Some(snapshot)),
+            Ok(Accepted::Same) => Ok(None),
+            Err(e) => Err(format!("REJECTED, the snapshot held stays in force: {e:?}")),
+        },
+        other => Err(format!("the server answered {other} for the snapshot")),
+    }
+}
+
+/// What `served.jsonl` says was served offline and `snapshot` now withdraws:
+/// one line each.
+#[mvl::partial]
+#[mvl::effect(Fs)]
+fn retro_check(snapshot: &sluis_core::snapshot::Snapshot) -> Vec<String> {
+    let Some(path) = dirs::log_dir().map(|d| d.join("served.jsonl")) else {
+        return Vec::new();
+    };
+    let text = std::fs::read_to_string(path).unwrap_or_default();
+    text.lines()
+        .filter_map(|line| {
+            let doc = sluis_core::json::parse(line.as_bytes()).ok()?;
+            let offline = matches!(
+                doc.get("offline"),
+                Some(sluis_core::json::Value::Bool(true))
+            );
+            let purl = doc.get("purl")?.as_str()?;
+            let at = doc
+                .get("ts")
+                .and_then(sluis_core::json::Value::as_str)
+                .unwrap_or("?");
+            let withdrawn = snapshot.withdrawn(purl).filter(|_| offline)?;
+            Some(format!(
+                "{purl} was served offline at {at}, and is {} since: {}",
+                withdrawn.state.name(),
+                withdrawn.reason
+            ))
+        })
+        .collect()
+}
+
 /// Upload `served.jsonl` to the server's control plane, in a thread of its
 /// own, every `interval`; after a failure it waits longer, up to five
 /// seconds, and starts over from the recorded position (E3-S8).

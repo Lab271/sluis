@@ -36,6 +36,7 @@ mod registry;
 mod rescan;
 mod serverconfig;
 mod setup;
+mod snapshot;
 mod store;
 mod time;
 mod tmp;

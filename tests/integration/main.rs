@@ -27,5 +27,6 @@ mod recall;
 mod record;
 mod retention;
 mod setup;
+mod snapshot;
 mod split;
 mod upstream_server;

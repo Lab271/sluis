@@ -31,6 +31,7 @@ pub mod refusal;
 pub mod registry;
 pub mod serverconfig;
 pub mod setup;
+pub mod snapshot;
 pub mod store;
 pub mod time;
 pub mod toml;
