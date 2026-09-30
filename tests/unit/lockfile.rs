@@ -2,7 +2,7 @@
 //! records for offline mode.
 
 use sluis_core::hash::{Sha256, Sha512};
-use sluis_core::lockfile::{LockError, cargo_lock, package_lock, reference};
+use sluis_core::lockfile::{LockError, artifact_path, cargo_lock, package_lock, reference};
 use sluis_core::model::{LockSource, NativeHash};
 use sluis_core::references::{ArtifactKey, References};
 use sluis_core::registry::Registry;
@@ -58,6 +58,14 @@ fn cargo_lock_lists_registry_packages_with_their_checksums() {
             artifact: "1.0.0".to_string(),
         }
     );
+    assert_eq!(
+        artifact_path(Registry::Cargo, entry).as_deref(),
+        Some("/dl/cfg-if/1.0.0/download")
+    );
+    let Some(path_package) = entries.get(1) else {
+        unreachable!("the path package is listed");
+    };
+    assert_eq!(artifact_path(Registry::Cargo, path_package), None);
 }
 
 #[test]

@@ -39,11 +39,11 @@ fn names_artifacts_and_their_metadata() {
             artifact: "1.0.0".to_string(),
         }
     );
-    assert_eq!(metadata_path(&cargo), "/cargo/index/cf/g-/cfg-if");
+    assert_eq!(metadata_path(&cargo), "/index/cf/g-/cfg-if");
     assert_eq!(describe(&cargo), "cfg-if 1.0.0 from the cargo registry");
     let scoped = some(artifact_key(Registry::Npm, "/@a/b/-/b-1.0.0.tgz"));
     assert_eq!(scoped.package, "@a/b");
-    assert_eq!(metadata_path(&scoped), "/npm/@a%2fb");
+    assert_eq!(metadata_path(&scoped), "/@a%2fb");
     assert_eq!(artifact_key(Registry::Npm, "/ms"), None);
     assert_eq!(artifact_key(Registry::Cargo, "/index/x"), None);
 }

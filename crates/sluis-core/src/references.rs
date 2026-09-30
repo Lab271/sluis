@@ -54,7 +54,7 @@ pub fn package_name(registry: Registry, rest: &str) -> Option<String> {
     }
     match registry {
         Registry::Cargo => match cargo::route(rest)? {
-            cargo::Route::Index(path) => path.rsplit('/').next().map(str::to_string),
+            cargo::Route::Index(path) => Some(cargo::index_name(&path).to_string()),
             cargo::Route::Config | cargo::Route::Download(_) => None,
         },
         Registry::Npm => npm::packument_name(rest),
@@ -82,15 +82,14 @@ pub fn artifact_name(id: &(Registry, String, String)) -> String {
     }
 }
 
-/// The full path of the metadata that gives `key` its hash: the crate's
-/// sparse index file, or the package's packument.
+/// The path (after `/cargo` or `/npm`) of the metadata that gives `key` its
+/// hash: the crate's sparse index file, or the package's packument.
 #[mvl::total]
 pub fn metadata_path(key: &ArtifactKey) -> String {
-    let rest = match key.registry {
+    match key.registry {
         Registry::Cargo => format!("/index{}", cargo::index_path(&key.package)),
         Registry::Npm => npm::packument_path(&key.package),
-    };
-    format!("/{}{rest}", key.registry.name())
+    }
 }
 
 /// The artifact's name as a developer reads it, for refusals and the log.
@@ -117,7 +116,7 @@ impl References {
     }
 
     /// The hash for `key`: recorded, or read from the metadata `fetch`
-    /// returns for [`metadata_path`] (a 200 body, or `None`).
+    /// returns for the full path of [`metadata_path`] (a 200 body, or `None`).
     #[mvl::partial]
     pub fn expected<F>(&self, key: &ArtifactKey, fetch: F) -> Option<NativeHash>
     where
@@ -126,12 +125,8 @@ impl References {
         if let Some(native) = self.lookup(key) {
             return Some(native);
         }
-        let path = metadata_path(key);
-        let body = fetch(&path)?;
-        let rest = path
-            .strip_prefix(&format!("/{}", key.registry.name()))
-            .unwrap_or(&path)
-            .to_string();
+        let rest = metadata_path(key);
+        let body = fetch(&format!("/{}{rest}", key.registry.name()))?;
         self.observe(key.registry, &rest, &body);
         self.lookup(key)
     }
@@ -239,7 +234,7 @@ impl References {
         let entries = match registry {
             Registry::Cargo => match cargo::route(rest) {
                 Some(cargo::Route::Index(path)) => {
-                    let package = path.rsplit('/').next().unwrap_or("").to_string();
+                    let package = cargo::index_name(&path).to_string();
                     cargo::index_cksums(body).ok().map(|e| (package, e))
                 }
                 _ => None,

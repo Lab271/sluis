@@ -12,9 +12,9 @@ use sluis_core::guard;
 use sluis_core::http::Limits;
 use sluis_core::http::client::fetch_plain;
 use sluis_core::lockfile::{self, LockError};
-use sluis_core::model::{LockSource, LockfileEntry};
-use sluis_core::references::References;
-use sluis_core::registry::{Registry, cargo, npm};
+use sluis_core::model::LockfileEntry;
+use sluis_core::references::{References, artifact_key, metadata_path};
+use sluis_core::registry::Registry;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -180,25 +180,23 @@ fn prefetch_one(
     registry: Registry,
     entry: &LockfileEntry,
 ) -> Result<(), String> {
-    let artifact_path = match registry {
-        Registry::Cargo => {
-            get(
-                port,
-                token,
-                &format!("/cargo/index{}", cargo::index_path(&entry.name)),
-            )?;
-            format!("/cargo/dl/{}/{}/download", entry.name, entry.version)
-        }
-        Registry::Npm => {
-            let url = match &entry.source {
-                LockSource::Registry { url } => url.as_str(),
-                LockSource::NonRegistry { source } => source.as_str(),
-            };
-            let file = npm::tarball_name_from_url(url)
-                .ok_or_else(|| format!("{} has no tarball file name in {url}", entry.name))?;
-            format!("/npm/{}/-/{file}", entry.name)
-        }
-    };
+    let rest = lockfile::artifact_path(registry, entry).ok_or_else(|| {
+        format!(
+            "{} has no registry tarball to fetch in the lockfile",
+            entry.name
+        )
+    })?;
+    if registry == Registry::Cargo {
+        // The index file cargo will ask for offline.
+        let key = artifact_key(registry, &rest)
+            .ok_or_else(|| format!("{} {} is not a cargo artifact", entry.name, entry.version))?;
+        get(
+            port,
+            token,
+            &format!("/{}{}", registry.name(), metadata_path(&key)),
+        )?;
+    }
+    let artifact_path = format!("/{}{rest}", registry.name());
     let body = get(port, token, &artifact_path)?;
     match &entry.native_hash {
         Some(native) if native.verify(&body) => Ok(()),

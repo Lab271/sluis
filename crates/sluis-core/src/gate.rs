@@ -953,7 +953,7 @@ impl Gate {
 fn package_of(registry: Registry, rest: &str) -> Option<String> {
     match registry {
         Registry::Cargo => match cargo::route(rest)? {
-            cargo::Route::Index(path) => path.rsplit('/').next().map(str::to_string),
+            cargo::Route::Index(path) => Some(cargo::index_name(&path).to_string()),
             cargo::Route::Config | cargo::Route::Download(_) => None,
         },
         Registry::Npm => npm::packument_name(rest),
