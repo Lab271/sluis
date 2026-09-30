@@ -13,6 +13,7 @@ use crate::osv::{Advisory, Verdict as AdvisoryVerdict, judge as advisory_verdict
 use crate::policy::{Policy, origin_key};
 use crate::registry::Registry;
 use crate::time::format_rfc3339;
+use crate::typosquat::Lookalike;
 
 /// One version, and what the gate knows about it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,6 +30,8 @@ pub struct Candidate {
     pub origin: Option<String>,
     /// What OSV says about it.
     pub advisories: Advisories,
+    /// The popular name its name is close to, if any.
+    pub lookalike: Option<Lookalike>,
 }
 
 /// What is known of a version's advisories.
@@ -57,7 +60,7 @@ pub enum Verdict {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Held {
     /// A stable rule id: `dependency-confusion`, `excluded`, `malware`,
-    /// `advisory`, `advisories` (couldn't be checked), `delay`.
+    /// `advisory`, `advisories` (couldn't be checked), `typosquat`, `delay`.
     pub rule: &'static str,
     /// Why, in words, for the refusal and the record.
     pub reason: String,
@@ -144,6 +147,24 @@ pub fn judge(policy: &Policy, candidate: &Candidate, now: i64) -> Verdict {
             });
         }
         Advisories::NotChecked => {}
+    }
+    if let Some(lookalike) = &candidate.lookalike {
+        let near = [
+            lookalike.distance <= policy.typosquat_distance,
+            !policy.name_allowed(candidate.registry, &candidate.package),
+        ];
+        if !near.contains(&false) {
+            return Verdict::Hold(Held {
+                rule: "typosquat",
+                reason: format!(
+                    "{} looks like the popular {} ({} edit{} away); if it is what you meant, allow it with [[allow_name]] in the policy",
+                    candidate.package,
+                    lookalike.popular,
+                    lookalike.distance,
+                    if lookalike.distance == 1 { "" } else { "s" }
+                ),
+            });
+        }
     }
     let delay = i64::from(policy.delay_days).saturating_mul(86_400);
     let (since, basis) = match (candidate.published_at, candidate.first_seen) {

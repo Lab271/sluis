@@ -6,7 +6,7 @@
 
 .DEFAULT_GOAL := help
 
-.PHONY: help check test test-unit test-integration test-split test-slow lint fmt version stop clean deny vet mvl-check tools mcdc-obligations check-mcdc-fresh test-mcdc coverage
+.PHONY: help check test test-unit test-integration test-split test-slow lint fmt version stop clean deny vet mvl-check tools mcdc-obligations check-mcdc-fresh test-mcdc coverage popular-names
 
 # mvl-rust tools are not on crates.io: installed from the commit Cargo.toml pins.
 MVL_RUST_REV := $(shell sed -n 's/.*mvl-rust", rev = "\([0-9a-f]*\)".*/\1/p' Cargo.toml)
@@ -95,6 +95,13 @@ vet: ## cargo-vet audits
 	cargo vet --locked
 
 ##@ Support
+
+# The typosquat score's lists (E4-S6): the 5000 most downloaded crates
+# (crates.io API) and npm packages (npm-high-impact, integrity-checked), as
+# crates/sluis-core/src/typosquat/{cargo,npm}.rs. Needs the network; review
+# the diff before committing it.
+popular-names: ## Refresh the popular-names lists
+	python3 tools/popular_names.py
 
 tools: ## Install the pinned dev tools
 	cargo install --locked --git https://github.com/mvl-lang/mvl-rust --rev $(MVL_RUST_REV) $(MVL_TOOLS)

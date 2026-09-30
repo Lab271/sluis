@@ -1103,3 +1103,34 @@ fn an_internal_name_locked_from_the_public_registry_fails_the_audit() {
     .expect("audit");
     assert!(report.findings.is_empty(), "{:?}", report.findings);
 }
+
+#[test]
+fn a_lookalike_in_a_lockfile_fails_the_audit() {
+    let osv = FakeOsv::start(None);
+    let server = UpstreamServer::start();
+    let options = |policy: Policy| sluis_core::audit::Options {
+        policy,
+        origin: direct(&server),
+        osv: sluis_core::audit::OsvMode::Online(osv.endpoint()),
+        now: now(),
+    };
+    let lock = [locked(Registry::Npm, "crossenv", "1.0.0")];
+    let report = sluis_core::audit::run(&lock, 1, &options(Policy::default())).expect("audit");
+    let squat = report.findings.iter().find(|f| f.rule == "typosquat");
+    let Some(squat) = squat else {
+        unreachable!("no typosquat finding in {:?}", report.findings)
+    };
+    assert!(squat.fails);
+    assert!(squat.detail.contains("cross-env"), "{}", squat.detail);
+
+    let allowed = sluis_core::policy::parse(
+        "[[allow_name]]\nregistry = \"npm\"\nname = \"crossenv\"\nreason = \"ours\"\n",
+    )
+    .expect("policy");
+    let report = sluis_core::audit::run(&lock, 1, &options(allowed)).expect("audit");
+    assert!(
+        report.findings.iter().all(|f| f.rule != "typosquat"),
+        "{:?}",
+        report.findings
+    );
+}

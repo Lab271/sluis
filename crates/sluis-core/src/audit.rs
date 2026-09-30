@@ -25,7 +25,7 @@ pub mod report;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Finding {
     /// A stable rule id: `source`, `excluded`, `dependency-confusion`,
-    /// `malware`, `advisory`,
+    /// `typosquat`, `malware`, `advisory`,
     /// `delay`, `hash`, `yanked`, `no-publish-time`, `no-registry-hash`,
     /// `not-checked`.
     pub rule: &'static str,
@@ -96,6 +96,7 @@ pub fn run(
     let mut findings = sources(locked, policy);
     findings.extend(exclusions(locked, policy));
     findings.extend(confusion(locked, policy));
+    findings.extend(lookalikes(locked, policy));
     // Internal packages are checked against their own registry's origin
     // only: asking the public registries or OSV about them would tell them
     // the internal names, and compare against whatever they have instead.
@@ -194,6 +195,49 @@ fn confusion(locked: &[(Registry, LockfileEntry)], policy: &Policy) -> Vec<Findi
                     internal.namespace, internal.origin
                 ),
                 advice: "resolve it again against the internal registry (through sluis), and check what the public package did".to_string(),
+            });
+        }
+    }
+    out
+}
+
+/// A locked registry package whose name is within the policy's typosquat
+/// distance of a popular one fails, unless the policy allows the name: the
+/// gate holds it too (E4-S6).
+#[mvl::partial]
+fn lookalikes(locked: &[(Registry, LockfileEntry)], policy: &Policy) -> Vec<Finding> {
+    let mut out = Vec::new();
+    if policy.typosquat_distance == 0 {
+        return out;
+    }
+    for (registry, entry) in locked {
+        if !matches!(entry.source, LockSource::Registry { .. }) {
+            continue;
+        }
+        let Some(near) = crate::typosquat::lookalike(*registry, &entry.name) else {
+            continue;
+        };
+        let counts = [
+            near.distance <= policy.typosquat_distance,
+            !policy.name_allowed(*registry, &entry.name),
+        ];
+        if !counts.contains(&false) {
+            out.push(Finding {
+                rule: "typosquat",
+                registry: *registry,
+                name: entry.name.clone(),
+                version: entry.version.clone(),
+                fails: true,
+                detail: format!(
+                    "looks like the popular {} ({} edit{} away)",
+                    near.popular,
+                    near.distance,
+                    if near.distance == 1 { "" } else { "s" }
+                ),
+                advice: format!(
+                    "check it is the package you meant, not {}; if it is, allow it with [[allow_name]] in the policy",
+                    near.popular
+                ),
             });
         }
     }

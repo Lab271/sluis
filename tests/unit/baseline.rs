@@ -36,6 +36,7 @@ fn candidate(registry: Registry, package: &str, version: &str) -> Candidate {
         first_seen: None,
         origin: None,
         advisories: Advisories::Checked(Vec::new()),
+        lookalike: None,
     }
 }
 
@@ -429,4 +430,50 @@ fn advisories_that_cannot_be_checked_hold_the_version() {
         ..c
     };
     assert!(judge(&Policy::default(), &c, NOW).released());
+}
+
+#[test]
+fn a_lookalike_is_held_unless_the_policy_allows_it() {
+    use sluis_core::typosquat::Lookalike;
+    let c = Candidate {
+        lookalike: Some(Lookalike {
+            popular: "cross-env".to_string(),
+            distance: 1,
+        }),
+        ..candidate(Registry::Npm, "crossenv", "1.0.0")
+    };
+    let v = judge(&Policy::default(), &c, NOW);
+    let Verdict::Hold(held) = &v else {
+        unreachable!("expected a hold, got {v:?}")
+    };
+    assert_eq!(held.rule, "typosquat");
+    assert!(
+        held.reason
+            .contains("looks like the popular cross-env (1 edit away)"),
+        "{}",
+        held.reason
+    );
+    let allowed = ok(policy::parse(
+        "[[allow_name]]\nregistry = \"npm\"\nname = \"crossenv\"\nreason = \"ours\"\n",
+    ));
+    assert!(judge(&allowed, &c, NOW).released());
+    // Two edits away is a look-alike only when the policy says two.
+    let far = Candidate {
+        lookalike: Some(Lookalike {
+            popular: "fast_log".to_string(),
+            distance: 2,
+        }),
+        ..candidate(Registry::Cargo, "faster_log", "0.1.0")
+    };
+    assert!(judge(&Policy::default(), &far, NOW).released());
+    let two = Policy {
+        typosquat_distance: 2,
+        ..Policy::default()
+    };
+    assert_eq!(rule(&judge(&two, &far, NOW)), Some("typosquat"));
+    let off = Policy {
+        typosquat_distance: 0,
+        ..Policy::default()
+    };
+    assert!(judge(&off, &c, NOW).released());
 }

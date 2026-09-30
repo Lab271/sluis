@@ -341,3 +341,44 @@ fn npm_audit_without_advisory_data_fails_rather_than_pass() {
     assert_eq!(r.status, 503, "{}", body(&r));
     assert!(body(&r).contains("can't be checked"), "{}", body(&r));
 }
+
+/// `cfg_iff`, one edit from the popular `cfg-if`, with cfg-if's bytes.
+fn serve_lookalike(upstream: &UpstreamServer) {
+    let line = String::from_utf8_lossy(fixture(CARGO_INDEX))
+        .trim()
+        .replace("\"name\":\"cfg-if\"", "\"name\":\"cfg_iff\"");
+    upstream.set_body(
+        "/cf/g_/cfg_iff",
+        "text/plain",
+        format!("{line}\n").into_bytes(),
+    );
+    upstream.set_body(
+        "/crates/cfg_iff/cfg_iff-1.0.0.crate",
+        "application/octet-stream",
+        fixture(CARGO_CRATE).to_vec(),
+    );
+}
+
+#[test]
+fn a_lookalike_name_is_held_until_the_policy_allows_it() {
+    let holder = XdgSandbox::new("gates-typosquat-policy");
+    let args = policy(&holder, "");
+    let stack = Stack::start_with("gates-typosquat", &args);
+    serve_lookalike(&stack.upstream);
+    let proxy = stack.proxy(0);
+    let r = get(proxy.port, "/cargo/dl/cfg_iff/1.0.0/download");
+    assert_eq!(r.status, 403, "{}", body(&r));
+    assert!(body(&r).contains("is quarantined"), "{}", body(&r));
+    assert!(
+        body(&r).contains("cfg_iff looks like the popular cfg-if (1 edit away)"),
+        "{}",
+        body(&r)
+    );
+
+    policy(
+        &holder,
+        "[[allow_name]]\nregistry = \"cargo\"\nname = \"cfg_iff\"\nreason = \"our fork\"\n",
+    );
+    let r = get(proxy.port, "/cargo/dl/cfg_iff/1.0.0/download");
+    assert_eq!(r.status, 200, "{}", body(&r));
+}

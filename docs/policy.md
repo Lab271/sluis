@@ -34,6 +34,21 @@ confusion. The gate also refuses such a name from any other origin, and
 | `origin` | Required. The internal registry, `https://host[:port]` (or `http://` on the server's own network), without a path. It serves the names' metadata and their artifacts, at the same paths as the public registry. |
 | `jurisdiction` | Optional. Where it is (`"NL"`, `"EU"`), for the kill switch. |
 
+## `[[allow_name]]`: look-alikes that are what you meant
+
+A name within `typosquat_distance` of a popular one (`crossenv` and
+`cross-env`) is held by the server and fails the audit. Names shorter than
+six characters, names that differ from the popular one in digits only
+(`gtk4`, `gtk3`), and npm names in the popular one's own scope don't count.
+The lists of popular names are built into sluis (`make popular-names`
+refreshes them). When a look-alike is the package you meant, allow it:
+
+| Key | Value |
+|---|---|
+| `registry` | Required. `"cargo"` or `"npm"`. |
+| `name` | Required. |
+| `reason` | Required. |
+
 ## `[[cut]]`: the kill switch
 
 A cut stops the server fetching from an upstream (spec 002, Req 8). What the
@@ -101,6 +116,7 @@ Comments start with `#`.
 | `delay_days` | Whole days, 0 to 3650. A version younger than this fails. | `3` |
 | `cve_threshold` | `"low"`, `"medium"`, `"high"` or `"critical"`. An advisory at or above it fails. | absent: advisories warn only |
 | `on_yanked` | `"warn"` or `"fail"`: what happens to a locked version the registry has withdrawn (cargo: yanked; npm: unpublished, so no longer in the packument). | `"warn"` |
+| `typosquat_distance` | `0`, `1` or `2`: how many edits from one of the 5000 most downloaded names of its registry make a name a look-alike; `0` turns the check off. The server holds a look-alike, the audit fails it. | `1` |
 
 ## `[[exclude]]`: packages that must not be used
 

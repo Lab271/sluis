@@ -53,6 +53,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
     mirror kept keeps resolving, and anything else is refused naming the cut.
     An exit drill in the test suite builds real cargo and npm projects with
     every upstream cut (#95).
+  - The typosquat score: a name one edit (`typosquat_distance`) from one of
+    the 5000 most downloaded names of its registry is held by the server and
+    fails the audit, unless the policy's `[[allow_name]]` allows it. The
+    lists are built in, from crates.io's API and the `npm-high-impact`
+    package, and `make popular-names` refreshes them (#93).
 
 ### Fixed
 

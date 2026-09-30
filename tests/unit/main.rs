@@ -38,6 +38,7 @@ mod setup;
 mod store;
 mod time;
 mod tmp;
+mod typosquat;
 mod uplink;
 mod version;
 mod zip;

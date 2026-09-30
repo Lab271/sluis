@@ -176,6 +176,15 @@ pub fn origin_key(url: &str) -> Option<String> {
     (!host.is_empty()).then(|| format!("{scheme}://{}:{port}", host.to_ascii_lowercase()))
 }
 
+/// A name the typosquat score would hold, allowed with a reason: it looks
+/// like a popular one and is what was meant.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AllowedName {
+    pub registry: Registry,
+    pub name: String,
+    pub reason: String,
+}
+
 /// A locked package that is allowed to come from outside the registry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AllowedSource {
@@ -200,6 +209,10 @@ pub struct Policy {
     pub internal: Vec<Internal>,
     /// The kill switch.
     pub cuts: Vec<Cut>,
+    /// How many edits from a popular name make a look-alike (0: none).
+    pub typosquat_distance: u32,
+    /// Look-alikes that are what was meant.
+    pub allowed_names: Vec<AllowedName>,
 }
 
 impl Policy {
@@ -207,6 +220,14 @@ impl Policy {
     #[mvl::total]
     pub fn internal_for(&self, registry: Registry, name: &str) -> Option<&Internal> {
         self.internal.iter().find(|i| i.owns(registry, name))
+    }
+
+    /// Whether `name` is allowed as a look-alike.
+    #[mvl::total]
+    pub fn name_allowed(&self, registry: Registry, name: &str) -> bool {
+        self.allowed_names
+            .iter()
+            .any(|a| a.registry == registry && same_name(registry, &a.name, name))
     }
 
     /// The cut that applies to fetching from `url` for `registry`, if any.
@@ -246,6 +267,8 @@ impl Default for Policy {
             allowed_sources: Vec::new(),
             internal: Vec::new(),
             cuts: Vec::new(),
+            typosquat_distance: 1,
+            allowed_names: Vec::new(),
         }
     }
 }
@@ -269,6 +292,7 @@ pub fn parse(text: &str) -> Result<Policy, PolicyError> {
             "allow_source" => policy.allowed_sources.push(allowed_source(table)?),
             "internal" => policy.internal.push(internal(table)?),
             "cut" => policy.cuts.push(cut(table)?),
+            "allow_name" => policy.allowed_names.push(allowed_name(table)?),
             other => return Err(err(table.line, format!("unknown table `{other}`"))),
         }
     }
@@ -307,6 +331,12 @@ fn top(table: &Table, policy: &mut Policy) -> Result<(), PolicyError> {
                     }
                 });
             }
+            ("typosquat_distance", Value::Int(d)) => {
+                policy.typosquat_distance = u32::try_from(*d)
+                    .ok()
+                    .filter(|d| *d <= crate::typosquat::MAX_DISTANCE)
+                    .ok_or_else(|| err(field.line, "typosquat_distance must be 0, 1 or 2"))?;
+            }
             ("on_yanked", Value::Str(s)) => {
                 policy.on_yanked = match s.as_str() {
                     "warn" => OnYanked::Warn,
@@ -314,7 +344,7 @@ fn top(table: &Table, policy: &mut Policy) -> Result<(), PolicyError> {
                     _ => return Err(err(field.line, "on_yanked must be warn or fail")),
                 };
             }
-            ("delay_days" | "cve_threshold" | "on_yanked", _) => {
+            ("delay_days" | "cve_threshold" | "on_yanked" | "typosquat_distance", _) => {
                 return Err(err(field.line, format!("wrong type for `{}`", field.key)));
             }
             (key, _) => return Err(err(field.line, format!("unknown key `{key}`"))),
@@ -401,6 +431,18 @@ fn internal(table: &Table) -> Result<Internal, PolicyError> {
             "origin must be https://host[:port] or http://host[:port], without a path",
         ))
     }
+}
+
+#[mvl::total]
+fn allowed_name(table: &Table) -> Result<AllowedName, PolicyError> {
+    check_keys(table, &["registry", "name", "reason"])?;
+    let registry_name = string(table, "registry")?;
+    Ok(AllowedName {
+        registry: Registry::from_name(&registry_name)
+            .ok_or_else(|| err(table.line, "registry must be `cargo` or `npm`"))?,
+        name: string(table, "name")?,
+        reason: string(table, "reason")?,
+    })
 }
 
 #[mvl::total]

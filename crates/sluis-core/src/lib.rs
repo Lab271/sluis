@@ -34,6 +34,7 @@ pub mod setup;
 pub mod store;
 pub mod time;
 pub mod toml;
+pub mod typosquat;
 pub mod verified;
 pub mod zip;
 

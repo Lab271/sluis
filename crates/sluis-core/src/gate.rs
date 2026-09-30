@@ -582,6 +582,7 @@ impl Gate {
             first_seen: self.first_seen(id, facts.published_at, now),
             origin: Some(url.to_string()),
             advisories,
+            lookalike: crate::typosquat::lookalike(registry, &id.1),
         };
         let (state, held) = match baseline::judge(&self.policy(), &candidate, now) {
             Verdict::Release => return Ok(ids),
@@ -666,6 +667,9 @@ impl Gate {
                     first_seen: self.first_seen(&id, facts.published_at, now),
                     origin: origin.map(str::to_string),
                     advisories: advisories.clone(),
+                    // Checked when the artifact is asked for, which explains
+                    // the hold; listing a look-alike isn't refused.
+                    lookalike: None,
                 };
                 !baseline::judge(&policy, &candidate, now).released()
             })
