@@ -168,8 +168,18 @@ fn request_head(
     keep_alive: bool,
 ) -> String {
     let connection = if keep_alive { "keep-alive" } else { "close" };
+    // Identity unless the caller asks for a coding (metadata, which it then
+    // decodes within a size cap).
+    let coding = if headers
+        .iter()
+        .any(|(k, _)| k.eq_ignore_ascii_case("accept-encoding"))
+    {
+        ""
+    } else {
+        "Accept-Encoding: identity\r\n"
+    };
     let mut request = format!(
-        "{method} {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: sluis/{}\r\nAccept-Encoding: identity\r\nConnection: {connection}\r\n",
+        "{method} {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: sluis/{}\r\n{coding}Connection: {connection}\r\n",
         crate::VERSION
     );
     if method == "POST" {
@@ -274,9 +284,10 @@ pub struct Pool {
     opened: Arc<AtomicUsize>,
 }
 
-/// How long a connection may sit idle before it's dropped rather than reused;
-/// shorter than what origins commonly allow.
-const IDLE_TTL: Duration = Duration::from_secs(20);
+/// How long a connection may sit idle before it's dropped rather than reused:
+/// a minute, under the 95 s or more that crates.io and registry.npmjs.org kept
+/// idle connections in spike 005, and each reuse saves a 27 to 40 ms handshake.
+pub const IDLE_TTL: Duration = Duration::from_secs(60);
 
 /// How many idle connections are kept per origin.
 const MAX_IDLE_PER_ORIGIN: usize = 8;

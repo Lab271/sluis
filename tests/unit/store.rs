@@ -214,3 +214,74 @@ fn a_failed_write_hands_the_verified_bytes_back() {
     }
     assert_eq!(read(&t, &cargo_native()), None, "and nothing was stored");
 }
+
+#[test]
+fn an_unchanged_metadata_copy_is_not_written_again() {
+    use std::os::unix::fs::MetadataExt;
+    let t = TempStore::new("metadata-unchanged");
+    let path = "/cargo/index/it/oa/itoa";
+    let body = b"{\"vers\":\"1.0.0\"}\n";
+    ok(t.store.put_metadata(path, body));
+    let files = |t: &TempStore| -> Vec<(PathBuf, u64)> {
+        let mut found = Vec::new();
+        for dir in ["sha256", "metadata"] {
+            let mut stack = vec![t.dir.join(dir)];
+            while let Some(d) = stack.pop() {
+                for entry in fs::read_dir(&d).into_iter().flatten().flatten() {
+                    let p = entry.path();
+                    if p.is_dir() {
+                        stack.push(p);
+                    } else {
+                        found.push((p.clone(), ok(fs::metadata(&p)).ino()));
+                    }
+                }
+            }
+        }
+        found.sort();
+        found
+    };
+    let before = files(&t);
+    assert_eq!(before.len(), 2, "a blob and a pointer");
+    ok(t.store.put_metadata(path, body));
+    assert_eq!(files(&t), before, "no file was replaced");
+    assert_eq!(ok(t.store.get_metadata(path)).as_deref(), Some(&body[..]));
+
+    // A changed document is written; and a torn copy is still found on read
+    // and replaced by the next put.
+    let newer = b"{\"vers\":\"1.0.1\"}\n";
+    ok(t.store.put_metadata(path, newer));
+    assert_eq!(ok(t.store.get_metadata(path)).as_deref(), Some(&newer[..]));
+    let blob = t.blob(newer);
+    ok(fs::write(&blob, b"torn"));
+    assert_eq!(ok(t.store.get_metadata(path)), None);
+    ok(t.store.put_metadata(path, newer));
+    assert_eq!(ok(t.store.get_metadata(path)).as_deref(), Some(&newer[..]));
+}
+
+#[test]
+fn layer_3s_store_is_a_cache_unless_asked_to_be_durable() {
+    let t = TempStore::new("durability");
+    assert!(!t.store.is_durable(), "a cache: writes are not fsynced");
+    put(&t, &cargo_native(), CRATE);
+    assert!(read(&t, &cargo_native()).is_some());
+
+    // Durable writes behave the same way, only synced.
+    let d = TempStore::new("durability-on");
+    let durable = d.store.clone().with_durable_writes();
+    assert!(durable.is_durable());
+    ok(durable.put(&cargo_native(), verified(&cargo_native(), CRATE)));
+    assert!(ok(durable.get(&cargo_native())).is_some());
+
+    // Without fsync a crash can leave a torn entry under its final name:
+    // it is refused, deleted, and the next put stores it whole.
+    let blob = t.blob(CRATE);
+    ok(fs::write(&blob, CRATE.get(..10).unwrap_or_default()));
+    assert_eq!(read(&t, &cargo_native()), None);
+    assert!(!blob.exists());
+    put(&t, &cargo_native(), CRATE);
+    assert_eq!(
+        read(&t, &cargo_native()).as_deref(),
+        Some(CRATE),
+        "refetched and served whole"
+    );
+}

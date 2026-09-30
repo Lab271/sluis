@@ -172,6 +172,14 @@ impl XdgSandbox {
         let root = ok(std::env::temp_dir().canonicalize()).join(unique(tag));
         ok(std::fs::create_dir_all(root.join("home")));
         install_test_token(&root.join("xdg-data"));
+        // Tests change what a registry says between requests: revalidate every
+        // time unless a test says otherwise (metadata-ttl-secs, E3-S13).
+        let config = root.join("xdg-config/sluis");
+        ok(std::fs::create_dir_all(&config));
+        ok(std::fs::write(
+            config.join("server.toml"),
+            "metadata-ttl-secs = 0\n",
+        ));
         XdgSandbox {
             _remover: Arc::new(Remover(root.clone())),
             root,

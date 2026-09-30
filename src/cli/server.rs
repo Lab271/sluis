@@ -14,6 +14,7 @@ use sluis_core::http::tls::TlsClient;
 use sluis_core::logs::SyncPolicy;
 use sluis_core::registry::Registry;
 use sluis_core::upstream::{Origin, Upstream};
+use std::time::Duration;
 
 /// Options for `sluis server`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -111,6 +112,7 @@ fn start(options: &Options) -> Result<(), String> {
         .fold(Upstream::public(tls, limits), |u, (r, o)| {
             u.with_origin(*r, o.clone())
         })
+        .with_metadata_ttl(Duration::from_secs(config.metadata_ttl_secs))
         .with_log(open_log(
             "upstream",
             SyncPolicy::BATCHED,

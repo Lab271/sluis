@@ -10,6 +10,7 @@ use crate::http::client::Pool;
 use crate::http::request::RequestHead;
 use crate::http::response::Response;
 use crate::http::tls::TlsClient;
+use crate::inflate::{InflateError, gunzip};
 use crate::json::Value;
 use crate::logs::JsonlLog;
 use crate::mirror::{Entry, Kind, Mirror};
@@ -23,6 +24,24 @@ use crate::registry::npm;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+/// How long an origin that timed out or refused connections is left alone
+/// before the next request tries it again.
+const DOWN_FOR: Duration = Duration::from_secs(30);
+
+/// Consecutive failures of other kinds (a reset, a `5xx`) that also mark an
+/// origin down.
+const FAILURES_UNTIL_DOWN: u32 = 3;
+
+/// How long a metadata copy confirmed against the origin counts as current.
+const METADATA_TTL: Duration = Duration::from_secs(30);
+
+/// What layer 1 remembers about one origin.
+#[derive(Debug, Default, Clone, Copy)]
+struct Health {
+    failures: u32,
+    down_until: Option<Instant>,
+}
 
 /// The header on a response from layer 1 that says how the mirror answered:
 /// `miss` (fetched now), `hit` (kept earlier), `revalidated` (upstream said
@@ -143,6 +162,16 @@ pub struct Upstream {
     pool: Pool,
     /// What has been fetched, kept for the next request (E3-S4).
     mirror: Option<Mirror>,
+    /// Which origins are known to be down, by URL: a silent one costs the
+    /// connect timeout on every request otherwise, even when a kept copy
+    /// could answer at once.
+    health: Arc<Mutex<HashMap<String, Health>>>,
+    /// How long a down origin is left alone.
+    down_for: Duration,
+    /// When each metadata copy was last confirmed against the origin (a `200`
+    /// or a `304`), and for how long that counts as current.
+    confirmed: Arc<Mutex<HashMap<String, Instant>>>,
+    metadata_ttl: Duration,
     /// `upstream.jsonl`: one line per fetch from a registry (E3-S8).
     log: Option<Arc<JsonlLog>>,
     /// One fetch per artifact at a time: the second request waits for the
@@ -166,6 +195,10 @@ impl Upstream {
             pool: Pool::empty(),
             mirror: None,
             log: None,
+            health: Arc::new(Mutex::new(HashMap::new())),
+            down_for: DOWN_FOR,
+            confirmed: Arc::new(Mutex::new(HashMap::new())),
+            metadata_ttl: METADATA_TTL,
             inflight: Arc::new(Mutex::new(HashMap::new())),
         }
     }
@@ -186,6 +219,24 @@ impl Upstream {
             log: Some(log),
             ..self
         }
+    }
+
+    /// The same layer, treating metadata confirmed against the origin within
+    /// `ttl` as current: no request to the origin (0: revalidate every
+    /// time). What is served downward is still built from the released set
+    /// at serve time, so a recall doesn't wait for the TTL.
+    #[mvl::total]
+    pub fn with_metadata_ttl(self, ttl: Duration) -> Upstream {
+        Upstream {
+            metadata_ttl: ttl,
+            ..self
+        }
+    }
+
+    /// The same layer, leaving a down origin alone for `down_for`: for tests.
+    #[mvl::total]
+    pub fn with_down_for(self, down_for: Duration) -> Upstream {
+        Upstream { down_for, ..self }
     }
 
     /// How many connections to origins this layer has opened.
@@ -304,7 +355,7 @@ impl Upstream {
         request: &RequestHead,
     ) -> Response {
         let Some(mirror) = &self.mirror else {
-            return match self.fetch_raw(registry, origin, path, &registry_headers(request)) {
+            return match self.fetch_raw(registry, origin, path, &registry_headers(request), false) {
                 Ok(response) => self.pass_on(response),
                 Err(refusal) => refusal,
             };
@@ -335,10 +386,11 @@ impl Upstream {
         if let Ok(Some(entry)) = mirror.get(Kind::Artifact, registry, key) {
             return self.answer_from_mirror(entry, "hit");
         }
-        let response = match self.fetch_raw(registry, origin, path, &registry_headers(request)) {
-            Ok(response) => response,
-            Err(refusal) => return refusal,
-        };
+        let response =
+            match self.fetch_raw(registry, origin, path, &registry_headers(request), false) {
+                Ok(response) => response,
+                Err(refusal) => return refusal,
+            };
         if response.status != 200 {
             return self.pass_on(response);
         }
@@ -364,10 +416,19 @@ impl Upstream {
         request: &RequestHead,
     ) -> Response {
         let key = metadata_key(request);
+        // One revalidation at a time per document: concurrent requests wait
+        // for it and find the copy current.
+        let lock = self.path_lock(&format!("metadata {key}"));
+        let Ok(_turn) = lock.lock() else {
+            return internal_error(registry, "the fetch lock is poisoned");
+        };
         let kept = mirror.get(Kind::Metadata, registry, &key).ok().flatten();
         let mut headers = registry_headers(request);
         let conditional = request.header("if-none-match").is_some()
             || request.header("if-modified-since").is_some();
+        if let (Some(entry), true) = (&kept, self.is_current(&key)) {
+            return self.answer_current(entry.clone(), request);
+        }
         if !conditional {
             if let Some(entry) = &kept {
                 if let Some(etag) = &entry.etag {
@@ -377,21 +438,33 @@ impl Upstream {
                 }
             }
         }
-        match self.fetch_raw(registry, origin, path, &headers) {
+        // Metadata is asked for compressed: npm's full packument is 7.8 times
+        // smaller on the wire. Artifacts never are (they are compressed
+        // already, and their bytes are what the hash is over).
+        headers.push(("accept-encoding".to_string(), "gzip".to_string()));
+        match self.fetch_raw(registry, origin, path, &headers, true) {
             Ok(response) if response.status == 200 => {
                 let entry = entry_of(&response, format!("{}{path}", origin.url()));
                 match mirror.put(Kind::Metadata, registry, &key, &entry) {
-                    Ok(_) => self.answer_from_mirror(entry, "miss"),
+                    Ok(_) => {
+                        self.confirm(&key);
+                        self.answer_from_mirror(entry, "miss")
+                    }
                     Err(_) => self.pass_on(response),
                 }
             }
-            Ok(response) if response.status == 304 => match (conditional, kept) {
-                // The caller's own conditional: it has the current copy.
-                (true, _) => self.pass_on(response),
-                (false, Some(entry)) => self.answer_from_mirror(entry, "revalidated"),
-                // A 304 nobody asked for.
-                (false, None) => self.pass_on(response),
-            },
+            Ok(response) if response.status == 304 => {
+                // The origin says the copy is still current: that counts as a
+                // confirmation, and starts the freshness clock again.
+                self.confirm(&key);
+                match (conditional, kept) {
+                    // The caller's own conditional: it has the current copy.
+                    (true, _) => self.pass_on(response),
+                    (false, Some(entry)) => self.answer_from_mirror(entry, "revalidated"),
+                    // A 304 nobody asked for.
+                    (false, None) => self.pass_on(response),
+                }
+            }
             Ok(response) if matches!(response.status, 404 | 410) => match kept {
                 Some(entry) => {
                     let news = mirror
@@ -416,6 +489,55 @@ impl Upstream {
                 None => refusal,
             },
         }
+    }
+
+    /// Whether the copy under `key` was confirmed against the origin within
+    /// the TTL.
+    #[mvl::total]
+    fn is_current(&self, key: &str) -> bool {
+        let Ok(confirmed) = self.confirmed.lock() else {
+            return false;
+        };
+        confirmed
+            .get(key)
+            .is_some_and(|at| at.elapsed() < self.metadata_ttl)
+    }
+
+    /// Note that the copy under `key` was just confirmed. Entries past the TTL
+    /// are forgotten, so the map doesn't grow with every document ever asked
+    /// for.
+    #[mvl::total]
+    fn confirm(&self, key: &str) {
+        let Ok(mut confirmed) = self.confirmed.lock() else {
+            return;
+        };
+        let ttl = self.metadata_ttl;
+        confirmed.retain(|_, at| at.elapsed() < ttl);
+        confirmed.insert(key.to_string(), Instant::now());
+    }
+
+    /// A current copy, answered without asking the origin. A caller whose own
+    /// `If-None-Match` names this copy gets a `304`.
+    #[mvl::total]
+    fn answer_current(&self, entry: Entry, request: &RequestHead) -> Response {
+        let offered = request.header("if-none-match");
+        let same = match (offered, &entry.etag) {
+            (Some(offered), Some(etag)) => offered.split(',').any(|o| o.trim() == etag),
+            _ => false,
+        };
+        if same {
+            let mut answer = self.answer_from_mirror(
+                Entry {
+                    body: Vec::new(),
+                    ..entry
+                },
+                "fresh",
+            );
+            answer.status = 304;
+            answer.reason = "Not Modified".to_string();
+            return answer;
+        }
+        self.answer_from_mirror(entry, "fresh")
     }
 
     /// A response answering from a mirrored entry.
@@ -463,13 +585,27 @@ impl Upstream {
         origin: &Origin,
         path: &str,
         headers: &[(String, String)],
+        gzip: bool,
     ) -> Result<Response, Response> {
+        if let Some(wait) = self.down_for_another(origin) {
+            return Err(Refusal::unreachable(
+                "sluis upstream",
+                &format!("the {} registry", registry.name()),
+                &origin.url(),
+                &FetchError::Io(format!(
+                    "it didn't answer just now; not asking again for {} s",
+                    wait.as_secs().saturating_add(1)
+                )),
+            )
+            .into_response_for(Some(registry)));
+        }
         let tls = origin.tls.then_some(&self.tls);
         let started = Instant::now();
         let result = self
             .pool
             .get(tls, &origin.host, origin.port, path, headers, &self.limits);
         self.log_fetch(origin, path, &result, started.elapsed());
+        self.note_health(origin, &result);
         match result {
             Ok(response) if response.status >= 500 => Err(Refusal::upstream_error(
                 "sluis upstream",
@@ -479,6 +615,7 @@ impl Upstream {
                 &response.reason,
             )
             .into_response_for(Some(registry))),
+            Ok(response) if gzip => self.decoded(registry, origin, response),
             Ok(response) => Ok(response),
             Err(e) => Err(Refusal::unreachable(
                 "sluis upstream",
@@ -487,6 +624,39 @@ impl Upstream {
                 &e,
             )
             .into_response_for(Some(registry))),
+        }
+    }
+
+    /// How much longer `origin` is known to be down, if it is.
+    #[mvl::total]
+    fn down_for_another(&self, origin: &Origin) -> Option<Duration> {
+        let health = self.health.lock().ok()?;
+        let until = health.get(&origin.url())?.down_until?;
+        until.checked_duration_since(Instant::now())
+    }
+
+    /// Remember how a fetch went. A timeout or a refused connection marks the
+    /// origin down at once; resets and `5xx` answers do after a run of
+    /// them; anything that answers clears it. The next request after the
+    /// pause is the probe: if it fails, the pause starts again.
+    #[mvl::total]
+    fn note_health(&self, origin: &Origin, result: &Result<Response, FetchError>) {
+        let Ok(mut health) = self.health.lock() else {
+            return;
+        };
+        let entry = health.entry(origin.url()).or_default();
+        let (failed, at_once) = match result {
+            Ok(response) => (response.status >= 500, false),
+            Err(FetchError::Timeout | FetchError::Connect(_)) => (true, true),
+            Err(_) => (true, false),
+        };
+        if !failed {
+            *entry = Health::default();
+            return;
+        }
+        entry.failures = entry.failures.saturating_add(1);
+        if [at_once, entry.failures >= FAILURES_UNTIL_DOWN].contains(&true) {
+            entry.down_until = Instant::now().checked_add(self.down_for);
         }
     }
 
@@ -535,6 +705,54 @@ impl Upstream {
         ));
         match log.append(fields) {
             Ok(()) | Err(_) => {}
+        }
+    }
+
+    /// A metadata response with its coding undone: what the mirror keeps and
+    /// the layers above read is always the plain document. A coding other
+    /// than gzip (nobody asked for one), a stream that isn't clean gzip, and
+    /// one that expands past the body limit (a bomb) are refused.
+    #[mvl::total]
+    fn decoded(
+        &self,
+        registry: Registry,
+        origin: &Origin,
+        response: Response,
+    ) -> Result<Response, Response> {
+        let coding = response
+            .header("content-encoding")
+            .map(|c| c.trim().to_ascii_lowercase());
+        let refuse = |why: &str| {
+            Err(Refusal::upstream_error(
+                "sluis upstream",
+                &format!("the {} registry", registry.name()),
+                &origin.url(),
+                200,
+                why,
+            )
+            .into_response_for(Some(registry)))
+        };
+        match coding.as_deref() {
+            None | Some("" | "identity") => Ok(response),
+            Some("gzip" | "x-gzip") => match gunzip(&response.body, self.limits.max_body_bytes) {
+                Ok(body) => {
+                    let headers = response
+                        .headers
+                        .into_iter()
+                        .filter(|(k, _)| !k.eq_ignore_ascii_case("content-encoding"))
+                        .collect();
+                    Ok(Response {
+                        headers,
+                        body,
+                        ..response
+                    })
+                }
+                Err(InflateError::TooLarge) => {
+                    refuse("it sent a compressed document that expands past the size limit")
+                }
+                Err(_) => refuse("it sent a compressed document that is not valid gzip"),
+            },
+            Some(_) => refuse("it answered in a content coding nobody asked for"),
         }
     }
 

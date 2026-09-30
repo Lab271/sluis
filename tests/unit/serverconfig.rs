@@ -1,0 +1,40 @@
+//! `server.toml`: every key optional, anything unknown an error with its line.
+
+use sluis_core::serverconfig::ServerConfig;
+
+#[test]
+fn no_file_means_the_defaults_and_keys_override_them() {
+    let defaults = ServerConfig::default();
+    assert_eq!(ServerConfig::parse(""), Ok(defaults));
+    assert_eq!(
+        (defaults.metadata_ttl_secs, defaults.log_retention_days),
+        (30, 30)
+    );
+    let text = "verify-interval-secs = 60\nverify-rate-bytes-per-sec = 1000\nlog-retention-days = 7 # a week\nmetadata-ttl-secs = 0\n";
+    assert_eq!(
+        ServerConfig::parse(text),
+        Ok(ServerConfig {
+            verify_interval_secs: 60,
+            verify_rate_bytes_per_sec: 1000,
+            log_retention_days: 7,
+            metadata_ttl_secs: 0,
+        })
+    );
+}
+
+#[test]
+fn a_bad_file_is_an_error_naming_the_line() {
+    for (text, line) in [
+        ("nonsense = 1\n", "line 1"),
+        ("metadata-ttl-secs = \"30\"\n", "line 1"),
+        ("\nverify-rate-bytes-per-sec = 0\n", "line 2"),
+        ("log-retention-days = -1\n", "line 1"),
+        ("[[section]]\n", "line 1"),
+        ("verify-interval-secs 60\n", "line 1"),
+    ] {
+        let Err(message) = ServerConfig::parse(text) else {
+            unreachable!("{text:?} should be refused");
+        };
+        assert!(message.contains(line), "{text:?}: {message}");
+    }
+}

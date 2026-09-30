@@ -22,7 +22,7 @@ A database is one more thing to secure, back up and keep consistent with the fil
 | Logs | `$XDG_STATE_HOME/sluis/log/{upstream,served,decisions}.jsonl` | appended | never; rotated daily |
 | Ephemeral: released-versions index per package, rate limits, sessions, one-time codes | memory | constantly | constantly |
 
-The server's store lives under `$XDG_DATA_HOME`, not `$XDG_CACHE_HOME` like the downstream's (ADR-0006): the server's mirror is retained data that must survive (002/Req 7), the downstream's store is a cache it can refill from the layer above. As a system service the server uses `/var/lib/sluis` for both store and metadata.
+The server's store lives under `$XDG_DATA_HOME`, not `$XDG_CACHE_HOME` like the downstream's (ADR-0006): the server's mirror is retained data that must survive (002/Req 7), the downstream's store is a cache it can refill from the layer above. Accordingly the downstream's store writes without `fsync` (a torn entry is refused when it is read, because every read re-hashes, and fetched again), while everything the server keeps, the mirror, the sidecars, the keys and the logs, is synced. As a system service the server uses `/var/lib/sluis` for both store and metadata.
 
 **The sidecar holds everything about one artifact:**
 

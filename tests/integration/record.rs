@@ -496,7 +496,7 @@ fn reverify_is_rate_limited_and_leaves_the_data_plane_alone() {
     ok(fs::create_dir_all(&config));
     ok(fs::write(
         config.join("server.toml"),
-        "verify-rate-bytes-per-sec = 1048576\n",
+        "verify-rate-bytes-per-sec = 1048576\nmetadata-ttl-secs = 0\n",
     ));
     let xdg_env = stack.xdg.env();
     let started = Instant::now();

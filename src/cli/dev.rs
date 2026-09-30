@@ -18,6 +18,7 @@ use sluis_core::registry::Registry;
 use sluis_core::servedlog::ServedLog;
 use sluis_core::store::Store;
 use sluis_core::upstream::{Origin, Upstream};
+use std::time::Duration;
 
 /// Options for `sluis dev`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -102,11 +103,13 @@ fn start(options: &Options) -> Result<(), String> {
             u.with_origin(*r, o.clone())
         });
     let config = load_config()?;
-    let upstream = upstream.with_log(open_log(
-        "upstream",
-        SyncPolicy::BATCHED,
-        config.log_retention_days,
-    )?);
+    let upstream = upstream
+        .with_metadata_ttl(Duration::from_secs(config.metadata_ttl_secs))
+        .with_log(open_log(
+            "upstream",
+            SyncPolicy::BATCHED,
+            config.log_retention_days,
+        )?);
     let served = ServedLog::new(
         open_log("served", SyncPolicy::BATCHED, config.log_retention_days)?,
         local_user(),
