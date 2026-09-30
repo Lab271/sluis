@@ -284,9 +284,10 @@ pub struct Pool {
     opened: Arc<AtomicUsize>,
 }
 
-/// How long a connection may sit idle before it's dropped rather than reused;
-/// shorter than what origins commonly allow.
-const IDLE_TTL: Duration = Duration::from_secs(20);
+/// How long a connection may sit idle before it's dropped rather than reused:
+/// a minute, under the 95 s or more that crates.io and registry.npmjs.org kept
+/// idle connections in spike 005, and each reuse saves a 27 to 40 ms handshake.
+pub const IDLE_TTL: Duration = Duration::from_secs(60);
 
 /// How many idle connections are kept per origin.
 const MAX_IDLE_PER_ORIGIN: usize = 8;

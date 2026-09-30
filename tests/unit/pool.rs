@@ -9,6 +9,7 @@ use std::io::{BufReader, Write};
 use std::net::TcpListener;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 fn ok<T, E: std::fmt::Debug>(r: Result<T, E>) -> T {
     match r {
@@ -129,4 +130,13 @@ fn an_unreachable_origin_is_an_error() {
             .is_err()
     );
     assert_eq!(pool.opened(), 0);
+}
+
+#[test]
+fn idle_connections_are_kept_a_minute_under_what_the_registries_allow() {
+    use sluis_core::http::client::IDLE_TTL;
+    assert_eq!(IDLE_TTL, Duration::from_secs(60));
+    // Spike 005 measured both registries keeping an idle connection open for
+    // at least 95 s; staying under that means a reused connection is live.
+    assert!(IDLE_TTL < Duration::from_secs(95));
 }
