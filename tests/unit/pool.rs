@@ -140,3 +140,47 @@ fn idle_connections_are_kept_a_minute_under_what_the_registries_allow() {
     // at least 95 s; staying under that means a reused connection is live.
     assert!(IDLE_TTL < Duration::from_secs(95));
 }
+
+#[test]
+fn a_default_pool_starts_empty_and_works() {
+    let (port, accepted) = server(After::KeepOpen);
+    let pool = Pool::default();
+    assert_eq!(pool.opened(), 0);
+    assert_eq!(get(&pool, port), b"hello");
+    assert_eq!(accepted.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn a_reused_connection_that_stops_answering_is_a_timeout_not_a_retry() {
+    let listener = ok(TcpListener::bind("127.0.0.1:0"));
+    let port = ok(listener.local_addr()).port();
+    let accepted = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&accepted);
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            counter.fetch_add(1, Ordering::SeqCst);
+            let limits = Limits::standard();
+            let mut writer = ok(stream.try_clone());
+            let mut reader = BufReader::new(stream);
+            // Answer the first request, then hold the connection and say nothing.
+            if read_request_head(&mut reader, &limits).is_ok() {
+                ok(writer.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello"));
+            }
+            if read_request_head(&mut reader, &limits).is_ok() {
+                std::thread::sleep(Duration::from_secs(10));
+            }
+        }
+    });
+    let pool = Pool::empty();
+    // The socket's timeout is set when the connection is opened.
+    let impatient = Limits {
+        io_timeout: Duration::from_millis(200),
+        total_timeout: Duration::from_millis(500),
+        ..Limits::standard()
+    };
+    let first = ok(pool.get(None, "127.0.0.1", port, "/x", &[], &impatient));
+    assert_eq!(first.body, b"hello");
+    let second = pool.get(None, "127.0.0.1", port, "/x", &[], &impatient);
+    assert_eq!(second, Err(sluis_core::http::client::FetchError::Timeout));
+    assert_eq!(accepted.load(Ordering::SeqCst), 1);
+}

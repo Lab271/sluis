@@ -40,5 +40,6 @@ mod time;
 mod tmp;
 mod typosquat;
 mod uplink;
+mod upstream;
 mod version;
 mod zip;
