@@ -39,6 +39,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
     checked by name and version and the report says so. Container images
     referenced without a digest in Dockerfiles, compose files and Kubernetes
     manifests are reported (`images` in the JSON output), not failed (#98).
+  - CI and onboarding: sluis's own CI runs `sluis audit --server` in a new
+    `audit-server` job, against a `sluis server` and `sluis proxy` it starts
+    and resolves `Cargo.lock` through; `docs/ci.md` has the server-mode job
+    for GitHub and Forgejo Actions, and says to install with `npm ci` and
+    `cargo fetch --locked`. `docs/onboarding.md` covers install, setup and
+    every refusal sluis gives, with what to do about it (#99).
 
 ## [0.5.0] - 2026-09-30
 

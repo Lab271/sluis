@@ -261,6 +261,8 @@ sluis is built **from working to working**: every MVP works end to end against t
 - Specs:
   - [001 downstream](.openspec/specs/001-downstream/spec.md)
   - [002 server](.openspec/specs/002-server/spec.md)
+- [Getting started](docs/onboarding.md): install, setup, and what every refusal means
+- [The audit in CI](docs/ci.md), [the policy file](docs/policy.md), [the audit's JSON](docs/audit-json.md)
 
 ## Licence
 
