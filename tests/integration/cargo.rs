@@ -161,7 +161,7 @@ fn a_real_cargo_fetch_and_build_go_through_sluis_dev() {
     let mut command = sluis_dev(&[]);
     command.envs(sandbox.sluis_env());
     let Spawned {
-        running: _dev,
+        running: dev_process,
         port,
         log,
     } = spawn_dev(command);
@@ -231,6 +231,7 @@ fn a_real_cargo_fetch_and_build_go_through_sluis_dev() {
         "sluis wrote outside the XDG directories: {unexpected:?}"
     );
 
+    drop(dev_process);
     ok(fs::remove_dir_all(&sandbox.root));
 }
 
@@ -270,6 +271,7 @@ fn cargo_shows_sluis_explanation_when_the_upstream_is_unreachable() {
         "cargo's error should carry sluis's explanation, not just a status code:\n{stderr}"
     );
 
+    drop(dev);
     ok(fs::remove_dir_all(&sandbox.root));
 }
 
@@ -299,6 +301,7 @@ fn cargo_reports_a_nonexistent_crate_cleanly() {
         "cargo's error should name the missing crate:\n{stderr}"
     );
 
+    drop(dev);
     ok(fs::remove_dir_all(&sandbox.root));
 }
 
@@ -313,7 +316,7 @@ fn the_exit_drill_builds_with_every_upstream_cut() {
     let mut command = sluis_dev(&[]);
     command.envs(sandbox.sluis_env());
     let Spawned {
-        running: _dev,
+        running: dev_process,
         port,
         log,
     } = spawn_dev(command);
@@ -347,5 +350,6 @@ fn the_exit_drill_builds_with_every_upstream_cut() {
         String::from_utf8_lossy(&again.stderr)
     );
     assert_eq!(fetches(), before, "a cut upstream was asked");
+    drop(dev_process);
     ok(fs::remove_dir_all(&sandbox.root));
 }

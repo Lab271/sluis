@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-09-30
+
 ### Changed
 
 - `sluis dev`, `server` and `proxy` exit when their stdin closes if
@@ -18,6 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - Installing advisory data while a server refreshes it no longer fails with a
   NotFound write: each install has its own staging directory (#67).
+- The real npm and cargo tests no longer fail with `DirectoryNotEmpty`: they
+  stop sluis before they remove its sandbox.
 
 ## [0.6.0] - 2026-09-30
 
