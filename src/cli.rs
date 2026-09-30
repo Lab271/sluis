@@ -18,9 +18,10 @@ commands:
   dev        run all three layers in one process (--port 7271, --upstream REGISTRY=URL,
              --offline to serve only the cache)
   server     run layers 1 and 2 (--listen 127.0.0.1:7272, --control 127.0.0.1:7273,
-             --upstream REGISTRY=URL)
+             --upstream REGISTRY=URL); or change the records:
+             recall|block|release PACKAGE_URL [--reason TEXT], verify
   proxy      run layer 3 in front of a server (--server http://127.0.0.1:7272,
-             --port 7271, --offline to serve only the cache)
+             --control URL, --port 7271, --offline to serve only the cache)
   prefetch   cache a project's locked artifacts through sluis dev, for offline builds
              (--port 7271, DIR)
   audit      check locked dependencies against a policy, OSV and the registries

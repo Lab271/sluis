@@ -4,7 +4,7 @@
 
 A *sluis* is a Dutch canal lock: boats get in, but only through a chamber where the water level is checked and set before the next gate opens. sluis does that for packages. Every crate, npm package, wheel or Go module reaches your build through a quarantine where it's verified, then kept, before it's released downstream.
 
-> **Status: early.** MVP 2 is done (v0.2.0). `sluis dev` passes cargo and npm traffic through all three layers to the real registries, verifies every crate and tarball against the hash its registry publishes before storing or serving it, and keeps a content-addressed cache that works offline after `sluis prefetch`. It answers only loopback requests that carry your per-user token. Next is M2, the gate: quarantine, the delay rule and the lockfile audit. See the [roadmap](#roadmap).
+> **Status: early.** MVP 2 is done (v0.2.0); the quarantine core of MVP 3 (the layers as `sluis server` and `sluis proxy`, the mirror, quarantine and signed artifact records) is on its way to a release. `sluis dev` passes cargo and npm traffic through all three layers to the real registries, verifies every crate and tarball against the hash its registry publishes before storing or serving it, and keeps a content-addressed cache that works offline after `sluis prefetch`. It answers only loopback requests that carry your per-user token. Next is M2, the gate: quarantine, the delay rule and the lockfile audit. See the [roadmap](#roadmap).
 
 ## Why
 
@@ -87,6 +87,24 @@ cargo build --release
 
 `sluis setup` points cargo and npm at `sluis dev` and gives them your per-user token, which sluis requires on every request (other local processes and web pages can't use it). It writes where each tool reads its user config: `$CARGO_HOME` (or `~/.cargo`) and `$NPM_CONFIG_USERCONFIG` (or `~/.npmrc`). `sluis setup --undo` restores those files byte for byte. The token lives user-only in `$XDG_DATA_HOME/sluis/token`.
 
+**Server and proxy.** `sluis dev` runs everything in one process. The same layers also run split, on one machine over plain HTTP on loopback:
+
+```sh
+sluis server                                  # layers 1 and 2: data plane :7272, control plane :7273
+sluis proxy --server http://127.0.0.1:7272    # layer 3, what cargo and npm talk to (:7271)
+sluis setup                                   # points cargo and npm at the proxy
+```
+
+The server keeps a mirror of everything that is used and holds each new artifact in quarantine until it matches the hash its registry publishes. Every stored artifact has a signed CycloneDX record next to it (no database), metadata served downward lists only released versions, and three append-only JSON-lines logs (`upstream`, `served`, `decisions`) go under `$XDG_STATE_HOME/sluis/log`; a proxy uploads its own `served.jsonl` to the server's control plane. An administrator on the server's machine can `sluis server recall|block|release PACKAGE_URL --reason TEXT` an artifact, and `sluis server verify` re-hashes every stored artifact (a background job does it on the interval in `$XDG_CONFIG_HOME/sluis/server.toml`).
+
+All keys of `server.toml` are optional:
+
+```toml
+verify-interval-secs = 86400          # re-hash every stored artifact this often (0: never)
+verify-rate-bytes-per-sec = 20971520  # ...reading at most this fast
+log-retention-days = 30               # rotated log files older than this are deleted
+```
+
 **Upgrading from 0.1.0:** run `sluis setup` with 0.2.1 or later. It takes 0.1.0's configuration back out of `$HOME` and writes today's where the tools read. (With 0.2.0 itself, follow the manual steps in its [release notes](https://github.com/iheitlager/sluis/releases/tag/v0.2.0).)
 
 What `sluis setup` writes, if you'd rather do it by hand:
@@ -147,6 +165,7 @@ make          # list all targets
 | Tests | `test` | Unit + integration tests, MC/DC discharge |
 | | `test-unit` | Unit tests (offline) |
 | | `test-integration` | Integration tests (end to end, through the `sluis` binary) |
+| | `test-split` | Integration tests, split server and proxy |
 | | `test-slow` | Slow adversarial tests (macOS only, ~60s each) |
 | | `test-mcdc` | MC/DC discharge report ([ADR-0011](.openspec/adr/0011-mcdc-obligations.md)) |
 | Code quality | `lint` | clippy, fmt check, no `mod.rs` |
@@ -186,11 +205,17 @@ crates/sluis-core/src/
   model.rs               the generic artifact model
   registry.rs            enum Registry + registry/{cargo,npm}.rs adapters
   upstream.rs gate.rs downstream.rs   the three layers
-  protocol.rs            the Sluis-Protocol header between layers
+  protocol.rs            the Sluis-Protocol header between layers, and its version negotiation
   http.rs http/          in-tree HTTP/1.1 client and server, TLS through rustls
   hash.rs                sluis's SHA-256 and the typed native hashes
   verified.rs            the Tainted -> Verified relabel, checked by rust-ifc
-  store.rs               the content-addressed store in the XDG cache
+  store.rs               the content-addressed store in the XDG cache (layer 3)
+  mirror.rs              layer 1's mirror: what was fetched, kept for as long as it is used
+  record.rs book.rs keys.rs   the signed CycloneDX artifact record, the index built from it, the server key
+  filter.rs facts.rs     metadata from the released set; publish time and licence
+  control.rs uplink.rs   the control plane's audit-log upload, and the downstream that feeds it
+  logs.rs servedlog.rs   the append-only JSON-lines logs
+  reverify.rs serverconfig.rs   periodic re-hashing, and server.toml
   references.rs          which hash current metadata or a lockfile gives an artifact
   lockfile.rs            Cargo.lock and package-lock.json, for sluis prefetch
   guard.rs               the per-user token and the loopback Host check
