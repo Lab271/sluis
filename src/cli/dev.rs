@@ -170,12 +170,12 @@ fn start(options: &Options) -> Result<(), String> {
             upstream,
             token,
             limits,
-            policy,
+            std::sync::Arc::clone(&policy),
             std::sync::Arc::clone(&advisories),
             layer1,
             layer2,
         )?;
-        spawn_osv_refresh(advisories, config);
+        spawn_osv_refresh(advisories, std::sync::Arc::clone(&book), policy, config);
         spawn_reverify(book, config);
         Downstream::in_front_of(layer2_addr, layer3_addr, gate_limits.in_front())
     }

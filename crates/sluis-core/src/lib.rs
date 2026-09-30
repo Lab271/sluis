@@ -47,6 +47,8 @@ pub mod downstream;
 #[cfg(feature = "gate")]
 pub mod gate;
 #[cfg(feature = "gate")]
+pub mod rescan;
+#[cfg(feature = "gate")]
 pub mod reverify;
 #[cfg(feature = "downstream")]
 pub mod servedlog;

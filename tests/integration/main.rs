@@ -23,6 +23,7 @@ mod npm;
 mod offline;
 mod protocol;
 mod quarantine;
+mod recall;
 mod record;
 mod retention;
 mod setup;

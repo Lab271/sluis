@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **Protection and audit, wave B (E4, #100): decisions reach downstreams
+  and CI.**
+  - ADR-0013, the snapshot format (#87).
+  - Rescans and recall: after each OSV refresh the server rescans the
+    released artifacts of the packages whose advisories changed, and recalls
+    one a new malware advisory (or a CVE at or above the threshold) affects;
+    the rescan lifts its own recall when the advisory goes, an administrator's
+    stays. `sluis server rescan` does it by hand (#94).
+
 ## [0.5.0] - 2026-09-30
 
 ### Added

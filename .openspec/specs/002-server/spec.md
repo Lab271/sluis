@@ -43,7 +43,7 @@ On the first request for an artifact on the data plane, layer 1 SHALL fetch it f
 
 The gate SHALL rescan stored artifacts when advisory data changes and SHALL recall a released artifact (back to quarantine, or to blocked) when a new advisory applies. Recalls SHALL appear in the next release-state snapshot.
 
-**Implementation:** `crates/sluis-core/src/gate/rescan.rs`
+**Implementation:** `crates/sluis-core/src/rescan.rs`
 
 #### Scenario: a new advisory recalls a cached artifact
 
@@ -51,7 +51,7 @@ The gate SHALL rescan stored artifacts when advisory data changes and SHALL reca
 - WHEN a malware advisory for it appears and the rescan runs
 - THEN the next snapshot marks it recalled, and downstreams refuse it and fail lockfile audits that contain it
 
-**Tests:** `tests/integration/gate.rs::advisory_recalls_cached`
+**Tests:** `tests/integration/recall.rs::advisory_recalls_cached`
 
 ### Requirement 3: Security baseline [MUST]
 

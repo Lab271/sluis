@@ -87,3 +87,14 @@ fn hostile_advisories_are_errors() {
         );
     }
 }
+
+#[test]
+fn changed_packages_are_those_whose_advisories_differ() {
+    let old = b"ms\tGHSA-a\nevil\tMAL-1\nsame\tGHSA-s\n";
+    let new = b"ms\tGHSA-a\nms\tGHSA-b\nsame\tGHSA-s\nnew\tMAL-2\n";
+    assert_eq!(
+        sluis_core::osv::db::changed_packages(old, new),
+        ["evil", "ms", "new"]
+    );
+    assert!(sluis_core::osv::db::changed_packages(new, new).is_empty());
+}

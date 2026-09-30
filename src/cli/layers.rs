@@ -325,11 +325,15 @@ pub fn open_advisories() -> Result<std::sync::Arc<sluis_core::osv::db::Advisorie
 /// Keep the advisory data current, in a thread of its own: fetch each
 /// registry's now if it is missing or older than `config.osv_refresh_secs`,
 /// and again every interval. Until it arrives the gate holds every artifact
-/// (it can't check them), and says so. An interval of 0 turns this off.
+/// (it can't check them), and says so. After each update the artifacts of
+/// the packages it changed for are rescanned, and recalled where a new
+/// advisory affects them (E4-S7). An interval of 0 turns this off.
 #[mvl::partial]
 #[mvl::effect(Console)]
 pub fn spawn_osv_refresh(
     advisories: std::sync::Arc<sluis_core::osv::db::Advisories>,
+    book: std::sync::Arc<sluis_core::book::Book>,
+    policy: std::sync::Arc<sluis_core::policy::watch::Watched>,
     config: sluis_core::serverconfig::ServerConfig,
 ) {
     use sluis_core::osv::{bulk_endpoint, db};
@@ -348,11 +352,17 @@ pub fn spawn_osv_refresh(
                     continue;
                 }
                 match db::update(advisories.root(), registry, &bulk_endpoint()) {
-                    Ok(report) => println!(
-                        "ADVISORIES: {} updated, {} advisories",
-                        registry.name(),
-                        report.advisories
-                    ),
+                    Ok(report) => {
+                        println!(
+                            "ADVISORIES: {} updated, {} advisories",
+                            registry.name(),
+                            report.advisories
+                        );
+                        let scope: Option<Vec<(Registry, String)>> = report
+                            .changed
+                            .map(|names| names.into_iter().map(|n| (registry, n)).collect());
+                        rescan(&book, &advisories, &policy.in_force(), scope.as_deref());
+                    }
                     Err(e) => println!(
                         "ADVISORIES: {} could not be updated ({e:?}); the data in force stays",
                         registry.name()
@@ -362,6 +372,48 @@ pub fn spawn_osv_refresh(
             std::thread::sleep(interval);
         }
     });
+}
+
+/// Rescan `scope` (every artifact when `None`) and print what it recalled
+/// and released again.
+#[mvl::partial]
+#[mvl::effect(Console)]
+pub fn rescan(
+    book: &sluis_core::book::Book,
+    advisories: &sluis_core::osv::db::Advisories,
+    policy: &sluis_core::policy::Policy,
+    scope: Option<&[(sluis_core::registry::Registry, String)]>,
+) -> Option<sluis_core::rescan::Report> {
+    match sluis_core::rescan::run(
+        book,
+        advisories,
+        policy,
+        scope,
+        sluis_core::clock::now_unix(),
+    ) {
+        Ok(report) => {
+            for (purl, reason) in &report.recalled {
+                println!("RECALLED: {purl}: {reason}");
+            }
+            for purl in &report.lifted {
+                println!("RELEASED AGAIN: {purl}: its advisory no longer applies");
+            }
+            for (purl, why) in &report.unchecked {
+                println!("RESCAN: {purl} couldn't be checked: {why}");
+            }
+            println!(
+                "RESCAN: {} artifacts checked, {} recalled, {} released again",
+                report.checked,
+                report.recalled.len(),
+                report.lifted.len()
+            );
+            Some(report)
+        }
+        Err(e) => {
+            println!("RESCAN FAILED: {e}");
+            None
+        }
+    }
 }
 
 /// Re-hash every stored artifact every `config.verify_interval_secs`, in a

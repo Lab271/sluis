@@ -4382,7 +4382,7 @@
   {
     "id": "osv_db_install_bade272b",
     "file": "crates/sluis-core/src/osv/db.rs",
-    "line": 106,
+    "line": 112,
     "decision": "let Err(e) = fs::rename(&staging, &dir)",
     "conditions": 1,
     "vectors_required": 2,
@@ -4392,8 +4392,18 @@
   {
     "id": "osv_db_install_29eba95e",
     "file": "crates/sluis-core/src/osv/db.rs",
-    "line": 107,
+    "line": 113,
     "decision": "had_old",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "osv_db_changed_packages_995db0b8",
+    "file": "crates/sluis-core/src/osv/db.rs",
+    "line": 133,
+    "decision": "let Some((name, id)) = line.split_once('\\t')",
     "conditions": 1,
     "vectors_required": 2,
     "compiler_void": false,
@@ -4402,7 +4412,7 @@
   {
     "id": "osv_db_affecting_753ab5be",
     "file": "crates/sluis-core/src/osv/db.rs",
-    "line": 189,
+    "line": 226,
     "decision": "affects(doc, ecosystem(registry), name, version)",
     "conditions": 1,
     "vectors_required": 2,
@@ -4412,7 +4422,7 @@
   {
     "id": "osv_db_affecting_728274a7",
     "file": "crates/sluis-core/src/osv/db.rs",
-    "line": 191,
+    "line": 228,
     "decision": "!advisory.withdrawn",
     "conditions": 1,
     "vectors_required": 2,
@@ -4422,7 +4432,7 @@
   {
     "id": "osv_db_db_088202ca",
     "file": "crates/sluis-core/src/osv/db.rs",
-    "line": 213,
+    "line": 250,
     "decision": "stamp.elapsed().is_ok_and(|age| age > MAX_AGE)",
     "conditions": 1,
     "vectors_required": 2,
@@ -4432,7 +4442,7 @@
   {
     "id": "osv_db_db_3bd0daf1",
     "file": "crates/sluis-core/src/osv/db.rs",
-    "line": 224,
+    "line": 261,
     "decision": "let Some((_, _, db)) = open.iter().find(|(r, s, _)| *r == registry && *s == stamp)",
     "conditions": 1,
     "vectors_required": 2,
@@ -4442,7 +4452,7 @@
   {
     "id": "osv_db_audit_6508c192",
     "file": "crates/sluis-core/src/osv/db.rs",
-    "line": 297,
+    "line": 334,
     "decision": "asked.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -4452,7 +4462,7 @@
   {
     "id": "osv_db_audit_fd494c75",
     "file": "crates/sluis-core/src/osv/db.rs",
-    "line": 307,
+    "line": 344,
     "decision": "affects(&doc, ecosystem(registry), &entry.name, &entry.version)",
     "conditions": 1,
     "vectors_required": 2,
@@ -4462,7 +4472,7 @@
   {
     "id": "osv_db_open_66ef2bca",
     "file": "crates/sluis-core/src/osv/db.rs",
-    "line": 342,
+    "line": 379,
     "decision": "match (f.key.as_str() == name, f.value) {\n                            (true, toml::Value::Str(hex)) => Some(hex),\n                            _ => None,\n                        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -4472,7 +4482,7 @@
   {
     "id": "osv_db_open_21b3b186",
     "file": "crates/sluis-core/src/osv/db.rs",
-    "line": 357,
+    "line": 394,
     "decision": "age.is_some_and(|a| a > MAX_AGE)",
     "conditions": 1,
     "vectors_required": 2,
@@ -4482,7 +4492,7 @@
   {
     "id": "osv_db_open_41f596d6",
     "file": "crates/sluis-core/src/osv/db.rs",
-    "line": 367,
+    "line": 404,
     "decision": "actual.hex() != expected",
     "conditions": 1,
     "vectors_required": 2,
@@ -4492,7 +4502,7 @@
   {
     "id": "osv_db_open_940c0b81",
     "file": "crates/sluis-core/src/osv/db.rs",
-    "line": 381,
+    "line": 418,
     "decision": "Sha256::of(text.as_bytes()).hex() != expected_index",
     "conditions": 1,
     "vectors_required": 2,
@@ -4502,7 +4512,7 @@
   {
     "id": "osv_db_open_995db0b8",
     "file": "crates/sluis-core/src/osv/db.rs",
-    "line": 388,
+    "line": 425,
     "decision": "let Some((name, id)) = line.split_once('\\t')",
     "conditions": 1,
     "vectors_required": 2,
@@ -5908,6 +5918,86 @@
     "vectors_required": 0,
     "compiler_void": true,
     "wildcard_risk": false
+  },
+  {
+    "id": "rescan_run_aa03bb38",
+    "file": "crates/sluis-core/src/rescan.rs",
+    "line": 55,
+    "decision": "match record.state {\n            State::Released => true,\n            State::Recalled => record.by_policy(),\n            State::Quarantined | State::Blocked => false,\n        }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "rescan_run_33c7db6b",
+    "file": "crates/sluis-core/src/rescan.rs",
+    "line": 73,
+    "decision": "match data.affecting(\n            record.registry,\n            &record.package,\n            std::slice::from_ref(&record.version),\n        ) {\n            Ok(mut found) => found.pop().unwrap_or_default(),\n            Err(e) => {\n                report.unchecked.push((record.purl(), format!(\"{e:?}\")));\n                continue;\n            }\n        }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "rescan_run_a41170c4",
+    "file": "crates/sluis-core/src/rescan.rs",
+    "line": 97,
+    "decision": "match baseline::judge(policy, &candidate, now) {\n            Verdict::Block(held) if matches!(held.rule, \"malware\" | \"advisory\") => {\n                Some(held.reason)\n            }\n            _ => None,\n        }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": true
+  },
+  {
+    "id": "rescan_run_6bf22f2e",
+    "file": "crates/sluis-core/src/rescan.rs",
+    "line": 98,
+    "decision": "matches!(held.rule, \"malware\" | \"advisory\")",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "rescan_run_76193d34",
+    "file": "crates/sluis-core/src/rescan.rs",
+    "line": 103,
+    "decision": "match (&recall, record.state) {\n            (Some(why), _) => (State::Recalled, format!(\"{BY_POLICY}{why}\")),\n            (None, State::Recalled) => (\n                State::Released,\n                \"released again: the advisory that recalled it no longer applies\".to_string(),\n            ),\n            (None, _) => (record.state, record.reason.clone()),\n        }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "rescan_run_05888ad1",
+    "file": "crates/sluis-core/src/rescan.rs",
+    "line": 116,
+    "decision": "!unchanged.contains(&false)",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "rescan_run_57a4c30c",
+    "file": "crates/sluis-core/src/rescan.rs",
+    "line": 130,
+    "decision": "book.write(&id, draft).is_err()",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "rescan_run_dd886725",
+    "file": "crates/sluis-core/src/rescan.rs",
+    "line": 133,
+    "decision": "match (state, record.state) {\n            (State::Recalled, State::Released) => report.recalled.push((record.purl(), reason)),\n            (State::Released, State::Recalled) => report.lifted.push(record.purl()),\n            _ => {}\n        }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": true
   },
   {
     "id": "reverify_read_8266f2e0",
@@ -8402,7 +8492,7 @@
   {
     "id": "cli_layers_spawn_osv_refresh_746a3ccd",
     "file": "src/cli/layers.rs",
-    "line": 337,
+    "line": 341,
     "decision": "config.osv_refresh_secs == 0",
     "conditions": 1,
     "vectors_required": 2,
@@ -8412,7 +8502,7 @@
   {
     "id": "cli_layers_spawn_osv_refresh_d6e652c0",
     "file": "src/cli/layers.rs",
-    "line": 347,
+    "line": 351,
     "decision": "current",
     "conditions": 1,
     "vectors_required": 2,
@@ -8420,10 +8510,20 @@
     "wildcard_risk": false
   },
   {
-    "id": "cli_layers_spawn_osv_refresh_5da8df04",
+    "id": "cli_layers_spawn_osv_refresh_14cff97d",
     "file": "src/cli/layers.rs",
-    "line": 350,
-    "decision": "match db::update(advisories.root(), registry, &bulk_endpoint()) {\n                    Ok(report) => println!(\n                        \"ADVISORIES: {} updated, {} advisories\",\n                        registry.name(),\n                        report.advisories\n                    ),\n                    Err(e) => println!(\n                        \"ADVISORIES: {} could not be updated ({e:?}); the data in force stays\",\n                        registry.name()\n                    ),\n                }",
+    "line": 354,
+    "decision": "match db::update(advisories.root(), registry, &bulk_endpoint()) {\n                    Ok(report) => {\n                        println!(\n                            \"ADVISORIES: {} updated, {} advisories\",\n                            registry.name(),\n                            report.advisories\n                        );\n                        let scope: Option<Vec<(Registry, String)>> = report\n                            .changed\n                            .map(|names| names.into_iter().map(|n| (registry, n)).collect());\n                        rescan(&book, &advisories, &policy.in_force(), scope.as_deref());\n                    }\n                    Err(e) => println!(\n                        \"ADVISORIES: {} could not be updated ({e:?}); the data in force stays\",\n                        registry.name()\n                    ),\n                }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_layers_rescan_d37ba642",
+    "file": "src/cli/layers.rs",
+    "line": 387,
+    "decision": "match sluis_core::rescan::run(\n        book,\n        advisories,\n        policy,\n        scope,\n        sluis_core::clock::now_unix(),\n    ) {\n        Ok(report) => {\n            for (purl, reason) in &report.recalled {\n                println!(\"RECALLED: {purl}: {reason}\");\n            }\n            for purl in &report.lifted {\n                println!(\"RELEASED AGAIN: {purl}: its advisory no longer applies\");\n            }\n            for (purl, why) in &report.unchecked {\n                println!(\"RESCAN: {purl} couldn't be checked: {why}\");\n            }\n            println!(\n                \"RESCAN: {} artifacts checked, {} recalled, {} released again\",\n                report.checked,\n                report.recalled.len(),\n                report.lifted.len()\n            );\n            Some(report)\n        }\n        Err(e) => {\n            println!(\"RESCAN FAILED: {e}\");\n            None\n        }\n    }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
@@ -8432,7 +8532,7 @@
   {
     "id": "cli_layers_spawn_reverify_4bcf4b8f",
     "file": "src/cli/layers.rs",
-    "line": 376,
+    "line": 428,
     "decision": "config.verify_interval_secs == 0",
     "conditions": 1,
     "vectors_required": 2,
@@ -8442,7 +8542,7 @@
   {
     "id": "cli_layers_spawn_reverify_b1889eb5",
     "file": "src/cli/layers.rs",
-    "line": 382,
+    "line": 434,
     "decision": "match sluis_core::reverify::run(&book, config.verify_rate_bytes_per_sec) {\n                Ok(report) => {\n                    for (purl, reason) in &report.failed {\n                        println!(\"INTEGRITY INCIDENT: {purl}: {reason}\");\n                    }\n                    println!(\n                        \"RE-VERIFICATION: {} artifacts checked, {} failed\",\n                        report.checked,\n                        report.failed.len()\n                    );\n                }\n                Err(e) => println!(\"RE-VERIFICATION FAILED: {e}\"),\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -8452,7 +8552,7 @@
   {
     "id": "cli_layers_spawn_uplink_db04bc95",
     "file": "src/cli/layers.rs",
-    "line": 446,
+    "line": 498,
     "decision": "match result {\n                Ok(_) => {\n                    wait = interval;\n                    complained = false;\n                }\n                Err(e) => {\n                    if !complained {\n                        println!(\"AUDIT LOG UPLOAD: {e:?}; will keep trying from where it stopped\");\n                        complained = true;\n                    }\n                    wait = wait\n                        .saturating_mul(2)\n                        .min(std::time::Duration::from_secs(5));\n                }\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -8462,7 +8562,7 @@
   {
     "id": "cli_layers_spawn_uplink_f45ccc61",
     "file": "src/cli/layers.rs",
-    "line": 452,
+    "line": 504,
     "decision": "!complained",
     "conditions": 1,
     "vectors_required": 2,
@@ -8790,10 +8890,10 @@
     "wildcard_risk": false
   },
   {
-    "id": "cli_records_command_1b3ec5f0",
+    "id": "cli_records_command_9fe40085",
     "file": "src/cli/records.rs",
     "line": 20,
-    "decision": "match action {\n        \"verify\" => match verify(args) {\n            Ok(code) => code,\n            Err((message, code)) => fail(&mut stderr, &name, &message, code),\n        },\n        _ => match change(action, args) {\n            Ok(()) => 0,\n            Err((message, code)) => fail(&mut stderr, &name, &message, code),\n        },\n    }",
+    "decision": "match action {\n        \"verify\" => match verify(args) {\n            Ok(code) => code,\n            Err((message, code)) => fail(&mut stderr, &name, &message, code),\n        },\n        \"rescan\" => match rescan(args) {\n            Ok(code) => code,\n            Err((message, code)) => fail(&mut stderr, &name, &message, code),\n        },\n        _ => match change(action, args) {\n            Ok(()) => 0,\n            Err((message, code)) => fail(&mut stderr, &name, &message, code),\n        },\n    }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
@@ -8810,9 +8910,19 @@
     "wildcard_risk": false
   },
   {
-    "id": "cli_records_command_1bbc9b55",
+    "id": "cli_records_command_2e35d862",
     "file": "src/cli/records.rs",
     "line": 25,
+    "decision": "match rescan(args) {\n            Ok(code) => code,\n            Err((message, code)) => fail(&mut stderr, &name, &message, code),\n        }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_records_command_1bbc9b55",
+    "file": "src/cli/records.rs",
+    "line": 29,
     "decision": "match change(action, args) {\n            Ok(()) => 0,\n            Err((message, code)) => fail(&mut stderr, &name, &message, code),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -8822,7 +8932,7 @@
   {
     "id": "cli_records_target_71aef533",
     "file": "src/cli/records.rs",
-    "line": 35,
+    "line": 39,
     "decision": "match action {\n        \"recall\" => Some((State::Recalled, \"recalled by an administrator\")),\n        \"block\" => Some((State::Blocked, \"blocked by an administrator\")),\n        \"release\" => Some((State::Released, \"released by an administrator\")),\n        _ => None,\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -8832,7 +8942,7 @@
   {
     "id": "cli_records_change_e57db920",
     "file": "src/cli/records.rs",
-    "line": 52,
+    "line": 56,
     "decision": "awaiting_reason",
     "conditions": 1,
     "vectors_required": 2,
@@ -8842,7 +8952,7 @@
   {
     "id": "cli_records_change_69efe931",
     "file": "src/cli/records.rs",
-    "line": 55,
+    "line": 59,
     "decision": "arg == \"--reason\"",
     "conditions": 1,
     "vectors_required": 2,
@@ -8852,7 +8962,7 @@
   {
     "id": "cli_records_change_91afe07f",
     "file": "src/cli/records.rs",
-    "line": 59,
+    "line": 63,
     "decision": "match (arg.starts_with('-'), purl.is_some()) {\n                (false, false) => purl = Some(arg),\n                _ => return Err((format!(\"unexpected argument: {arg}\"), 2)),\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -8862,7 +8972,7 @@
   {
     "id": "cli_records_change_e57db920_2",
     "file": "src/cli/records.rs",
-    "line": 65,
+    "line": 69,
     "decision": "awaiting_reason",
     "conditions": 1,
     "vectors_required": 2,
@@ -8872,7 +8982,7 @@
   {
     "id": "cli_records_change_16a9cc30",
     "file": "src/cli/records.rs",
-    "line": 81,
+    "line": 85,
     "decision": "match book.set_state(&id, state, reason.unwrap_or(default_reason)) {\n        Ok(record) => {\n            println!(\n                \"{} is now {} (revision {}): {}\",\n                record.purl(),\n                record.state.name(),\n                record.revision,\n                record.reason\n            );\n            Ok(())\n        }\n        Err(ChangeError::Unknown) => Err((\n            format!(\n                \"the server has no record of {purl}; an artifact is recorded when it is first fetched\"\n            ),\n            1,\n        )),\n        Err(ChangeError::NoBytes) => Err((\n            format!(\n                \"{purl} was refused and no bytes were kept; it is released when it is fetched again and verifies\"\n            ),\n            1,\n        )),\n        Err(ChangeError::Io(e)) => Err((format!(\"cannot write the record: {e}\"), 1)),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -8880,9 +8990,29 @@
     "wildcard_risk": false
   },
   {
+    "id": "cli_records_rescan_3257d9f7",
+    "file": "src/cli/records.rs",
+    "line": 121,
+    "decision": "match (awaiting, arg.as_str()) {\n            (true, value) => {\n                policy_path = Some(std::path::PathBuf::from(value));\n                awaiting = false;\n            }\n            (false, \"--policy\") => awaiting = true,\n            (false, other) => return Err((format!(\"unexpected argument: {other}\"), 2)),\n        }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_records_rescan_6db9c6cd",
+    "file": "src/cli/records.rs",
+    "line": 130,
+    "decision": "awaiting",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
     "id": "cli_records_verify_212c7451",
     "file": "src/cli/records.rs",
-    "line": 112,
+    "line": 145,
     "decision": "let Some(arg) = args.first()",
     "conditions": 1,
     "vectors_required": 2,
@@ -8930,10 +9060,10 @@
     "wildcard_risk": false
   },
   {
-    "id": "cli_server_command_a00f0c0c",
+    "id": "cli_server_command_e727c3e3",
     "file": "src/cli/server.rs",
     "line": 93,
-    "decision": "let Some(action @ (\"recall\" | \"block\" | \"release\" | \"verify\")) =\n        args.first().map(String::as_str)",
+    "decision": "let Some(action @ (\"recall\" | \"block\" | \"release\" | \"verify\" | \"rescan\")) =\n        args.first().map(String::as_str)",
     "conditions": 1,
     "vectors_required": 2,
     "compiler_void": false,

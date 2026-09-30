@@ -90,7 +90,7 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
 #[mvl::effect(Console)]
 pub fn command(args: &[String]) -> i32 {
     // `sluis server recall|block|release|verify …` works on the records.
-    if let Some(action @ ("recall" | "block" | "release" | "verify")) =
+    if let Some(action @ ("recall" | "block" | "release" | "verify" | "rescan")) =
         args.first().map(String::as_str)
     {
         return super::records::command(action, args.get(1..).unwrap_or(&[]));
@@ -163,12 +163,12 @@ fn start(options: &Options) -> Result<(), String> {
         upstream,
         token,
         limits,
-        policy,
+        std::sync::Arc::clone(&policy),
         std::sync::Arc::clone(&advisories),
         layer1,
         layer2,
     )?;
-    spawn_osv_refresh(advisories, config);
+    spawn_osv_refresh(advisories, std::sync::Arc::clone(&book), policy, config);
     spawn_reverify(book, config);
     // The layers run in their own threads; this one only keeps the process up.
     loop {

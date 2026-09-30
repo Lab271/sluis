@@ -33,6 +33,7 @@ mod record;
 mod references;
 mod refusal;
 mod registry;
+mod rescan;
 mod serverconfig;
 mod setup;
 mod store;
