@@ -3,6 +3,11 @@
 //! registry-specific mapping arrives with the adapters (E1-S4, E1-S5), and
 //! the mirror, retention and kill switch in E3 and E4.
 //!
+//! The kill switch (spec 002, Req 8) cuts a registry's public upstream, a
+//! host or a jurisdiction: nothing is fetched from it, what the mirror kept
+//! keeps answering, and anything else is refused with a body naming the cut.
+//! It is the deliberate form of an origin that is down.
+//!
 //! A name in an internal namespace of the policy (spec 002, Req 20) is
 //! fetched from that internal registry only: never from the public one, not
 //! even when the internal registry doesn't have it or is down, and never
@@ -659,6 +664,9 @@ impl Upstream {
         headers: &[(String, String)],
         gzip: bool,
     ) -> Result<Response, Response> {
+        if let Some(refusal) = self.cut_off(registry, origin) {
+            return Err(refusal);
+        }
         if let Some(wait) = self.down_for_another(origin) {
             return Err(Refusal::unreachable(
                 "sluis upstream",
@@ -842,6 +850,35 @@ impl Upstream {
                 .any(|i| i.registry == registry && origin_key(&i.origin) == wanted)
         });
         !internal || kept_from(entry, origin)
+    }
+
+    /// The refusal for an origin the kill switch cuts, if it does.
+    #[mvl::total]
+    fn cut_off(&self, registry: Registry, origin: &Origin) -> Option<Response> {
+        let policy = self.policy.as_ref()?.in_force();
+        let url = origin.url();
+        let wanted = origin_key(&url);
+        let public = [
+            self.origin(registry),
+            match registry {
+                Registry::Cargo => self.cargo_download_origin(),
+                Registry::Npm => self.origin(registry),
+            },
+        ]
+        .iter()
+        .any(|o| origin_key(&o.url()) == wanted);
+        let cut = policy.cut_for(registry, &url, public)?;
+        Some(
+            Refusal::new(
+                crate::refusal::Reason::Unreachable,
+                format!(
+                    "sluis upstream: the {} registry at {url} is cut off by the kill switch ({}); only what the mirror kept is served, and this isn't in it\n",
+                    registry.name(),
+                    cut.reason
+                ),
+            )
+            .into_response_for(Some(registry)),
+        )
     }
 
     /// Whether the public registry said "no such package" for this metadata

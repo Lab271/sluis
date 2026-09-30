@@ -183,7 +183,7 @@ Layer 1 SHALL keep every artifact a build has used, together with the metadata n
 
 Layer 1 SHALL allow the security team to cut an upstream per registry, per host or per jurisdiction. While cut, known versions SHALL keep resolving from the mirror and new versions SHALL NOT be fetched, with a refusal body naming the kill switch.
 
-**Implementation:** `crates/sluis-core/src/upstream/killswitch.rs`
+**Implementation:** `crates/sluis-core/src/upstream.rs`, `crates/sluis-core/src/policy.rs::Cut`
 
 #### Scenario: builds survive a cut upstream
 

@@ -95,6 +95,37 @@ pub struct Internal {
     /// `https://host[:port]` (or `http://` for a registry on the server's
     /// own network), without a path.
     pub origin: String,
+    /// Where it is, as the kill switch knows jurisdictions (`NL`, `EU`),
+    /// if the policy says.
+    pub jurisdiction: Option<String>,
+}
+
+/// What the kill switch cuts (spec 002, Req 8): new versions aren't fetched
+/// from it, and what the mirror kept keeps resolving.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CutOff {
+    /// A registry's public upstream (its internal registries stay).
+    Registry(Registry),
+    /// Every origin on this host.
+    Host(String),
+    /// Every origin in this jurisdiction.
+    Jurisdiction(String),
+}
+
+/// One `[[cut]]` table: what, and why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Cut {
+    pub what: CutOff,
+    pub reason: String,
+}
+
+/// The jurisdiction of the public registries' hosts, as far as sluis knows.
+#[mvl::total]
+pub fn public_jurisdiction(host: &str) -> Option<&'static str> {
+    match host {
+        "index.crates.io" | "static.crates.io" | "crates.io" | "registry.npmjs.org" => Some("US"),
+        _ => None,
+    }
 }
 
 impl Internal {
@@ -167,6 +198,8 @@ pub struct Policy {
     pub allowed_sources: Vec<AllowedSource>,
     /// Internal registries and the namespaces they own.
     pub internal: Vec<Internal>,
+    /// The kill switch.
+    pub cuts: Vec<Cut>,
 }
 
 impl Policy {
@@ -174,6 +207,31 @@ impl Policy {
     #[mvl::total]
     pub fn internal_for(&self, registry: Registry, name: &str) -> Option<&Internal> {
         self.internal.iter().find(|i| i.owns(registry, name))
+    }
+
+    /// The cut that applies to fetching from `url` for `registry`, if any.
+    /// `public` says whether `url` is the registry's public upstream.
+    #[mvl::total]
+    pub fn cut_for(&self, registry: Registry, url: &str, public: bool) -> Option<&Cut> {
+        let key = origin_key(url)?;
+        let host = key
+            .split_once("://")
+            .map(|(_, rest)| rest.rsplit_once(':').map_or(rest, |(h, _)| h))
+            .unwrap_or("")
+            .to_string();
+        let jurisdiction = self
+            .internal
+            .iter()
+            .find(|i| origin_key(&i.origin).as_deref() == Some(key.as_str()))
+            .and_then(|i| i.jurisdiction.clone())
+            .or_else(|| public_jurisdiction(&host).map(str::to_string));
+        self.cuts.iter().find(|cut| match &cut.what {
+            CutOff::Registry(r) => public && *r == registry,
+            CutOff::Host(h) => h.eq_ignore_ascii_case(&host),
+            CutOff::Jurisdiction(j) => jurisdiction
+                .as_deref()
+                .is_some_and(|mine| mine.eq_ignore_ascii_case(j)),
+        })
     }
 }
 
@@ -187,6 +245,7 @@ impl Default for Policy {
             exclusions: Vec::new(),
             allowed_sources: Vec::new(),
             internal: Vec::new(),
+            cuts: Vec::new(),
         }
     }
 }
@@ -209,6 +268,7 @@ pub fn parse(text: &str) -> Result<Policy, PolicyError> {
             "exclude" => policy.exclusions.push(exclusion(table)?),
             "allow_source" => policy.allowed_sources.push(allowed_source(table)?),
             "internal" => policy.internal.push(internal(table)?),
+            "cut" => policy.cuts.push(cut(table)?),
             other => return Err(err(table.line, format!("unknown table `{other}`"))),
         }
     }
@@ -304,7 +364,7 @@ fn allowed_source(table: &Table) -> Result<AllowedSource, PolicyError> {
 
 #[mvl::total]
 fn internal(table: &Table) -> Result<Internal, PolicyError> {
-    check_keys(table, &["registry", "namespace", "origin"])?;
+    check_keys(table, &["registry", "namespace", "origin", "jurisdiction"])?;
     let registry_name = string(table, "registry")?;
     let registry = Registry::from_name(&registry_name)
         .ok_or_else(|| err(table.line, "registry must be `cargo` or `npm`"))?;
@@ -333,6 +393,7 @@ fn internal(table: &Table) -> Result<Internal, PolicyError> {
             registry,
             namespace,
             origin: origin.trim_end_matches('/').to_string(),
+            jurisdiction: optional_string(table, "jurisdiction")?,
         })
     } else {
         Err(err(
@@ -340,6 +401,32 @@ fn internal(table: &Table) -> Result<Internal, PolicyError> {
             "origin must be https://host[:port] or http://host[:port], without a path",
         ))
     }
+}
+
+#[mvl::total]
+fn cut(table: &Table) -> Result<Cut, PolicyError> {
+    check_keys(table, &["registry", "host", "jurisdiction", "reason"])?;
+    let registry = optional_string(table, "registry")?;
+    let host = optional_string(table, "host")?;
+    let jurisdiction = optional_string(table, "jurisdiction")?;
+    let what = match (registry, host, jurisdiction) {
+        (Some(name), None, None) => CutOff::Registry(
+            Registry::from_name(&name)
+                .ok_or_else(|| err(table.line, "registry must be `cargo` or `npm`"))?,
+        ),
+        (None, Some(host), None) => CutOff::Host(host),
+        (None, None, Some(j)) => CutOff::Jurisdiction(j),
+        _ => {
+            return Err(err(
+                table.line,
+                "a cut names one of `registry`, `host` or `jurisdiction`",
+            ));
+        }
+    };
+    Ok(Cut {
+        what,
+        reason: string(table, "reason")?,
+    })
 }
 
 /// Every key of `table` is one of `known`.

@@ -32,6 +32,23 @@ confusion. The gate also refuses such a name from any other origin, and
 | `registry` | Required. `"cargo"` or `"npm"`. |
 | `namespace` | Required. For cargo a name prefix (`"acme-"`, matched as cargo matches names); for npm a scope (`"@acme"`). |
 | `origin` | Required. The internal registry, `https://host[:port]` (or `http://` on the server's own network), without a path. It serves the names' metadata and their artifacts, at the same paths as the public registry. |
+| `jurisdiction` | Optional. Where it is (`"NL"`, `"EU"`), for the kill switch. |
+
+## `[[cut]]`: the kill switch
+
+A cut stops the server fetching from an upstream (spec 002, Req 8). What the
+mirror kept keeps resolving, so builds that only use what they used before
+keep working; anything else is refused with a body that names the cut and
+its reason. The server applies a change to the file at the next request.
+
+| Key | Value |
+|---|---|
+| `registry` | `"cargo"` or `"npm"`: that registry's public upstream (its internal registries stay). |
+| `host` | A host name: every origin on it. |
+| `jurisdiction` | Every origin there: crates.io and the npm registry are `"US"`; an internal registry's is its `jurisdiction`. |
+| `reason` | Required. Shown in every refusal. |
+
+Each cut names exactly one of `registry`, `host` or `jurisdiction`.
 
 ## Advisories on the server
 

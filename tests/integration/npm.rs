@@ -379,3 +379,50 @@ fn npm_audit_is_answered_by_sluis() {
         lines.join("\n")
     );
 }
+
+/// The exit drill (E4-S8, spec 002, Req 8), for npm: once a project's
+/// dependencies are stored, `npm ci` works with every upstream cut.
+#[test]
+fn the_exit_drill_installs_with_every_upstream_cut() {
+    let sandbox = Sandbox::new();
+    let policy = sandbox.root.join("xdg-config/sluis/sluis-policy.toml");
+    ok(fs::create_dir_all(sandbox.root.join("xdg-config/sluis")));
+    ok(fs::write(&policy, ""));
+    let mut command = sluis_dev(&[]);
+    command.envs(sandbox.sluis_env());
+    let Spawned {
+        running: _dev,
+        port,
+        log,
+    } = spawn_dev(command);
+    sandbox.configure(port);
+    let install = npm(&sandbox, &["install", "--no-audit"]);
+    assert!(
+        install.status.success(),
+        "npm install failed:\n{}",
+        String::from_utf8_lossy(&install.stderr)
+    );
+    drain_log(&log);
+
+    ok(fs::write(
+        &policy,
+        "[[cut]]\nregistry = \"cargo\"\nreason = \"exit drill\"\n\n[[cut]]\nregistry = \"npm\"\nreason = \"exit drill\"\n",
+    ));
+    let fetches = || {
+        fs::read_to_string(sandbox.root.join("xdg-state/sluis/log/upstream.jsonl"))
+            .unwrap_or_default()
+            .lines()
+            .count()
+    };
+    let before = fetches();
+    ok(fs::remove_dir_all(sandbox.project.join("node_modules")));
+    let clean = npm(&sandbox, &["cache", "clean", "--force"]);
+    assert!(clean.status.success());
+    let again = npm(&sandbox, &["ci", "--no-audit"]);
+    assert!(
+        again.status.success(),
+        "npm ci with every upstream cut failed:\n{}",
+        String::from_utf8_lossy(&again.stderr)
+    );
+    assert_eq!(fetches(), before, "a cut upstream was asked");
+}

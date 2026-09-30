@@ -301,3 +301,51 @@ fn cargo_reports_a_nonexistent_crate_cleanly() {
 
     ok(fs::remove_dir_all(&sandbox.root));
 }
+
+/// The exit drill (E4-S8, spec 002, Req 8): once a project's dependencies
+/// are stored, it builds with every upstream cut, and nothing is fetched.
+#[test]
+fn the_exit_drill_builds_with_every_upstream_cut() {
+    let mut sandbox = Sandbox::new();
+    let policy = sandbox.root.join("xdg-config/sluis/sluis-policy.toml");
+    ok(fs::create_dir_all(sandbox.root.join("xdg-config/sluis")));
+    ok(fs::write(&policy, ""));
+    let mut command = sluis_dev(&[]);
+    command.envs(sandbox.sluis_env());
+    let Spawned {
+        running: _dev,
+        port,
+        log,
+    } = spawn_dev(command);
+    sandbox.configure(port);
+    let build = cargo(&sandbox, &["build"]);
+    assert!(
+        build.status.success(),
+        "cargo build failed:\n{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    drain_log(&log);
+
+    ok(fs::write(
+        &policy,
+        "[[cut]]\nregistry = \"cargo\"\nreason = \"exit drill\"\n\n[[cut]]\nregistry = \"npm\"\nreason = \"exit drill\"\n",
+    ));
+    let fetches = || {
+        fs::read_to_string(sandbox.root.join("xdg-state/sluis/log/upstream.jsonl"))
+            .unwrap_or_default()
+            .lines()
+            .count()
+    };
+    let before = fetches();
+    // cargo's own caches go, so everything comes from sluis again.
+    ok(fs::remove_dir_all(sandbox.cargo_home.join("registry")));
+    ok(fs::remove_dir_all(sandbox.project.join("target")));
+    let again = cargo(&sandbox, &["build"]);
+    assert!(
+        again.status.success(),
+        "cargo build with every upstream cut failed:\n{}",
+        String::from_utf8_lossy(&again.stderr)
+    );
+    assert_eq!(fetches(), before, "a cut upstream was asked");
+    ok(fs::remove_dir_all(&sandbox.root));
+}

@@ -48,6 +48,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
     (gzipped or not) on loopback and builds npm's answer from the gate's
     advisories for each package, so the dependency list never goes to the
     public registry; without advisory data it fails with a 503 (#92).
+  - The kill switch: the policy's `[[cut]]` tables cut a registry's public
+    upstream, a host or a jurisdiction. Nothing is fetched from it, what the
+    mirror kept keeps resolving, and anything else is refused naming the cut.
+    An exit drill in the test suite builds real cargo and npm projects with
+    every upstream cut (#95).
 
 ### Fixed
 
