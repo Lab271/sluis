@@ -70,6 +70,7 @@ fn layer1(origin: Origin, mirror: Mirror) -> Upstream {
     Upstream::public(ok(TlsClient::with_mozilla_roots()), limits)
         .with_origin(Registry::Cargo, origin)
         .with_mirror(mirror)
+        .with_metadata_ttl(Duration::ZERO)
         .with_down_for(Duration::from_millis(600))
 }
 

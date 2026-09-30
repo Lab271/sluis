@@ -7,6 +7,7 @@
 //! verify-interval-secs = 86400          # re-hash every stored artifact this often
 //! verify-rate-bytes-per-sec = 20971520  # ...reading at most this fast
 //! log-retention-days = 30               # rotated log files older than this are deleted
+//! metadata-ttl-secs = 30                # index files and packuments confirmed this recently are current (0: always ask)
 //! ```
 
 use crate::toml::{self, Value};
@@ -24,6 +25,8 @@ pub struct ServerConfig {
     pub verify_rate_bytes_per_sec: u64,
     /// Rotated log files older than this many days are deleted.
     pub log_retention_days: u32,
+    /// How long metadata confirmed against its registry counts as current.
+    pub metadata_ttl_secs: u64,
 }
 
 impl Default for ServerConfig {
@@ -33,6 +36,7 @@ impl Default for ServerConfig {
             verify_interval_secs: 86_400,
             verify_rate_bytes_per_sec: 20 * 1024 * 1024,
             log_retention_days: 30,
+            metadata_ttl_secs: 30,
         }
     }
 }
@@ -78,6 +82,7 @@ impl ServerConfig {
                             field.line, field.key
                         ));
                     }
+                    "metadata-ttl-secs" => config.metadata_ttl_secs = unsigned,
                     "log-retention-days" => {
                         config.log_retention_days = u32::try_from(unsigned).map_err(|_| {
                             format!("line {}: {} is too large", field.line, field.key)

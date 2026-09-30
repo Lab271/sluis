@@ -33,6 +33,9 @@ const DOWN_FOR: Duration = Duration::from_secs(30);
 /// origin down.
 const FAILURES_UNTIL_DOWN: u32 = 3;
 
+/// How long a metadata copy confirmed against the origin counts as current.
+const METADATA_TTL: Duration = Duration::from_secs(30);
+
 /// What layer 1 remembers about one origin.
 #[derive(Debug, Default, Clone, Copy)]
 struct Health {
@@ -165,6 +168,10 @@ pub struct Upstream {
     health: Arc<Mutex<HashMap<String, Health>>>,
     /// How long a down origin is left alone.
     down_for: Duration,
+    /// When each metadata copy was last confirmed against the origin (a `200`
+    /// or a `304`), and for how long that counts as current.
+    confirmed: Arc<Mutex<HashMap<String, Instant>>>,
+    metadata_ttl: Duration,
     /// `upstream.jsonl`: one line per fetch from a registry (E3-S8).
     log: Option<Arc<JsonlLog>>,
     /// One fetch per artifact at a time: the second request waits for the
@@ -190,6 +197,8 @@ impl Upstream {
             log: None,
             health: Arc::new(Mutex::new(HashMap::new())),
             down_for: DOWN_FOR,
+            confirmed: Arc::new(Mutex::new(HashMap::new())),
+            metadata_ttl: METADATA_TTL,
             inflight: Arc::new(Mutex::new(HashMap::new())),
         }
     }
@@ -208,6 +217,18 @@ impl Upstream {
     pub fn with_log(self, log: Arc<JsonlLog>) -> Upstream {
         Upstream {
             log: Some(log),
+            ..self
+        }
+    }
+
+    /// The same layer, treating metadata confirmed against the origin within
+    /// `ttl` as current: no request to the origin (0: revalidate every
+    /// time). What is served downward is still built from the released set
+    /// at serve time, so a recall doesn't wait for the TTL.
+    #[mvl::total]
+    pub fn with_metadata_ttl(self, ttl: Duration) -> Upstream {
+        Upstream {
+            metadata_ttl: ttl,
             ..self
         }
     }
@@ -395,10 +416,19 @@ impl Upstream {
         request: &RequestHead,
     ) -> Response {
         let key = metadata_key(request);
+        // One revalidation at a time per document: concurrent requests wait
+        // for it and find the copy current.
+        let lock = self.path_lock(&format!("metadata {key}"));
+        let Ok(_turn) = lock.lock() else {
+            return internal_error(registry, "the fetch lock is poisoned");
+        };
         let kept = mirror.get(Kind::Metadata, registry, &key).ok().flatten();
         let mut headers = registry_headers(request);
         let conditional = request.header("if-none-match").is_some()
             || request.header("if-modified-since").is_some();
+        if let (Some(entry), true) = (&kept, self.is_current(&key)) {
+            return self.answer_current(entry.clone(), request);
+        }
         if !conditional {
             if let Some(entry) = &kept {
                 if let Some(etag) = &entry.etag {
@@ -416,17 +446,25 @@ impl Upstream {
             Ok(response) if response.status == 200 => {
                 let entry = entry_of(&response, format!("{}{path}", origin.url()));
                 match mirror.put(Kind::Metadata, registry, &key, &entry) {
-                    Ok(_) => self.answer_from_mirror(entry, "miss"),
+                    Ok(_) => {
+                        self.confirm(&key);
+                        self.answer_from_mirror(entry, "miss")
+                    }
                     Err(_) => self.pass_on(response),
                 }
             }
-            Ok(response) if response.status == 304 => match (conditional, kept) {
-                // The caller's own conditional: it has the current copy.
-                (true, _) => self.pass_on(response),
-                (false, Some(entry)) => self.answer_from_mirror(entry, "revalidated"),
-                // A 304 nobody asked for.
-                (false, None) => self.pass_on(response),
-            },
+            Ok(response) if response.status == 304 => {
+                // The origin says the copy is still current: that counts as a
+                // confirmation, and starts the freshness clock again.
+                self.confirm(&key);
+                match (conditional, kept) {
+                    // The caller's own conditional: it has the current copy.
+                    (true, _) => self.pass_on(response),
+                    (false, Some(entry)) => self.answer_from_mirror(entry, "revalidated"),
+                    // A 304 nobody asked for.
+                    (false, None) => self.pass_on(response),
+                }
+            }
             Ok(response) if matches!(response.status, 404 | 410) => match kept {
                 Some(entry) => {
                     let news = mirror
@@ -451,6 +489,55 @@ impl Upstream {
                 None => refusal,
             },
         }
+    }
+
+    /// Whether the copy under `key` was confirmed against the origin within
+    /// the TTL.
+    #[mvl::total]
+    fn is_current(&self, key: &str) -> bool {
+        let Ok(confirmed) = self.confirmed.lock() else {
+            return false;
+        };
+        confirmed
+            .get(key)
+            .is_some_and(|at| at.elapsed() < self.metadata_ttl)
+    }
+
+    /// Note that the copy under `key` was just confirmed. Entries past the TTL
+    /// are forgotten, so the map doesn't grow with every document ever asked
+    /// for.
+    #[mvl::total]
+    fn confirm(&self, key: &str) {
+        let Ok(mut confirmed) = self.confirmed.lock() else {
+            return;
+        };
+        let ttl = self.metadata_ttl;
+        confirmed.retain(|_, at| at.elapsed() < ttl);
+        confirmed.insert(key.to_string(), Instant::now());
+    }
+
+    /// A current copy, answered without asking the origin. A caller whose own
+    /// `If-None-Match` names this copy gets a `304`.
+    #[mvl::total]
+    fn answer_current(&self, entry: Entry, request: &RequestHead) -> Response {
+        let offered = request.header("if-none-match");
+        let same = match (offered, &entry.etag) {
+            (Some(offered), Some(etag)) => offered.split(',').any(|o| o.trim() == etag),
+            _ => false,
+        };
+        if same {
+            let mut answer = self.answer_from_mirror(
+                Entry {
+                    body: Vec::new(),
+                    ..entry
+                },
+                "fresh",
+            );
+            answer.status = 304;
+            answer.reason = "Not Modified".to_string();
+            return answer;
+        }
+        self.answer_from_mirror(entry, "fresh")
     }
 
     /// A response answering from a mirrored entry.
