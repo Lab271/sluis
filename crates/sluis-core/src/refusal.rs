@@ -32,6 +32,9 @@ pub enum Reason {
     ProtocolVersionMismatch,
     /// The data plane only answers `GET` (ADR-0008).
     MethodNotAllowed,
+    /// The artifact is kept but is not released: recalled, blocked or held
+    /// in quarantine (spec 002, Req 1 and 7).
+    Withheld,
 }
 
 impl Reason {
@@ -47,6 +50,7 @@ impl Reason {
             Reason::NotFound => 404,
             Reason::ProtocolVersionMismatch => 400,
             Reason::MethodNotAllowed => 405,
+            Reason::Withheld => 403,
         }
     }
 
@@ -62,6 +66,7 @@ impl Reason {
             Reason::NotFound => "Not Found",
             Reason::ProtocolVersionMismatch => "Bad Request",
             Reason::MethodNotAllowed => "Method Not Allowed",
+            Reason::Withheld => "Forbidden",
         }
     }
 }
@@ -170,6 +175,18 @@ impl Refusal {
     #[mvl::total]
     pub fn protocol_version_mismatch(message: String) -> Refusal {
         Refusal::new(Reason::ProtocolVersionMismatch, message)
+    }
+
+    /// `what` is kept but not served: `state` is quarantined, recalled or
+    /// blocked, for `reason`.
+    #[mvl::total]
+    pub fn withheld(prefix: &str, what: &str, state: &str, reason: &str) -> Refusal {
+        Refusal::new(
+            Reason::Withheld,
+            format!(
+                "{prefix}: {what} is {state} and is not served: {reason}. It stays in the mirror; ask whoever runs this sluis server about it.\n"
+            ),
+        )
     }
 
     /// A method other than `GET` on the data plane (ADR-0008).

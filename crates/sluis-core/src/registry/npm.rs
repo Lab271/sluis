@@ -110,6 +110,24 @@ pub fn tarball_target(rest: &str) -> Option<(String, String)> {
     Some((package.to_string(), file.to_string()))
 }
 
+/// The tarball file name npm gives a package's version: `ms-2.1.3.tgz`, and
+/// for a scoped `@scope/name`, `name-1.0.0.tgz`.
+#[mvl::total]
+pub fn tarball_file(package: &str, version: &str) -> String {
+    let base = package.rsplit('/').next().unwrap_or(package);
+    format!("{base}-{version}.tgz")
+}
+
+/// The version in a tarball file name: the inverse of [`tarball_file`].
+#[mvl::total]
+pub fn tarball_version(package: &str, file: &str) -> Option<String> {
+    let base = package.rsplit('/').next().unwrap_or(package);
+    file.strip_prefix(base)?
+        .strip_prefix('-')?
+        .strip_suffix(".tgz")
+        .map(str::to_string)
+}
+
 /// The package name of a packument path (after `/npm`): `/@scope%2fname`
 /// becomes `@scope/name`.
 #[mvl::total]

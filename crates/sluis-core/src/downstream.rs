@@ -9,6 +9,7 @@
 //! (ADR-0004): they are verified here again before they're stored or served.
 
 use crate::guard::{Guard, with_authorization};
+use crate::hash::Sha256;
 use crate::http::Limits;
 use crate::http::client::fetch_plain;
 use crate::http::request::RequestHead;
@@ -17,10 +18,11 @@ use crate::model::NativeHash;
 use crate::protocol::{
     LayerAddr, PROTOCOL_VERSION, for_client, forward_headers_as, harden_data_plane, require_read,
 };
-use crate::references::{ArtifactKey, References, artifact_key, describe};
+use crate::references::{ArtifactKey, References, artifact_id, artifact_key, describe};
 use crate::refusal::Refusal;
 use crate::registry::Registry;
 use crate::registry::cargo;
+use crate::servedlog::ServedLog;
 use crate::store::{PutError, Store};
 use crate::verified::{VerifiedBytes, into_served, received, verify};
 
@@ -48,6 +50,8 @@ pub struct Downstream {
     guard: Option<Guard>,
     /// The protocol version sent to the gate.
     protocol: u32,
+    /// `served.jsonl`: one line per artifact served (E3-S8).
+    served: Option<ServedLog>,
 }
 
 impl Downstream {
@@ -64,6 +68,16 @@ impl Downstream {
             offline: false,
             guard: None,
             protocol: PROTOCOL_VERSION,
+            served: None,
+        }
+    }
+
+    /// The same downstream, recording every artifact it serves in `served`.
+    #[mvl::total]
+    pub fn with_served_log(self, served: ServedLog) -> Downstream {
+        Downstream {
+            served: Some(served),
+            ..self
         }
     }
 
@@ -111,7 +125,31 @@ impl Downstream {
     /// everything else through the gate.
     #[mvl::partial]
     pub fn handle(&self, request: RequestHead) -> Response {
-        harden_data_plane(self.respond(request))
+        let path = request.path.clone();
+        let is_head = request.method == "HEAD";
+        let response = harden_data_plane(self.respond(request));
+        if !is_head {
+            self.record_served(&path, &response);
+        }
+        response
+    }
+
+    /// One line in `served.jsonl` for an artifact that went to a package
+    /// manager: what, and whether it came from the store or offline.
+    #[mvl::partial]
+    #[mvl::effect(Fs)]
+    fn record_served(&self, path: &str, response: &Response) {
+        let (Some(served), 200) = (&self.served, response.status) else {
+            return;
+        };
+        let Some((registry, rest)) = Registry::from_path(path) else {
+            return;
+        };
+        let Some(id) = artifact_key(registry, rest).and_then(|key| artifact_id(&key)) else {
+            return;
+        };
+        let cache = response.header(CACHE_HEADER).unwrap_or("miss");
+        served.record(&id, &Sha256::of(&response.body), cache, self.offline);
     }
 
     /// [`Downstream::handle`] before the data plane's last step.

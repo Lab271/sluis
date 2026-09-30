@@ -6,7 +6,7 @@ use crate::adversarial::{body, get};
 use crate::dev::{TEST_TOKEN, XdgSandbox, control_port, ok, spawn_proxy, spawn_server};
 use crate::split::upstream_args;
 use crate::upstream_server::{NPM_PACKUMENT, UpstreamServer};
-use sluis_core::control::{AUDIT_LOG_PATH, IDEMPOTENCY_HEADER};
+use sluis_core::control::{AUDIT_LOG_PATH, IDEMPOTENCY_HEADER, original_line};
 use sluis_core::http::Limits;
 use sluis_core::http::response::{Response, read_response};
 use sluis_core::http::server::{serve, text};
@@ -196,6 +196,12 @@ fn control_plane_takes_machine_calls_only() {
     let server = spawn_server(&xdg, &upstream_args(&upstream));
     let control = control_port(&server);
     let received = xdg.root.join("xdg-state/sluis/log/received/served.jsonl");
+    let stored = |path: &std::path::Path| -> String {
+        let text = std::fs::read_to_string(path).unwrap_or_default();
+        text.lines()
+            .map(|l| format!("{}\n", original_line(l)))
+            .collect()
+    };
 
     // A batch is stored.
     let batch = "{\"schema\":1,\"what\":\"a\"}\n{\"schema\":1,\"what\":\"b\"}\n";
@@ -204,12 +210,12 @@ fn control_plane_takes_machine_calls_only() {
         (r.status, body(&r)),
         (200, "{\"accepted\":2,\"duplicate\":false}\n".to_string())
     );
-    assert_eq!(ok(std::fs::read_to_string(&received)), batch);
+    assert_eq!(stored(&received), batch);
 
     // The same key again is stored once.
     let again = upload(control, Some("batch-1"), batch);
     assert_eq!(body(&again), "{\"accepted\":0,\"duplicate\":true}\n");
-    assert_eq!(ok(std::fs::read_to_string(&received)), batch);
+    assert_eq!(stored(&received), batch);
 
     // What the plane refuses.
     assert_eq!(
@@ -269,18 +275,14 @@ fn control_plane_takes_machine_calls_only() {
         400,
         "no protocol version"
     );
-    assert_eq!(
-        ok(std::fs::read_to_string(&received)),
-        batch,
-        "none of that was stored"
-    );
+    assert_eq!(stored(&received), batch, "none of that was stored");
 
     // The keys survive a restart of the server.
     drop(server);
     let restarted = spawn_server(&xdg, &upstream_args(&upstream));
     let after = upload(control_port(&restarted), Some("batch-1"), batch);
     assert_eq!(body(&after), "{\"accepted\":0,\"duplicate\":true}\n");
-    assert_eq!(ok(std::fs::read_to_string(&received)), batch);
+    assert_eq!(stored(&received), batch);
 }
 
 #[test]

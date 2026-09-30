@@ -105,6 +105,60 @@ pub fn parse_rfc3339(text: &str) -> Option<i64> {
     Some(seconds.saturating_sub(offset))
 }
 
+/// The civil date of a day number counted from 1970-01-01, after Howard
+/// Hinnant's `civil_from_days`: the inverse of `days_from_civil`.
+#[mvl::total]
+fn civil_from_days(days: i64) -> (i64, i64, i64) {
+    let z = days.saturating_add(719_468);
+    let era = z.div_euclid(146_097);
+    let day_of_era = z.rem_euclid(146_097);
+    let year_of_era = day_of_era
+        .saturating_sub(day_of_era.div_euclid(1460))
+        .saturating_add(day_of_era.div_euclid(36_524))
+        .saturating_sub(day_of_era.div_euclid(146_096))
+        .div_euclid(365);
+    let year = year_of_era.saturating_add(era.saturating_mul(400));
+    let day_of_year = day_of_era.saturating_sub(
+        year_of_era
+            .saturating_mul(365)
+            .saturating_add(year_of_era.div_euclid(4))
+            .saturating_sub(year_of_era.div_euclid(100)),
+    );
+    let mp = day_of_year
+        .saturating_mul(5)
+        .saturating_add(2)
+        .div_euclid(153);
+    let day = day_of_year
+        .saturating_sub(mp.saturating_mul(153).saturating_add(2).div_euclid(5))
+        .saturating_add(1);
+    let month = if mp < 10 {
+        mp.saturating_add(3)
+    } else {
+        mp.saturating_sub(9)
+    };
+    let year = if month <= 2 {
+        year.saturating_add(1)
+    } else {
+        year
+    };
+    (year, month, day)
+}
+
+/// Unix seconds as an RFC 3339 UTC timestamp, `2026-09-30T12:34:56Z`: the
+/// form logs and sidecars carry. Instants before 1970 clamp to the epoch.
+#[mvl::total]
+pub fn format_rfc3339(seconds: i64) -> String {
+    let seconds = seconds.max(0);
+    let (year, month, day) = civil_from_days(seconds.div_euclid(86_400));
+    let in_day = seconds.rem_euclid(86_400);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+        in_day.div_euclid(3600),
+        in_day.rem_euclid(3600).div_euclid(60),
+        in_day.rem_euclid(60)
+    )
+}
+
 #[mvl::total]
 fn days_in_month(year: i64, month: i64) -> i64 {
     match month {

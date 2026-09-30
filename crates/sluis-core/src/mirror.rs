@@ -50,6 +50,8 @@ pub struct Entry {
     pub content_type: Option<String>,
     pub etag: Option<String>,
     pub last_modified: Option<String>,
+    /// The URL it was fetched from.
+    pub upstream_url: Option<String>,
     /// The status upstream answered with once it stopped serving this path
     /// (a `404` or `410` after it had served it): the mirror still has it.
     pub removed_upstream: Option<u16>,
@@ -129,6 +131,7 @@ impl Mirror {
             content_type: fields.content_type,
             etag: fields.etag,
             last_modified: fields.last_modified,
+            upstream_url: fields.upstream_url,
             removed_upstream: fields.removed_upstream,
         }))
     }
@@ -188,6 +191,7 @@ struct PointerFields {
     content_type: Option<String>,
     etag: Option<String>,
     last_modified: Option<String>,
+    upstream_url: Option<String>,
     removed_upstream: Option<u16>,
 }
 
@@ -209,6 +213,7 @@ fn pointer_json(path: &str, digest: &Sha256, entry: &Entry) -> String {
     fields.extend(text("content-type", &entry.content_type));
     fields.extend(text("etag", &entry.etag));
     fields.extend(text("last-modified", &entry.last_modified));
+    fields.extend(text("upstream-url", &entry.upstream_url));
     if let Some(status) = entry.removed_upstream {
         fields.push((
             "removed-upstream".to_string(),
@@ -232,6 +237,7 @@ fn parse_pointer(text: &[u8]) -> Option<PointerFields> {
         content_type: string("content-type"),
         etag: string("etag"),
         last_modified: string("last-modified"),
+        upstream_url: string("upstream-url"),
         removed_upstream,
     })
 }

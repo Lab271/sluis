@@ -126,22 +126,19 @@ pub fn warn_plaintext(command: &str, origins: &[(sluis_core::registry::Registry,
 /// Start layers 1 and 2 on `layer1` and `layer2`, each in its own thread,
 /// both requiring the per-user token.
 #[mvl::partial]
-#[mvl::effect(Console)]
+#[mvl::effect(Console, Fs)]
 pub fn spawn_layers_1_and_2(
     upstream: sluis_core::upstream::Upstream,
     token: String,
     limits: Limits,
     layer1: TcpListener,
     layer2: TcpListener,
-) -> Result<(), String> {
+) -> Result<std::sync::Arc<sluis_core::book::Book>, String> {
     use sluis_core::gate::{Gate, INCIDENT_HEADER};
     use sluis_core::guard::Guard;
     use sluis_core::upstream::{REMOVED_HEADER, REMOVED_NEW_HEADER};
-    let root =
-        dirs::data_dir().ok_or_else(|| "$HOME is not set; no place for the mirror".to_string())?;
-    let mirror = sluis_core::mirror::Mirror::open(root.clone())
-        .map_err(|e| format!("cannot open the mirror at {}: {e}", root.display()))?;
-    let upstream = upstream.with_mirror(mirror.clone());
+    let (book, mirror) = open_book()?;
+    let upstream = upstream.with_mirror(mirror);
     let guard = Guard::new(token.clone());
     let layer1_addr = local(&layer1)?;
     let layer1_guard = guard.clone();
@@ -164,9 +161,8 @@ pub fn spawn_layers_1_and_2(
     });
     // Each layer waits longer than the one behind it, so a stalled registry's
     // refusal from layer 1 reaches the client instead of a layer-2 timeout.
-    let gate = Gate::in_front_of(layer1_addr, limits.in_front())
-        .with_token(token)
-        .with_mirror(mirror);
+    let gate = Gate::in_front_of(layer1_addr, limits.in_front(), std::sync::Arc::clone(&book))
+        .with_token(token);
     std::thread::spawn(move || {
         serve(layer2, limits, move |req| {
             if let Err(refusal) = guard.check(&req, None) {
@@ -179,7 +175,7 @@ pub fn spawn_layers_1_and_2(
             response
         })
     });
-    Ok(())
+    Ok(book)
 }
 
 /// Serve the control plane on `listener`: machine calls only, with its own
@@ -201,4 +197,154 @@ pub fn spawn_control_plane(
             }
         })
     });
+}
+
+/// Open the server's mirror and the book of records over it: the signing key
+/// (created on first use), `decisions.jsonl`, and every sidecar. A sidecar
+/// that can't be trusted is reported (and logged), and its artifact stays
+/// held (spec 002, Req 6).
+#[mvl::partial]
+#[mvl::effect(Console, Fs)]
+pub fn open_book() -> Result<
+    (
+        std::sync::Arc<sluis_core::book::Book>,
+        sluis_core::mirror::Mirror,
+    ),
+    String,
+> {
+    use sluis_core::book::Book;
+    use sluis_core::keys::ServerKey;
+    use sluis_core::logs::{JsonlLog, SyncPolicy};
+    let root =
+        dirs::data_dir().ok_or_else(|| "$HOME is not set; no place for the mirror".to_string())?;
+    let log_dir =
+        dirs::log_dir().ok_or_else(|| "$HOME is not set; no place for the logs".to_string())?;
+    let mirror = sluis_core::mirror::Mirror::open(root.clone())
+        .map_err(|e| format!("cannot open the mirror at {}: {e}", root.display()))?;
+    let key = ServerKey::load_or_create(&root.join("keys"))
+        .map_err(|e| format!("cannot load the server key: {e}"))?;
+    let decisions = std::sync::Arc::new(
+        JsonlLog::open(&log_dir, "decisions", SyncPolicy::Every)
+            .map_err(|e| format!("cannot open decisions.jsonl: {e}"))?,
+    );
+    let (book, incidents) = Book::open(mirror.clone(), key, Some(decisions))
+        .map_err(|e| format!("cannot read the artifact records: {e}"))?;
+    for incident in &incidents {
+        println!(
+            "INTEGRITY INCIDENT: the record {} can't be trusted: {}; its artifact stays held",
+            incident.path.display(),
+            incident.what
+        );
+        book.note_incident(
+            &format!("record {}: {}", incident.path.display(), incident.what),
+            "held",
+        );
+    }
+    Ok((std::sync::Arc::new(book), mirror))
+}
+
+/// The server's configuration (`server.toml`, every key optional).
+#[mvl::partial]
+#[mvl::effect(Fs)]
+pub fn load_config() -> Result<sluis_core::serverconfig::ServerConfig, String> {
+    let path = dirs::config_dir()
+        .map(|d| d.join("server.toml"))
+        .ok_or_else(|| "$HOME is not set; no place for the configuration".to_string())?;
+    sluis_core::serverconfig::ServerConfig::load(&path)
+}
+
+/// Re-hash every stored artifact every `config.verify_interval_secs`, in a
+/// thread of its own, at the configured rate (E3-S7). The first run is one
+/// interval after start. An interval of 0 turns the job off.
+#[mvl::partial]
+#[mvl::effect(Console)]
+pub fn spawn_reverify(
+    book: std::sync::Arc<sluis_core::book::Book>,
+    config: sluis_core::serverconfig::ServerConfig,
+) {
+    if config.verify_interval_secs == 0 {
+        return;
+    }
+    std::thread::spawn(move || {
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(config.verify_interval_secs));
+            match sluis_core::reverify::run(&book, config.verify_rate_bytes_per_sec) {
+                Ok(report) => {
+                    for (purl, reason) in &report.failed {
+                        println!("INTEGRITY INCIDENT: {purl}: {reason}");
+                    }
+                    println!(
+                        "RE-VERIFICATION: {} artifacts checked, {} failed",
+                        report.checked,
+                        report.failed.len()
+                    );
+                }
+                Err(e) => println!("RE-VERIFICATION FAILED: {e}"),
+            }
+        }
+    });
+}
+
+/// Open one of the append-only logs under `$XDG_STATE_HOME/sluis/log`, with
+/// rotated files kept `retention_days` (ADR-0012).
+#[mvl::partial]
+#[mvl::effect(Fs, Clock)]
+pub fn open_log(
+    name: &str,
+    policy: sluis_core::logs::SyncPolicy,
+    retention_days: u32,
+) -> Result<std::sync::Arc<sluis_core::logs::JsonlLog>, String> {
+    let dir =
+        dirs::log_dir().ok_or_else(|| "$HOME is not set; no place for the logs".to_string())?;
+    sluis_core::logs::JsonlLog::open(&dir, name, policy)
+        .map(|log| std::sync::Arc::new(log.with_retention(retention_days)))
+        .map_err(|e| format!("cannot open {name}.jsonl in {}: {e}", dir.display()))
+}
+
+/// Who a downstream's log lines are for: the local user.
+#[mvl::total]
+pub fn local_user() -> String {
+    ["USER", "LOGNAME"]
+        .iter()
+        .find_map(|name| std::env::var(name).ok().filter(|v| !v.is_empty()))
+        .unwrap_or_else(|| "unknown".to_string())
+}
+
+/// Upload `served.jsonl` to the server's control plane, in a thread of its
+/// own, every `interval`; after a failure it waits longer, up to half a
+/// minute, and starts over from the recorded position (E3-S8).
+#[mvl::partial]
+#[mvl::effect(Console, Fs, Net)]
+pub fn spawn_uplink(
+    control: LayerAddr,
+    token: String,
+    interval: std::time::Duration,
+) -> Result<(), String> {
+    let dir =
+        dirs::log_dir().ok_or_else(|| "$HOME is not set; no place for the logs".to_string())?;
+    let mut uplink = sluis_core::uplink::Uplink::open(&dir, control, token)
+        .map_err(|e| format!("cannot start the audit-log upload: {e}"))?;
+    std::thread::spawn(move || {
+        let mut wait = interval;
+        let mut complained = false;
+        loop {
+            match uplink.tick() {
+                Ok(_) => {
+                    wait = interval;
+                    complained = false;
+                }
+                Err(e) => {
+                    if !complained {
+                        println!("AUDIT LOG UPLOAD: {e:?}; will keep trying from where it stopped");
+                        complained = true;
+                    }
+                    wait = wait
+                        .saturating_mul(2)
+                        .min(std::time::Duration::from_secs(30));
+                }
+            }
+            std::thread::sleep(wait);
+        }
+    });
+    Ok(())
 }

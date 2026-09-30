@@ -108,6 +108,11 @@ fn handle<F>(mut stream: TcpStream, limits: &Limits, with_body: bool, handler: &
 where
     F: Fn(Request) -> Response,
 {
+    // The answer is written as a head and a body: don't hold the body back
+    // for the head's acknowledgement.
+    if stream.set_nodelay(true).is_err() {
+        return;
+    }
     if stream.set_read_timeout(Some(limits.io_timeout)).is_err() {
         return;
     }

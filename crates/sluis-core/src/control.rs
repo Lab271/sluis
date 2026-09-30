@@ -5,19 +5,27 @@
 //!
 //! A batch is JSON lines, each a JSON object with a numeric `schema`. It
 //! carries an `Idempotency-Key`: the same key twice is stored once, so an
-//! uploader that lost an answer can send the batch again. Batches are
-//! appended to `served.jsonl` under the plane's directory (one writer, under
-//! a lock) and the key is then recorded in `keys`, so keys survive a restart.
+//! uploader that lost an answer can send the batch again.
+//!
+//! Batches are appended to `served.jsonl` under the plane's directory, one
+//! write per batch under a lock. Each stored line is the uploaded line with an
+//! `upload` member added (`batch`, `index`, `of`, `received`), so the file
+//! itself says which batches it holds and whether each is whole: keys are
+//! rebuilt from its tail at startup, and a batch cut short by a crash is
+//! removed, so a retry stores it whole rather than being taken for a repeat.
+//! [`original_line`] gives an uploaded line back.
 
+use crate::clock::now_unix;
 use crate::fsutil::open_append;
 use crate::http::request::RequestHead;
 use crate::http::response::Response;
 use crate::http::server::{Request, text};
 use crate::json::{self, Value};
 use crate::protocol::{PROTOCOL_VERSION, check_version_as};
+use crate::time::format_rfc3339;
 use std::collections::{HashSet, VecDeque};
-use std::fs;
-use std::io::{self, Write};
+use std::fs::OpenOptions;
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::PathBuf;
 use std::sync::Mutex;
 
@@ -30,6 +38,10 @@ pub const IDEMPOTENCY_HEADER: &str = "Idempotency-Key";
 /// How many recent batch keys the plane remembers. An uploader only ever
 /// repeats its latest batch, so a window is enough.
 const KEY_WINDOW: usize = 10_000;
+
+/// How much of the end of `served.jsonl` is read at startup to find the
+/// batches already stored.
+const TAIL_BYTES: u64 = 16 * 1024 * 1024;
 
 /// The longest idempotency key accepted.
 const MAX_KEY_LEN: usize = 128;
@@ -69,14 +81,9 @@ impl ControlPlane {
     pub fn open(dir: PathBuf) -> io::Result<ControlPlane> {
         crate::fsutil::create_private_dir(&dir)?;
         let mut seen = Seen::default();
-        match fs::read_to_string(dir.join("keys")) {
-            Ok(text) => {
-                for key in text.lines().filter(|l| !l.is_empty()) {
-                    seen.remember(key.to_string());
-                }
-            }
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-            Err(e) => return Err(e),
+        let received = dir.join("served.jsonl");
+        for key in recover(&received)? {
+            seen.remember(key);
         }
         Ok(ControlPlane {
             dir,
@@ -132,7 +139,7 @@ impl ControlPlane {
 
     /// Append a checked batch, once per key.
     #[mvl::partial]
-    #[mvl::effect(Fs)]
+    #[mvl::effect(Fs, Clock)]
     fn store(&self, key: String, lines: &[&str]) -> Response {
         let Ok(mut seen) = self.seen.lock() else {
             return json_status(
@@ -157,22 +164,108 @@ impl ControlPlane {
         }
     }
 
-    /// One write for the whole batch, synced, then the key.
+    /// One write for the whole batch, synced: each line as uploaded, with the
+    /// batch's identity added.
     #[mvl::partial]
-    #[mvl::effect(Fs)]
+    #[mvl::effect(Fs, Clock)]
     fn append(&self, key: &str, lines: &[&str]) -> io::Result<()> {
+        let received = format_rfc3339(now_unix());
         let mut batch = String::new();
-        for line in lines {
-            batch.push_str(line);
-            batch.push('\n');
+        for (index, line) in lines.iter().enumerate() {
+            let head = line.trim_end().strip_suffix('}').unwrap_or(line);
+            batch.push_str(&format!(
+                "{head},\"upload\":{{\"batch\":{},\"index\":{index},\"of\":{},\"received\":\"{received}\"}}}}\n",
+                json::quote(key),
+                lines.len()
+            ));
         }
         let mut log = open_append(&self.received_path())?;
         log.write_all(batch.as_bytes())?;
-        log.sync_all()?;
-        let mut keys = open_append(&self.dir.join("keys"))?;
-        keys.write_all(format!("{key}\n").as_bytes())?;
-        keys.sync_all()
+        log.sync_all()
     }
+}
+
+/// An uploaded line as the downstream wrote it: a stored line without its
+/// `upload` member.
+#[mvl::total]
+pub fn original_line(stored: &str) -> String {
+    match stored.rfind(",\"upload\":{") {
+        Some(index) => format!("{}}}", stored.get(..index).unwrap_or("")),
+        None => stored.to_string(),
+    }
+}
+
+/// The batch keys in the tail of the received log, oldest first, whole
+/// batches only. A batch cut short at the end of the file (one write per
+/// batch, so only the last can be) is removed from it, so a retry stores it
+/// whole.
+#[mvl::partial]
+#[mvl::effect(Fs)]
+fn recover(path: &std::path::Path) -> io::Result<Vec<String>> {
+    let mut file = match OpenOptions::new().read(true).write(true).open(path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e),
+    };
+    let len = file.metadata()?.len();
+    let start = len.saturating_sub(TAIL_BYTES);
+    file.seek(SeekFrom::Start(start))?;
+    let mut tail = Vec::new();
+    file.read_to_end(&mut tail)?;
+    // Whole lines only: a fragment at either end is not read.
+    let end = tail
+        .iter()
+        .rposition(|b| *b == b'\n')
+        .map_or(0, |i| i.saturating_add(1));
+    let skip = if start > 0 {
+        tail.iter()
+            .position(|b| *b == b'\n')
+            .map_or(end, |i| i.saturating_add(1))
+    } else {
+        0
+    };
+    let text = String::from_utf8_lossy(tail.get(skip..end).unwrap_or(&[])).into_owned();
+    // (key, lines seen, lines in the batch, byte offset of its first line)
+    let mut batches: Vec<(String, u64, u64, u64)> = Vec::new();
+    let mut offset = start.saturating_add(u64::try_from(skip).unwrap_or(0));
+    for line in text.lines() {
+        let width = u64::try_from(line.len()).unwrap_or(0).saturating_add(1);
+        if let Ok(value) = json::parse(line.as_bytes()) {
+            let upload = value.get("upload");
+            let key = upload.and_then(|u| u.get("batch")).and_then(Value::as_str);
+            let of = match upload.and_then(|u| u.get("of")) {
+                Some(Value::Number(n)) => *n as u64,
+                _ => 0,
+            };
+            if let Some(key) = key {
+                match batches.last_mut() {
+                    Some((last, seen, _, _)) if last == key => *seen = seen.saturating_add(1),
+                    _ => batches.push((key.to_string(), 1, of, offset)),
+                }
+            }
+        }
+        offset = offset.saturating_add(width);
+    }
+    let cut = if end < tail.len() {
+        // Bytes after the last newline: an unfinished line.
+        Some(start.saturating_add(u64::try_from(end).unwrap_or(0)))
+    } else {
+        None
+    };
+    let unfinished = batches.last().filter(|(_, seen, of, _)| seen != of);
+    let truncate_to = match (unfinished, cut) {
+        (Some((_, _, _, first)), _) => Some(*first),
+        (None, cut) => cut,
+    };
+    if let Some(at) = truncate_to {
+        file.set_len(at)?;
+        file.sync_all()?;
+    }
+    Ok(batches
+        .into_iter()
+        .filter(|(_, seen, of, _)| seen == of)
+        .map(|(key, _, _, _)| key)
+        .collect())
 }
 
 /// The request's idempotency key, if it is one.
@@ -203,6 +296,11 @@ fn batch_lines(body: &[u8]) -> Result<Vec<&str>, String> {
             Ok(value @ Value::Object(_)) => {
                 if !matches!(value.get("schema"), Some(Value::Number(_))) {
                     return Err(format!("line {number} has no numeric \"schema\" field"));
+                }
+                if value.get("upload").is_some() {
+                    return Err(format!(
+                        "line {number} has an \"upload\" member, which the server adds"
+                    ));
                 }
             }
             Ok(_) => return Err(format!("line {number} is not a JSON object")),

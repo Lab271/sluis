@@ -195,6 +195,10 @@ fn connect(host: &str, port: u16, limits: &Limits) -> Result<TcpStream, FetchErr
     for addr in addrs {
         match TcpStream::connect_timeout(&addr, limits.connect_timeout) {
             Ok(sock) => {
+                // A request is written in pieces (head, then body): without
+                // this, the second piece waits for the first to be
+                // acknowledged, which costs up to 40 ms a request.
+                sock.set_nodelay(true).map_err(io_error)?;
                 sock.set_read_timeout(Some(limits.io_timeout))
                     .map_err(io_error)?;
                 sock.set_write_timeout(Some(limits.io_timeout))

@@ -8,6 +8,7 @@ mod dev;
 mod layers;
 mod prefetch;
 mod proxy;
+mod records;
 mod server;
 mod setup;
 

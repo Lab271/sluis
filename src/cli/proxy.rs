@@ -2,15 +2,21 @@
 //! managers on loopback and to one `sluis server`, and to nothing else
 //! (spec 001, Req 6): it holds no TLS client and no registry address.
 
-use super::layers::{fail, listen, local, open_token, references_path, serve_layer3};
+use super::layers::{
+    fail, listen, load_config, local, local_user, open_log, open_token, references_path,
+    serve_layer3, spawn_uplink,
+};
 use sluis_core::downstream::Downstream;
 use sluis_core::guard::Guard;
 use sluis_core::http::Limits;
+use sluis_core::logs::SyncPolicy;
 use sluis_core::protocol::LayerAddr;
 use sluis_core::references::References;
 use sluis_core::registry::Registry;
+use sluis_core::servedlog::ServedLog;
 use sluis_core::store::Store;
 use sluis_core::{dirs, upstream::Origin};
+use std::time::Duration;
 
 /// Options for `sluis proxy`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,15 +27,19 @@ pub struct Options {
     pub server: LayerAddr,
     /// Serve only the cache; contact no server at all.
     pub offline: bool,
+    /// The server's control plane, where `served.jsonl` is uploaded.
+    pub control: LayerAddr,
+    /// How often the upload looks for new log lines.
+    pub upload_interval: Duration,
 }
 
 /// `--server` takes `http://HOST:PORT`, plain HTTP on loopback until E8.
 #[mvl::total]
-fn parse_server(value: &str) -> Result<LayerAddr, String> {
-    let origin = Origin::parse(value).map_err(|e| format!("--server: {e}"))?;
+fn parse_server(flag: &str, value: &str) -> Result<LayerAddr, String> {
+    let origin = Origin::parse(value).map_err(|e| format!("{flag}: {e}"))?;
     if origin.tls {
         return Err(format!(
-            "--server: https:// arrives with mTLS in E8; use http:// on loopback: {value}"
+            "{flag}: https:// arrives with mTLS in E8; use http:// on loopback: {value}"
         ));
     }
     Ok(LayerAddr {
@@ -43,14 +53,25 @@ fn parse_server(value: &str) -> Result<LayerAddr, String> {
 pub fn parse_options(args: &[String]) -> Result<Options, String> {
     let mut port = 7271;
     let mut server: Option<LayerAddr> = None;
+    let mut control: Option<LayerAddr> = None;
+    let mut upload_interval = Duration::from_secs(5);
     let mut offline = false;
     let mut awaiting: Option<&str> = None;
     for arg in args {
         match awaiting.take() {
             Some("--port") => port = arg.parse().map_err(|_| format!("invalid port: {arg}"))?,
-            Some(_) => server = Some(parse_server(arg)?),
+            Some("--server") => server = Some(parse_server("--server", arg)?),
+            Some("--control") => control = Some(parse_server("--control", arg)?),
+            Some(_) => {
+                let millis: u64 = arg
+                    .parse()
+                    .map_err(|_| format!("invalid --upload-interval-ms: {arg}"))?;
+                upload_interval = Duration::from_millis(millis.max(10));
+            }
             None => match arg.as_str() {
-                flag @ ("--port" | "--server") => awaiting = Some(flag),
+                flag @ ("--port" | "--server" | "--control" | "--upload-interval-ms") => {
+                    awaiting = Some(flag);
+                }
                 "--offline" => offline = true,
                 other => return Err(format!("unknown argument for proxy: {other}")),
             },
@@ -68,10 +89,18 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
         },
         (None, false) => return Err("--server URL is required (or --offline)".to_string()),
     };
+    // The server's control plane listens next to its data plane by default
+    // (7272 and 7273).
+    let control = control.unwrap_or_else(|| LayerAddr {
+        host: server.host.clone(),
+        port: server.port.saturating_add(1),
+    });
     Ok(Options {
         port,
         server,
         offline,
+        control,
+        upload_interval,
     })
 }
 
@@ -115,10 +144,19 @@ fn start(options: &Options) -> Result<(), String> {
             registry.name()
         );
     }
+    let served = ServedLog::new(
+        open_log(
+            "served",
+            SyncPolicy::BATCHED,
+            load_config()?.log_retention_days,
+        )?,
+        local_user(),
+    );
     let mut downstream =
         Downstream::in_front_of(options.server.clone(), public, limits.in_front().in_front())
             .with_store(store)
-            .with_guard(Guard::new(token));
+            .with_guard(Guard::new(token.clone()))
+            .with_served_log(served);
     if options.offline {
         let path = references_path()?;
         let references =
@@ -131,9 +169,10 @@ fn start(options: &Options) -> Result<(), String> {
         downstream = downstream.offline(references);
     } else {
         println!(
-            "  layers: 3 on :{port}, server http://{}:{}",
-            options.server.host, options.server.port
+            "  layers: 3 on :{port}, server http://{}:{}, control http://{}:{}",
+            options.server.host, options.server.port, options.control.host, options.control.port
         );
+        spawn_uplink(options.control.clone(), token, options.upload_interval)?;
     }
     let mode = if options.offline { " (offline)" } else { "" };
     serve_layer3(listener, limits, downstream, mode);

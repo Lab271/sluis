@@ -111,6 +111,33 @@ impl Sha512 {
 }
 
 /// Lower-case hex, without indexing into `bytes`.
+/// Lower-case hex of `bytes`.
+#[mvl::total]
+pub fn to_hex(bytes: &[u8]) -> String {
+    hex(bytes)
+}
+
+/// The bytes a hex string spells, or `None` for odd length or a non-hex digit.
+#[mvl::total]
+pub fn from_hex_bytes(text: &str) -> Option<Vec<u8>> {
+    if !text.is_ascii() {
+        return None;
+    }
+    let digits = text.as_bytes();
+    digits
+        .chunks(2)
+        .map(|pair| match pair {
+            [high, low] => {
+                let high = char::from(*high).to_digit(16)?;
+                let low = char::from(*low).to_digit(16)?;
+                u8::try_from(high.saturating_mul(16).saturating_add(low)).ok()
+            }
+            // An odd number of digits.
+            _ => None,
+        })
+        .collect()
+}
+
 #[mvl::total]
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()

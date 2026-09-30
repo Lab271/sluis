@@ -23,6 +23,12 @@ impl TempDir {
         TempDir(dir)
     }
 
+    /// A directory that already exists, cleaned up by whoever owns it: this
+    /// handle doesn't remove it.
+    pub fn adopt(dir: PathBuf) -> std::mem::ManuallyDrop<TempDir> {
+        std::mem::ManuallyDrop::new(TempDir(dir))
+    }
+
     pub fn path(&self) -> &Path {
         &self.0
     }

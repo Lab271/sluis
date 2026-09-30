@@ -24,10 +24,28 @@ pub(crate) fn ok<T, E: std::fmt::Debug>(r: Result<T, E>) -> T {
 
 /// Kills the child processes when the test ends, pass or fail: one for
 /// `sluis dev`, two (server, then proxy) in the split topology.
-pub(crate) struct Running(pub(crate) Vec<Child>);
+pub(crate) struct Running(
+    pub(crate) Vec<Child>,
+    pub(crate) Vec<Arc<Mutex<String>>>,
+    /// The sandboxes the processes run in, alive as long as they are.
+    pub(crate) Vec<XdgSandbox>,
+);
 
 impl Drop for Running {
     fn drop(&mut self) {
+        if std::thread::panicking() {
+            // A failing test says how its sluis processes were doing.
+            for (child, errors) in self.0.iter_mut().zip(&self.1) {
+                let status = child.try_wait();
+                let stderr = errors.lock().map(|e| e.clone()).unwrap_or_default();
+                if !matches!(status, Ok(None)) || !stderr.is_empty() {
+                    eprintln!(
+                        "sluis process {}: {status:?}, stderr:\n{stderr}",
+                        child.id()
+                    );
+                }
+            }
+        }
         // Proxy first, so it isn't left talking to a server that is gone.
         for child in self.0.iter_mut().rev() {
             if child.kill().is_ok() {
@@ -133,8 +151,20 @@ pub(crate) fn in_xdg_dirs(root: &Path, p: &Path) -> bool {
 
 /// A temporary `HOME` and XDG directories for a `sluis dev` process, so no
 /// test touches the real `~/.cache`. Removed on drop.
+#[derive(Clone)]
 pub(crate) struct XdgSandbox {
     pub(crate) root: PathBuf,
+    /// Removes the directory when the last clone goes: a `sluis` process
+    /// keeps its sandbox alive as long as it runs.
+    _remover: Arc<Remover>,
+}
+
+struct Remover(PathBuf);
+
+impl Drop for Remover {
+    fn drop(&mut self) {
+        if std::fs::remove_dir_all(&self.0).is_err() {}
+    }
 }
 
 impl XdgSandbox {
@@ -142,7 +172,10 @@ impl XdgSandbox {
         let root = ok(std::env::temp_dir().canonicalize()).join(unique(tag));
         ok(std::fs::create_dir_all(root.join("home")));
         install_test_token(&root.join("xdg-data"));
-        XdgSandbox { root }
+        XdgSandbox {
+            _remover: Arc::new(Remover(root.clone())),
+            root,
+        }
     }
 
     /// Env vars for `sluis dev`: `HOME` and every XDG variable inside the sandbox.
@@ -159,12 +192,6 @@ impl XdgSandbox {
     /// Where sluis's store lives in this sandbox.
     pub(crate) fn store(&self) -> PathBuf {
         self.root.join("xdg-cache").join("sluis")
-    }
-}
-
-impl Drop for XdgSandbox {
-    fn drop(&mut self) {
-        if std::fs::remove_dir_all(&self.root).is_err() {}
     }
 }
 
@@ -194,6 +221,16 @@ pub(crate) struct Spawned {
     pub(crate) running: Running,
     pub(crate) port: u16,
     pub(crate) log: Arc<Mutex<Vec<String>>>,
+}
+
+impl Spawned {
+    /// The sandbox this server or proxy runs in.
+    pub(crate) fn xdg(&self) -> &XdgSandbox {
+        match self.running.2.first() {
+            Some(xdg) => xdg,
+            None => unreachable!("this process was not started in a sandbox of its own"),
+        }
+    }
 }
 
 /// The port after `marker` in a startup line: `  layers: 3 on :P…` for
@@ -298,7 +335,7 @@ pub(crate) fn spawn_dev(mut command: Command) -> Spawned {
     let mut piped = spawn_piped(&mut command, LAYER3_MARKER, &log);
     let port = await_port(&mut piped, "sluis dev");
     Spawned {
-        running: Running(vec![piped.child]),
+        running: Running(vec![piped.child], vec![piped.errors], Vec::new()),
         port,
         log,
     }
@@ -354,19 +391,24 @@ fn spawn_split(dev: &Command, log: Arc<Mutex<Vec<String>>>) -> Spawned {
         })
         .collect();
     let mut children = Vec::new();
+    let mut errors = Vec::new();
     let mut server_port = None;
     if !offline {
-        let (child, port) = launch(&server_args, &envs, SERVER_MARKER, &log);
+        let (child, port, stderr) = launch(&server_args, &envs, SERVER_MARKER, &log);
         server_port = Some(port);
         children.push(child);
+        errors.push(stderr);
     }
-    let mut running = Running(children);
+    let mut running = Running(children, errors, Vec::new());
     if let Some(p) = server_port {
         proxy_args.push("--server".to_string());
         proxy_args.push(format!("http://127.0.0.1:{p}"));
+        proxy_args.push("--control".to_string());
+        proxy_args.push("http://127.0.0.1:1".to_string());
     }
-    let (child, port) = launch(&proxy_args, &envs, LAYER3_MARKER, &log);
+    let (child, port, proxy_errors) = launch(&proxy_args, &envs, LAYER3_MARKER, &log);
     running.0.push(child);
+    running.1.push(proxy_errors);
     Spawned { running, port, log }
 }
 
@@ -376,7 +418,7 @@ fn launch(
     envs: &[(String, Option<String>)],
     marker: &'static str,
     log: &Arc<Mutex<Vec<String>>>,
-) -> (Child, u16) {
+) -> (Child, u16, Arc<Mutex<String>>) {
     let mut command = Command::new(env!("CARGO_BIN_EXE_sluis"));
     command.args(args);
     for (key, value) in envs {
@@ -388,25 +430,36 @@ fn launch(
     let mut piped = spawn_piped(&mut command, marker, log);
     let what = format!("sluis {}", args.first().map_or("", String::as_str));
     let port = await_port(&mut piped, &what);
-    (piped.child, port)
+    (piped.child, port, piped.errors)
 }
 
 /// A `sluis server` on a free loopback port, in the sandbox `xdg`, with
 /// `extra` arguments (`--upstream …`).
 pub(crate) fn spawn_server(xdg: &XdgSandbox, extra: &[String]) -> Spawned {
+    spawn_server_at(xdg, 0, 0, extra)
+}
+
+/// [`spawn_server`] on given ports (0: any free one), so that a restarted
+/// server can be found where the first one was.
+pub(crate) fn spawn_server_at(
+    xdg: &XdgSandbox,
+    listen: u16,
+    control: u16,
+    extra: &[String],
+) -> Spawned {
     let mut args = vec![
         "server".to_string(),
         "--listen".to_string(),
-        "127.0.0.1:0".to_string(),
+        format!("127.0.0.1:{listen}"),
         "--control".to_string(),
-        "127.0.0.1:0".to_string(),
+        format!("127.0.0.1:{control}"),
     ];
     args.extend_from_slice(extra);
     let envs = sandbox_envs(xdg);
     let log: Arc<Mutex<Vec<String>>> = Arc::default();
-    let (child, port) = launch(&args, &envs, SERVER_MARKER, &log);
+    let (child, port, errors) = launch(&args, &envs, SERVER_MARKER, &log);
     Spawned {
-        running: Running(vec![child]),
+        running: Running(vec![child], vec![errors], vec![xdg.clone()]),
         port,
         log,
     }
@@ -421,13 +474,18 @@ pub(crate) fn spawn_proxy(xdg: &XdgSandbox, server_port: u16, extra: &[String]) 
         "0".to_string(),
         "--server".to_string(),
         format!("http://127.0.0.1:{server_port}"),
+        // Nothing listens here: a proxy must never upload to whatever server
+        // happens to sit at its server's port plus one. A test that wants the
+        // upload passes its own `--control` after this one.
+        "--control".to_string(),
+        "http://127.0.0.1:1".to_string(),
     ];
     args.extend_from_slice(extra);
     let envs = sandbox_envs(xdg);
     let log: Arc<Mutex<Vec<String>>> = Arc::default();
-    let (child, port) = launch(&args, &envs, LAYER3_MARKER, &log);
+    let (child, port, errors) = launch(&args, &envs, LAYER3_MARKER, &log);
     Spawned {
-        running: Running(vec![child]),
+        running: Running(vec![child], vec![errors], vec![xdg.clone()]),
         port,
         log,
     }

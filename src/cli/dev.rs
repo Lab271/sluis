@@ -3,17 +3,19 @@
 //! they use across machines; layer 3 listens on `--port` for package managers.
 
 use super::layers::{
-    fail, listen, local, open_token, references_path, serve_layer3, spawn_layers_1_and_2,
-    warn_plaintext,
+    fail, listen, load_config, local, local_user, open_log, open_token, references_path,
+    serve_layer3, spawn_layers_1_and_2, spawn_reverify, warn_plaintext,
 };
 use sluis_core::dirs;
 use sluis_core::downstream::Downstream;
 use sluis_core::guard::Guard;
 use sluis_core::http::Limits;
 use sluis_core::http::tls::TlsClient;
+use sluis_core::logs::SyncPolicy;
 use sluis_core::protocol::LayerAddr;
 use sluis_core::references::References;
 use sluis_core::registry::Registry;
+use sluis_core::servedlog::ServedLog;
 use sluis_core::store::Store;
 use sluis_core::upstream::{Origin, Upstream};
 
@@ -99,6 +101,16 @@ fn start(options: &Options) -> Result<(), String> {
         .fold(Upstream::public(tls, limits), |u, (r, o)| {
             u.with_origin(*r, o.clone())
         });
+    let config = load_config()?;
+    let upstream = upstream.with_log(open_log(
+        "upstream",
+        SyncPolicy::BATCHED,
+        config.log_retention_days,
+    )?);
+    let served = ServedLog::new(
+        open_log("served", SyncPolicy::BATCHED, config.log_retention_days)?,
+        local_user(),
+    );
 
     let token = open_token()?;
     let guard = Guard::new(token.clone());
@@ -143,11 +155,13 @@ fn start(options: &Options) -> Result<(), String> {
             "  layers: 3 on :{}, 2 on :{}, 1 on :{}",
             port, layer2_addr.port, layer1_addr.port
         );
-        spawn_layers_1_and_2(upstream, token, limits, layer1, layer2)?;
+        let book = spawn_layers_1_and_2(upstream, token, limits, layer1, layer2)?;
+        spawn_reverify(book, config);
         Downstream::in_front_of(layer2_addr, layer3_addr, gate_limits.in_front())
     }
     .with_store(store)
-    .with_guard(guard);
+    .with_guard(guard)
+    .with_served_log(served);
     if options.offline {
         let path = references_path()?;
         let references =

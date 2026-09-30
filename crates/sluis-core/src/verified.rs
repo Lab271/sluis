@@ -4,8 +4,10 @@
 //! [`into_served`] is the only way back out, for the store and the response
 //! writer. Serving or storing unverified bytes is a compile-time violation.
 //!
-//! The quarantine's `Released` label joins in E3; until then the gate
-//! releases everything it has verified.
+//! The quarantine's `Released` label (E3-S5) is layer 2's: [`release`] turns
+//! `Verified` bytes into `Released` ones, and needs a [`ReleasePermit`], which
+//! only the book of records grants, for an artifact whose signed record says
+//! `released`. The gate's response writer takes only `Released` bytes.
 
 use crate::hash::{Sha256, Sha512};
 use crate::model::NativeHash;
@@ -61,5 +63,41 @@ pub fn verify(bytes: Tainted<Vec<u8>>, native: &NativeHash) -> Result<VerifiedBy
 #[mvl::relabel(from = "Verified", to = "_", audit)]
 #[mvl::total]
 pub fn into_served(bytes: VerifiedBytes) -> Vec<u8> {
+    bytes.into_inner()
+}
+
+/// The label of verified bytes whose record says they may cross to layer 3.
+#[mvl::label]
+pub struct Released;
+
+/// Verified artifact bytes that may be served downward.
+pub type ReleasedBytes = Labeled<Released, Vec<u8>>;
+
+/// Proof that the book of records holds a trusted, released record for an
+/// artifact. It can't be made anywhere else.
+#[derive(Debug)]
+pub struct ReleasePermit(());
+
+impl ReleasePermit {
+    /// Only the book grants a permit.
+    #[mvl::total]
+    pub(crate) fn granted() -> ReleasePermit {
+        ReleasePermit(())
+    }
+}
+
+/// The only way bytes become `Released`: they're verified, and the record
+/// says the artifact is released.
+#[mvl::relabel(from = "Verified", to = "Released", audit)]
+#[mvl::total]
+pub fn release(bytes: VerifiedBytes, _permit: &ReleasePermit) -> ReleasedBytes {
+    Labeled::<Released, _>::new(bytes.into_inner())
+}
+
+/// Released bytes, handed to layer 2's response writer: the only place a
+/// `Released` label is removed.
+#[mvl::relabel(from = "Released", to = "_", audit)]
+#[mvl::total]
+pub fn into_response_body(bytes: ReleasedBytes) -> Vec<u8> {
     bytes.into_inner()
 }

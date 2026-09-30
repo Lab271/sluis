@@ -6,16 +6,21 @@ use crate::adversarial::{body, get};
 use crate::dev::{TEST_TOKEN, XdgSandbox, ok, spawn_proxy, spawn_server};
 use crate::split::upstream_args;
 use crate::upstream_server::{CARGO_CRATE, NPM_TARBALL, UpstreamServer, fixture};
+use sluis_core::book::Book;
 use sluis_core::downstream::Downstream;
 use sluis_core::gate::Gate;
 use sluis_core::guard::Guard;
 use sluis_core::http::Limits;
 use sluis_core::http::server::serve;
 use sluis_core::http::tls::TlsClient;
+use sluis_core::keys::ServerKey;
+use sluis_core::mirror::Mirror;
 use sluis_core::protocol::LayerAddr;
 use sluis_core::registry::Registry;
 use sluis_core::upstream::{Origin, Upstream};
 use std::net::TcpListener;
+use std::path::PathBuf;
+use std::sync::Arc;
 
 fn loopback(port: u16) -> LayerAddr {
     LayerAddr {
@@ -50,7 +55,11 @@ fn server_speaking(version: u32, upstream: &UpstreamServer) -> u16 {
             }
         })
     });
-    let gate = Gate::in_front_of(loopback(layer1_port), limits.in_front())
+    let dir = ok(std::env::temp_dir().canonicalize()).join(crate::dev::unique("protocol-book"));
+    let mirror = ok(Mirror::open(dir.clone()));
+    let key = ok(ServerKey::load_or_create(&dir.join("keys")));
+    let (book, _) = ok(Book::open(mirror, key, None));
+    let gate = Gate::in_front_of(loopback(layer1_port), limits.in_front(), Arc::new(book))
         .with_token(TEST_TOKEN.to_string())
         .with_protocol_version(version);
     let (gate_listener, gate_port) = listener();
@@ -123,7 +132,7 @@ fn two_behind_refused_with_upgrade_message() {
     let old_proxy = spawn_proxy(&XdgSandbox::new("protocol-two-behind"), new_server, &[]);
     for (path, _) in ARTIFACTS {
         let r = get(old_proxy.port, path);
-        assert_eq!(r.status, 400, "{path}");
+        assert_eq!(r.status, 400, "{path}: {}", body(&r));
         let text = body(&r);
         assert!(
             text.contains("speaks Sluis-Protocol: 3") && text.contains("the request says 1"),
@@ -142,7 +151,7 @@ fn two_behind_refused_with_upgrade_message() {
     let new_proxy = proxy_speaking(3, old_server.port);
     for (path, _) in ARTIFACTS {
         let r = get(new_proxy, path);
-        assert_eq!(r.status, 400, "{path}");
+        assert_eq!(r.status, 400, "{path}: {}", body(&r));
         let text = body(&r);
         assert!(
             text.contains("speaks Sluis-Protocol: 1") && text.contains("the request says 3"),
@@ -158,4 +167,83 @@ fn two_behind_refused_with_upgrade_message() {
         0,
         "a refused pair fetches nothing"
     );
+}
+
+/// A control plane in this process speaking protocol `version`, storing
+/// under `dir`. Returns its port.
+fn control_plane_speaking(version: u32, dir: PathBuf) -> u16 {
+    use sluis_core::control::ControlPlane;
+    use sluis_core::http::server::serve_requests;
+    let plane = ok(ControlPlane::open(dir)).with_protocol_version(version);
+    let (control_listener, port) = listener();
+    std::thread::spawn(move || {
+        serve_requests(control_listener, Limits::control(), move |req| {
+            plane.handle(req)
+        })
+    });
+    port
+}
+
+fn read_lines(path: &std::path::Path) -> usize {
+    std::fs::read_to_string(path).map_or(0, |t| t.lines().count())
+}
+
+/// Fetches, snapshot polls and the audit-log upload (spec 002, Req 18): a
+/// proxy one version behind a server uploads its log; two behind, it doesn't,
+/// and keeps what it has for when the server is upgraded.
+#[test]
+fn adjacent_versions_upload_the_audit_log_and_two_behind_wait() {
+    use std::time::{Duration, Instant};
+    let upstream = UpstreamServer::start();
+    let server = spawn_server(
+        &XdgSandbox::new("protocol-upload-server"),
+        &upstream_args(&upstream),
+    );
+
+    for (version, expect_lines) in [(2, true), (3, false)] {
+        let control_dir =
+            ok(std::env::temp_dir().canonicalize()).join(crate::dev::unique("protocol-control"));
+        let control = control_plane_speaking(version, control_dir.clone());
+        let proxy_xdg = XdgSandbox::new("protocol-upload-proxy");
+        let proxy = spawn_proxy(
+            &proxy_xdg,
+            server.port,
+            &[
+                "--control".to_string(),
+                format!("http://127.0.0.1:{control}"),
+                "--upload-interval-ms".to_string(),
+                "100".to_string(),
+            ],
+        );
+        for (path, _) in ARTIFACTS {
+            assert_eq!(get(proxy.port, path).status, 200, "{path}");
+        }
+        let received = control_dir.join("served.jsonl");
+        let started = Instant::now();
+        while started.elapsed() < Duration::from_secs(3) {
+            if read_lines(&received) >= 2 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        if expect_lines {
+            assert_eq!(
+                read_lines(&received),
+                2,
+                "one version apart: the log arrives"
+            );
+        } else {
+            assert_eq!(read_lines(&received), 0, "two versions apart: refused");
+            // Nothing was skipped: the position is still the start, and the
+            // lines are still in the local log for later.
+            let state = ok(std::fs::read_to_string(
+                proxy_xdg.root.join("xdg-state/sluis/log/served.upload"),
+            ));
+            assert!(state.contains("\"offset\":0"), "{state}");
+            assert_eq!(
+                read_lines(&proxy_xdg.root.join("xdg-state/sluis/log/served.jsonl")),
+                2
+            );
+        }
+    }
 }

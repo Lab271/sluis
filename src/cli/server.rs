@@ -4,12 +4,14 @@
 //! over loopback until E8.
 
 use super::layers::{
-    fail, listen, local, open_token, spawn_control_plane, spawn_layers_1_and_2, warn_plaintext,
+    fail, listen, load_config, local, open_log, open_token, spawn_control_plane,
+    spawn_layers_1_and_2, spawn_reverify, warn_plaintext,
 };
 use sluis_core::control::ControlPlane;
 use sluis_core::dirs;
 use sluis_core::http::Limits;
 use sluis_core::http::tls::TlsClient;
+use sluis_core::logs::SyncPolicy;
 use sluis_core::registry::Registry;
 use sluis_core::upstream::{Origin, Upstream};
 
@@ -79,6 +81,12 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
 #[mvl::partial]
 #[mvl::effect(Console)]
 pub fn command(args: &[String]) -> i32 {
+    // `sluis server recall|block|release|verify …` works on the records.
+    if let Some(action @ ("recall" | "block" | "release" | "verify")) =
+        args.first().map(String::as_str)
+    {
+        return super::records::command(action, args.get(1..).unwrap_or(&[]));
+    }
     let mut stderr = std::io::stderr();
     let options = match parse_options(args) {
         Ok(o) => o,
@@ -94,6 +102,7 @@ pub fn command(args: &[String]) -> i32 {
 #[mvl::effect(Console)]
 fn start(options: &Options) -> Result<(), String> {
     warn_plaintext("sluis server", &options.origins);
+    let config = load_config()?;
     let limits = Limits::standard();
     let tls = TlsClient::with_mozilla_roots()?;
     let upstream = options
@@ -101,7 +110,12 @@ fn start(options: &Options) -> Result<(), String> {
         .iter()
         .fold(Upstream::public(tls, limits), |u, (r, o)| {
             u.with_origin(*r, o.clone())
-        });
+        })
+        .with_log(open_log(
+            "upstream",
+            SyncPolicy::BATCHED,
+            config.log_retention_days,
+        )?);
     let token = open_token()?;
     let layer2 = listen(&options.listen.0, options.listen.1)?;
     let layer2_addr = local(&layer2)?;
@@ -133,7 +147,8 @@ fn start(options: &Options) -> Result<(), String> {
         layer2_addr.host, layer2_addr.port, layer1_addr.port
     );
     spawn_control_plane(control, token.clone(), plane);
-    spawn_layers_1_and_2(upstream, token, limits, layer1, layer2)?;
+    let book = spawn_layers_1_and_2(upstream, token, limits, layer1, layer2)?;
+    spawn_reverify(book, config);
     // The layers run in their own threads; this one only keeps the process up.
     loop {
         std::thread::park();

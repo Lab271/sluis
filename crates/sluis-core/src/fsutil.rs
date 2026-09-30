@@ -52,7 +52,9 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
 }
 
 /// A temp file name next to `path`, in the same directory so the rename stays
-/// on one filesystem. It starts with `.tmp-`, which no reader treats as data.
+/// on one filesystem. It starts with a dot and ends in `.tmp-<pid>-<n>`, so
+/// nothing that lists a directory for `*.cdx.json` or `*.jsonl` takes it for
+/// data.
 #[mvl::partial]
 fn sibling_temp(path: &Path) -> io::Result<PathBuf> {
     let name = path
@@ -60,7 +62,7 @@ fn sibling_temp(path: &Path) -> io::Result<PathBuf> {
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no file name"))?
         .to_string_lossy();
     let n = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-    Ok(path.with_file_name(format!(".tmp-{}-{n}-{name}", std::process::id())))
+    Ok(path.with_file_name(format!(".{name}.tmp-{}-{n}", std::process::id())))
 }
 
 #[mvl::partial]
@@ -88,4 +90,11 @@ pub fn open_append(path: &Path) -> io::Result<File> {
         .create(true)
         .mode(0o600)
         .open(path)
+}
+
+/// Whether a file name is a leftover of [`write_atomic`]: a write that didn't
+/// finish. Safe to delete, never data.
+#[mvl::total]
+pub fn is_temp_name(name: &str) -> bool {
+    name.starts_with('.') && name.contains(".tmp-")
 }

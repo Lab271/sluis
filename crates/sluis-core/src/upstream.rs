@@ -3,11 +3,15 @@
 //! registry-specific mapping arrives with the adapters (E1-S4, E1-S5), and
 //! the mirror, retention and kill switch in E3 and E4.
 
+use crate::hash::Sha256;
 use crate::http::Limits;
+use crate::http::client::FetchError;
 use crate::http::client::Pool;
 use crate::http::request::RequestHead;
 use crate::http::response::Response;
 use crate::http::tls::TlsClient;
+use crate::json::Value;
+use crate::logs::JsonlLog;
 use crate::mirror::{Entry, Kind, Mirror};
 use crate::protocol::{
     PROTOCOL_HEADER, PROTOCOL_VERSION, check_version_as, pass_back, registry_headers, require_get,
@@ -18,6 +22,7 @@ use crate::registry::cargo;
 use crate::registry::npm;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 /// The header on a response from layer 1 that says how the mirror answered:
 /// `miss` (fetched now), `hit` (kept earlier), `revalidated` (upstream said
@@ -25,6 +30,10 @@ use std::sync::{Arc, Mutex};
 /// `removed` (upstream stopped serving it; the kept copy is served). Never
 /// forwarded to a package manager.
 pub const MIRROR_HEADER: &str = "Sluis-Mirror";
+
+/// The header on a response from layer 1 that names the URL the bytes came
+/// from, for the artifact's record. Never forwarded to a package manager.
+pub const UPSTREAM_URL_HEADER: &str = "Sluis-Upstream-Url";
 
 /// The header on a response served from the mirror after upstream stopped
 /// serving the path: the status upstream answered with. Layer 1's log flags
@@ -134,6 +143,8 @@ pub struct Upstream {
     pool: Pool,
     /// What has been fetched, kept for the next request (E3-S4).
     mirror: Option<Mirror>,
+    /// `upstream.jsonl`: one line per fetch from a registry (E3-S8).
+    log: Option<Arc<JsonlLog>>,
     /// One fetch per artifact at a time: the second request waits for the
     /// first and finds it in the mirror.
     inflight: Arc<Mutex<HashMap<String, Arc<Mutex<()>>>>>,
@@ -154,6 +165,7 @@ impl Upstream {
             protocol: PROTOCOL_VERSION,
             pool: Pool::empty(),
             mirror: None,
+            log: None,
             inflight: Arc::new(Mutex::new(HashMap::new())),
         }
     }
@@ -163,6 +175,15 @@ impl Upstream {
     pub fn with_mirror(self, mirror: Mirror) -> Upstream {
         Upstream {
             mirror: Some(mirror),
+            ..self
+        }
+    }
+
+    /// The same layer, logging every fetch from a registry to `log`.
+    #[mvl::total]
+    pub fn with_log(self, log: Arc<JsonlLog>) -> Upstream {
+        Upstream {
+            log: Some(log),
             ..self
         }
     }
@@ -321,7 +342,7 @@ impl Upstream {
         if response.status != 200 {
             return self.pass_on(response);
         }
-        let entry = entry_of(&response);
+        let entry = entry_of(&response, format!("{}{path}", origin.url()));
         match mirror.put(Kind::Artifact, registry, key, &entry) {
             Ok(_) => self.answer_from_mirror(entry, "miss"),
             // The bytes are good even if the disk isn't: serve them.
@@ -358,7 +379,7 @@ impl Upstream {
         }
         match self.fetch_raw(registry, origin, path, &headers) {
             Ok(response) if response.status == 200 => {
-                let entry = entry_of(&response);
+                let entry = entry_of(&response, format!("{}{path}", origin.url()));
                 match mirror.put(Kind::Metadata, registry, &key, &entry) {
                     Ok(_) => self.answer_from_mirror(entry, "miss"),
                     Err(_) => self.pass_on(response),
@@ -410,6 +431,9 @@ impl Upstream {
                 headers.push((name.to_string(), value.clone()));
             }
         }
+        if let Some(url) = &entry.upstream_url {
+            headers.push((UPSTREAM_URL_HEADER.to_string(), url.clone()));
+        }
         headers.push((PROTOCOL_HEADER.to_string(), self.protocol.to_string()));
         headers.push((MIRROR_HEADER.to_string(), how.to_string()));
         Response {
@@ -441,10 +465,12 @@ impl Upstream {
         headers: &[(String, String)],
     ) -> Result<Response, Response> {
         let tls = origin.tls.then_some(&self.tls);
-        match self
+        let started = Instant::now();
+        let result = self
             .pool
-            .get(tls, &origin.host, origin.port, path, headers, &self.limits)
-        {
+            .get(tls, &origin.host, origin.port, path, headers, &self.limits);
+        self.log_fetch(origin, path, &result, started.elapsed());
+        match result {
             Ok(response) if response.status >= 500 => Err(Refusal::upstream_error(
                 "sluis upstream",
                 &format!("the {} registry", registry.name()),
@@ -464,6 +490,54 @@ impl Upstream {
         }
     }
 
+    /// One line in `upstream.jsonl` for a fetch from a registry: the URL, the
+    /// status, the bytes and their hash, how long it took. A fetch that
+    /// failed says why instead. Never a header, so never a credential.
+    #[mvl::partial]
+    #[mvl::effect(Fs)]
+    fn log_fetch(
+        &self,
+        origin: &Origin,
+        path: &str,
+        result: &Result<Response, FetchError>,
+        took: Duration,
+    ) {
+        let Some(log) = &self.log else {
+            return;
+        };
+        let text = |s: String| Value::String(s);
+        let mut fields = vec![
+            ("event".to_string(), text("fetch".to_string())),
+            ("url".to_string(), text(format!("{}{path}", origin.url()))),
+        ];
+        match result {
+            Ok(response) => {
+                fields.push((
+                    "status".to_string(),
+                    Value::Number(f64::from(response.status)),
+                ));
+                fields.push((
+                    "bytes".to_string(),
+                    Value::Number(response.body.len() as f64),
+                ));
+                if response.status == 200 {
+                    fields.push((
+                        "sha256".to_string(),
+                        text(Sha256::of(&response.body).hex().to_string()),
+                    ));
+                }
+            }
+            Err(e) => fields.push(("error".to_string(), text(format!("{e:?}")))),
+        }
+        fields.push((
+            "duration-ms".to_string(),
+            Value::Number(took.as_millis() as f64),
+        ));
+        match log.append(fields) {
+            Ok(()) | Err(_) => {}
+        }
+    }
+
     /// The lock for one path: requests for it take turns.
     #[mvl::partial]
     fn path_lock(&self, key: &str) -> Arc<Mutex<()>> {
@@ -477,15 +551,16 @@ impl Upstream {
     }
 }
 
-/// What the mirror keeps of a `200`.
+/// What the mirror keeps of a `200` fetched from `url`.
 #[mvl::total]
-fn entry_of(response: &Response) -> Entry {
+fn entry_of(response: &Response, url: String) -> Entry {
     let header = |name: &str| response.header(name).map(str::to_string);
     Entry {
         body: response.body.clone(),
         content_type: header("content-type"),
         etag: header("etag"),
         last_modified: header("last-modified"),
+        upstream_url: Some(url),
         removed_upstream: None,
     }
 }

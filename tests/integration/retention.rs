@@ -124,3 +124,114 @@ fn an_unchanged_registry_costs_a_revalidation_not_a_download() {
     }
     assert_eq!(upstream.requests(CARGO_CRATE), 1);
 }
+
+/// Recall overrides retention (E3-S4): a recalled or blocked artifact stays
+/// on disk and is never served, with a refusal that says why.
+#[test]
+fn recalled_kept_never_served() {
+    use crate::record::{
+        CRATE_PURL, TARBALL_PURL, data, gate_get, read_record, record_of, sidecars, sluis, text,
+    };
+    use sluis_core::record::State;
+
+    let upstream = UpstreamServer::start();
+    let server_xdg = XdgSandbox::new("recall-server");
+    let server = spawn_server(&server_xdg, &upstream_args(&upstream));
+    let first = spawn_proxy(&XdgSandbox::new("recall-first"), server.port, &[]);
+    for path in [CRATE, TARBALL, INDEX, PACKUMENT] {
+        assert_eq!(get(first.port, path).status, 200, "{path}");
+    }
+    let digest = record_of(&server_xdg, CRATE_PURL)
+        .sluis_sha256
+        .unwrap_or_else(|| unreachable!("no hash"));
+    let blob = data(&server_xdg)
+        .join("store/sha256")
+        .join(&digest.hex()[..2])
+        .join(digest.hex());
+    assert!(blob.exists());
+
+    let out = sluis(
+        &server_xdg,
+        &[
+            "server",
+            "recall",
+            CRATE_PURL,
+            "--reason",
+            "malware advisory MAL-2026-1",
+        ],
+    );
+    assert!(out.status.success(), "{}", text(&out));
+    let out = sluis(&server_xdg, &["server", "block", TARBALL_PURL]);
+    assert!(out.status.success(), "{}", text(&out));
+
+    // Kept: the bytes and the records are still there.
+    assert_eq!(ok(fs::read(&blob)), fixture(CARGO_CRATE));
+    assert_eq!(record_of(&server_xdg, CRATE_PURL).state, State::Recalled);
+    assert_eq!(record_of(&server_xdg, TARBALL_PURL).state, State::Blocked);
+    let records: Vec<_> = sidecars(&server_xdg)
+        .iter()
+        .map(|p| read_record(&server_xdg, p))
+        .collect();
+    assert_eq!(records.len(), 2, "both records verify: {records:?}");
+
+    // Never served, with the reason, to a machine that asks now...
+    let second = spawn_proxy(&XdgSandbox::new("recall-second"), server.port, &[]);
+    let recalled = get(second.port, CRATE);
+    assert_eq!(recalled.status, 403, "{}", body(&recalled));
+    assert!(body(&recalled).contains("recalled"), "{}", body(&recalled));
+    assert!(
+        body(&recalled).contains("malware advisory MAL-2026-1"),
+        "{}",
+        body(&recalled)
+    );
+    let blocked = get(second.port, TARBALL);
+    assert_eq!(blocked.status, 403);
+    assert!(body(&blocked).contains("blocked"), "{}", body(&blocked));
+    // ...to the gate itself...
+    assert_eq!(gate_get(server.port, CRATE).status, 403);
+    // ...and no longer listed in the metadata that is served.
+    let index = get(second.port, INDEX);
+    assert!(index.body.is_empty(), "{}", body(&index));
+    assert!(!body(&get(second.port, PACKUMENT)).contains("2.1.3"));
+    // The registry was never asked again.
+    assert_eq!(upstream.requests(CARGO_CRATE), 1);
+
+    // An administrator can release it again.
+    let out = sluis(&server_xdg, &["server", "release", CRATE_PURL]);
+    assert!(out.status.success(), "{}", text(&out));
+    assert_eq!(get(second.port, CRATE).status, 200);
+    assert_eq!(get(second.port, INDEX).status, 200);
+    assert!(!get(second.port, INDEX).body.is_empty());
+}
+
+#[test]
+fn record_commands_explain_what_went_wrong() {
+    use crate::record::{sluis, text};
+    let upstream = UpstreamServer::start();
+    let xdg = XdgSandbox::new("recall-errors");
+    let _server = spawn_server(&xdg, &upstream_args(&upstream));
+    for (args, code, contains) in [
+        (&["server", "recall"][..], 2, "usage"),
+        (&["server", "recall", "not-a-purl"], 2, "package URL"),
+        (
+            &["server", "recall", "pkg:cargo/never-fetched@1.0.0"],
+            1,
+            "no record",
+        ),
+        (
+            &["server", "recall", "pkg:cargo/x@1", "--bogus"],
+            2,
+            "unexpected argument",
+        ),
+        (
+            &["server", "recall", "pkg:cargo/x@1", "--reason"],
+            2,
+            "needs a value",
+        ),
+        (&["server", "verify", "extra"], 2, "unexpected argument"),
+    ] {
+        let out = sluis(&xdg, args);
+        assert_eq!(out.status.code(), Some(code), "{args:?}: {}", text(&out));
+        assert!(text(&out).contains(contains), "{args:?}: {}", text(&out));
+    }
+}

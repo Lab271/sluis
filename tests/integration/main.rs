@@ -5,6 +5,7 @@
 
 mod adversarial;
 mod audit;
+mod audit_log;
 mod cache;
 mod cargo;
 mod cli;
@@ -15,6 +16,8 @@ mod listeners;
 mod npm;
 mod offline;
 mod protocol;
+mod quarantine;
+mod record;
 mod retention;
 mod setup;
 mod split;
