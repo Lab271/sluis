@@ -3,7 +3,7 @@
 
 use sluis_core::http::Limits;
 use sluis_core::http::chunked::decode_chunked;
-use sluis_core::http::client::{FetchError, fetch};
+use sluis_core::http::client::{FetchError, fetch, fetch_plain, post_json};
 use sluis_core::http::request::{HeadError, parse_request_head, read_request_head};
 use sluis_core::http::response::{Response, parse_status_line, read_response, write_response};
 use sluis_core::http::server::{serve, text};
@@ -341,4 +341,58 @@ fn each_layer_in_front_waits_longer_than_the_one_behind() {
         ),
         "only the waiting changes"
     );
+}
+
+#[test]
+fn chunked_decoding_rejects_truncated_and_oversized_framing() {
+    let eof = decode_chunked(&mut Cursor::new(&b""[..]), 1024);
+    assert_eq!(
+        eof.map_err(|e| e.kind()),
+        Err(std::io::ErrorKind::UnexpectedEof)
+    );
+    let long_trailer = format!("0\r\n{}\r\n\r\n", "x".repeat(4096));
+    assert!(decode_chunked(&mut Cursor::new(long_trailer.into_bytes()), 1024).is_err());
+}
+
+#[test]
+fn a_tls_session_needs_a_valid_server_name() {
+    let tls = ok(TlsClient::with_mozilla_roots());
+    let sock = ok(TcpListener::bind("127.0.0.1:0"));
+    let stream = ok(TcpStream::connect(ok(sock.local_addr())));
+    assert!(tls.connect("not a host name!", stream).is_err());
+}
+
+#[test]
+fn a_post_to_a_closed_port_fails_to_connect() {
+    let port = ok(ok(TcpListener::bind("127.0.0.1:0")).local_addr()).port();
+    let tls = ok(TlsClient::with_mozilla_roots());
+    let result = post_json(&tls, "127.0.0.1", port, "/q", b"{}", &Limits::standard());
+    assert!(
+        matches!(result, Err(FetchError::Connect(_))),
+        "got {result:?}"
+    );
+}
+
+#[test]
+fn a_peer_that_trickles_bytes_hits_the_overall_deadline() {
+    let listener = ok(TcpListener::bind("127.0.0.1:0"));
+    let port = ok(listener.local_addr()).port();
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            // One header byte at a time, each inside the I/O timeout.
+            for byte in b"HTTP/1.1 200 OK\r\nX-Slow: yes\r\nX-Slower: yes\r\n".iter() {
+                if stream.write_all(&[*byte]).is_err() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(40));
+            }
+        }
+    });
+    let limits = Limits {
+        io_timeout: Duration::from_millis(400),
+        total_timeout: Duration::from_millis(300),
+        ..Limits::standard()
+    };
+    let result = fetch_plain("127.0.0.1", port, "/", &[], &limits);
+    assert!(result.is_err(), "got {result:?}");
 }

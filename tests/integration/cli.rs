@@ -27,3 +27,95 @@ fn an_unknown_command_fails_with_usage() {
     assert_eq!(out.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&out.stderr).contains("unknown command `frobnicate`"));
 }
+
+#[test]
+fn help_prints_usage() {
+    for arg in ["help", "--help", "-h"] {
+        let out = sluis(&[arg]);
+        assert!(out.status.success(), "{arg}");
+        assert!(String::from_utf8_lossy(&out.stdout).contains("prefetch"));
+    }
+    assert!(sluis(&[]).status.success());
+}
+
+/// `sluis prefetch ARGS` with `HOME` and the XDG directories in an empty
+/// directory of its own, so there's no token and no state.
+fn prefetch(tag: &str, args: &[&str], setup: impl FnOnce(&std::path::Path)) -> (i32, String) {
+    let root = std::env::temp_dir().join(format!("sluis-cli-{tag}-{}", std::process::id()));
+    if std::fs::create_dir_all(&root).is_err() {
+        unreachable!("cannot create {}", root.display());
+    }
+    setup(&root);
+    let out = match Command::new(env!("CARGO_BIN_EXE_sluis"))
+        .arg("prefetch")
+        .args(args)
+        .current_dir(&root)
+        .env("HOME", &root)
+        .env("XDG_DATA_HOME", root.join("data"))
+        .env("XDG_STATE_HOME", root.join("state"))
+        .output()
+    {
+        Ok(out) => out,
+        Err(e) => unreachable!("cannot run the sluis binary: {e}"),
+    };
+    match std::fs::remove_dir_all(&root) {
+        Ok(()) | Err(_) => {}
+    }
+    (
+        out.status.code().unwrap_or(-1),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+#[test]
+fn prefetch_refuses_bad_arguments() {
+    for (args, message) in [
+        (&["--bogus"][..], "unknown argument for prefetch: --bogus"),
+        (&["a", "b"][..], "takes one project directory"),
+        (&["--port"][..], "--port needs a value"),
+        (&["--port", "nope"][..], "invalid port: nope"),
+    ] {
+        let (code, stderr) = prefetch("args", args, |_| {});
+        assert_eq!(code, 2, "{args:?}");
+        assert!(stderr.contains(message), "{args:?}: {stderr}");
+    }
+}
+
+#[test]
+fn prefetch_explains_what_is_missing() {
+    let (code, stderr) = prefetch("empty", &["nothing"], |root| {
+        if std::fs::create_dir_all(root.join("nothing")).is_err() {
+            unreachable!("cannot create the project directory");
+        }
+    });
+    assert_eq!(code, 1);
+    assert!(
+        stderr.contains("no Cargo.lock or package-lock.json"),
+        "{stderr}"
+    );
+
+    // A lockfile with a registry package, but no token: start `sluis dev` first.
+    let lock = "version = 3\n\n[[package]]\nname = \"itoa\"\nversion = \"1.0.11\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"49f1f14873335454500d59611f1cf4a4b0f786f9ac11f4312a78e4cf2566695b\"\n";
+    let (code, stderr) = prefetch("token", &["project"], |root| {
+        let project = root.join("project");
+        if std::fs::create_dir_all(&project).is_err()
+            || std::fs::write(project.join("Cargo.lock"), lock).is_err()
+        {
+            unreachable!("cannot write the lockfile");
+        }
+    });
+    assert_eq!(code, 1);
+    assert!(stderr.contains("no sluis token"), "{stderr}");
+
+    // A lockfile that doesn't parse.
+    let (code, stderr) = prefetch("broken", &["project"], |root| {
+        let project = root.join("project");
+        if std::fs::create_dir_all(&project).is_err()
+            || std::fs::write(project.join("package-lock.json"), "{").is_err()
+        {
+            unreachable!("cannot write the lockfile");
+        }
+    });
+    assert_eq!(code, 1);
+    assert!(stderr.contains("package-lock.json"), "{stderr}");
+}
