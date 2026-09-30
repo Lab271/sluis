@@ -11,11 +11,13 @@
 //! that is held, recalled or blocked doesn't appear in the index file or
 //! packument, and the ETag changes with the set.
 //!
-//! The release rule in E3 is integrity only; E4 adds the delay rule,
-//! exclusions and advisories as further conditions.
+//! Integrity is the first release condition; the security baseline
+//! ([`crate::policy::baseline`], E4) is the second, applied both to an
+//! artifact about to be released and to every version the metadata lists.
 
 use crate::book::{Book, Draft, Id, Standing};
-use crate::facts::FactsMap;
+use crate::clock::now_unix;
+use crate::facts::{self, FactsMap};
 use crate::filter::{cargo_index, etag_for, npm_packument};
 use crate::guard::with_authorization;
 use crate::hash::Sha256;
@@ -24,6 +26,8 @@ use crate::http::client::fetch_plain;
 use crate::http::request::RequestHead;
 use crate::http::response::Response;
 use crate::model::NativeHash;
+use crate::policy::Policy;
+use crate::policy::baseline::{self, Candidate, Verdict};
 use crate::protocol::{
     LayerAddr, PROTOCOL_VERSION, check_version_as, forward_headers_as, pass_back, require_get,
 };
@@ -54,6 +58,9 @@ pub struct Gate {
     protocol: u32,
     /// The signed records: what is released, held, recalled or blocked.
     book: Arc<Book>,
+    /// The security baseline (spec 002, Req 3).
+    policy: Arc<Policy>,
+    clock: fn() -> i64,
 }
 
 impl Gate {
@@ -69,7 +76,24 @@ impl Gate {
             token: None,
             protocol: PROTOCOL_VERSION,
             book,
+            policy: Arc::new(Policy::default()),
+            clock: now_unix,
         }
+    }
+
+    /// The same gate, enforcing `policy` as its baseline.
+    #[mvl::total]
+    pub fn with_policy(self, policy: Policy) -> Gate {
+        Gate {
+            policy: Arc::new(policy),
+            ..self
+        }
+    }
+
+    /// The same gate with another clock, for tests.
+    #[mvl::total]
+    pub fn with_clock(self, clock: fn() -> i64) -> Gate {
+        Gate { clock, ..self }
     }
 
     /// The same gate, presenting `token` to layer 1, which requires it.
@@ -248,6 +272,9 @@ impl Gate {
         }
         match verify_artifact("sluis gate", key, Some(&native), body) {
             Ok(bytes) => {
+                if let Some(refusal) = self.judged(registry, key, &id, &native, &sluis_hash, &url) {
+                    return refusal;
+                }
                 let headers = pass_back(Response {
                     status,
                     reason: reason.clone(),
@@ -353,6 +380,80 @@ impl Gate {
         }
     }
 
+    /// The baseline's verdict on verified bytes about to be released: `None`
+    /// to release them, else the refusal, with the record saying why they
+    /// are held or blocked.
+    #[mvl::partial]
+    fn judged(
+        &self,
+        registry: Registry,
+        key: &ArtifactKey,
+        id: &Id,
+        native: &NativeHash,
+        sluis_hash: &Sha256,
+        url: &str,
+    ) -> Option<Response> {
+        let facts = self.facts.get(key);
+        let first_seen = self.book.record(id).map(|r| r.first_seen);
+        let candidate = Candidate {
+            registry,
+            package: id.1.clone(),
+            version: id.2.clone(),
+            published_at: facts.published_at,
+            first_seen,
+        };
+        let (state, held) = match baseline::judge(&self.policy, &candidate, (self.clock)()) {
+            Verdict::Release => return None,
+            Verdict::Hold(held) => (State::Quarantined, held),
+            Verdict::Block(held) => (State::Blocked, held),
+        };
+        let draft = Draft {
+            sluis_sha256: Some(sluis_hash.clone()),
+            native: native.clone(),
+            upstream_url: url.to_string(),
+            published_at: facts.published_at,
+            licence: facts.licence,
+            state,
+            reason: format!("policy: {}", held.reason),
+        };
+        // Written only on a change, so a held artifact asked for again
+        // doesn't rewrite its record every time.
+        let unchanged = self
+            .book
+            .record(id)
+            .is_some_and(|r| r.state == state && r.reason == draft.reason);
+        if !unchanged {
+            match self.book.write(id, draft) {
+                Ok(_) | Err(_) => {}
+            }
+        }
+        Some(
+            Refusal::withheld("sluis gate", &describe(key), state.name(), &held.reason)
+                .into_response_for(Some(registry)),
+        )
+    }
+
+    /// The versions a metadata body lists that the baseline doesn't release.
+    #[mvl::total]
+    fn refused_by_baseline(&self, registry: Registry, package: &str, body: &[u8]) -> Vec<String> {
+        let now = (self.clock)();
+        facts::versions(registry, body)
+            .into_iter()
+            .filter(|(version, facts)| {
+                let id = (registry, package.to_string(), version.clone());
+                let candidate = Candidate {
+                    registry,
+                    package: package.to_string(),
+                    version: version.clone(),
+                    published_at: facts.published_at,
+                    first_seen: self.book.record(&id).map(|r| r.first_seen),
+                };
+                !baseline::judge(&self.policy, &candidate, now).released()
+            })
+            .map(|(version, _)| version)
+            .collect()
+    }
+
     /// An artifact that failed verification: its bytes leave the mirror, and
     /// the book records it as held in quarantine, with the incident.
     #[mvl::partial]
@@ -411,7 +512,10 @@ impl Gate {
             return response;
         };
         self.book.refresh_package(registry, &package);
-        let held = self.book.held(registry, &package);
+        let mut held = self.book.held(registry, &package);
+        held.extend(self.refused_by_baseline(registry, &package, &response.body));
+        held.sort();
+        held.dedup();
         let body = if held.is_empty() {
             response.body.clone()
         } else {

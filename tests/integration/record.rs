@@ -110,9 +110,16 @@ pub(crate) struct Stack {
 
 impl Stack {
     pub(crate) fn start(tag: &str) -> Stack {
+        Stack::start_with(tag, &[])
+    }
+
+    /// [`Stack::start`] with extra `sluis server` arguments, such as `--policy`.
+    pub(crate) fn start_with(tag: &str, extra: &[String]) -> Stack {
         let upstream = UpstreamServer::start();
         let xdg = XdgSandbox::new(&format!("{tag}-server"));
-        let server = spawn_server(&xdg, &upstream_args(&upstream));
+        let mut args = upstream_args(&upstream);
+        args.extend_from_slice(extra);
+        let server = spawn_server(&xdg, &args);
         Stack {
             upstream,
             xdg,

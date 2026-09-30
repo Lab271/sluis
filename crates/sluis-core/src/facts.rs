@@ -49,7 +49,13 @@ impl FactsMap {
                 _ => Vec::new(),
             },
             Registry::Npm => npm::packument_name(rest)
-                .map(|package| vec![(package, npm_facts(body))])
+                .map(|package| {
+                    let files = npm_facts(body)
+                        .into_iter()
+                        .map(|(version, facts)| (npm::tarball_file(&package, &version), facts))
+                        .collect();
+                    vec![(package, files)]
+                })
                 .unwrap_or_default(),
         };
         let Ok(mut map) = self.0.lock() else {
@@ -63,7 +69,17 @@ impl FactsMap {
     }
 }
 
-/// `(artifact key part, facts)` for every version in a sparse index file. The
+/// Every version a metadata body (an index file or a packument) lists, with
+/// its facts: what the gate judges before it serves the metadata (E4-S1).
+#[mvl::total]
+pub fn versions(registry: Registry, body: &[u8]) -> Vec<(String, Facts)> {
+    match registry {
+        Registry::Cargo => cargo_facts(body),
+        Registry::Npm => npm_facts(body),
+    }
+}
+
+/// `(version, facts)` for every version in a sparse index file. The
 /// artifact part of a cargo key is the version.
 #[mvl::total]
 fn cargo_facts(body: &[u8]) -> Vec<(String, Facts)> {
@@ -87,8 +103,7 @@ fn cargo_facts(body: &[u8]) -> Vec<(String, Facts)> {
         .collect()
 }
 
-/// `(tarball file name, facts)` for every version in a packument. The
-/// artifact part of an npm key is the tarball's file name.
+/// `(version, facts)` for every version in a packument.
 #[mvl::total]
 fn npm_facts(body: &[u8]) -> Vec<(String, Facts)> {
     let Ok(document) = json::parse(body) else {
@@ -97,11 +112,6 @@ fn npm_facts(body: &[u8]) -> Vec<(String, Facts)> {
     let Some(Value::Object(versions)) = document.get("versions") else {
         return Vec::new();
     };
-    let package = document
-        .get("name")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string();
     versions
         .iter()
         .map(|(version, entry)| {
@@ -117,7 +127,7 @@ fn npm_facts(body: &[u8]) -> Vec<(String, Facts)> {
                 None => None,
             };
             (
-                npm::tarball_file(&package, version),
+                version.clone(),
                 Facts {
                     published_at,
                     licence,

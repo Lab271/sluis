@@ -131,6 +131,7 @@ pub fn spawn_layers_1_and_2(
     upstream: sluis_core::upstream::Upstream,
     token: String,
     limits: Limits,
+    policy: sluis_core::policy::Policy,
     layer1: TcpListener,
     layer2: TcpListener,
 ) -> Result<std::sync::Arc<sluis_core::book::Book>, String> {
@@ -162,7 +163,8 @@ pub fn spawn_layers_1_and_2(
     // Each layer waits longer than the one behind it, so a stalled registry's
     // refusal from layer 1 reaches the client instead of a layer-2 timeout.
     let gate = Gate::in_front_of(layer1_addr, limits.in_front(), std::sync::Arc::clone(&book))
-        .with_token(token);
+        .with_token(token)
+        .with_policy(policy);
     std::thread::spawn(move || {
         serve(layer2, limits, move |req| {
             if let Err(refusal) = guard.check(&req, None) {
@@ -247,6 +249,47 @@ pub fn open_book(
         );
     }
     Ok((std::sync::Arc::new(book), mirror))
+}
+
+/// The security baseline (spec 002, Req 3): `--policy FILE`, else
+/// `$XDG_CONFIG_HOME/sluis/sluis-policy.toml` if there is one, else the
+/// defaults. A policy that doesn't parse stops the server from starting.
+/// Returns the policy and where it came from, for the startup banner.
+#[mvl::partial]
+#[mvl::effect(Fs)]
+pub fn load_policy(
+    path: Option<&std::path::Path>,
+) -> Result<(sluis_core::policy::Policy, String), String> {
+    let (path, required) = match path {
+        Some(path) => (path.to_path_buf(), true),
+        None => (
+            dirs::config_dir()
+                .map(|d| d.join("sluis-policy.toml"))
+                .ok_or_else(|| "$HOME is not set; no place for the policy".to_string())?,
+            false,
+        ),
+    };
+    match std::fs::read_to_string(&path) {
+        Ok(text) => sluis_core::policy::parse(&text)
+            .map(|policy| (policy, path.display().to_string()))
+            .map_err(|e| format!("{}:{}: {}", path.display(), e.line, e.what)),
+        Err(e) if matches!((e.kind(), required), (std::io::ErrorKind::NotFound, false)) => Ok((
+            sluis_core::policy::Policy::default(),
+            "the defaults".to_string(),
+        )),
+        Err(e) => Err(format!("cannot read the policy {}: {e}", path.display())),
+    }
+}
+
+/// One line for the startup banner: where the baseline came from and what
+/// it enforces.
+#[mvl::total]
+pub fn describe_policy(policy: &sluis_core::policy::Policy, source: &str) -> String {
+    format!(
+        "  policy: {source} (delay {} days, {} exclusions)",
+        policy.delay_days,
+        policy.exclusions.len()
+    )
 }
 
 /// The server's configuration (`server.toml`, every key optional).

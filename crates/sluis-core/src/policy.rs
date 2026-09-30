@@ -11,6 +11,8 @@
 use crate::registry::Registry;
 use crate::toml::{self, Table, Value};
 
+pub mod baseline;
+
 /// The lowest advisory severity that fails an audit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Severity {
@@ -41,6 +43,44 @@ pub struct Exclusion {
     pub reason: String,
     /// `YYYY-MM-DD`.
     pub date: String,
+}
+
+impl Exclusion {
+    /// Whether this exclusion covers `version` of `name` in `registry`.
+    #[mvl::total]
+    pub fn covers(&self, registry: Registry, name: &str, version: &str) -> bool {
+        let named = self.registry == registry && same_name(registry, &self.name, name);
+        let in_range = self
+            .versions
+            .as_deref()
+            .is_none_or(|range| crate::audit::ranges::matches(registry, range, version));
+        ![named, in_range].contains(&false)
+    }
+}
+
+/// Whether two names are the same package: cargo treats `-` and `_` as one
+/// and ignores case; npm names are exact.
+#[mvl::total]
+pub fn same_name(registry: Registry, a: &str, b: &str) -> bool {
+    match registry {
+        Registry::Cargo => a
+            .chars()
+            .map(|c| {
+                if c == '_' {
+                    '-'
+                } else {
+                    c.to_ascii_lowercase()
+                }
+            })
+            .eq(b.chars().map(|c| {
+                if c == '_' {
+                    '-'
+                } else {
+                    c.to_ascii_lowercase()
+                }
+            })),
+        Registry::Npm => a == b,
+    }
 }
 
 /// A locked package that is allowed to come from outside the registry.

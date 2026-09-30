@@ -6,6 +6,7 @@
 mod adversarial;
 mod audit;
 mod audit_log;
+mod baseline;
 mod cache;
 mod cargo;
 mod cli;

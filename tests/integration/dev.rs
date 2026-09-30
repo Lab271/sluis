@@ -357,7 +357,7 @@ fn is_plain_dev(command: &Command) -> bool {
 }
 
 /// The split-topology equivalent of a `sluis dev` command: `--upstream`
-/// pairs go to the server, `--offline` and `--port` to the proxy.
+/// pairs and `--policy` go to the server, `--offline` and `--port` to the proxy.
 fn spawn_split(dev: &Command, log: Arc<Mutex<Vec<String>>>) -> Spawned {
     let args: Vec<String> = dev
         .get_args()
@@ -376,12 +376,12 @@ fn spawn_split(dev: &Command, log: Arc<Mutex<Vec<String>>>) -> Spawned {
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
         match arg.as_str() {
-            "--upstream" | "--port" => {
+            "--upstream" | "--policy" | "--port" => {
                 let value = iter.next().cloned().unwrap_or_default();
-                let target = if arg == "--upstream" {
-                    &mut server_args
-                } else {
+                let target = if arg == "--port" {
                     &mut proxy_args
+                } else {
+                    &mut server_args
                 };
                 target.push(arg.clone());
                 target.push(value);

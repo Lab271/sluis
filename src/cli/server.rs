@@ -4,8 +4,8 @@
 //! over loopback until E8.
 
 use super::layers::{
-    fail, listen, load_config, local, open_log, open_token, spawn_control_plane,
-    spawn_layers_1_and_2, spawn_reverify, warn_plaintext,
+    describe_policy, fail, listen, load_config, load_policy, local, open_log, open_token,
+    spawn_control_plane, spawn_layers_1_and_2, spawn_reverify, warn_plaintext,
 };
 use sluis_core::control::ControlPlane;
 use sluis_core::dirs;
@@ -25,6 +25,8 @@ pub struct Options {
     pub control: (String, u16),
     /// Registries pointed at another origin (`--upstream cargo=http://...`).
     pub origins: Vec<(Registry, Origin)>,
+    /// The policy file (`--policy`); `None` is the default place.
+    pub policy: Option<std::path::PathBuf>,
 }
 
 /// Split `HOST:PORT`.
@@ -51,12 +53,14 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
         listen: ("127.0.0.1".to_string(), 7272),
         control: ("127.0.0.1".to_string(), 7273),
         origins: Vec::new(),
+        policy: None,
     };
     let mut awaiting: Option<&str> = None;
     for arg in args {
         match awaiting.take() {
             Some("--listen") => options.listen = parse_listen("--listen", arg)?,
             Some("--control") => options.control = parse_listen("--control", arg)?,
+            Some("--policy") => options.policy = Some(std::path::PathBuf::from(arg)),
             Some(_) => {
                 let (name, url) = arg
                     .split_once('=')
@@ -66,7 +70,9 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
                 options.origins.push((registry, Origin::parse(url)?));
             }
             None => match arg.as_str() {
-                flag @ ("--listen" | "--control" | "--upstream") => awaiting = Some(flag),
+                flag @ ("--listen" | "--control" | "--upstream" | "--policy") => {
+                    awaiting = Some(flag)
+                }
                 other => return Err(format!("unknown argument for server: {other}")),
             },
         }
@@ -104,6 +110,7 @@ pub fn command(args: &[String]) -> i32 {
 fn start(options: &Options) -> Result<(), String> {
     warn_plaintext("sluis server", &options.origins);
     let config = load_config()?;
+    let (policy, policy_source) = load_policy(options.policy.as_deref())?;
     let limits = Limits::standard();
     let tls = TlsClient::with_mozilla_roots()?;
     let upstream = options
@@ -139,6 +146,7 @@ fn start(options: &Options) -> Result<(), String> {
             upstream.origin(registry).url()
         );
     }
+    println!("{}", describe_policy(&policy, &policy_source));
     // Before the server line: tests wait for that one, and read this one too.
     println!(
         "  control: on http://{}:{}",
@@ -149,7 +157,7 @@ fn start(options: &Options) -> Result<(), String> {
         layer2_addr.host, layer2_addr.port, layer1_addr.port
     );
     spawn_control_plane(control, token.clone(), plane);
-    let book = spawn_layers_1_and_2(upstream, token, limits, layer1, layer2)?;
+    let book = spawn_layers_1_and_2(upstream, token, limits, policy, layer1, layer2)?;
     spawn_reverify(book, config);
     // The layers run in their own threads; this one only keeps the process up.
     loop {

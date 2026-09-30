@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **Protection and audit, wave A (E4, #100): the gate decides.**
+  - The security baseline: `sluis server` and `sluis dev` read the same
+    `sluis-policy.toml` as `sluis audit` (`--policy FILE`, else
+    `$XDG_CONFIG_HOME/sluis/sluis-policy.toml`, else the defaults), and judge
+    every version with one pure function of the policy, its facts and the
+    time. A version the baseline refuses is neither served nor listed in the
+    metadata, and its record says why. A policy that doesn't parse stops the
+    server, with the line (#88).
+
 ## [0.4.1] - 2026-09-30
 
 ### Changed

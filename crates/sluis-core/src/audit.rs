@@ -13,7 +13,7 @@ use std::path::PathBuf;
 
 use crate::model::{LockSource, LockfileEntry};
 use crate::osv::{self, Endpoint, Verdict};
-use crate::policy::Policy;
+use crate::policy::{Policy, same_name};
 use crate::registry::Registry;
 
 pub mod lockfiles;
@@ -157,44 +157,13 @@ fn sources(locked: &[(Registry, LockfileEntry)], policy: &Policy) -> Vec<Finding
     out
 }
 
-/// Whether two names are the same package: cargo treats `-` and `_` as one
-/// and ignores case; npm names are exact.
-#[mvl::total]
-fn same_name(registry: Registry, a: &str, b: &str) -> bool {
-    match registry {
-        Registry::Cargo => a
-            .chars()
-            .map(|c| {
-                if c == '_' {
-                    '-'
-                } else {
-                    c.to_ascii_lowercase()
-                }
-            })
-            .eq(b.chars().map(|c| {
-                if c == '_' {
-                    '-'
-                } else {
-                    c.to_ascii_lowercase()
-                }
-            })),
-        Registry::Npm => a == b,
-    }
-}
-
 /// A package on the policy's exclusion list fails.
 #[mvl::total]
 fn exclusions(locked: &[(Registry, LockfileEntry)], policy: &Policy) -> Vec<Finding> {
     let mut out = Vec::new();
     for (registry, entry) in locked {
         for excluded in &policy.exclusions {
-            let named =
-                excluded.registry == *registry && same_name(*registry, &excluded.name, &entry.name);
-            let in_range = excluded
-                .versions
-                .as_deref()
-                .is_none_or(|range| ranges::matches(*registry, range, &entry.version));
-            if ![named, in_range].contains(&false) {
+            if excluded.covers(*registry, &entry.name, &entry.version) {
                 out.push(Finding {
                     rule: "excluded",
                     registry: *registry,

@@ -1,8 +1,15 @@
 # The policy file
 
 `sluis-policy.toml` lives in a git repository. `sluis audit` reads it with
-`--policy <path>`, or from `sluis-policy.toml` in the working directory. The
-server's baseline and exclusion list reuse this same format.
+`--policy <path>`, or from `sluis-policy.toml` in the working directory.
+
+The server enforces the same file as its security baseline (spec 002, Req 3):
+`sluis server` and `sluis dev` read it with `--policy <path>`, or from
+`$XDG_CONFIG_HOME/sluis/sluis-policy.toml`. A version the baseline refuses is
+not served, and doesn't appear in the index file or packument the gate
+serves, so the package manager resolves around it. A policy file that doesn't
+parse stops the server from starting. With no file, the defaults below apply,
+the 3-day delay included.
 
 With no policy file the defaults apply: a 3-day delay, no exclusions, no
 allowlist, and CVEs and withdrawn versions warn only. An OSV `MAL-` (malware)

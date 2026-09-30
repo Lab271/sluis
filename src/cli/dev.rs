@@ -3,8 +3,9 @@
 //! they use across machines; layer 3 listens on `--port` for package managers.
 
 use super::layers::{
-    fail, listen, load_config, local, local_user, open_log, open_token, references_path,
-    serve_layer3, spawn_layers_1_and_2, spawn_reverify, warn_plaintext,
+    describe_policy, fail, listen, load_config, load_policy, local, local_user, open_log,
+    open_token, references_path, serve_layer3, spawn_layers_1_and_2, spawn_reverify,
+    warn_plaintext,
 };
 use sluis_core::dirs;
 use sluis_core::downstream::Downstream;
@@ -29,6 +30,8 @@ pub struct Options {
     pub origins: Vec<(Registry, Origin)>,
     /// Serve only cached, verified artifacts, and resolve nothing new.
     pub offline: bool,
+    /// The policy file (`--policy`); `None` is the default place.
+    pub policy: Option<std::path::PathBuf>,
 }
 
 /// Parse `sluis dev` arguments.
@@ -38,6 +41,7 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
         port: 7271,
         origins: Vec::new(),
         offline: false,
+        policy: None,
     };
     // A `for` over the arguments, with the flag awaiting its value as state:
     // no `while`, so rust-total can see that the loop ends.
@@ -47,6 +51,7 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
             Some("--port") => {
                 options.port = arg.parse().map_err(|_| format!("invalid port: {arg}"))?;
             }
+            Some("--policy") => options.policy = Some(std::path::PathBuf::from(arg)),
             Some(_) => {
                 let (name, url) = arg
                     .split_once('=')
@@ -56,7 +61,7 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
                 options.origins.push((registry, Origin::parse(url)?));
             }
             None => match arg.as_str() {
-                flag @ ("--port" | "--upstream") => awaiting = Some(flag),
+                flag @ ("--port" | "--upstream" | "--policy") => awaiting = Some(flag),
                 "--offline" => options.offline = true,
                 other => return Err(format!("unknown argument for dev: {other}")),
             },
@@ -158,7 +163,9 @@ fn start(options: &Options) -> Result<(), String> {
             "  layers: 3 on :{}, 2 on :{}, 1 on :{}",
             port, layer2_addr.port, layer1_addr.port
         );
-        let book = spawn_layers_1_and_2(upstream, token, limits, layer1, layer2)?;
+        let (policy, policy_source) = load_policy(options.policy.as_deref())?;
+        println!("{}", describe_policy(&policy, &policy_source));
+        let book = spawn_layers_1_and_2(upstream, token, limits, policy, layer1, layer2)?;
         spawn_reverify(book, config);
         Downstream::in_front_of(layer2_addr, layer3_addr, gate_limits.in_front())
     }
