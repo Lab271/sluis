@@ -33,6 +33,11 @@ impl Home {
     }
 
     fn sluis(&self, args: &[&str]) -> std::process::Output {
+        self.sluis_with(args, &[])
+    }
+
+    /// `sluis` with extra env, e.g. a `CARGO_HOME` inside this home.
+    fn sluis_with(&self, args: &[&str], env: &[(&str, PathBuf)]) -> std::process::Output {
         let state = self.path().join("state");
         // The developer's own CARGO_HOME and npm userconfig must never be
         // touched by a test: without them, setup uses $HOME's defaults.
@@ -44,6 +49,7 @@ impl Home {
             .env_remove("CARGO_HOME")
             .env_remove("NPM_CONFIG_USERCONFIG")
             .env_remove("npm_config_userconfig")
+            .envs(env.iter().map(|(k, v)| (*k, v.as_os_str())))
             .output())
     }
 }
@@ -130,4 +136,133 @@ fn every_file_sluis_creates_lies_under_the_xdg_directories() {
     let state = home.path().join("state");
     assert!(state.join("sluis/setup/cargo-config.edits").exists());
     assert!(state.join("sluis/setup/npmrc.edits").exists());
+}
+
+/// What sluis 0.1.0 left behind: its edits in `$HOME`'s defaults, and undo
+/// logs in its own format (no `path=` line). Built with the same core edit
+/// functions 0.1.0 used, so the file contents match byte for byte.
+fn install_0_1_0(home: &Home, original_npmrc: &str) {
+    use sluis_core::setup::{Edit, set_ini_key, set_toml_key};
+    let log = |existed: bool, edits: &[Edit]| {
+        let mut out = format!("existed={}\n", i32::from(existed));
+        for e in edits {
+            out.push_str(&format!(
+                "table_present={}\ntable={}\ncreated_table={}\nkey={}\ntrailing={}\nprevious_present={}\nprevious={}\n",
+                i32::from(e.table.is_some()),
+                e.table.clone().unwrap_or_default(),
+                i32::from(e.created_table),
+                e.key,
+                i32::from(e.had_trailing_newline),
+                i32::from(e.previous.is_some()),
+                e.previous.clone().unwrap_or_default()
+            ));
+        }
+        out
+    };
+    let (cargo, e1) = set_toml_key("", "source.crates-io", "replace-with", "sluis");
+    let (cargo, e2) = set_toml_key(
+        &cargo,
+        "source.sluis",
+        "registry",
+        "sparse+http://127.0.0.1:7271/cargo/",
+    );
+    let (npmrc, e3) = set_ini_key(original_npmrc, "registry", "http://127.0.0.1:7271/npm/");
+    ok(std::fs::create_dir_all(home.path().join(".cargo")));
+    ok(std::fs::write(
+        home.path().join(".cargo/config.toml"),
+        cargo,
+    ));
+    ok(std::fs::write(home.path().join(".npmrc"), npmrc));
+    let logs = home.path().join("state/sluis/setup");
+    ok(std::fs::create_dir_all(&logs));
+    ok(std::fs::write(
+        logs.join("cargo-config.edits"),
+        log(false, &[e1, e2]),
+    ));
+    ok(std::fs::write(logs.join("npmrc.edits"), log(true, &[e3])));
+}
+
+#[test]
+fn a_0_1_0_setup_is_upgraded_to_where_the_tools_now_read() {
+    let home = Home::new();
+    install_0_1_0(&home, "fund=false\n");
+    // Since then, the developer moved their tool config (XDG-style), and it
+    // holds their own settings.
+    let cargo_home = home.path().join("cargo-home");
+    let npm_userconfig = home.path().join("npm").join("npmrc");
+    ok(std::fs::create_dir_all(&cargo_home));
+    ok(std::fs::create_dir_all(
+        npm_userconfig.parent().unwrap_or(home.path()),
+    ));
+    let own_cargo = "[net]\nretry = 2\n";
+    let own_npmrc = "audit=false\n";
+    ok(std::fs::write(cargo_home.join("config.toml"), own_cargo));
+    ok(std::fs::write(&npm_userconfig, own_npmrc));
+    let env = [
+        ("CARGO_HOME", cargo_home.clone()),
+        ("NPM_CONFIG_USERCONFIG", npm_userconfig.clone()),
+    ];
+
+    let setup = home.sluis_with(&["setup"], &env);
+    assert!(setup.status.success(), "{setup:?}");
+
+    // 0.1.0's edits are gone from $HOME: the file it created is removed, the
+    // one it edited is back to what it was.
+    assert!(!home.path().join(".cargo/config.toml").exists());
+    assert_eq!(
+        read(&home.path().join(".npmrc")).as_deref(),
+        Some("fund=false\n")
+    );
+    // Today's configuration is where the tools read, next to the developer's
+    // own settings, with the fixed index path and the token.
+    let cargo = read(&cargo_home.join("config.toml")).unwrap_or_default();
+    assert!(cargo.starts_with(own_cargo), "{cargo}");
+    assert!(
+        cargo.contains("sparse+http://127.0.0.1:7271/cargo/index/"),
+        "{cargo}"
+    );
+    assert!(cargo_home.join("credentials.toml").exists());
+    let npmrc = read(&npm_userconfig).unwrap_or_default();
+    assert!(
+        npmrc.starts_with(own_npmrc) && npmrc.contains(":_authToken="),
+        "{npmrc}"
+    );
+
+    // Undo restores exactly the developer's own files.
+    let undo = home.sluis_with(&["setup", "--undo"], &env);
+    assert!(undo.status.success(), "{undo:?}");
+    assert_eq!(
+        read(&cargo_home.join("config.toml")).as_deref(),
+        Some(own_cargo)
+    );
+    assert_eq!(read(&npm_userconfig).as_deref(), Some(own_npmrc));
+    assert!(!cargo_home.join("credentials.toml").exists());
+    assert_eq!(
+        read(&home.path().join(".npmrc")).as_deref(),
+        Some("fund=false\n")
+    );
+}
+
+#[test]
+fn undo_reverts_the_file_setup_edited_not_the_one_the_environment_names_now() {
+    let home = Home::new();
+    let first = home.path().join("cargo-a");
+    let second = home.path().join("cargo-b");
+    ok(std::fs::create_dir_all(&second));
+    let own = "[build]\njobs = 4\n";
+    ok(std::fs::write(second.join("config.toml"), own));
+
+    let setup = home.sluis_with(&["setup"], &[("CARGO_HOME", first.clone())]);
+    assert!(setup.status.success(), "{setup:?}");
+    assert!(first.join("config.toml").exists());
+
+    // CARGO_HOME changes before the undo: the file in `second` was never
+    // edited, and must not be touched, let alone deleted.
+    let undo = home.sluis_with(&["setup", "--undo"], &[("CARGO_HOME", second.clone())]);
+    assert!(undo.status.success(), "{undo:?}");
+    assert_eq!(read(&second.join("config.toml")).as_deref(), Some(own));
+    assert!(
+        !first.join("config.toml").exists(),
+        "the file setup created is gone"
+    );
 }

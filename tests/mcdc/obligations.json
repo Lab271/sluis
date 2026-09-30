@@ -4862,7 +4862,7 @@
   {
     "id": "cli_setup_run_ea7cfd34_2",
     "file": "src/cli/setup.rs",
-    "line": 182,
+    "line": 183,
     "decision": "options.undo",
     "conditions": 1,
     "vectors_required": 2,
@@ -4870,10 +4870,60 @@
     "wildcard_risk": false
   },
   {
-    "id": "cli_setup_apply_target_1a832a02",
+    "id": "cli_setup_legacy_path_762adc3c",
     "file": "src/cli/setup.rs",
-    "line": 194,
-    "decision": "log_path.exists()",
+    "line": 196,
+    "decision": "match name {\n        \"cargo-config\" => home.join(\".cargo\").join(\"config.toml\"),\n        \"cargo-credentials\" => home.join(\".cargo\").join(\"credentials.toml\"),\n        _ => home.join(\".npmrc\"),\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": true
+  },
+  {
+    "id": "cli_setup_revert_2d3596ba",
+    "file": "src/cli/setup.rs",
+    "line": 234,
+    "decision": "match edit.table {\n            Some(_) => setup::revert_toml_key(&content, edit),\n            None => setup::revert_ini_key(&content, edit),\n        }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_setup_revert_b5fb57b3",
+    "file": "src/cli/setup.rs",
+    "line": 239,
+    "decision": "recorded.existed",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_setup_revert_031c5d81",
+    "file": "src/cli/setup.rs",
+    "line": 241,
+    "decision": "recorded.path.exists()",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_setup_apply_target_a00ae205",
+    "file": "src/cli/setup.rs",
+    "line": 259,
+    "decision": "let Some(recorded) = read_log(log_path, legacy)?",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_setup_apply_target_7d5152d7",
+    "file": "src/cli/setup.rs",
+    "line": 262,
+    "decision": "recorded.path != target.path",
     "conditions": 1,
     "vectors_required": 2,
     "compiler_void": false,
@@ -4882,7 +4932,7 @@
   {
     "id": "cli_setup_apply_target_3b283201",
     "file": "src/cli/setup.rs",
-    "line": 202,
+    "line": 274,
     "decision": "match table {\n            Some(t) => setup::set_toml_key(&content, t, key, value),\n            None => setup::set_ini_key(&content, key, value),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -4892,28 +4942,8 @@
   {
     "id": "cli_setup_apply_target_5cec5481",
     "file": "src/cli/setup.rs",
-    "line": 209,
+    "line": 281,
     "decision": "target.secret",
-    "conditions": 1,
-    "vectors_required": 2,
-    "compiler_void": false,
-    "wildcard_risk": false
-  },
-  {
-    "id": "cli_setup_undo_target_0dc673cc",
-    "file": "src/cli/setup.rs",
-    "line": 240,
-    "decision": "match table {\n            Some(_) => setup::revert_toml_key(&content, edit),\n            None => setup::revert_ini_key(&content, edit),\n        }",
-    "conditions": 0,
-    "vectors_required": 0,
-    "compiler_void": true,
-    "wildcard_risk": false
-  },
-  {
-    "id": "cli_setup_undo_target_1516acb0",
-    "file": "src/cli/setup.rs",
-    "line": 245,
-    "decision": "existed",
     "conditions": 1,
     "vectors_required": 2,
     "compiler_void": false,
@@ -4922,7 +4952,7 @@
   {
     "id": "cli_setup_read_or_empty_f5dee4ae",
     "file": "src/cli/setup.rs",
-    "line": 258,
+    "line": 310,
     "decision": "match std::fs::read_to_string(path) {\n        Ok(s) => Ok(s),\n        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),\n        Err(e) => Err(format!(\"cannot read {}: {e}\", path.display())),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -4932,7 +4962,7 @@
   {
     "id": "cli_setup_read_or_empty_c89b1440",
     "file": "src/cli/setup.rs",
-    "line": 260,
+    "line": 312,
     "decision": "e.kind() == std::io::ErrorKind::NotFound",
     "conditions": 1,
     "vectors_required": 2,
@@ -4942,7 +4972,7 @@
   {
     "id": "cli_setup_write_secret_file_c47834fc",
     "file": "src/cli/setup.rs",
-    "line": 273,
+    "line": 325,
     "decision": "let Some(parent) = path.parent()",
     "conditions": 1,
     "vectors_required": 2,
@@ -4952,7 +4982,7 @@
   {
     "id": "cli_setup_write_secret_file_5062c324",
     "file": "src/cli/setup.rs",
-    "line": 276,
+    "line": 328,
     "decision": "path.exists()",
     "conditions": 1,
     "vectors_required": 2,
@@ -4962,7 +4992,7 @@
   {
     "id": "cli_setup_write_file_c47834fc",
     "file": "src/cli/setup.rs",
-    "line": 292,
+    "line": 344,
     "decision": "let Some(parent) = path.parent()",
     "conditions": 1,
     "vectors_required": 2,
@@ -4972,8 +5002,18 @@
   {
     "id": "cli_setup_serialize_log_1516acb0",
     "file": "src/cli/setup.rs",
-    "line": 302,
+    "line": 354,
     "decision": "existed",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_setup_parse_log_fe961cb6",
+    "file": "src/cli/setup.rs",
+    "line": 398,
+    "decision": "path.is_some()",
     "conditions": 1,
     "vectors_required": 2,
     "compiler_void": false,
@@ -4982,7 +5022,7 @@
   {
     "id": "cli_setup_parse_log_a14c2d5c",
     "file": "src/cli/setup.rs",
-    "line": 341,
+    "line": 401,
     "decision": "match lines.next()? {\n        \"existed=1\" => true,\n        \"existed=0\" => false,\n        _ => return None,\n    }",
     "conditions": 0,
     "vectors_required": 0,
