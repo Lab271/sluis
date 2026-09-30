@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-09-30
+
 ### Changed
 
 - Follow-ups from spike 005 (#17): layer 3 no longer rewrites an unchanged
