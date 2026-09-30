@@ -235,3 +235,45 @@ fn record_commands_explain_what_went_wrong() {
         assert!(text(&out).contains(contains), "{args:?}: {}", text(&out));
     }
 }
+
+/// TEST-NET-1 (RFC 5737): nothing answers there, so a connection hangs until
+/// it times out, or fails at once where the network knows it is unroutable.
+const SILENT: &str = "http://192.0.2.1:80";
+
+#[test]
+fn a_silent_registry_is_remembered_as_down() {
+    let stack = crate::record::Stack::start("retention-silent");
+    let proxy = stack.proxy(0);
+    assert_eq!(get(proxy.port, INDEX).status, 200);
+    assert_eq!(get(proxy.port, CRATE).status, 200);
+
+    // The registry goes silent.
+    let stack = stack.restart_with(&["--upstream".to_string(), format!("cargo={SILENT}")]);
+    let proxy = stack.proxy(1);
+    // The first request pays for finding out, and is answered from the mirror.
+    let first = get(proxy.port, INDEX);
+    assert_eq!(first.status, 200, "{}", body(&first));
+    // The next ones don't ask it again: the kept copy answers at once.
+    let started = std::time::Instant::now();
+    let second = get(proxy.port, INDEX);
+    assert_eq!(second.status, 200, "{}", body(&second));
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "the second request took {:?}",
+        started.elapsed()
+    );
+    // A name never seen still gets a clear answer, fast.
+    let started = std::time::Instant::now();
+    let unknown = get(proxy.port, "/cargo/index/se/rd/serde");
+    assert_eq!(unknown.status, 502, "{}", body(&unknown));
+    assert!(
+        body(&unknown).contains("not asking again"),
+        "{}",
+        body(&unknown)
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "{:?}",
+        started.elapsed()
+    );
+}

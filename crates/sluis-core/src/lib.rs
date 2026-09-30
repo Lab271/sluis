@@ -34,6 +34,7 @@ pub mod setup;
 pub mod store;
 pub mod time;
 pub mod toml;
+pub mod typosquat;
 pub mod verified;
 pub mod zip;
 
@@ -57,4 +58,4 @@ pub mod upstream;
 /// The version of sluis. Kept equal to `version` in Cargo.toml: both change in
 /// one release commit, and `tests/unit/version.rs` fails if they drift.
 /// (A literal, because `env!` is outside rust-limit's macro allowlist.)
-pub const VERSION: &str = "0.4.1";
+pub const VERSION: &str = "0.5.0";

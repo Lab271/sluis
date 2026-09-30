@@ -11,11 +11,13 @@
 //! that is held, recalled or blocked doesn't appear in the index file or
 //! packument, and the ETag changes with the set.
 //!
-//! The release rule in E3 is integrity only; E4 adds the delay rule,
-//! exclusions and advisories as further conditions.
+//! Integrity is the first release condition; the security baseline
+//! ([`crate::policy::baseline`], E4) is the second, applied both to an
+//! artifact about to be released and to every version the metadata lists.
 
 use crate::book::{Book, Draft, Id, Standing};
-use crate::facts::FactsMap;
+use crate::clock::now_unix;
+use crate::facts::{self, FactsMap};
 use crate::filter::{cargo_index, etag_for, npm_packument};
 use crate::guard::with_authorization;
 use crate::hash::Sha256;
@@ -24,10 +26,15 @@ use crate::http::client::fetch_plain;
 use crate::http::request::RequestHead;
 use crate::http::response::Response;
 use crate::model::NativeHash;
+use crate::osv::db::Advisories as AdvisoryData;
+use crate::policy::Policy;
+use crate::policy::baseline::{self, Advisories, Candidate, Verdict};
+use crate::policy::watch::{Reload, Watched};
 use crate::protocol::{
-    LayerAddr, PROTOCOL_VERSION, check_version_as, forward_headers_as, pass_back, require_get,
+    ADVISORIES_PATH, LayerAddr, PROTOCOL_VERSION, check_version_as, forward_headers_as, pass_back,
+    require_get,
 };
-use crate::record::State;
+use crate::record::{BY_POLICY, State};
 use crate::references::{
     ArtifactKey, References, artifact_id, artifact_key, artifact_name, describe,
 };
@@ -35,7 +42,8 @@ use crate::refusal::Refusal;
 use crate::registry::{Registry, cargo, npm};
 use crate::upstream::UPSTREAM_URL_HEADER;
 use crate::verified::{VerifiedBytes, into_response_body, release, verify_artifact};
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 /// The header on a response the gate refused for integrity, so `sluis dev`
 /// can log the incident. Never forwarded to a package manager.
@@ -54,6 +62,17 @@ pub struct Gate {
     protocol: u32,
     /// The signed records: what is released, held, recalled or blocked.
     book: Arc<Book>,
+    /// The security baseline (spec 002, Req 3), read again when its file
+    /// changes.
+    policy: Arc<Watched>,
+    clock: fn() -> i64,
+    /// When the gate first saw a version the registry gives no publish time
+    /// for and that has no record yet: the delay's fallback (spec 002,
+    /// Req 4). In memory only; a restart starts it again, which is stricter.
+    seen: Arc<Mutex<HashMap<Id, i64>>>,
+    /// OSV's data, checked for every artifact before it is released (spec
+    /// 002, Req 4); `None` in a gate built without it.
+    advisories: Option<Arc<AdvisoryData>>,
 }
 
 impl Gate {
@@ -69,7 +88,169 @@ impl Gate {
             token: None,
             protocol: PROTOCOL_VERSION,
             book,
+            policy: Arc::new(Watched::fixed(Policy::default())),
+            clock: now_unix,
+            seen: Arc::default(),
+            advisories: None,
         }
+    }
+
+    /// The same gate, enforcing `policy` as its baseline.
+    #[mvl::total]
+    pub fn with_policy(self, policy: Policy) -> Gate {
+        self.with_watched_policy(Arc::new(Watched::fixed(policy)))
+    }
+
+    /// The same gate, enforcing the policy in a file it reads again when
+    /// the file changes.
+    #[mvl::total]
+    pub fn with_watched_policy(self, policy: Arc<Watched>) -> Gate {
+        Gate { policy, ..self }
+    }
+
+    /// The policy in force, noting in `decisions.jsonl` when its file
+    /// changed, and whether the change took.
+    #[mvl::partial]
+    fn policy(&self) -> Arc<Policy> {
+        let (policy, reload) = self.policy.current();
+        match reload {
+            Some(Reload::Loaded(from)) => self.book.note_policy("loaded", &from),
+            Some(Reload::Refused(why)) => self
+                .book
+                .note_policy("refused, the policy in force stays", &why),
+            None => {}
+        }
+        policy
+    }
+
+    /// The same gate, checking every artifact against OSV's data before it
+    /// is released.
+    #[mvl::total]
+    pub fn with_advisories(self, advisories: Arc<AdvisoryData>) -> Gate {
+        Gate {
+            advisories: Some(advisories),
+            ..self
+        }
+    }
+
+    /// What OSV's data says about `versions` of `package`, one answer per
+    /// version: [`Advisories::Unavailable`] for each when the data can't be
+    /// read, [`Advisories::NotChecked`] in a gate without data.
+    #[mvl::partial]
+    fn advisories_for(
+        &self,
+        registry: Registry,
+        package: &str,
+        versions: &[String],
+    ) -> Vec<Advisories> {
+        let Some(data) = &self.advisories else {
+            return vec![Advisories::NotChecked; versions.len()];
+        };
+        match data.affecting(registry, package, versions) {
+            Ok(found) => found.into_iter().map(Advisories::Checked).collect(),
+            Err(e) => {
+                let why = match e {
+                    crate::osv::OsvError::NoDatabase(why) | crate::osv::OsvError::Database(why) => {
+                        why
+                    }
+                    other => format!("{other:?}"),
+                };
+                vec![Advisories::Unavailable(why); versions.len()]
+            }
+        }
+    }
+
+    /// What OSV's data says about versions of a package, as JSON:
+    /// `{"versions":{"2.1.3":[{"id","severity","summary"}]}}`. No data is a
+    /// 503 that says so: never an empty answer for "couldn't check".
+    #[mvl::partial]
+    fn advisories_answer(&self, rest: &str) -> Response {
+        let (target, query) = rest.split_once('?').unwrap_or((rest, ""));
+        let versions: Vec<String> = query
+            .strip_prefix("versions=")
+            .unwrap_or("")
+            .split(',')
+            .filter(|v| !v.is_empty())
+            .map(str::to_string)
+            .collect();
+        let package = match target.split_once('/') {
+            Some(("npm", name)) => npm::packument_name(&format!("/{name}")),
+            _ => None,
+        };
+        let Some(package) = package else {
+            return Refusal::not_found(format!(
+                "sluis gate: {ADVISORIES_PATH}{target} names no npm package\n"
+            ))
+            .into_response();
+        };
+        let mut found = Vec::new();
+        for (version, advisories) in
+            versions
+                .iter()
+                .zip(self.advisories_for(Registry::Npm, &package, &versions))
+        {
+            match advisories {
+                Advisories::Checked(list) => found.push((version.clone(), list)),
+                Advisories::Unavailable(why) => {
+                    return crate::http::server::text(
+                        503,
+                        "Service Unavailable",
+                        &format!(
+                            "sluis gate: the advisories of {package} can't be checked: {why}\n"
+                        ),
+                    );
+                }
+                Advisories::NotChecked => {
+                    return crate::http::server::text(
+                        503,
+                        "Service Unavailable",
+                        "sluis gate: this gate has no advisory data\n",
+                    );
+                }
+            }
+        }
+        let text = |s: &str| crate::json::Value::String(s.to_string());
+        let versions = found
+            .into_iter()
+            .map(|(version, list)| {
+                let entries = list
+                    .iter()
+                    .map(|a| {
+                        crate::json::Value::Object(vec![
+                            ("id".to_string(), text(&a.id)),
+                            (
+                                "severity".to_string(),
+                                match a.severity {
+                                    Some(s) => text(&format!("{s:?}").to_lowercase()),
+                                    None => crate::json::Value::Null,
+                                },
+                            ),
+                            ("summary".to_string(), text(&a.summary)),
+                        ])
+                    })
+                    .collect();
+                (version, crate::json::Value::Array(entries))
+            })
+            .collect();
+        let body = crate::json::Value::Object(vec![(
+            "versions".to_string(),
+            crate::json::Value::Object(versions),
+        )]);
+        Response {
+            status: 200,
+            reason: "OK".to_string(),
+            headers: vec![
+                ("Content-Type".to_string(), "application/json".to_string()),
+                ("Cache-Control".to_string(), "no-cache".to_string()),
+            ],
+            body: body.to_json().into_bytes(),
+        }
+    }
+
+    /// The same gate with another clock, for tests.
+    #[mvl::total]
+    pub fn with_clock(self, clock: fn() -> i64) -> Gate {
+        Gate { clock, ..self }
     }
 
     /// The same gate, presenting `token` to layer 1, which requires it.
@@ -96,6 +277,12 @@ impl Gate {
             require_get(&request).and_then(|()| check_version_as(&request, self.protocol))
         {
             return refusal;
+        }
+        // Read the policy file first if it changed: layer 1 routes this
+        // request by the policy in force (its internal namespaces).
+        let _ = self.policy();
+        if let Some(rest) = request.path.strip_prefix(ADVISORIES_PATH) {
+            return self.advisories_answer(rest);
         }
         let Some((registry, rest)) = Registry::from_path(&request.path) else {
             return match self.fetch(&request.path, &self.forward(&request)) {
@@ -167,6 +354,9 @@ impl Gate {
     fn withheld(&self, registry: Registry, key: &ArtifactKey, id: &Id) -> Option<Response> {
         match self.book.standing(id)? {
             Standing::Trusted(record) => match record.state {
+                // A block the baseline made is judged again once the bytes
+                // are verified: the policy may no longer hold it.
+                State::Blocked if record.by_policy() => None,
                 State::Recalled | State::Blocked => Some(
                     Refusal::withheld(
                         "sluis gate",
@@ -248,6 +438,10 @@ impl Gate {
         }
         match verify_artifact("sluis gate", key, Some(&native), body) {
             Ok(bytes) => {
+                let advisories = match self.judged(registry, key, &id, &native, &sluis_hash, &url) {
+                    Ok(advisories) => advisories,
+                    Err(refusal) => return refusal,
+                };
                 let headers = pass_back(Response {
                     status,
                     reason: reason.clone(),
@@ -255,7 +449,9 @@ impl Gate {
                     body: Vec::new(),
                 })
                 .headers;
-                match self.release(registry, key, &id, &native, sluis_hash, &url, bytes) {
+                match self.release(
+                    registry, key, &id, &native, sluis_hash, &url, advisories, bytes,
+                ) {
                     Ok(body) => Response {
                         status,
                         reason,
@@ -289,6 +485,7 @@ impl Gate {
         native: &NativeHash,
         sluis_hash: Sha256,
         url: &str,
+        advisories: Vec<String>,
         bytes: VerifiedBytes,
     ) -> Result<Vec<u8>, Response> {
         let what = describe(key);
@@ -324,6 +521,7 @@ impl Gate {
                 upstream_url: url.to_string(),
                 published_at: facts.published_at,
                 licence: facts.licence,
+                advisories,
                 state: State::Released,
                 reason: "integrity checked against the hash the registry publishes".to_string(),
             };
@@ -353,6 +551,132 @@ impl Gate {
         }
     }
 
+    /// The baseline's verdict on verified bytes about to be released: the
+    /// advisories to record with them if they may be, else the refusal, with
+    /// the record saying why they are held or blocked.
+    #[mvl::partial]
+    fn judged(
+        &self,
+        registry: Registry,
+        key: &ArtifactKey,
+        id: &Id,
+        native: &NativeHash,
+        sluis_hash: &Sha256,
+        url: &str,
+    ) -> Result<Vec<String>, Response> {
+        let facts = self.facts.get(key);
+        let now = (self.clock)();
+        let advisories = self
+            .advisories_for(registry, &id.1, std::slice::from_ref(&id.2))
+            .pop()
+            .unwrap_or(Advisories::NotChecked);
+        let ids: Vec<String> = match &advisories {
+            Advisories::Checked(found) => found.iter().map(|a| a.id.clone()).collect(),
+            Advisories::Unavailable(_) | Advisories::NotChecked => Vec::new(),
+        };
+        let candidate = Candidate {
+            registry,
+            package: id.1.clone(),
+            version: id.2.clone(),
+            published_at: facts.published_at,
+            first_seen: self.first_seen(id, facts.published_at, now),
+            origin: Some(url.to_string()),
+            advisories,
+            lookalike: crate::typosquat::lookalike(registry, &id.1),
+        };
+        let (state, held) = match baseline::judge(&self.policy(), &candidate, now) {
+            Verdict::Release => return Ok(ids),
+            Verdict::Hold(held) => (State::Quarantined, held),
+            Verdict::Block(held) => (State::Blocked, held),
+        };
+        let draft = Draft {
+            sluis_sha256: Some(sluis_hash.clone()),
+            native: native.clone(),
+            upstream_url: url.to_string(),
+            published_at: facts.published_at,
+            licence: facts.licence,
+            advisories: ids,
+            state,
+            reason: format!("{BY_POLICY}{}", held.reason),
+        };
+        // Written only on a change, so a held artifact asked for again
+        // doesn't rewrite its record every time.
+        let unchanged = self
+            .book
+            .record(id)
+            .is_some_and(|r| r.state == state && r.reason == draft.reason);
+        if !unchanged {
+            match self.book.write(id, draft) {
+                Ok(_) | Err(_) => {}
+            }
+        }
+        Err(
+            Refusal::withheld("sluis gate", &describe(key), state.name(), &held.reason)
+                .into_response_for(Some(registry)),
+        )
+    }
+
+    /// When the gate first saw `id`: its record's first-seen time, else, for
+    /// a version the registry gives no publish time for, the time it was
+    /// first judged here.
+    #[mvl::total]
+    fn first_seen(&self, id: &Id, published_at: Option<i64>, now: i64) -> Option<i64> {
+        if let Some(record) = self.book.record(id) {
+            return Some(record.first_seen);
+        }
+        if published_at.is_some() {
+            return None;
+        }
+        let mut seen = self.seen.lock().ok()?;
+        Some(*seen.entry(id.clone()).or_insert(now))
+    }
+
+    /// The versions a metadata body lists (read with [`facts::versions`])
+    /// that the baseline doesn't release.
+    #[mvl::total]
+    fn refused_by_baseline(
+        &self,
+        registry: Registry,
+        package: &str,
+        versions: Vec<(String, facts::Facts)>,
+        origin: Option<&str>,
+    ) -> Vec<String> {
+        let now = (self.clock)();
+        let policy = self.policy();
+        let names: Vec<String> = versions.iter().map(|(v, _)| v.clone()).collect();
+        // Listing doesn't wait for data that isn't there: the artifact is
+        // held when it is asked for.
+        let advisories: Vec<Advisories> = self
+            .advisories_for(registry, package, &names)
+            .into_iter()
+            .map(|a| match a {
+                Advisories::Unavailable(_) => Advisories::NotChecked,
+                checked => checked,
+            })
+            .collect();
+        versions
+            .into_iter()
+            .zip(advisories)
+            .filter(|((version, facts), advisories)| {
+                let id = (registry, package.to_string(), version.clone());
+                let candidate = Candidate {
+                    registry,
+                    package: package.to_string(),
+                    version: version.clone(),
+                    published_at: facts.published_at,
+                    first_seen: self.first_seen(&id, facts.published_at, now),
+                    origin: origin.map(str::to_string),
+                    advisories: advisories.clone(),
+                    // Checked when the artifact is asked for, which explains
+                    // the hold; listing a look-alike isn't refused.
+                    lookalike: None,
+                };
+                !baseline::judge(&policy, &candidate, now).released()
+            })
+            .map(|((version, _), _)| version)
+            .collect()
+    }
+
     /// An artifact that failed verification: its bytes leave the mirror, and
     /// the book records it as held in quarantine, with the incident.
     #[mvl::partial]
@@ -378,6 +702,7 @@ impl Gate {
             upstream_url: url.to_string(),
             published_at: facts.published_at,
             licence: facts.licence,
+            advisories: Vec::new(),
             state: State::Quarantined,
             reason: reason.clone(),
         };
@@ -399,19 +724,28 @@ impl Gate {
         headers.retain(|(k, _)| {
             !k.eq_ignore_ascii_case("if-none-match") && !k.eq_ignore_ascii_case("if-modified-since")
         });
-        let response = match self.fetch(&request.path, &headers) {
-            Ok(response) => pass_back(response),
+        let (response, origin) = match self.fetch(&request.path, &headers) {
+            Ok(response) => {
+                let origin = response.header(UPSTREAM_URL_HEADER).map(str::to_string);
+                (pass_back(response), origin)
+            }
             Err(refusal) => return refusal,
         };
         if response.status != 200 {
             return response;
         }
-        self.observe(registry, rest, &response.body);
+        // One parse of the versions, for the facts and for the baseline.
+        let versions = facts::versions(registry, &response.body);
+        self.references.observe(registry, rest, &response.body);
+        self.facts.observe_versions(registry, rest, &versions);
         let Some(package) = package_of(registry, rest) else {
             return response;
         };
         self.book.refresh_package(registry, &package);
-        let held = self.book.held(registry, &package);
+        let mut held = self.book.held(registry, &package);
+        held.extend(self.refused_by_baseline(registry, &package, versions, origin.as_deref()));
+        held.sort();
+        held.dedup();
         let body = if held.is_empty() {
             response.body.clone()
         } else {
@@ -439,12 +773,18 @@ impl Gate {
         let mut headers: Vec<(String, String)> = response
             .headers
             .into_iter()
-            // The validators of the unfiltered document don't describe this one.
+            // The validators of the unfiltered document don't describe this
+            // one, and its caching rules are the gate's to set.
             .filter(|(k, _)| {
-                !k.eq_ignore_ascii_case("etag") && !k.eq_ignore_ascii_case("last-modified")
+                !["etag", "last-modified", "cache-control"]
+                    .iter()
+                    .any(|h| k.eq_ignore_ascii_case(h))
             })
             .collect();
         headers.push(("ETag".to_string(), etag));
+        // What the gate lists changes with time (the delay) and with recalls:
+        // a client must ask again every time, never list from its own cache.
+        headers.push(("Cache-Control".to_string(), "no-cache".to_string()));
         if not_modified {
             return Response {
                 status: 304,

@@ -10,7 +10,7 @@ fn no_file_means_the_defaults_and_keys_override_them() {
         (defaults.metadata_ttl_secs, defaults.log_retention_days),
         (30, 30)
     );
-    let text = "verify-interval-secs = 60\nverify-rate-bytes-per-sec = 1000\nlog-retention-days = 7 # a week\nmetadata-ttl-secs = 0\n";
+    let text = "verify-interval-secs = 60\nverify-rate-bytes-per-sec = 1000\nlog-retention-days = 7 # a week\nmetadata-ttl-secs = 0\nosv-refresh-secs = 0\n";
     assert_eq!(
         ServerConfig::parse(text),
         Ok(ServerConfig {
@@ -18,6 +18,7 @@ fn no_file_means_the_defaults_and_keys_override_them() {
             verify_rate_bytes_per_sec: 1000,
             log_retention_days: 7,
             metadata_ttl_secs: 0,
+            osv_refresh_secs: 0,
         })
     );
 }

@@ -7,6 +7,11 @@
 //! gives it (see [`crate::references`]), so a poisoned or extra entry in a
 //! restored cache is never asked for. Bytes from the gate are `Tainted` too
 //! (ADR-0004): they are verified here again before they're stored or served.
+//!
+//! It answers `npm audit` itself (E4-S5; spike 002, finding 8): npm POSTs its
+//! dependency list to the registry, and layer 3 answers from what the gate
+//! says about each package, so the list never leaves for the public registry
+//! and the data plane between the layers stays `GET` only.
 
 use crate::guard::{Guard, with_authorization};
 use crate::hash::Sha256;
@@ -14,9 +19,12 @@ use crate::http::Limits;
 use crate::http::client::fetch_plain;
 use crate::http::request::RequestHead;
 use crate::http::response::Response;
+use crate::http::server::Request;
+use crate::json::{self, Value};
 use crate::model::NativeHash;
 use crate::protocol::{
-    LayerAddr, PROTOCOL_VERSION, for_client, forward_headers_as, harden_data_plane, require_read,
+    ADVISORIES_PATH, LayerAddr, PROTOCOL_VERSION, for_client, forward_headers_as,
+    harden_data_plane, require_read,
 };
 use crate::references::{ArtifactKey, References, artifact_id, artifact_key, describe};
 use crate::refusal::Refusal;
@@ -34,6 +42,12 @@ pub const CACHE_HEADER: &str = "Sluis-Cache";
 /// full disk, a permission problem), so `sluis dev` can log it. The response
 /// itself is still good. Stripped before it reaches a package manager.
 pub const STORE_ERROR_HEADER: &str = "Sluis-Store-Error";
+
+/// Where npm sends `npm audit`'s dependency list, after the registry's path.
+pub const NPM_AUDIT_PATH: &str = "/npm/-/npm/v1/security/advisories/bulk";
+
+/// The largest `npm audit` body, decompressed.
+const MAX_AUDIT_BYTES: usize = 64 * 1024 * 1024;
 
 /// Layer 3.
 #[derive(Debug, Clone)]
@@ -118,6 +132,133 @@ impl Downstream {
             store: Some(store),
             ..self
         }
+    }
+
+    /// Answer a request with its body: `npm audit`'s POST here, everything
+    /// else as [`Downstream::handle`] does.
+    #[mvl::partial]
+    pub fn handle_request(&self, request: Request) -> Response {
+        let audit = [
+            request.head.method == "POST",
+            request.head.path == NPM_AUDIT_PATH,
+        ];
+        if audit.contains(&false) {
+            return self.handle(request.head);
+        }
+        if let Some(guard) = &self.guard {
+            if let Err(refusal) = guard.check(&request.head, Some(Registry::Npm)) {
+                return refusal;
+            }
+        }
+        harden_data_plane(self.npm_audit(&request))
+    }
+
+    /// `npm audit`'s bulk advisory request, answered in npm's format from the
+    /// gate: `{name: [{id, url, title, severity, vulnerable_versions}]}`.
+    #[mvl::partial]
+    fn npm_audit(&self, request: &Request) -> Response {
+        let bad = |why: &str| {
+            crate::http::server::text(400, "Bad Request", &format!("sluis: npm audit: {why}\n"))
+        };
+        if self.offline {
+            return crate::http::server::text(
+                503,
+                "Service Unavailable",
+                "sluis: npm audit needs the gate, and this sluis is offline\n",
+            );
+        }
+        let gzipped = request
+            .head
+            .header("content-encoding")
+            .is_some_and(|e| e.trim().eq_ignore_ascii_case("gzip"));
+        let body = if gzipped {
+            match crate::inflate::gunzip(&request.body, MAX_AUDIT_BYTES) {
+                Ok(body) => body,
+                Err(e) => return bad(&format!("the gzip body can't be read ({e:?})")),
+            }
+        } else {
+            request.body.clone()
+        };
+        let Ok(Value::Object(packages)) = json::parse(&body) else {
+            return bad("the body is not a JSON object of package names");
+        };
+        let mut answer = Vec::new();
+        for (name, versions) in &packages {
+            let Value::Array(versions) = versions else {
+                return bad(&format!("{name}: not a list of versions"));
+            };
+            let versions: Vec<&str> = versions.iter().filter_map(Value::as_str).collect();
+            match self.package_advisories(name, &versions) {
+                Ok(found) if !found.is_empty() => answer.push((name.clone(), Value::Array(found))),
+                Ok(_) => {}
+                Err(refusal) => return refusal,
+            }
+        }
+        Response {
+            status: 200,
+            reason: "OK".to_string(),
+            headers: vec![("Content-Type".to_string(), "application/json".to_string())],
+            body: Value::Object(answer).to_json().into_bytes(),
+        }
+    }
+
+    /// One package's advisories from the gate, as npm's bulk entries: one
+    /// per advisory, with the asked-for versions it affects.
+    #[mvl::partial]
+    fn package_advisories(&self, name: &str, versions: &[&str]) -> Result<Vec<Value>, Response> {
+        let encoded = name.replacen('/', "%2f", 1);
+        let path = format!(
+            "{ADVISORIES_PATH}npm/{encoded}?versions={}",
+            versions.join(",")
+        );
+        let response = self.through_gate(
+            Registry::Npm,
+            &path,
+            &forward_headers_as(&RequestHead::get(&path), self.protocol),
+        );
+        if response.status != 200 {
+            return Err(response);
+        }
+        let doc = json::parse(&response.body).map_err(|_| {
+            crate::http::server::text(
+                502,
+                "Bad Gateway",
+                "sluis: the gate's advisories don't parse\n",
+            )
+        })?;
+        // Advisory ID -> (severity, summary, the versions it affects).
+        let mut by_id: Vec<(String, Option<String>, String, Vec<String>)> = Vec::new();
+        if let Some(Value::Object(found)) = doc.get("versions") {
+            for (version, list) in found {
+                let Value::Array(list) = list else { continue };
+                for advisory in list {
+                    let Some(id) = advisory.get("id").and_then(Value::as_str) else {
+                        continue;
+                    };
+                    let severity = advisory
+                        .get("severity")
+                        .and_then(Value::as_str)
+                        .map(str::to_string);
+                    let summary = advisory
+                        .get("summary")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string();
+                    match by_id.iter_mut().find(|(i, _, _, _)| i == id) {
+                        Some(entry) => entry.3.push(version.clone()),
+                        None => {
+                            by_id.push((id.to_string(), severity, summary, vec![version.clone()]))
+                        }
+                    }
+                }
+            }
+        }
+        Ok(by_id
+            .into_iter()
+            .map(|(id, severity, summary, affected)| {
+                npm_advisory(&id, severity.as_deref(), &summary, &affected)
+            })
+            .collect())
     }
 
     /// Answer a package manager: `config.json` locally for cargo, artifacts
@@ -361,6 +502,44 @@ impl Downstream {
             .into_response_for(Some(registry)),
         }
     }
+}
+
+/// One entry of npm's bulk advisory answer. `id` is numeric for npm: a
+/// stable number from the OSV ID. Malware is `critical`; OSV's `medium` is
+/// npm's `moderate`; an advisory without a severity is reported `high`, as
+/// it can't be shown to be lower.
+#[mvl::total]
+fn npm_advisory(id: &str, severity: Option<&str>, summary: &str, affected: &[String]) -> Value {
+    let severity = match (id.starts_with("MAL-"), severity) {
+        (true, _) => "critical",
+        (false, Some("medium")) => "moderate",
+        (false, Some(s @ ("low" | "high" | "critical"))) => s,
+        (false, _) => "high",
+    };
+    let digest = Sha256::of(id.as_bytes());
+    let number = u64::from_str_radix(digest.hex().get(..13).unwrap_or("0"), 16).unwrap_or(0);
+    let text = |s: &str| Value::String(s.to_string());
+    Value::Object(vec![
+        ("id".to_string(), Value::Number(number as f64)),
+        (
+            "url".to_string(),
+            text(&format!("https://osv.dev/vulnerability/{id}")),
+        ),
+        ("title".to_string(), text(&format!("{id}: {summary}"))),
+        ("severity".to_string(), text(severity)),
+        (
+            "vulnerable_versions".to_string(),
+            text(&affected.join(" || ")),
+        ),
+        ("cwe".to_string(), Value::Array(Vec::new())),
+        (
+            "cvss".to_string(),
+            Value::Object(vec![
+                ("score".to_string(), Value::Number(0.0)),
+                ("vectorString".to_string(), Value::Null),
+            ]),
+        ),
+    ])
 }
 
 /// A 200 with verified artifact bytes: the only way layer 3 writes an

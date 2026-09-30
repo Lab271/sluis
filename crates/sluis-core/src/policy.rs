@@ -11,6 +11,10 @@
 use crate::registry::Registry;
 use crate::toml::{self, Table, Value};
 
+pub mod baseline;
+pub mod edit;
+pub mod watch;
+
 /// The lowest advisory severity that fails an audit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Severity {
@@ -43,6 +47,144 @@ pub struct Exclusion {
     pub date: String,
 }
 
+impl Exclusion {
+    /// Whether this exclusion covers `version` of `name` in `registry`.
+    #[mvl::total]
+    pub fn covers(&self, registry: Registry, name: &str, version: &str) -> bool {
+        let named = self.registry == registry && same_name(registry, &self.name, name);
+        let in_range = self
+            .versions
+            .as_deref()
+            .is_none_or(|range| crate::audit::ranges::matches(registry, range, version));
+        ![named, in_range].contains(&false)
+    }
+}
+
+/// Whether two names are the same package: cargo treats `-` and `_` as one
+/// and ignores case; npm names are exact.
+#[mvl::total]
+pub fn same_name(registry: Registry, a: &str, b: &str) -> bool {
+    match registry {
+        Registry::Cargo => a
+            .chars()
+            .map(|c| {
+                if c == '_' {
+                    '-'
+                } else {
+                    c.to_ascii_lowercase()
+                }
+            })
+            .eq(b.chars().map(|c| {
+                if c == '_' {
+                    '-'
+                } else {
+                    c.to_ascii_lowercase()
+                }
+            })),
+        Registry::Npm => a == b,
+    }
+}
+
+/// An internal registry (spec 002, Req 20): the names in its namespace
+/// resolve from it and never from the public registry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Internal {
+    pub registry: Registry,
+    /// A cargo name prefix (`acme-`), or an npm scope (`@acme`).
+    pub namespace: String,
+    /// `https://host[:port]` (or `http://` for a registry on the server's
+    /// own network), without a path.
+    pub origin: String,
+    /// Where it is, as the kill switch knows jurisdictions (`NL`, `EU`),
+    /// if the policy says.
+    pub jurisdiction: Option<String>,
+}
+
+/// What the kill switch cuts (spec 002, Req 8): new versions aren't fetched
+/// from it, and what the mirror kept keeps resolving.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CutOff {
+    /// A registry's public upstream (its internal registries stay).
+    Registry(Registry),
+    /// Every origin on this host.
+    Host(String),
+    /// Every origin in this jurisdiction.
+    Jurisdiction(String),
+}
+
+/// One `[[cut]]` table: what, and why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Cut {
+    pub what: CutOff,
+    pub reason: String,
+}
+
+/// The jurisdiction of the public registries' hosts, as far as sluis knows.
+#[mvl::total]
+pub fn public_jurisdiction(host: &str) -> Option<&'static str> {
+    match host {
+        "index.crates.io" | "static.crates.io" | "crates.io" | "registry.npmjs.org" => Some("US"),
+        _ => None,
+    }
+}
+
+impl Internal {
+    /// Whether `name` is in this namespace.
+    #[mvl::total]
+    pub fn owns(&self, registry: Registry, name: &str) -> bool {
+        if registry != self.registry {
+            return false;
+        }
+        match registry {
+            Registry::Cargo => {
+                let fold = |s: &str| s.to_ascii_lowercase().replace('_', "-");
+                fold(name).starts_with(&fold(&self.namespace))
+            }
+            Registry::Npm => name
+                .strip_prefix(self.namespace.as_str())
+                .is_some_and(|rest| rest.starts_with('/')),
+        }
+    }
+}
+
+/// A URL's origin as `scheme://host:port`, the port spelled out, so two
+/// spellings of one origin compare equal; `None` if it isn't `http(s)://`.
+#[mvl::total]
+pub fn origin_key(url: &str) -> Option<String> {
+    let (scheme, rest, port) = if let Some(rest) = url.strip_prefix("https://") {
+        ("https", rest, 443)
+    } else {
+        ("http", url.strip_prefix("http://")?, 80)
+    };
+    let authority = rest.split('/').next().unwrap_or("");
+    // A bracketed IPv6 host keeps its colons; a port follows the bracket.
+    let (host, after) = match authority.strip_prefix('[') {
+        Some(inner) => {
+            let (host, after) = inner.split_once(']')?;
+            (format!("[{host}]"), after.to_string())
+        }
+        None => match authority.split_once(':') {
+            Some((host, p)) => (host.to_string(), format!(":{p}")),
+            None => (authority.to_string(), String::new()),
+        },
+    };
+    let port = match after.strip_prefix(':') {
+        Some(p) => p.parse::<u16>().ok()?,
+        None if after.is_empty() => port,
+        None => return None,
+    };
+    (!host.is_empty()).then(|| format!("{scheme}://{}:{port}", host.to_ascii_lowercase()))
+}
+
+/// A name the typosquat score would hold, allowed with a reason: it looks
+/// like a popular one and is what was meant.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AllowedName {
+    pub registry: Registry,
+    pub name: String,
+    pub reason: String,
+}
+
 /// A locked package that is allowed to come from outside the registry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AllowedSource {
@@ -63,6 +205,55 @@ pub struct Policy {
     pub on_yanked: OnYanked,
     pub exclusions: Vec<Exclusion>,
     pub allowed_sources: Vec<AllowedSource>,
+    /// Internal registries and the namespaces they own.
+    pub internal: Vec<Internal>,
+    /// The kill switch.
+    pub cuts: Vec<Cut>,
+    /// How many edits from a popular name make a look-alike (0: none).
+    pub typosquat_distance: u32,
+    /// Look-alikes that are what was meant.
+    pub allowed_names: Vec<AllowedName>,
+}
+
+impl Policy {
+    /// The internal registry whose namespace `name` is in, if any.
+    #[mvl::total]
+    pub fn internal_for(&self, registry: Registry, name: &str) -> Option<&Internal> {
+        self.internal.iter().find(|i| i.owns(registry, name))
+    }
+
+    /// Whether `name` is allowed as a look-alike.
+    #[mvl::total]
+    pub fn name_allowed(&self, registry: Registry, name: &str) -> bool {
+        self.allowed_names
+            .iter()
+            .any(|a| a.registry == registry && same_name(registry, &a.name, name))
+    }
+
+    /// The cut that applies to fetching from `url` for `registry`, if any.
+    /// `public` says whether `url` is the registry's public upstream.
+    #[mvl::total]
+    pub fn cut_for(&self, registry: Registry, url: &str, public: bool) -> Option<&Cut> {
+        let key = origin_key(url)?;
+        let host = key
+            .split_once("://")
+            .map(|(_, rest)| rest.rsplit_once(':').map_or(rest, |(h, _)| h))
+            .unwrap_or("")
+            .to_string();
+        let jurisdiction = self
+            .internal
+            .iter()
+            .find(|i| origin_key(&i.origin).as_deref() == Some(key.as_str()))
+            .and_then(|i| i.jurisdiction.clone())
+            .or_else(|| public_jurisdiction(&host).map(str::to_string));
+        self.cuts.iter().find(|cut| match &cut.what {
+            CutOff::Registry(r) => public && *r == registry,
+            CutOff::Host(h) => h.eq_ignore_ascii_case(&host),
+            CutOff::Jurisdiction(j) => jurisdiction
+                .as_deref()
+                .is_some_and(|mine| mine.eq_ignore_ascii_case(j)),
+        })
+    }
 }
 
 impl Default for Policy {
@@ -74,6 +265,10 @@ impl Default for Policy {
             on_yanked: OnYanked::Warn,
             exclusions: Vec::new(),
             allowed_sources: Vec::new(),
+            internal: Vec::new(),
+            cuts: Vec::new(),
+            typosquat_distance: 1,
+            allowed_names: Vec::new(),
         }
     }
 }
@@ -95,6 +290,9 @@ pub fn parse(text: &str) -> Result<Policy, PolicyError> {
             "" => top(table, &mut policy)?,
             "exclude" => policy.exclusions.push(exclusion(table)?),
             "allow_source" => policy.allowed_sources.push(allowed_source(table)?),
+            "internal" => policy.internal.push(internal(table)?),
+            "cut" => policy.cuts.push(cut(table)?),
+            "allow_name" => policy.allowed_names.push(allowed_name(table)?),
             other => return Err(err(table.line, format!("unknown table `{other}`"))),
         }
     }
@@ -133,6 +331,12 @@ fn top(table: &Table, policy: &mut Policy) -> Result<(), PolicyError> {
                     }
                 });
             }
+            ("typosquat_distance", Value::Int(d)) => {
+                policy.typosquat_distance = u32::try_from(*d)
+                    .ok()
+                    .filter(|d| *d <= crate::typosquat::MAX_DISTANCE)
+                    .ok_or_else(|| err(field.line, "typosquat_distance must be 0, 1 or 2"))?;
+            }
             ("on_yanked", Value::Str(s)) => {
                 policy.on_yanked = match s.as_str() {
                     "warn" => OnYanked::Warn,
@@ -140,7 +344,7 @@ fn top(table: &Table, policy: &mut Policy) -> Result<(), PolicyError> {
                     _ => return Err(err(field.line, "on_yanked must be warn or fail")),
                 };
             }
-            ("delay_days" | "cve_threshold" | "on_yanked", _) => {
+            ("delay_days" | "cve_threshold" | "on_yanked" | "typosquat_distance", _) => {
                 return Err(err(field.line, format!("wrong type for `{}`", field.key)));
             }
             (key, _) => return Err(err(field.line, format!("unknown key `{key}`"))),
@@ -184,6 +388,85 @@ fn allowed_source(table: &Table) -> Result<AllowedSource, PolicyError> {
     Ok(AllowedSource {
         name: string(table, "name")?,
         source: string(table, "source")?,
+        reason: string(table, "reason")?,
+    })
+}
+
+#[mvl::total]
+fn internal(table: &Table) -> Result<Internal, PolicyError> {
+    check_keys(table, &["registry", "namespace", "origin", "jurisdiction"])?;
+    let registry_name = string(table, "registry")?;
+    let registry = Registry::from_name(&registry_name)
+        .ok_or_else(|| err(table.line, "registry must be `cargo` or `npm`"))?;
+    let namespace = string(table, "namespace")?;
+    let scope_ok = match registry {
+        Registry::Npm => ![
+            namespace.starts_with('@'),
+            namespace.len() > 1,
+            !namespace.contains('/'),
+        ]
+        .contains(&false),
+        Registry::Cargo => !namespace.contains('/'),
+    };
+    if !scope_ok {
+        return Err(err(
+            table.line,
+            "an npm namespace is a scope (`@acme`), a cargo namespace a name prefix (`acme-`)",
+        ));
+    }
+    let origin = string(table, "origin")?;
+    let bare = origin
+        .split_once("://")
+        .is_some_and(|(_, rest)| !rest.trim_end_matches('/').contains('/'));
+    if ![origin_key(&origin).is_some(), bare].contains(&false) {
+        Ok(Internal {
+            registry,
+            namespace,
+            origin: origin.trim_end_matches('/').to_string(),
+            jurisdiction: optional_string(table, "jurisdiction")?,
+        })
+    } else {
+        Err(err(
+            table.line,
+            "origin must be https://host[:port] or http://host[:port], without a path",
+        ))
+    }
+}
+
+#[mvl::total]
+fn allowed_name(table: &Table) -> Result<AllowedName, PolicyError> {
+    check_keys(table, &["registry", "name", "reason"])?;
+    let registry_name = string(table, "registry")?;
+    Ok(AllowedName {
+        registry: Registry::from_name(&registry_name)
+            .ok_or_else(|| err(table.line, "registry must be `cargo` or `npm`"))?,
+        name: string(table, "name")?,
+        reason: string(table, "reason")?,
+    })
+}
+
+#[mvl::total]
+fn cut(table: &Table) -> Result<Cut, PolicyError> {
+    check_keys(table, &["registry", "host", "jurisdiction", "reason"])?;
+    let registry = optional_string(table, "registry")?;
+    let host = optional_string(table, "host")?;
+    let jurisdiction = optional_string(table, "jurisdiction")?;
+    let what = match (registry, host, jurisdiction) {
+        (Some(name), None, None) => CutOff::Registry(
+            Registry::from_name(&name)
+                .ok_or_else(|| err(table.line, "registry must be `cargo` or `npm`"))?,
+        ),
+        (None, Some(host), None) => CutOff::Host(host),
+        (None, None, Some(j)) => CutOff::Jurisdiction(j),
+        _ => {
+            return Err(err(
+                table.line,
+                "a cut names one of `registry`, `host` or `jurisdiction`",
+            ));
+        }
+    };
+    Ok(Cut {
+        what,
         reason: string(table, "reason")?,
     })
 }

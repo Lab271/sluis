@@ -14,6 +14,12 @@ use version::{Negotiation, negotiate, upgrade_message};
 /// The version of the inter-layer protocol this build speaks.
 pub const PROTOCOL_VERSION: u32 = 1;
 
+/// Where the gate answers what OSV's data says about versions of a package
+/// (E4-S5): `{ADVISORIES_PATH}npm/<name as in a packument path>?versions=a,b`.
+/// A GET, like everything between the layers; layer 3 builds its answer to
+/// `npm audit` from it.
+pub const ADVISORIES_PATH: &str = "/-/sluis/advisories/";
+
 /// The header that carries the protocol version on every inter-layer request.
 pub const PROTOCOL_HEADER: &str = "Sluis-Protocol";
 

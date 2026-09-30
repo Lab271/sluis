@@ -3,6 +3,7 @@
 
 use std::io::Write;
 
+mod admin;
 mod audit;
 mod dev;
 mod layers;
@@ -16,14 +17,16 @@ const USAGE: &str = "usage: sluis <command>
 
 commands:
   dev        run all three layers in one process (--port 7271, --upstream REGISTRY=URL,
-             --offline to serve only the cache)
+             --policy FILE, --offline to serve only the cache)
   server     run layers 1 and 2 (--listen 127.0.0.1:7272, --control 127.0.0.1:7273,
-             --upstream REGISTRY=URL); or change the records:
+             --upstream REGISTRY=URL, --policy FILE); or change the records:
              recall|block|release PACKAGE_URL [--reason TEXT], verify
   proxy      run layer 3 in front of a server (--server http://127.0.0.1:7272,
              --control URL, --port 7271, --offline to serve only the cache)
   prefetch   cache a project's locked artifacts through sluis dev, for offline builds
              (--port 7271, DIR)
+  admin      change the server's policy: exclude|unexclude REGISTRY NAME
+             [--versions RANGE] [--reason TEXT], exclusions (--policy FILE)
   audit      check locked dependencies against a policy, OSV and the registries
              (--standalone, --policy FILE, --offline, --format json, -q; update-db)
   setup      point cargo and npm at sluis dev or sluis proxy (--undo, --port 7271)
@@ -41,6 +44,7 @@ pub fn run(args: &[String]) -> i32 {
             print!("{USAGE}");
             0
         }
+        Some("admin") => admin::command(args.get(1..).unwrap_or(&[])),
         Some("audit") => audit::command(args.get(1..).unwrap_or(&[])),
         Some("dev") => dev::command(args.get(1..).unwrap_or(&[])),
         Some("proxy") => proxy::command(args.get(1..).unwrap_or(&[])),

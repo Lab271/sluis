@@ -1048,3 +1048,89 @@ fn json_output_is_sorted_and_stable() {
     // The same projects in another order are the same report.
     assert_eq!(stdout(&first), stdout(&second));
 }
+
+#[test]
+fn an_internal_name_locked_from_the_public_registry_fails_the_audit() {
+    let osv = FakeOsv::start(None);
+    let server = UpstreamServer::start();
+    let policy = sluis_core::policy::parse(
+        "delay_days = 0\n[[internal]]\nregistry = \"npm\"\nnamespace = \"@acme\"\norigin = \"https://npm.acme.example\"\n",
+    )
+    .expect("policy");
+    let internal = |url: &str| {
+        (
+            Registry::Npm,
+            LockfileEntry {
+                name: "@acme/utils".to_string(),
+                version: "1.0.0".to_string(),
+                native_hash: None,
+                source: LockSource::Registry {
+                    url: url.to_string(),
+                },
+            },
+        )
+    };
+    let options = sluis_core::audit::Options {
+        policy,
+        origin: direct(&server),
+        osv: sluis_core::audit::OsvMode::Online(osv.endpoint()),
+        now: now(),
+    };
+    let report = sluis_core::audit::run(
+        &[internal(
+            "https://registry.npmjs.org/@acme/utils/-/utils-1.0.0.tgz",
+        )],
+        1,
+        &options,
+    )
+    .expect("audit");
+    let rules: Vec<&str> = report.findings.iter().map(|f| f.rule).collect();
+    assert_eq!(rules, ["dependency-confusion"], "{:?}", report.findings);
+    assert!(report.failed());
+    assert_eq!(report.packages, 1);
+    // Nobody outside was told the internal name.
+    assert!(osv.batch_sizes().is_empty(), "{:?}", osv.batch_sizes());
+    assert_eq!(server.total_requests(), 0);
+
+    // Locked from the internal registry, it passes.
+    let report = sluis_core::audit::run(
+        &[internal(
+            "https://npm.acme.example/@acme/utils/-/utils-1.0.0.tgz",
+        )],
+        1,
+        &options,
+    )
+    .expect("audit");
+    assert!(report.findings.is_empty(), "{:?}", report.findings);
+}
+
+#[test]
+fn a_lookalike_in_a_lockfile_fails_the_audit() {
+    let osv = FakeOsv::start(None);
+    let server = UpstreamServer::start();
+    let options = |policy: Policy| sluis_core::audit::Options {
+        policy,
+        origin: direct(&server),
+        osv: sluis_core::audit::OsvMode::Online(osv.endpoint()),
+        now: now(),
+    };
+    let lock = [locked(Registry::Npm, "crossenv", "1.0.0")];
+    let report = sluis_core::audit::run(&lock, 1, &options(Policy::default())).expect("audit");
+    let squat = report.findings.iter().find(|f| f.rule == "typosquat");
+    let Some(squat) = squat else {
+        unreachable!("no typosquat finding in {:?}", report.findings)
+    };
+    assert!(squat.fails);
+    assert!(squat.detail.contains("cross-env"), "{}", squat.detail);
+
+    let allowed = sluis_core::policy::parse(
+        "[[allow_name]]\nregistry = \"npm\"\nname = \"crossenv\"\nreason = \"ours\"\n",
+    )
+    .expect("policy");
+    let report = sluis_core::audit::run(&lock, 1, &options(allowed)).expect("audit");
+    assert!(
+        report.findings.iter().all(|f| f.rule != "typosquat"),
+        "{:?}",
+        report.findings
+    );
+}

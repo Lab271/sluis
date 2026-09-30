@@ -7,6 +7,70 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-09-30
+
+### Added
+
+- **Protection and audit, wave A (E4, #100): the gate decides.**
+  - The security baseline: `sluis server` and `sluis dev` read the same
+    `sluis-policy.toml` as `sluis audit` (`--policy FILE`, else
+    `$XDG_CONFIG_HOME/sluis/sluis-policy.toml`, else the defaults), and judge
+    every version with one pure function of the policy, its facts and the
+    time. A version the baseline refuses is neither served nor listed in the
+    metadata, and its record says why. A policy that doesn't parse stops the
+    server, with the line (#88).
+  - The delay rule as the quarantine period: a version younger than
+    `delay_days` (3 by default) is left out of the index file and packument
+    the gate serves, and asked for directly it is held in quarantine with the
+    date it is released from. The delay counts from cargo's `pubtime` or
+    npm's `time`, else from when the server first saw the version. Once the
+    delay has passed the version is listed and released again without an
+    administrator. Metadata is served with `Cache-Control: no-cache` (#89).
+  - `sluis admin exclude|unexclude|exclusions` edits the exclusion list in the
+    policy file as text, keeping comments and everything else. The running
+    server reads the file again when it changes and notes each change in
+    `decisions.jsonl`; an edit that doesn't parse leaves the policy in force.
+    A version the policy blocked is released again when the exclusion goes;
+    an administrator's block stays (#90).
+  - Internal registries and the dependency-confusion guard: the policy's
+    `[[internal]]` tables bind a cargo name prefix or an npm scope to an
+    internal registry. Layer 1 fetches those names from it only (never the
+    public registry, and never a copy the mirror kept from another origin),
+    the gate blocks one that arrives from anywhere else, and `sluis audit`
+    fails a lockfile that records one against another registry without
+    telling the public registries or OSV the internal names. Layer 1 also
+    believes a public registry's 404 for 30 s (spike 005, P15) (#91).
+  - OSV advisories at fetch time: the gate checks every artifact against
+    OSV's offline data before it releases it. A malware advisory always
+    blocks, a CVE at or above `cve_threshold` blocks, and a blocked version is
+    left out of the metadata; the advisories found go into the record as
+    CycloneDX `vulnerabilities`. The server fetches the data at start and
+    daily (`osv-refresh-secs`), and holds artifacts while it has none (#92).
+  - `npm audit` is answered by sluis: layer 3 takes npm's bulk advisory POST
+    (gzipped or not) on loopback and builds npm's answer from the gate's
+    advisories for each package, so the dependency list never goes to the
+    public registry; without advisory data it fails with a 503 (#92).
+  - The kill switch: the policy's `[[cut]]` tables cut a registry's public
+    upstream, a host or a jurisdiction. Nothing is fetched from it, what the
+    mirror kept keeps resolving, and anything else is refused naming the cut.
+    An exit drill in the test suite builds real cargo and npm projects with
+    every upstream cut (#95).
+  - The typosquat score: a name one edit (`typosquat_distance`) from one of
+    the 5000 most downloaded names of its registry is held by the server and
+    fails the audit, unless the policy's `[[allow_name]]` allows it. The
+    lists are built in, from crates.io's API and the `npm-high-impact`
+    package, and `make popular-names` refreshes them (#93).
+
+### Fixed
+
+- The audit-log upload could lose lines. When the server stored a batch but
+  its answer was lost (the server stopped, say), the next attempt sent a
+  larger batch from the same offset under the same idempotency key, and the
+  server took it for the one it had, dropping the lines added since. A batch
+  whose answer was lost is now sent again as exactly that batch (its end is
+  recorded in `served.upload`), and the key names where a batch ends as well
+  as where it starts.
+
 ## [0.4.1] - 2026-09-30
 
 ### Changed

@@ -71,9 +71,16 @@ pub fn serve_layer3(
     downstream: Downstream,
     mode: &'static str,
 ) {
-    serve(listener, limits, move |req| {
-        let path = req.path.clone();
-        let mut response = downstream.handle(req);
+    // Bodies are read for `npm audit`'s POST (a dependency list, gzipped);
+    // every other request is a GET.
+    let limits = Limits {
+        max_body_bytes: 16 * 1024 * 1024,
+        ..limits
+    };
+    serve_requests(listener, limits, move |req| {
+        let path = req.head.path.clone();
+        let method = req.head.method.clone();
+        let mut response = downstream.handle_request(req);
         if let Some(error) = response.header(STORE_ERROR_HEADER) {
             println!("CACHE WRITE FAILED: {error}");
         }
@@ -86,7 +93,7 @@ pub fn serve_layer3(
                 println!("GET {path} -> {} from cache{mode}", response.status)
             }
             Some(_) => println!("GET {path} -> {} fetched", response.status),
-            None => println!("GET {path} -> {}{mode}", response.status),
+            None => println!("{method} {path} -> {}{mode}", response.status),
         }
         response
     });
@@ -131,6 +138,8 @@ pub fn spawn_layers_1_and_2(
     upstream: sluis_core::upstream::Upstream,
     token: String,
     limits: Limits,
+    policy: std::sync::Arc<sluis_core::policy::watch::Watched>,
+    advisories: std::sync::Arc<sluis_core::osv::db::Advisories>,
     layer1: TcpListener,
     layer2: TcpListener,
 ) -> Result<std::sync::Arc<sluis_core::book::Book>, String> {
@@ -138,7 +147,9 @@ pub fn spawn_layers_1_and_2(
     use sluis_core::guard::Guard;
     use sluis_core::upstream::{REMOVED_HEADER, REMOVED_NEW_HEADER};
     let (book, mirror) = open_book(false)?;
-    let upstream = upstream.with_mirror(mirror);
+    let upstream = upstream
+        .with_mirror(mirror)
+        .with_policy(std::sync::Arc::clone(&policy));
     let guard = Guard::new(token.clone());
     let layer1_addr = local(&layer1)?;
     let layer1_guard = guard.clone();
@@ -162,7 +173,9 @@ pub fn spawn_layers_1_and_2(
     // Each layer waits longer than the one behind it, so a stalled registry's
     // refusal from layer 1 reaches the client instead of a layer-2 timeout.
     let gate = Gate::in_front_of(layer1_addr, limits.in_front(), std::sync::Arc::clone(&book))
-        .with_token(token);
+        .with_token(token)
+        .with_watched_policy(policy)
+        .with_advisories(advisories);
     std::thread::spawn(move || {
         serve(layer2, limits, move |req| {
             if let Err(refusal) = guard.check(&req, None) {
@@ -249,6 +262,47 @@ pub fn open_book(
     Ok((std::sync::Arc::new(book), mirror))
 }
 
+/// The security baseline (spec 002, Req 3): `--policy FILE`, else
+/// `$XDG_CONFIG_HOME/sluis/sluis-policy.toml`, read again whenever it
+/// changes; with no file there, the defaults until one appears. A policy
+/// that doesn't parse stops the server from starting.
+#[mvl::partial]
+#[mvl::effect(Fs)]
+pub fn load_policy(
+    path: Option<&std::path::Path>,
+) -> Result<std::sync::Arc<sluis_core::policy::watch::Watched>, String> {
+    let (path, required) = match path {
+        Some(path) => (path.to_path_buf(), true),
+        None => (policy_path()?, false),
+    };
+    sluis_core::policy::watch::Watched::open(&path, required).map(std::sync::Arc::new)
+}
+
+/// Where the server's policy file is when `--policy` doesn't say.
+#[mvl::total]
+pub fn policy_path() -> Result<PathBuf, String> {
+    dirs::config_dir()
+        .map(|d| d.join("sluis-policy.toml"))
+        .ok_or_else(|| "$HOME is not set; no place for the policy".to_string())
+}
+
+/// One line for the startup banner: where the baseline comes from and what
+/// it enforces.
+#[mvl::partial]
+#[mvl::effect(Fs)]
+pub fn describe_policy(policy: &sluis_core::policy::watch::Watched) -> String {
+    let (current, _) = policy.current();
+    let source = match policy.path() {
+        Some(path) if path.exists() => path.display().to_string(),
+        _ => "the defaults".to_string(),
+    };
+    format!(
+        "  policy: {source} (delay {} days, {} exclusions)",
+        current.delay_days,
+        current.exclusions.len()
+    )
+}
+
 /// The server's configuration (`server.toml`, every key optional).
 #[mvl::partial]
 #[mvl::effect(Fs)]
@@ -257,6 +311,57 @@ pub fn load_config() -> Result<sluis_core::serverconfig::ServerConfig, String> {
         .map(|d| d.join("server.toml"))
         .ok_or_else(|| "$HOME is not set; no place for the configuration".to_string())?;
     sluis_core::serverconfig::ServerConfig::load(&path)
+}
+
+/// OSV's advisory data the gate checks every artifact against (E4-S5): the
+/// same place `sluis audit update-db` keeps it.
+#[mvl::total]
+pub fn open_advisories() -> Result<std::sync::Arc<sluis_core::osv::db::Advisories>, String> {
+    sluis_core::osv::db::default_root()
+        .map(|root| std::sync::Arc::new(sluis_core::osv::db::Advisories::at(root)))
+        .ok_or_else(|| "$HOME is not set; no place for the advisory data".to_string())
+}
+
+/// Keep the advisory data current, in a thread of its own: fetch each
+/// registry's now if it is missing or older than `config.osv_refresh_secs`,
+/// and again every interval. Until it arrives the gate holds every artifact
+/// (it can't check them), and says so. An interval of 0 turns this off.
+#[mvl::partial]
+#[mvl::effect(Console)]
+pub fn spawn_osv_refresh(
+    advisories: std::sync::Arc<sluis_core::osv::db::Advisories>,
+    config: sluis_core::serverconfig::ServerConfig,
+) {
+    use sluis_core::osv::{bulk_endpoint, db};
+    use sluis_core::registry::Registry;
+    if config.osv_refresh_secs == 0 {
+        return;
+    }
+    let interval = std::time::Duration::from_secs(config.osv_refresh_secs);
+    std::thread::spawn(move || {
+        loop {
+            for registry in Registry::ALL {
+                let current = db::fetched_at(advisories.root(), registry)
+                    .and_then(|at| at.elapsed().ok())
+                    .is_some_and(|age| age < interval);
+                if current {
+                    continue;
+                }
+                match db::update(advisories.root(), registry, &bulk_endpoint()) {
+                    Ok(report) => println!(
+                        "ADVISORIES: {} updated, {} advisories",
+                        registry.name(),
+                        report.advisories
+                    ),
+                    Err(e) => println!(
+                        "ADVISORIES: {} could not be updated ({e:?}); the data in force stays",
+                        registry.name()
+                    ),
+                }
+            }
+            std::thread::sleep(interval);
+        }
+    });
 }
 
 /// Re-hash every stored artifact every `config.verify_interval_secs`, in a

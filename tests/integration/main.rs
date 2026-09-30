@@ -3,16 +3,21 @@
 //! to this file; cargo discovers `tests/integration/main.rs` as the test target
 //! `integration`. No `mod.rs`.
 
+mod admin;
 mod adversarial;
 mod audit;
 mod audit_log;
+mod baseline;
 mod cache;
 mod cargo;
 mod cli;
 mod dev;
 mod gate;
+mod gates;
 mod guard;
 mod harness;
+mod internal_upstream;
+mod killswitch;
 mod listeners;
 mod npm;
 mod offline;

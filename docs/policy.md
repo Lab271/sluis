@@ -1,8 +1,104 @@
 # The policy file
 
 `sluis-policy.toml` lives in a git repository. `sluis audit` reads it with
-`--policy <path>`, or from `sluis-policy.toml` in the working directory. The
-server's baseline and exclusion list reuse this same format.
+`--policy <path>`, or from `sluis-policy.toml` in the working directory.
+
+The server enforces the same file as its security baseline (spec 002, Req 3):
+`sluis server` and `sluis dev` read it with `--policy <path>`, or from
+`$XDG_CONFIG_HOME/sluis/sluis-policy.toml`. A version the baseline refuses is
+not served, and doesn't appear in the index file or packument the gate
+serves, so the package manager resolves around it. A policy file that doesn't
+parse stops the server from starting. With no file, the defaults below apply,
+the 3-day delay included.
+
+The running server reads the file again when it changes, at the next
+request, and notes each change in `decisions.jsonl`. An edit that doesn't
+parse is refused there too, and the policy in force stays. A version the
+policy blocked or held is released again once the policy no longer holds
+it; a block an administrator made (`sluis server block`) stays until an
+administrator lifts it.
+
+## `[[internal]]`: internal registries and their namespaces
+
+A name in an internal namespace resolves from its internal registry only
+(spec 002, Req 20): never from the public registry, not even when the
+internal one doesn't have it or is down, which is what stops dependency
+confusion. The gate also refuses such a name from any other origin, and
+`sluis audit` fails a lockfile that records one against another registry
+(and doesn't ask the public registries or OSV about internal names).
+
+| Key | Value |
+|---|---|
+| `registry` | Required. `"cargo"` or `"npm"`. |
+| `namespace` | Required. For cargo a name prefix (`"acme-"`, matched as cargo matches names); for npm a scope (`"@acme"`). |
+| `origin` | Required. The internal registry, `https://host[:port]` (or `http://` on the server's own network), without a path. It serves the names' metadata and their artifacts, at the same paths as the public registry. |
+| `jurisdiction` | Optional. Where it is (`"NL"`, `"EU"`), for the kill switch. |
+
+## `[[allow_name]]`: look-alikes that are what you meant
+
+A name within `typosquat_distance` of a popular one (`crossenv` and
+`cross-env`) is held by the server and fails the audit. Names shorter than
+six characters, names that differ from the popular one in digits only
+(`gtk4`, `gtk3`), and npm names in the popular one's own scope don't count.
+The lists of popular names are built into sluis (`make popular-names`
+refreshes them). When a look-alike is the package you meant, allow it:
+
+| Key | Value |
+|---|---|
+| `registry` | Required. `"cargo"` or `"npm"`. |
+| `name` | Required. |
+| `reason` | Required. |
+
+## `[[cut]]`: the kill switch
+
+A cut stops the server fetching from an upstream (spec 002, Req 8). What the
+mirror kept keeps resolving, so builds that only use what they used before
+keep working; anything else is refused with a body that names the cut and
+its reason. The server applies a change to the file at the next request.
+
+| Key | Value |
+|---|---|
+| `registry` | `"cargo"` or `"npm"`: that registry's public upstream (its internal registries stay). |
+| `host` | A host name: every origin on it. |
+| `jurisdiction` | Every origin there: crates.io and the npm registry are `"US"`; an internal registry's is its `jurisdiction`. |
+| `reason` | Required. Shown in every refusal. |
+
+Each cut names exactly one of `registry`, `host` or `jurisdiction`.
+
+## Advisories on the server
+
+The gate checks every artifact against OSV's advisories before it releases
+it, from the offline data (`$XDG_CACHE_HOME/sluis/osv`, the same that
+`sluis audit update-db` fetches), so no dependency list leaves the server.
+A malware advisory (`MAL-`) always blocks; a CVE blocks at or above
+`cve_threshold`. The advisories found go into the artifact's record as
+CycloneDX `vulnerabilities`, and a blocked version is left out of the
+metadata.
+
+`npm audit` through sluis is answered from the same data: layer 3 takes
+npm's POST on loopback and asks the gate about each package, so the
+dependency list never goes to the public registry. Without data it fails
+(503) rather than report nothing.
+
+The server fetches the data itself at start and every `osv-refresh-secs`
+(`server.toml`, one day by default; 0 turns it off, for a server that gets
+the data copied in). Without current data an artifact is held, not
+released, and the refusal says why.
+
+## Changing the exclusion list: `sluis admin`
+
+On the server's machine, `sluis admin` edits the same file as text, keeping
+comments and everything else as they were:
+
+```sh
+sluis admin exclude npm left-pad --versions ">=1.3.0 <1.4.0" --reason "malicious release"
+sluis admin unexclude npm left-pad --versions ">=1.3.0 <1.4.0"
+sluis admin exclusions
+```
+
+`--reason` is required: it is what every refusal shows. The date is today's.
+`unexclude` takes the range exactly as it was excluded. Every command takes
+`--policy FILE`; commit the file to git afterwards.
 
 With no policy file the defaults apply: a 3-day delay, no exclusions, no
 allowlist, and CVEs and withdrawn versions warn only. An OSV `MAL-` (malware)
@@ -20,6 +116,7 @@ Comments start with `#`.
 | `delay_days` | Whole days, 0 to 3650. A version younger than this fails. | `3` |
 | `cve_threshold` | `"low"`, `"medium"`, `"high"` or `"critical"`. An advisory at or above it fails. | absent: advisories warn only |
 | `on_yanked` | `"warn"` or `"fail"`: what happens to a locked version the registry has withdrawn (cargo: yanked; npm: unpublished, so no longer in the packument). | `"warn"` |
+| `typosquat_distance` | `0`, `1` or `2`: how many edits from one of the 5000 most downloaded names of its registry make a name a look-alike; `0` turns the check off. The server holds a look-alike, the audit fails it. | `1` |
 
 ## `[[exclude]]`: packages that must not be used
 

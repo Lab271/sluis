@@ -6,9 +6,13 @@
 //!
 //! - Only whole lines are sent: a torn last line (a crash mid-write) waits
 //!   until it is finished, and is cut off by the writer if it never is.
-//! - A batch's idempotency key is its file, its start offset and the
-//!   downstream's own id, so sending a batch again (because an answer was
-//!   lost) is safe: the server stores it once.
+//! - A batch's idempotency key is the downstream's own id, its file and the
+//!   offsets it starts and ends at, so sending a batch again (because an
+//!   answer was lost) is safe: the server stores it once. A batch whose
+//!   answer was lost is sent again as exactly that batch, even when more
+//!   lines have been written since (the end offset is recorded as
+//!   `pending`): a larger batch under the same key would be taken for the
+//!   one already stored, and its new lines lost.
 //! - After a rotation the upload finishes the rotated file, found by inode,
 //!   then continues in the new one, without loss or duplication.
 //!
@@ -59,6 +63,10 @@ pub struct Uplink {
     inode: u64,
     turn: String,
     offset: u64,
+    /// Where the batch sent last ends, while its answer isn't known: the
+    /// next attempt sends exactly that batch again. At or before `offset`
+    /// when there is none.
+    pending: u64,
     /// Lines the server refused as invalid and that were skipped, with its
     /// reason; taken by [`Uplink::take_skipped`].
     skipped: Vec<String>,
@@ -80,6 +88,7 @@ impl Uplink {
             inode: 0,
             turn: String::new(),
             offset: 0,
+            pending: 0,
             skipped: Vec::new(),
         };
         match fs::read(uplink.state_path()) {
@@ -101,6 +110,7 @@ impl Uplink {
                         .unwrap_or("")
                         .to_string();
                     uplink.offset = number("offset");
+                    uplink.pending = number("pending");
                 }
             }
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
@@ -149,6 +159,7 @@ impl Uplink {
             ("inode".to_string(), Value::Number(self.inode as f64)),
             ("turn".to_string(), Value::String(self.turn.clone())),
             ("offset".to_string(), Value::Number(self.offset as f64)),
+            ("pending".to_string(), Value::Number(self.pending as f64)),
         ]);
         write_atomic(&self.state_path(), state.to_json().as_bytes())
     }
@@ -164,6 +175,7 @@ impl Uplink {
         self.turn = crate::hash::to_hex(&bytes);
         self.inode = inode;
         self.offset = 0;
+        self.pending = 0;
         self.save().map_err(UplinkError::Local)
     }
 
@@ -271,17 +283,26 @@ impl Uplink {
         let mut sent = 0usize;
         let mut batch: Vec<&String> = Vec::new();
         let mut batch_bytes = 0usize;
+        // A batch whose answer was lost ends where it ended before.
+        let mut resend_to = (self.pending > self.offset).then_some(self.pending);
         for line in lines {
-            let full = [
-                batch.len() >= MAX_BATCH_LINES,
-                batch_bytes.saturating_add(line.len()) > MAX_BATCH_BYTES,
-            ]
-            .contains(&true);
+            let at = self
+                .offset
+                .saturating_add(u64::try_from(batch_bytes).unwrap_or(u64::MAX));
+            let full = match resend_to {
+                Some(end) => at >= end,
+                None => [
+                    batch.len() >= MAX_BATCH_LINES,
+                    batch_bytes.saturating_add(line.len()) > MAX_BATCH_BYTES,
+                ]
+                .contains(&true),
+            };
             // (An empty batch is never full: a single line is always sent.)
             if let (true, false) = (full, batch.is_empty()) {
                 sent = sent.saturating_add(self.send_one(&batch)?);
                 batch.clear();
                 batch_bytes = 0;
+                resend_to = None;
             }
             batch.push(line);
             batch_bytes = batch_bytes.saturating_add(line.len()).saturating_add(1);
@@ -298,6 +319,10 @@ impl Uplink {
     #[mvl::partial]
     #[mvl::effect(Fs, Net)]
     fn send_one(&mut self, batch: &[&String]) -> Result<usize, UplinkError> {
+        // Recorded before it is sent: if the answer is lost, even to a crash,
+        // the next attempt sends this batch and no other under its key.
+        self.pending = self.offset.saturating_add(bytes_of(batch));
+        self.save().map_err(UplinkError::Local)?;
         match self.post(batch, "")? {
             Verdict::Accepted => {
                 self.advance(batch)?;
@@ -334,10 +359,7 @@ impl Uplink {
     /// Move the position past `lines`, without recording it yet.
     #[mvl::total]
     fn move_past(&mut self, lines: &[&String]) {
-        let bytes: usize = lines.iter().map(|l| l.len().saturating_add(1)).sum();
-        self.offset = self
-            .offset
-            .saturating_add(u64::try_from(bytes).unwrap_or(u64::MAX));
+        self.offset = self.offset.saturating_add(bytes_of(lines));
     }
 
     /// Move the recorded position past `lines`.
@@ -359,8 +381,9 @@ impl Uplink {
         }
         // The batch's identity: the file and where it starts. Sent again, it
         // is the same batch.
+        let end = self.offset.saturating_add(bytes_of(lines));
         let key = format!(
-            "{}-{}-{}-{}{key_suffix}",
+            "{}-{}-{}-{}-{end}{key_suffix}",
             self.id, self.turn, self.inode, self.offset
         );
         let headers = with_authorization(
@@ -381,6 +404,16 @@ impl Uplink {
         .map(|response| Verdict::of(response.status, &response.body))
         .map_err(|e| UplinkError::Server(format!("{e:?}")))
     }
+}
+
+/// How many bytes `lines` take in the file, each with its newline.
+#[mvl::total]
+fn bytes_of(lines: &[impl AsRef<str>]) -> u64 {
+    let bytes: usize = lines
+        .iter()
+        .map(|l| l.as_ref().len().saturating_add(1))
+        .sum();
+    u64::try_from(bytes).unwrap_or(u64::MAX)
 }
 
 /// What the control plane said to a batch.

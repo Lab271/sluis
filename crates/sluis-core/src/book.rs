@@ -38,7 +38,7 @@ pub type Id = (Registry, String, String);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Standing {
     /// A record whose signature verified.
-    Trusted(Record),
+    Trusted(Box<Record>),
     /// A sidecar exists but can't be trusted (unsigned, forged, or altered):
     /// the artifact is held.
     Untrusted(String),
@@ -60,6 +60,8 @@ pub struct Draft {
     pub upstream_url: String,
     pub published_at: Option<i64>,
     pub licence: Option<String>,
+    /// The OSV advisories that affect it, by ID.
+    pub advisories: Vec<String>,
     pub state: State,
     pub reason: String,
 }
@@ -275,7 +277,7 @@ impl Book {
                 if let Some(old) = entries.insert(
                     id,
                     Entry {
-                        standing: Standing::Trusted(record),
+                        standing: Standing::Trusted(Box::new(record)),
                         stamp: stamp_of(&path),
                         path,
                     },
@@ -346,7 +348,7 @@ impl Book {
             match fs::read_to_string(&path) {
                 Ok(text) => {
                     let standing = match Record::from_signed_json(&text, self.key.public_hex()) {
-                        Ok(record) => Standing::Trusted(record),
+                        Ok(record) => Standing::Trusted(Box::new(record)),
                         Err(_) => Standing::Untrusted(
                             "its sidecar changed and no longer verifies".to_string(),
                         ),
@@ -423,6 +425,26 @@ impl Book {
         }
     }
 
+    /// Record in `decisions.jsonl` that the policy file changed: `outcome`
+    /// (loaded, or refused) and `what` (where from, or why not).
+    #[mvl::partial]
+    #[mvl::effect(Console)]
+    pub fn note_policy(&self, outcome: &str, what: &str) {
+        let Some(log) = &self.decisions else {
+            return;
+        };
+        let text = |s: &str| Value::String(s.to_string());
+        let fields = vec![
+            ("event".to_string(), text("policy")),
+            ("outcome".to_string(), text(outcome)),
+            ("what".to_string(), text(what)),
+        ];
+        match log.append_at((self.clock)(), fields) {
+            Ok(()) => {}
+            Err(e) => report_log_failure(&e),
+        }
+    }
+
     /// What the book knows of `id`.
     #[mvl::total]
     pub fn standing(&self, id: &Id) -> Option<Standing> {
@@ -446,7 +468,7 @@ impl Book {
     #[mvl::total]
     pub fn record(&self, id: &Id) -> Option<Record> {
         match self.standing(id)? {
-            Standing::Trusted(record) => Some(record),
+            Standing::Trusted(record) => Some(*record),
             Standing::Untrusted(_) => None,
         }
     }
@@ -460,7 +482,7 @@ impl Book {
         entries
             .values()
             .filter_map(|entry| match &entry.standing {
-                Standing::Trusted(record) => Some(record.clone()),
+                Standing::Trusted(record) => Some(Record::clone(record)),
                 Standing::Untrusted(_) => None,
             })
             .collect()
@@ -468,7 +490,8 @@ impl Book {
 
     /// The versions of `package` that must not appear in metadata served
     /// downward: everything the book knows that is not released, and
-    /// everything whose record can't be trusted.
+    /// everything whose record can't be trusted. A record the baseline
+    /// wrote isn't counted: the gate judges that version again itself.
     #[mvl::total]
     pub fn held(&self, registry: Registry, package: &str) -> Vec<String> {
         let Ok(entries) = self.entries.lock() else {
@@ -478,7 +501,9 @@ impl Book {
             .iter()
             .filter(|((r, p, _), _)| *r == registry && p == package)
             .filter(|(_, entry)| match &entry.standing {
-                Standing::Trusted(record) => record.state != State::Released,
+                Standing::Trusted(record) => {
+                    ![record.state == State::Released, record.by_policy()].contains(&true)
+                }
                 Standing::Untrusted(_) => true,
             })
             .map(|((_, _, version), _)| version.clone())
@@ -531,9 +556,14 @@ impl Book {
         // What is on disk now, not what the index remembers.
         self.refresh(std::slice::from_ref(id));
         let previous = self.record(id);
-        let withdrawn = previous
-            .as_ref()
-            .is_some_and(|p| matches!(p.state, State::Recalled | State::Blocked));
+        // What the baseline withdrew, the baseline may restore.
+        let withdrawn = previous.as_ref().is_some_and(|p| {
+            ![
+                matches!(p.state, State::Recalled | State::Blocked),
+                !p.by_policy(),
+            ]
+            .contains(&false)
+        });
         let lifting = matches!(draft.state, State::Released | State::Quarantined);
         if let (true, true, false) = (withdrawn, lifting, admin) {
             return Err(io::Error::other(
@@ -551,6 +581,7 @@ impl Book {
             first_seen: previous.as_ref().map_or(now, |p| p.first_seen),
             published_at: draft.published_at,
             licence: draft.licence,
+            advisories: draft.advisories,
             state: draft.state,
             reason: draft.reason,
             state_at: now,
@@ -578,7 +609,7 @@ impl Book {
             entries.insert(
                 id.clone(),
                 Entry {
-                    standing: Standing::Trusted(record.clone()),
+                    standing: Standing::Trusted(Box::new(record.clone())),
                     stamp: stamp_of(&path),
                     path,
                 },
@@ -607,6 +638,7 @@ impl Book {
                 upstream_url: record.upstream_url,
                 published_at: record.published_at,
                 licence: record.licence,
+                advisories: record.advisories,
                 state,
                 reason: reason.to_string(),
             },

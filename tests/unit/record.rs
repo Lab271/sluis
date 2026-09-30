@@ -31,6 +31,7 @@ pub fn sample() -> Record {
         first_seen: 1_700_000_000,
         published_at: Some(1_600_000_000),
         licence: Some("MIT OR Apache-2.0".to_string()),
+        advisories: Vec::new(),
         state: State::Released,
         reason: "integrity checked".to_string(),
         state_at: 1_700_000_100,
@@ -215,6 +216,7 @@ fn a_record_without_bytes_or_facts_round_trips() {
         native: NativeHash::Npm(sluis_core::hash::Sha512::of(b"x")),
         published_at: None,
         licence: None,
+        advisories: Vec::new(),
         state: State::Quarantined,
         ..sample()
     };
@@ -260,4 +262,39 @@ fn the_server_key_is_created_once_and_kept_user_only() {
         !format!("{first:?}").contains(&first.sign(b"")),
         "Debug never shows key material"
     );
+}
+
+#[test]
+fn advisories_are_cyclonedx_vulnerabilities_and_read_back() {
+    let dir = TempDir::new("record-vulns");
+    let key = key(&dir);
+    let record = Record {
+        advisories: vec![
+            "GHSA-ms00-high0-0001".to_string(),
+            "MAL-2026-0100".to_string(),
+        ],
+        ..sample()
+    };
+    let text = record.to_signed_json(&key);
+    let doc = ok(json::parse(text.as_bytes()));
+    let Some(Value::Array(vulns)) = doc.get("vulnerabilities") else {
+        unreachable!("no vulnerabilities in {text}")
+    };
+    let ids: Vec<&str> = vulns
+        .iter()
+        .filter_map(|v| v.get("id").and_then(Value::as_str))
+        .collect();
+    assert_eq!(ids, ["GHSA-ms00-high0-0001", "MAL-2026-0100"]);
+    let source = vulns
+        .first()
+        .and_then(|v| v.get("source"))
+        .and_then(|s| s.get("name"))
+        .and_then(Value::as_str);
+    assert_eq!(source, Some("OSV"));
+    assert_eq!(
+        Record::from_signed_json(&text, key.public_hex()),
+        Ok(record)
+    );
+    // None found: no empty `vulnerabilities` member.
+    assert!(!sample().to_signed_json(&key).contains("vulnerabilities"));
 }

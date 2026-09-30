@@ -31,6 +31,22 @@ pub fn artifact_key(registry: Registry, rest: &str) -> Option<ArtifactKey> {
     }
 }
 
+/// The package a registry path (after `/cargo` or `/npm`) is about: an
+/// artifact's, an index file's or a packument's.
+#[mvl::total]
+pub fn package_name(registry: Registry, rest: &str) -> Option<String> {
+    if let Some((_, package, _)) = artifact_key(registry, rest) {
+        return Some(package);
+    }
+    match registry {
+        Registry::Cargo => match cargo::route(rest)? {
+            cargo::Route::Index(path) => path.rsplit('/').next().map(str::to_string),
+            cargo::Route::Config | cargo::Route::Download(_) => None,
+        },
+        Registry::Npm => npm::packument_name(rest),
+    }
+}
+
 /// The artifact's registry, package and version: cargo's version, or the
 /// version in an npm tarball's file name. The inverse is [`artifact_name`].
 #[mvl::total]

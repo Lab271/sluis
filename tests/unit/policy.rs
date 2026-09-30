@@ -143,3 +143,83 @@ fn a_hostile_policy_is_an_error_not_a_panic() {
         assert!(policy::parse(text).is_err(), "{text:?}");
     }
 }
+
+#[test]
+fn the_kill_switch_cuts_by_registry_host_or_jurisdiction() {
+    use sluis_core::policy::CutOff;
+    let p = ok(policy::parse(
+        "[[cut]]\nregistry = \"npm\"\nreason = \"exit drill\"\n\n[[cut]]\nhost = \"static.crates.io\"\nreason = \"host\"\n\n[[internal]]\nregistry = \"cargo\"\nnamespace = \"acme-\"\norigin = \"https://crates.acme.example\"\njurisdiction = \"NL\"\n",
+    ));
+    assert_eq!(p.cuts.len(), 2);
+    assert_eq!(
+        p.cuts.first().map(|c| &c.what),
+        Some(&CutOff::Registry(Registry::Npm))
+    );
+    let reason =
+        |registry, url: &str, public| p.cut_for(registry, url, public).map(|c| c.reason.as_str());
+    assert_eq!(
+        reason(Registry::Npm, "https://registry.npmjs.org/ms", true),
+        Some("exit drill")
+    );
+    // A registry cut is its public upstream only.
+    assert_eq!(
+        reason(Registry::Npm, "https://npm.acme.example/x", false),
+        None
+    );
+    assert_eq!(
+        reason(
+            Registry::Cargo,
+            "https://static.crates.io:443/crates/x",
+            true
+        ),
+        Some("host")
+    );
+    assert_eq!(
+        reason(
+            Registry::Cargo,
+            "https://index.crates.io/cf/g-/cfg-if",
+            true
+        ),
+        None
+    );
+
+    let us = ok(policy::parse(
+        "[[cut]]\njurisdiction = \"us\"\nreason = \"sanctions\"\n",
+    ));
+    for url in ["https://index.crates.io/x", "https://registry.npmjs.org/x"] {
+        assert!(us.cut_for(Registry::Cargo, url, true).is_some(), "{url}");
+    }
+    let nl = ok(policy::parse(
+        "[[cut]]\njurisdiction = \"NL\"\nreason = \"r\"\n\n[[internal]]\nregistry = \"cargo\"\nnamespace = \"acme-\"\norigin = \"https://crates.acme.example\"\njurisdiction = \"NL\"\n",
+    ));
+    assert!(
+        nl.cut_for(Registry::Cargo, "https://crates.acme.example/x", false)
+            .is_some()
+    );
+    assert!(
+        nl.cut_for(Registry::Cargo, "https://index.crates.io/x", true)
+            .is_none()
+    );
+}
+
+#[test]
+fn a_cut_names_exactly_one_thing_and_why() {
+    for (text, why) in [
+        ("[[cut]]\nreason = \"r\"\n", "names one of"),
+        (
+            "[[cut]]\nhost = \"a\"\nregistry = \"npm\"\nreason = \"r\"\n",
+            "names one of",
+        ),
+        ("[[cut]]\nhost = \"a\"\n", "missing `reason`"),
+        (
+            "[[cut]]\nregistry = \"pypi\"\nreason = \"r\"\n",
+            "registry must be",
+        ),
+    ] {
+        assert!(
+            refused(text).what.contains(why),
+            "{text:?}: {}",
+            refused(text).what
+        );
+    }
+}

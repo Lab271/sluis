@@ -114,6 +114,7 @@ pub fn run(book: &Book, rate_bytes_per_sec: u64) -> io::Result<Report> {
                 upstream_url: record.upstream_url,
                 published_at: record.published_at,
                 licence: record.licence,
+                advisories: record.advisories,
                 state: State::Quarantined,
                 reason: reason.clone(),
             },

@@ -4,7 +4,8 @@
 //! directories.
 
 use crate::dev::{
-    Spawned, TEST_TOKEN, in_xdg_dirs, install_test_token, sluis_dev, spawn_dev, unique,
+    Spawned, TEST_TOKEN, in_xdg_dirs, install_fixture_advisories, install_test_token, sluis_dev,
+    spawn_dev, unique,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -58,6 +59,7 @@ impl Sandbox {
 "#,
         ));
         install_test_token(&root.join("xdg-data"));
+        install_fixture_advisories(&root.join("xdg-cache"));
         Sandbox {
             root,
             project,
@@ -331,4 +333,96 @@ fn npm_reports_a_nonexistent_package_cleanly() {
     );
 
     ok(fs::remove_dir_all(&sandbox.root));
+}
+
+#[test]
+fn npm_audit_is_answered_by_sluis() {
+    let sandbox = Sandbox::new();
+    // ms 2.1.3 has a (fixture) HIGH advisory in the test data.
+    ok(fs::write(
+        sandbox.project.join("package.json"),
+        r#"{"name": "e4-s5-audit", "version": "0.1.0", "private": true, "dependencies": {"ms": "2.1.3"}}"#,
+    ));
+    let mut command = sluis_dev(&[]);
+    command.envs(sandbox.sluis_env());
+    let Spawned {
+        running: _dev,
+        port,
+        log,
+    } = spawn_dev(command);
+    sandbox.configure(port);
+    let install = npm(&sandbox, &["install", "--no-audit"]);
+    assert!(
+        install.status.success(),
+        "npm install failed:\n{}",
+        String::from_utf8_lossy(&install.stderr)
+    );
+    drain_log(&log);
+
+    let audit = npm(&sandbox, &["audit", "--json"]);
+    let report = String::from_utf8_lossy(&audit.stdout);
+    // Findings: npm exits 1, and names the advisory sluis gave it.
+    assert_eq!(
+        audit.status.code(),
+        Some(1),
+        "{report}\n{}",
+        String::from_utf8_lossy(&audit.stderr)
+    );
+    assert!(report.contains("GHSA-ms00-high0-0001"), "{report}");
+    assert!(report.contains("\"high\""), "{report}");
+    let lines = drain_log(&log);
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.starts_with("POST /npm/-/npm/v1/security/advisories/bulk -> 200")),
+        "npm audit didn't go through sluis:\n{}",
+        lines.join("\n")
+    );
+}
+
+/// The exit drill (E4-S8, spec 002, Req 8), for npm: once a project's
+/// dependencies are stored, `npm ci` works with every upstream cut.
+#[test]
+fn the_exit_drill_installs_with_every_upstream_cut() {
+    let sandbox = Sandbox::new();
+    let policy = sandbox.root.join("xdg-config/sluis/sluis-policy.toml");
+    ok(fs::create_dir_all(sandbox.root.join("xdg-config/sluis")));
+    ok(fs::write(&policy, ""));
+    let mut command = sluis_dev(&[]);
+    command.envs(sandbox.sluis_env());
+    let Spawned {
+        running: _dev,
+        port,
+        log,
+    } = spawn_dev(command);
+    sandbox.configure(port);
+    let install = npm(&sandbox, &["install", "--no-audit"]);
+    assert!(
+        install.status.success(),
+        "npm install failed:\n{}",
+        String::from_utf8_lossy(&install.stderr)
+    );
+    drain_log(&log);
+
+    ok(fs::write(
+        &policy,
+        "[[cut]]\nregistry = \"cargo\"\nreason = \"exit drill\"\n\n[[cut]]\nregistry = \"npm\"\nreason = \"exit drill\"\n",
+    ));
+    let fetches = || {
+        fs::read_to_string(sandbox.root.join("xdg-state/sluis/log/upstream.jsonl"))
+            .unwrap_or_default()
+            .lines()
+            .count()
+    };
+    let before = fetches();
+    ok(fs::remove_dir_all(sandbox.project.join("node_modules")));
+    let clean = npm(&sandbox, &["cache", "clean", "--force"]);
+    assert!(clean.status.success());
+    let again = npm(&sandbox, &["ci", "--no-audit"]);
+    assert!(
+        again.status.success(),
+        "npm ci with every upstream cut failed:\n{}",
+        String::from_utf8_lossy(&again.stderr)
+    );
+    assert_eq!(fetches(), before, "a cut upstream was asked");
 }

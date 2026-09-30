@@ -110,9 +110,16 @@ pub(crate) struct Stack {
 
 impl Stack {
     pub(crate) fn start(tag: &str) -> Stack {
+        Stack::start_with(tag, &[])
+    }
+
+    /// [`Stack::start`] with extra `sluis server` arguments, such as `--policy`.
+    pub(crate) fn start_with(tag: &str, extra: &[String]) -> Stack {
         let upstream = UpstreamServer::start();
         let xdg = XdgSandbox::new(&format!("{tag}-server"));
-        let server = spawn_server(&xdg, &upstream_args(&upstream));
+        let mut args = upstream_args(&upstream);
+        args.extend_from_slice(extra);
+        let server = spawn_server(&xdg, &args);
         Stack {
             upstream,
             xdg,
@@ -132,6 +139,11 @@ impl Stack {
 
     /// Stop the server and start it again on the same directories.
     pub(crate) fn restart(self) -> Stack {
+        self.restart_with(&[])
+    }
+
+    /// [`Stack::restart`] with extra `sluis server` arguments.
+    pub(crate) fn restart_with(self, extra: &[String]) -> Stack {
         let Stack {
             upstream,
             xdg,
@@ -139,7 +151,9 @@ impl Stack {
             tag,
         } = self;
         drop(server);
-        let server = spawn_server(&xdg, &upstream_args(&upstream));
+        let mut args = upstream_args(&upstream);
+        args.extend_from_slice(extra);
+        let server = spawn_server(&xdg, &args);
         Stack {
             upstream,
             xdg,
@@ -472,7 +486,7 @@ fn serve_big_crate(upstream: &UpstreamServer, size: usize) -> Vec<u8> {
     upstream.set_body(
         "/3/b/big",
         "text/plain",
-        format!("{{\"name\":\"big\",\"vers\":\"1.0.0\",\"deps\":[],\"cksum\":\"{}\",\"features\":{{}},\"yanked\":false}}\n", cksum.hex()).into_bytes(),
+        format!("{{\"name\":\"big\",\"vers\":\"1.0.0\",\"deps\":[],\"cksum\":\"{}\",\"features\":{{}},\"yanked\":false,\"pubtime\":\"2020-01-01T00:00:00Z\"}}\n", cksum.hex()).into_bytes(),
     );
     upstream.set_body(
         "/crates/big/big-1.0.0.crate",
