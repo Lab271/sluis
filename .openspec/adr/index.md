@@ -14,3 +14,4 @@
 | [0010](0010-generic-model-registry-adapters.md) | A generic artifact model, and one pure adapter per registry; enum dispatch; folder structure without `mod.rs` | Accepted |
 | [0011](0011-mcdc-obligations.md) | MC/DC obligations, discharged by tagged tests, the report gates `make test` | Accepted |
 | [0012](0012-no-database.md) | No database: the sidecar is the record, TOML configuration, JSON-lines logs, memory for the rest | Accepted |
+| [0014](0014-python-lockfile-portability.md) | Python: a fixed loopback index URL in `uv.lock`; no TLS interception | Accepted |

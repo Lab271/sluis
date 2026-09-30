@@ -135,9 +135,9 @@ Each language arrives with M1 and M2 already in place. What each epic adds is th
 
 ### E5: Python (uv, pip)
 
-*First:* an ADR on keeping `uv.lock` portable. File URLs must be rewritten, which puts sluis's address into the lockfile; the choice is a fixed sluis index URL or `HTTPS_PROXY`-style interception (spike 004, finding 1).
+*First, done:* ADR-0014 on `uv.lock` portability. File URLs must be rewritten, which puts sluis's address into the lockfile (spike 004, finding 1); the decision is a fixed loopback index URL, no TLS interception, hash-pinned requirements as the portable form, and an audit that judges by name, version and file hash.
 
-*Stories:* PEP 503 and PEP 691 simple API, PEP 658/714 metadata files, file URL rewriting, file hashes as the native hash, delay rule by filtering files by `upload-time` (always present, so no fallback: spike 004), build hooks and **`.pth` files** recorded as install-time code (the LiteLLM case), `uv.lock` and hash-pinned requirements in the audit, `sluis setup` for uv and pip.
+*Stories:* PEP 503 and PEP 691 simple API, PEP 658/714 metadata files, file URL rewriting, file hashes as the native hash, delay rule by filtering files by `upload-time` (always present, so no fallback: spike 004), build hooks and **`.pth` files** recorded as install-time code (the LiteLLM case), `uv.lock` (sluis or canonical URLs), hash-pinned requirements and `pylock.toml` in the audit, `sluis setup` for uv and pip (fixed index URL, a warning when `--port` differs from the default), and a test that `uv sync --frozen` from a sluis-written lockfile goes through the gate.
 
 ### E6: Go
 
