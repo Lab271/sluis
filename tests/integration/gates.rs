@@ -1,10 +1,11 @@
 //! The baseline gates in the gate (E4; spec 002, Req 4), against the split
 //! `sluis server` with the test server as the registry: here the delay rule
-//! as the quarantine period (E4-S2, #89).
+//! as the quarantine period (E4-S2, #89) and OSV advisories at fetch time
+//! (E4-S5, #92).
 
 use crate::adversarial::{body, get};
 use crate::dev::{XdgSandbox, ok};
-use crate::record::{Stack, record_of};
+use crate::record::{CRATE, CRATE_PURL, Stack, TARBALL, TARBALL_PURL, record_of};
 use crate::upstream_server::{
     CARGO_CRATE, CARGO_INDEX, NPM_PACKUMENT, NPM_TARBALL, UpstreamServer, fixture,
 };
@@ -182,4 +183,93 @@ fn metadata_is_served_no_cache() {
         assert_eq!(r.status, 200, "{path}");
         assert_eq!(r.header("cache-control"), Some("no-cache"), "{path}");
     }
+}
+
+/// The committed npm fixture data, and for crates.io one advisory: malware
+/// in cfg-if 1.0.0.
+fn install_gate_advisories(xdg: &XdgSandbox) {
+    xdg.install_advisories(
+        include_bytes!("../fixtures/osv/gate/crates.io/all.zip"),
+        include_bytes!("../fixtures/osv/npm/all.zip"),
+    );
+}
+
+#[test]
+fn a_malware_advisory_blocks_and_hides_the_version() {
+    let stack = Stack::start("gates-malware");
+    install_gate_advisories(&stack.xdg);
+    let proxy = stack.proxy(0);
+    let r = get(proxy.port, CRATE);
+    assert_eq!(r.status, 403, "{}", body(&r));
+    assert!(body(&r).contains("is blocked"), "{}", body(&r));
+    assert!(
+        body(&r).contains("OSV advisory MAL-2026-0100 (malware)"),
+        "{}",
+        body(&r)
+    );
+    let index = get(proxy.port, "/cargo/index/cf/g-/cfg-if");
+    assert!(
+        !body(&index).contains("\"vers\":\"1.0.0\""),
+        "{}",
+        body(&index)
+    );
+    let record = record_of(&stack.xdg, CRATE_PURL);
+    assert_eq!(record.state, State::Blocked);
+    assert_eq!(record.advisories, ["MAL-2026-0100"]);
+}
+
+#[test]
+fn a_cve_is_recorded_and_blocks_only_above_the_threshold() {
+    // No threshold: ms 2.1.3's HIGH advisory is recorded, and it is served.
+    let stack = Stack::start("gates-cve-none");
+    let proxy = stack.proxy(0);
+    assert_eq!(get(proxy.port, TARBALL).status, 200);
+    let record = record_of(&stack.xdg, TARBALL_PURL);
+    assert_eq!(record.state, State::Released);
+    assert_eq!(record.advisories, ["GHSA-ms00-high0-0001"]);
+
+    let holder = XdgSandbox::new("gates-cve-policy");
+    let stack = Stack::start_with(
+        "gates-cve-high",
+        &policy(&holder, "cve_threshold = \"high\"\n"),
+    );
+    let proxy = stack.proxy(0);
+    let r = get(proxy.port, TARBALL);
+    assert_eq!(r.status, 403, "{}", body(&r));
+    assert!(
+        body(&r).contains("OSV advisory GHSA-ms00-high0-0001 (high)"),
+        "{}",
+        body(&r)
+    );
+}
+
+#[test]
+fn without_advisory_data_artifacts_are_held() {
+    let stack = Stack::start("gates-no-data");
+    ok(fs::remove_dir_all(
+        stack.xdg.root.join("xdg-cache/sluis/osv"),
+    ));
+    let proxy = stack.proxy(0);
+    let r = get(proxy.port, CRATE);
+    assert_eq!(r.status, 403, "{}", body(&r));
+    assert!(body(&r).contains("is quarantined"), "{}", body(&r));
+    assert!(
+        body(&r).contains("its advisories can't be checked"),
+        "{}",
+        body(&r)
+    );
+    // The metadata still lists it: the hold is explained when it is asked for.
+    let index = get(proxy.port, "/cargo/index/cf/g-/cfg-if");
+    assert!(
+        body(&index).contains("\"vers\":\"1.0.0\""),
+        "{}",
+        body(&index)
+    );
+
+    // The data arrives: it is released at the next request.
+    stack.xdg.install_advisories(
+        include_bytes!("../fixtures/osv/crates.io/all.zip"),
+        include_bytes!("../fixtures/osv/npm/all.zip"),
+    );
+    assert_eq!(get(proxy.port, CRATE).status, 200);
 }

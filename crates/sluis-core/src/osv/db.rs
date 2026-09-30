@@ -71,16 +71,30 @@ pub fn update(root: &Path, registry: Registry, endpoint: &Endpoint) -> Result<Re
     let path = format!("/{}/all.zip", ecosystem(registry));
     let response = client.get_response(&path)?;
     let last_modified = response.header("last-modified").unwrap_or("").to_string();
+    install(root, registry, &response.body, &last_modified)
+}
+
+/// Install `archive` (an OSV `all.zip`) as `registry`'s data under `root`:
+/// check every entry, build the index and manifest, and replace the old
+/// data, which is kept if anything fails. [`update`] after its download;
+/// also how data fetched elsewhere is brought to an air-gapped server.
+#[mvl::partial]
+pub fn install(
+    root: &Path,
+    registry: Registry,
+    archive: &[u8],
+    last_modified: &str,
+) -> Result<Report, OsvError> {
     let dir = ecosystem_dir(root, registry);
     let staging = dir.with_extension("new");
     fs::remove_dir_all(&staging).ok();
     fs::create_dir_all(&staging).map_err(|e| db_error("create", e))?;
-    fs::write(staging.join("all.zip"), &response.body).map_err(|e| db_error("write", e))?;
+    fs::write(staging.join("all.zip"), archive).map_err(|e| db_error("write", e))?;
     let advisories = build_index(&staging, registry)?;
     let index = fs::read(staging.join("index")).map_err(|e| db_error("read index", e))?;
     let manifest = format!(
         "sha256 = \"{}\"\nindex_sha256 = \"{}\"\nadvisories = {advisories}\nlast_modified = \"{}\"\n",
-        Sha256::of(&response.body).hex(),
+        Sha256::of(archive).hex(),
         Sha256::of(&index).hex(),
         last_modified.replace(['"', '\\', '\n', '\r'], "")
     );
@@ -98,8 +112,123 @@ pub fn update(root: &Path, registry: Registry, endpoint: &Endpoint) -> Result<Re
     fs::remove_dir_all(&old).ok();
     Ok(Report {
         advisories,
-        bytes: response.body.len(),
+        bytes: archive.len(),
     })
+}
+
+/// The data's age, from its manifest: when `update-db` last replaced it.
+#[mvl::partial]
+pub fn fetched_at(root: &Path, registry: Registry) -> Option<std::time::SystemTime> {
+    fs::metadata(ecosystem_dir(root, registry).join("manifest"))
+        .and_then(|m| m.modified())
+        .ok()
+}
+
+/// One ecosystem's open data, and the manifest time it was opened at.
+type OpenDb = (
+    Registry,
+    std::time::SystemTime,
+    std::sync::Arc<std::sync::Mutex<Db>>,
+);
+
+/// The offline data as the gate reads it at fetch time (E4-S5): each
+/// ecosystem's archive opened and checked once, and again only when
+/// `update-db` (or the server's own refresh) replaced it, so a request pays
+/// an index lookup, not a hash of the whole archive.
+pub struct Advisories {
+    root: PathBuf,
+    open: std::sync::Mutex<Vec<OpenDb>>,
+}
+
+impl std::fmt::Debug for Advisories {
+    #[mvl::total]
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Advisories({})", self.root.display())
+    }
+}
+
+impl Advisories {
+    /// The data under `root`, opened on first use.
+    #[mvl::total]
+    pub fn at(root: PathBuf) -> Advisories {
+        Advisories {
+            root,
+            open: std::sync::Mutex::new(Vec::new()),
+        }
+    }
+
+    /// Where the data is.
+    #[mvl::total]
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// Every advisory (withdrawn ones left out) that affects each of
+    /// `versions` of `name`, in order; an error when there is no trusted,
+    /// current data for the registry, never an empty answer for it.
+    #[mvl::partial]
+    pub fn affecting(
+        &self,
+        registry: Registry,
+        name: &str,
+        versions: &[String],
+    ) -> Result<Vec<Vec<Advisory>>, OsvError> {
+        let db = self.db(registry)?;
+        let db = db
+            .lock()
+            .map_err(|_| OsvError::Database("the advisory data's lock is poisoned".to_string()))?;
+        let docs: Vec<Value> = db
+            .candidates(name)
+            .iter()
+            .map(|id| db.document(id))
+            .collect::<Result<_, _>>()?;
+        let mut out = Vec::new();
+        for version in versions {
+            let mut found = Vec::new();
+            for doc in &docs {
+                if affects(doc, ecosystem(registry), name, version) {
+                    let advisory = advisory_from(doc)?;
+                    if !advisory.withdrawn {
+                        found.push(advisory);
+                    }
+                }
+            }
+            out.push(found);
+        }
+        Ok(out)
+    }
+
+    /// The open database for `registry`: opened (and checked) again when its
+    /// manifest changed, refused when it is too old.
+    #[mvl::partial]
+    fn db(&self, registry: Registry) -> Result<std::sync::Arc<std::sync::Mutex<Db>>, OsvError> {
+        let dir = ecosystem_dir(&self.root, registry);
+        let stamp = fetched_at(&self.root, registry).ok_or_else(|| {
+            OsvError::NoDatabase(format!(
+                "no {} advisory data in {}; run `sluis audit update-db`",
+                ecosystem(registry),
+                dir.display()
+            ))
+        })?;
+        if stamp.elapsed().is_ok_and(|age| age > MAX_AGE) {
+            return Err(OsvError::Database(format!(
+                "{} is over {} days old; run `sluis audit update-db`",
+                dir.display(),
+                MAX_AGE.as_secs() / 86_400
+            )));
+        }
+        let mut open = self
+            .open
+            .lock()
+            .map_err(|_| OsvError::Database("the advisory data's lock is poisoned".to_string()))?;
+        if let Some((_, _, db)) = open.iter().find(|(r, s, _)| *r == registry && *s == stamp) {
+            return Ok(std::sync::Arc::clone(db));
+        }
+        let db = std::sync::Arc::new(std::sync::Mutex::new(Db::open(&dir, registry)?));
+        open.retain(|(r, _, _)| *r != registry);
+        open.push((registry, stamp, std::sync::Arc::clone(&db)));
+        Ok(db)
+    }
 }
 
 /// Read every advisory in `dir/all.zip` (checking its CRC-32) and write

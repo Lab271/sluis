@@ -7,6 +7,9 @@
 //! and to every version listed in the metadata it serves: a version the
 //! baseline doesn't release is neither served nor listed.
 
+// Imported under another name: the totality check counts a call to a
+// function named `judge` from `judge` as recursion.
+use crate::osv::{Advisory, Verdict as AdvisoryVerdict, judge as advisory_verdict};
 use crate::policy::{Policy, origin_key};
 use crate::registry::Registry;
 use crate::time::format_rfc3339;
@@ -24,6 +27,19 @@ pub struct Candidate {
     /// The URL it (or the metadata listing it) was fetched from, where
     /// layer 1 says.
     pub origin: Option<String>,
+    /// What OSV says about it.
+    pub advisories: Advisories,
+}
+
+/// What is known of a version's advisories.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Advisories {
+    /// Checked against current data: these affect it (none withdrawn).
+    Checked(Vec<Advisory>),
+    /// Couldn't be checked, and must be before it is released: why not.
+    Unavailable(String),
+    /// Not asked: listing a version in metadata doesn't wait for them.
+    NotChecked,
 }
 
 /// What the baseline decides.
@@ -40,7 +56,8 @@ pub enum Verdict {
 /// Why a version isn't released.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Held {
-    /// A stable rule id: `dependency-confusion`, `excluded`, `delay`.
+    /// A stable rule id: `dependency-confusion`, `excluded`, `malware`,
+    /// `advisory`, `advisories` (couldn't be checked), `delay`.
     pub rule: &'static str,
     /// Why, in words, for the refusal and the record.
     pub reason: String,
@@ -90,6 +107,43 @@ pub fn judge(policy: &Policy, candidate: &Candidate, now: i64) -> Verdict {
                 excluded.date, excluded.reason
             ),
         });
+    }
+    match &candidate.advisories {
+        Advisories::Checked(found) => {
+            // Malware first: it is the one that must never be missed.
+            let mut failing: Vec<&Advisory> = found
+                .iter()
+                .filter(|a| advisory_verdict(a, policy.cve_threshold) == AdvisoryVerdict::Fails)
+                .collect();
+            failing.sort_by_key(|a| (!a.id.starts_with("MAL-"), a.id.clone()));
+            if let Some(advisory) = failing.first() {
+                let malware = advisory.id.starts_with("MAL-");
+                let severity = match advisory.severity {
+                    Some(s) => format!("{s:?}").to_lowercase(),
+                    None => "severity unknown".to_string(),
+                };
+                return Verdict::Block(Held {
+                    rule: if malware { "malware" } else { "advisory" },
+                    reason: format!(
+                        "OSV advisory {} ({}): {}",
+                        advisory.id,
+                        if malware {
+                            "malware"
+                        } else {
+                            severity.as_str()
+                        },
+                        advisory.summary
+                    ),
+                });
+            }
+        }
+        Advisories::Unavailable(why) => {
+            return Verdict::Hold(Held {
+                rule: "advisories",
+                reason: format!("its advisories can't be checked: {why}"),
+            });
+        }
+        Advisories::NotChecked => {}
     }
     let delay = i64::from(policy.delay_days).saturating_mul(86_400);
     let (since, basis) = match (candidate.published_at, candidate.first_seen) {

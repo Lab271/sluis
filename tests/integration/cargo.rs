@@ -3,7 +3,8 @@
 //! against real crates.io, with a temporary `HOME` and `XDG_*` directories.
 
 use crate::dev::{
-    Spawned, cargo_token_env, in_xdg_dirs, install_test_token, sluis_dev, spawn_dev, unique,
+    Spawned, cargo_token_env, in_xdg_dirs, install_fixture_advisories, install_test_token,
+    sluis_dev, spawn_dev, unique,
 };
 use sluis_core::http::Limits;
 use sluis_core::http::client::fetch_plain;
@@ -56,6 +57,7 @@ impl Sandbox {
             "fn main() {\n    let mut buf = itoa::Buffer::new();\n    println!(\"{}\", buf.format(271));\n}\n",
         ));
         install_test_token(&root.join("xdg-data"));
+        install_fixture_advisories(&root.join("xdg-cache"));
         Sandbox {
             root,
             project,

@@ -8,6 +8,7 @@
 //! verify-rate-bytes-per-sec = 20971520  # ...reading at most this fast
 //! log-retention-days = 30               # rotated log files older than this are deleted
 //! metadata-ttl-secs = 30                # index files and packuments confirmed this recently are current (0: always ask)
+//! osv-refresh-secs = 86400              # fetch OSV's advisory data this often (0: never)
 //! ```
 
 use crate::toml::{self, Value};
@@ -27,6 +28,9 @@ pub struct ServerConfig {
     pub log_retention_days: u32,
     /// How long metadata confirmed against its registry counts as current.
     pub metadata_ttl_secs: u64,
+    /// How often the server fetches OSV's advisory data (0: never, for a
+    /// server that gets it by `sluis audit update-db` elsewhere).
+    pub osv_refresh_secs: u64,
 }
 
 impl Default for ServerConfig {
@@ -37,6 +41,7 @@ impl Default for ServerConfig {
             verify_rate_bytes_per_sec: 20 * 1024 * 1024,
             log_retention_days: 30,
             metadata_ttl_secs: 30,
+            osv_refresh_secs: 86_400,
         }
     }
 }
@@ -73,6 +78,7 @@ impl ServerConfig {
                     .map_err(|_| format!("line {}: {} can't be negative", field.line, field.key))?;
                 match field.key.as_str() {
                     "verify-interval-secs" => config.verify_interval_secs = unsigned,
+                    "osv-refresh-secs" => config.osv_refresh_secs = unsigned,
                     "verify-rate-bytes-per-sec" if unsigned > 0 => {
                         config.verify_rate_bytes_per_sec = unsigned;
                     }

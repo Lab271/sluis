@@ -38,6 +38,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
     fails a lockfile that records one against another registry without
     telling the public registries or OSV the internal names. Layer 1 also
     believes a public registry's 404 for 30 s (spike 005, P15) (#91).
+  - OSV advisories at fetch time: the gate checks every artifact against
+    OSV's offline data before it releases it. A malware advisory always
+    blocks, a CVE at or above `cve_threshold` blocks, and a blocked version is
+    left out of the metadata; the advisories found go into the record as
+    CycloneDX `vulnerabilities`. The server fetches the data at start and
+    daily (`osv-refresh-secs`), and holds artifacts while it has none (#92).
 
 ### Fixed
 

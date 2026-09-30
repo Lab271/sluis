@@ -7,6 +7,8 @@
 //!   SHA-256 of the bytes (`hashes`), the native hash, the origin and the
 //!   time first seen;
 //! - **upstream facts**: publish time and licence, where the registry says;
+//! - **advisories**: the OSV advisories that affect it, as CycloneDX
+//!   `vulnerabilities`, when the gate checked them;
 //! - **state**: `quarantined`, `released`, `recalled` or `blocked`, with the
 //!   reason and the time. "Available" means `released`.
 //!
@@ -83,6 +85,8 @@ pub struct Record {
     pub first_seen: i64,
     pub published_at: Option<i64>,
     pub licence: Option<String>,
+    /// The OSV advisories that affect it, by ID, as last checked.
+    pub advisories: Vec<String>,
     pub state: State,
     /// Why it is in this state.
     pub reason: String,
@@ -180,6 +184,29 @@ impl Record {
             properties.push(property("published", format_rfc3339(published)));
         }
         let purl = self.purl();
+        let vulnerabilities: Vec<Value> = self
+            .advisories
+            .iter()
+            .map(|id| {
+                Value::Object(vec![
+                    ("id".to_string(), text(id)),
+                    (
+                        "source".to_string(),
+                        Value::Object(vec![
+                            ("name".to_string(), text("OSV")),
+                            (
+                                "url".to_string(),
+                                text(&format!("https://osv.dev/vulnerability/{id}")),
+                            ),
+                        ]),
+                    ),
+                    (
+                        "affects".to_string(),
+                        Value::Array(vec![Value::Object(vec![("ref".to_string(), text(&purl))])]),
+                    ),
+                ])
+            })
+            .collect();
         let mut component = vec![
             ("type".to_string(), text("library")),
             ("bom-ref".to_string(), text(&purl)),
@@ -213,7 +240,7 @@ impl Record {
             ])]),
         ));
         component.push(("properties".to_string(), Value::Array(properties)));
-        Value::Object(vec![
+        let mut document = vec![
             ("bomFormat".to_string(), text("CycloneDX")),
             ("specVersion".to_string(), text("1.6")),
             ("serialNumber".to_string(), text(&serial_number(&purl))),
@@ -245,7 +272,11 @@ impl Record {
                 "components".to_string(),
                 Value::Array(vec![Value::Object(component)]),
             ),
-        ])
+        ];
+        if !vulnerabilities.is_empty() {
+            document.push(("vulnerabilities".to_string(), Value::Array(vulnerabilities)));
+        }
+        Value::Object(document)
     }
 
     /// Read a record from a signed document, trusting it only if its
@@ -323,6 +354,13 @@ impl Record {
             }),
             _ => None,
         };
+        let advisories = match document.get("vulnerabilities") {
+            Some(Value::Array(found)) => found
+                .iter()
+                .filter_map(|v| v.get("id").and_then(Value::as_str).map(str::to_string))
+                .collect(),
+            _ => Vec::new(),
+        };
         Ok(Record {
             registry,
             package: field("name").ok_or_else(|| bad("no name"))?.to_string(),
@@ -337,6 +375,7 @@ impl Record {
             first_seen: seconds("first-seen").ok_or_else(|| bad("no sluis:first-seen"))?,
             published_at: seconds("published"),
             licence,
+            advisories,
             state: property("state")
                 .and_then(State::from_name)
                 .ok_or_else(|| bad("no sluis:state"))?,

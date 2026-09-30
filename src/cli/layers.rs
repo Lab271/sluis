@@ -132,6 +132,7 @@ pub fn spawn_layers_1_and_2(
     token: String,
     limits: Limits,
     policy: std::sync::Arc<sluis_core::policy::watch::Watched>,
+    advisories: std::sync::Arc<sluis_core::osv::db::Advisories>,
     layer1: TcpListener,
     layer2: TcpListener,
 ) -> Result<std::sync::Arc<sluis_core::book::Book>, String> {
@@ -166,7 +167,8 @@ pub fn spawn_layers_1_and_2(
     // refusal from layer 1 reaches the client instead of a layer-2 timeout.
     let gate = Gate::in_front_of(layer1_addr, limits.in_front(), std::sync::Arc::clone(&book))
         .with_token(token)
-        .with_watched_policy(policy);
+        .with_watched_policy(policy)
+        .with_advisories(advisories);
     std::thread::spawn(move || {
         serve(layer2, limits, move |req| {
             if let Err(refusal) = guard.check(&req, None) {
@@ -302,6 +304,57 @@ pub fn load_config() -> Result<sluis_core::serverconfig::ServerConfig, String> {
         .map(|d| d.join("server.toml"))
         .ok_or_else(|| "$HOME is not set; no place for the configuration".to_string())?;
     sluis_core::serverconfig::ServerConfig::load(&path)
+}
+
+/// OSV's advisory data the gate checks every artifact against (E4-S5): the
+/// same place `sluis audit update-db` keeps it.
+#[mvl::total]
+pub fn open_advisories() -> Result<std::sync::Arc<sluis_core::osv::db::Advisories>, String> {
+    sluis_core::osv::db::default_root()
+        .map(|root| std::sync::Arc::new(sluis_core::osv::db::Advisories::at(root)))
+        .ok_or_else(|| "$HOME is not set; no place for the advisory data".to_string())
+}
+
+/// Keep the advisory data current, in a thread of its own: fetch each
+/// registry's now if it is missing or older than `config.osv_refresh_secs`,
+/// and again every interval. Until it arrives the gate holds every artifact
+/// (it can't check them), and says so. An interval of 0 turns this off.
+#[mvl::partial]
+#[mvl::effect(Console)]
+pub fn spawn_osv_refresh(
+    advisories: std::sync::Arc<sluis_core::osv::db::Advisories>,
+    config: sluis_core::serverconfig::ServerConfig,
+) {
+    use sluis_core::osv::{bulk_endpoint, db};
+    use sluis_core::registry::Registry;
+    if config.osv_refresh_secs == 0 {
+        return;
+    }
+    let interval = std::time::Duration::from_secs(config.osv_refresh_secs);
+    std::thread::spawn(move || {
+        loop {
+            for registry in Registry::ALL {
+                let current = db::fetched_at(advisories.root(), registry)
+                    .and_then(|at| at.elapsed().ok())
+                    .is_some_and(|age| age < interval);
+                if current {
+                    continue;
+                }
+                match db::update(advisories.root(), registry, &bulk_endpoint()) {
+                    Ok(report) => println!(
+                        "ADVISORIES: {} updated, {} advisories",
+                        registry.name(),
+                        report.advisories
+                    ),
+                    Err(e) => println!(
+                        "ADVISORIES: {} could not be updated ({e:?}); the data in force stays",
+                        registry.name()
+                    ),
+                }
+            }
+            std::thread::sleep(interval);
+        }
+    });
 }
 
 /// Re-hash every stored artifact every `config.verify_interval_secs`, in a

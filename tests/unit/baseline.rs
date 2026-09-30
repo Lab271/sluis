@@ -1,8 +1,9 @@
 //! The security baseline (E4-S1, spec 002, Req 3): a pure function of the
 //! policy, the version's facts and the time.
 
-use sluis_core::policy::baseline::{Candidate, Verdict, judge};
-use sluis_core::policy::{self, Policy};
+use sluis_core::osv::Advisory;
+use sluis_core::policy::baseline::{Advisories, Candidate, Verdict, judge};
+use sluis_core::policy::{self, Policy, Severity};
 use sluis_core::registry::Registry;
 
 const NOW: i64 = 1_790_000_000;
@@ -34,6 +35,7 @@ fn candidate(registry: Registry, package: &str, version: &str) -> Candidate {
         published_at: Some(ago(365)),
         first_seen: None,
         origin: None,
+        advisories: Advisories::Checked(Vec::new()),
     }
 }
 
@@ -339,4 +341,92 @@ fn origin_keys_compare_spellings_of_one_origin() {
     );
     assert_eq!(origin_key("ftp://a"), None);
     assert_eq!(origin_key("https://a:notaport"), None);
+}
+
+fn advisory(id: &str, severity: Option<Severity>) -> Advisory {
+    Advisory {
+        id: id.to_string(),
+        severity,
+        withdrawn: false,
+        summary: format!("{id} summary"),
+    }
+}
+
+fn with_advisories(found: Vec<Advisory>) -> Candidate {
+    Candidate {
+        advisories: Advisories::Checked(found),
+        ..candidate(Registry::Npm, "ms", "2.1.3")
+    }
+}
+
+#[test]
+fn a_malware_advisory_always_blocks() {
+    let v = judge(
+        &Policy::default(),
+        &with_advisories(vec![
+            advisory("GHSA-low", Some(Severity::Low)),
+            advisory("MAL-2026-0001", None),
+        ]),
+        NOW,
+    );
+    let Verdict::Block(held) = &v else {
+        unreachable!("expected a block, got {v:?}")
+    };
+    assert_eq!(held.rule, "malware");
+    assert_eq!(
+        held.reason,
+        "OSV advisory MAL-2026-0001 (malware): MAL-2026-0001 summary"
+    );
+}
+
+#[test]
+fn a_cve_blocks_at_or_above_the_threshold_only() {
+    let found = || vec![advisory("GHSA-high", Some(Severity::High))];
+    let at = |threshold| Policy {
+        cve_threshold: threshold,
+        ..Policy::default()
+    };
+    assert!(judge(&at(None), &with_advisories(found()), NOW).released());
+    assert!(
+        judge(
+            &at(Some(Severity::Critical)),
+            &with_advisories(found()),
+            NOW
+        )
+        .released()
+    );
+    let v = judge(&at(Some(Severity::High)), &with_advisories(found()), NOW);
+    let Verdict::Block(held) = &v else {
+        unreachable!("expected a block, got {v:?}")
+    };
+    assert_eq!(held.rule, "advisory");
+    assert!(
+        held.reason.starts_with("OSV advisory GHSA-high (high):"),
+        "{}",
+        held.reason
+    );
+}
+
+#[test]
+fn advisories_that_cannot_be_checked_hold_the_version() {
+    let c = Candidate {
+        advisories: Advisories::Unavailable("no crates.io advisory data".to_string()),
+        ..candidate(Registry::Cargo, "serde", "1.0.0")
+    };
+    let v = judge(&Policy::default(), &c, NOW);
+    let Verdict::Hold(held) = &v else {
+        unreachable!("expected a hold, got {v:?}")
+    };
+    assert_eq!(held.rule, "advisories");
+    assert!(
+        held.reason.contains("no crates.io advisory data"),
+        "{}",
+        held.reason
+    );
+    // Not asked (a metadata listing) is not a reason to hold.
+    let c = Candidate {
+        advisories: Advisories::NotChecked,
+        ..c
+    };
+    assert!(judge(&Policy::default(), &c, NOW).released());
 }

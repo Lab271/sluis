@@ -4,8 +4,9 @@
 //! over loopback until E8.
 
 use super::layers::{
-    describe_policy, fail, listen, load_config, load_policy, local, open_log, open_token,
-    spawn_control_plane, spawn_layers_1_and_2, spawn_reverify, warn_plaintext,
+    describe_policy, fail, listen, load_config, load_policy, local, open_advisories, open_log,
+    open_token, spawn_control_plane, spawn_layers_1_and_2, spawn_osv_refresh, spawn_reverify,
+    warn_plaintext,
 };
 use sluis_core::control::ControlPlane;
 use sluis_core::dirs;
@@ -111,6 +112,7 @@ fn start(options: &Options) -> Result<(), String> {
     warn_plaintext("sluis server", &options.origins);
     let config = load_config()?;
     let policy = load_policy(options.policy.as_deref())?;
+    let advisories = open_advisories()?;
     let limits = Limits::standard();
     let tls = TlsClient::with_mozilla_roots()?;
     let upstream = options
@@ -157,7 +159,16 @@ fn start(options: &Options) -> Result<(), String> {
         layer2_addr.host, layer2_addr.port, layer1_addr.port
     );
     spawn_control_plane(control, token.clone(), plane);
-    let book = spawn_layers_1_and_2(upstream, token, limits, policy, layer1, layer2)?;
+    let book = spawn_layers_1_and_2(
+        upstream,
+        token,
+        limits,
+        policy,
+        std::sync::Arc::clone(&advisories),
+        layer1,
+        layer2,
+    )?;
+    spawn_osv_refresh(advisories, config);
     spawn_reverify(book, config);
     // The layers run in their own threads; this one only keeps the process up.
     loop {

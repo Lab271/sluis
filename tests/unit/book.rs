@@ -34,6 +34,7 @@ fn draft(version: &str, state: State, blob: Option<&[u8]>) -> Draft {
         upstream_url: format!("https://static.crates.io/crates/cfg-if/cfg-if-{version}.crate"),
         published_at: Some(1_600_000_000),
         licence: None,
+        advisories: Vec::new(),
         state,
         reason: format!("test: {}", state.name()),
     }
@@ -120,7 +121,10 @@ fn a_released_artifact_has_a_signed_sidecar_next_to_its_blob() {
         Record::from_signed_json(&text, book.public_hex()),
         Ok(record.clone())
     );
-    assert_eq!(book.standing(&id("1.0.0")), Some(Standing::Trusted(record)));
+    assert_eq!(
+        book.standing(&id("1.0.0")),
+        Some(Standing::Trusted(Box::new(record)))
+    );
     assert!(book.held(Registry::Cargo, "cfg-if").is_empty());
     assert!(book.permit(&id("1.0.0")).is_some());
     assert!(book.permit(&id("9.9.9")).is_none());

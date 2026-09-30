@@ -4,7 +4,8 @@
 //! directories.
 
 use crate::dev::{
-    Spawned, TEST_TOKEN, in_xdg_dirs, install_test_token, sluis_dev, spawn_dev, unique,
+    Spawned, TEST_TOKEN, in_xdg_dirs, install_fixture_advisories, install_test_token, sluis_dev,
+    spawn_dev, unique,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -58,6 +59,7 @@ impl Sandbox {
 "#,
         ));
         install_test_token(&root.join("xdg-data"));
+        install_fixture_advisories(&root.join("xdg-cache"));
         Sandbox {
             root,
             project,

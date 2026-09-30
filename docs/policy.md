@@ -33,6 +33,21 @@ confusion. The gate also refuses such a name from any other origin, and
 | `namespace` | Required. For cargo a name prefix (`"acme-"`, matched as cargo matches names); for npm a scope (`"@acme"`). |
 | `origin` | Required. The internal registry, `https://host[:port]` (or `http://` on the server's own network), without a path. It serves the names' metadata and their artifacts, at the same paths as the public registry. |
 
+## Advisories on the server
+
+The gate checks every artifact against OSV's advisories before it releases
+it, from the offline data (`$XDG_CACHE_HOME/sluis/osv`, the same that
+`sluis audit update-db` fetches), so no dependency list leaves the server.
+A malware advisory (`MAL-`) always blocks; a CVE blocks at or above
+`cve_threshold`. The advisories found go into the artifact's record as
+CycloneDX `vulnerabilities`, and a blocked version is left out of the
+metadata.
+
+The server fetches the data itself at start and every `osv-refresh-secs`
+(`server.toml`, one day by default; 0 turns it off, for a server that gets
+the data copied in). Without current data an artifact is held, not
+released, and the refusal says why.
+
 ## Changing the exclusion list: `sluis admin`
 
 On the server's machine, `sluis admin` edits the same file as text, keeping

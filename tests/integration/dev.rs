@@ -91,6 +91,25 @@ pub(crate) fn install_test_token(xdg_data: &Path) {
     ));
 }
 
+/// Install OSV `all.zip` archives as advisory data under `xdg_cache`,
+/// where `sluis audit update-db` would put them.
+pub(crate) fn install_advisories(xdg_cache: &Path, cargo: &[u8], npm: &[u8]) {
+    use sluis_core::osv::db;
+    use sluis_core::registry::Registry;
+    let root = xdg_cache.join("sluis/osv");
+    ok(db::install(&root, Registry::Cargo, cargo, ""));
+    ok(db::install(&root, Registry::Npm, npm, ""));
+}
+
+/// [`install_advisories`] with the committed fixture data.
+pub(crate) fn install_fixture_advisories(xdg_cache: &Path) {
+    install_advisories(
+        xdg_cache,
+        include_bytes!("../fixtures/osv/crates.io/all.zip"),
+        include_bytes!("../fixtures/osv/npm/all.zip"),
+    );
+}
+
 /// The header a test client sends to layer 3.
 pub(crate) fn auth() -> Vec<(String, String)> {
     vec![("Authorization".to_string(), TEST_TOKEN.to_string())]
@@ -169,7 +188,16 @@ impl Drop for Remover {
 }
 
 impl XdgSandbox {
+    /// A sandbox with the test token and the fixture advisory data (a gate
+    /// holds everything without advisory data).
     pub(crate) fn new(tag: &str) -> XdgSandbox {
+        let sandbox = XdgSandbox::without_advisories(tag);
+        install_fixture_advisories(&sandbox.root.join("xdg-cache"));
+        sandbox
+    }
+
+    /// A sandbox with the test token only: no advisory data.
+    pub(crate) fn without_advisories(tag: &str) -> XdgSandbox {
         let root = ok(std::env::temp_dir().canonicalize()).join(unique(tag));
         ok(std::fs::create_dir_all(root.join("home")));
         install_test_token(&root.join("xdg-data"));
@@ -185,6 +213,12 @@ impl XdgSandbox {
             _remover: Arc::new(Remover(root.clone())),
             root,
         }
+    }
+
+    /// Install OSV `all.zip` archives as this sandbox's advisory data, where
+    /// `sluis audit update-db` would put it.
+    pub(crate) fn install_advisories(&self, cargo: &[u8], npm: &[u8]) {
+        install_advisories(&self.root.join("xdg-cache"), cargo, npm);
     }
 
     /// Env vars for `sluis dev`: `HOME` and every XDG variable inside the sandbox.

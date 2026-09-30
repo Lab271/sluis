@@ -26,8 +26,9 @@ use crate::http::client::fetch_plain;
 use crate::http::request::RequestHead;
 use crate::http::response::Response;
 use crate::model::NativeHash;
+use crate::osv::db::Advisories as AdvisoryData;
 use crate::policy::Policy;
-use crate::policy::baseline::{self, Candidate, Verdict};
+use crate::policy::baseline::{self, Advisories, Candidate, Verdict};
 use crate::policy::watch::{Reload, Watched};
 use crate::protocol::{
     LayerAddr, PROTOCOL_VERSION, check_version_as, forward_headers_as, pass_back, require_get,
@@ -68,6 +69,9 @@ pub struct Gate {
     /// for and that has no record yet: the delay's fallback (spec 002,
     /// Req 4). In memory only; a restart starts it again, which is stricter.
     seen: Arc<Mutex<HashMap<Id, i64>>>,
+    /// OSV's data, checked for every artifact before it is released (spec
+    /// 002, Req 4); `None` in a gate built without it.
+    advisories: Option<Arc<AdvisoryData>>,
 }
 
 impl Gate {
@@ -86,6 +90,7 @@ impl Gate {
             policy: Arc::new(Watched::fixed(Policy::default())),
             clock: now_unix,
             seen: Arc::default(),
+            advisories: None,
         }
     }
 
@@ -115,6 +120,43 @@ impl Gate {
             None => {}
         }
         policy
+    }
+
+    /// The same gate, checking every artifact against OSV's data before it
+    /// is released.
+    #[mvl::total]
+    pub fn with_advisories(self, advisories: Arc<AdvisoryData>) -> Gate {
+        Gate {
+            advisories: Some(advisories),
+            ..self
+        }
+    }
+
+    /// What OSV's data says about `versions` of `package`, one answer per
+    /// version: [`Advisories::Unavailable`] for each when the data can't be
+    /// read, [`Advisories::NotChecked`] in a gate without data.
+    #[mvl::partial]
+    fn advisories_for(
+        &self,
+        registry: Registry,
+        package: &str,
+        versions: &[String],
+    ) -> Vec<Advisories> {
+        let Some(data) = &self.advisories else {
+            return vec![Advisories::NotChecked; versions.len()];
+        };
+        match data.affecting(registry, package, versions) {
+            Ok(found) => found.into_iter().map(Advisories::Checked).collect(),
+            Err(e) => {
+                let why = match e {
+                    crate::osv::OsvError::NoDatabase(why) | crate::osv::OsvError::Database(why) => {
+                        why
+                    }
+                    other => format!("{other:?}"),
+                };
+                vec![Advisories::Unavailable(why); versions.len()]
+            }
+        }
     }
 
     /// The same gate with another clock, for tests.
@@ -305,9 +347,10 @@ impl Gate {
         }
         match verify_artifact("sluis gate", key, Some(&native), body) {
             Ok(bytes) => {
-                if let Some(refusal) = self.judged(registry, key, &id, &native, &sluis_hash, &url) {
-                    return refusal;
-                }
+                let advisories = match self.judged(registry, key, &id, &native, &sluis_hash, &url) {
+                    Ok(advisories) => advisories,
+                    Err(refusal) => return refusal,
+                };
                 let headers = pass_back(Response {
                     status,
                     reason: reason.clone(),
@@ -315,7 +358,9 @@ impl Gate {
                     body: Vec::new(),
                 })
                 .headers;
-                match self.release(registry, key, &id, &native, sluis_hash, &url, bytes) {
+                match self.release(
+                    registry, key, &id, &native, sluis_hash, &url, advisories, bytes,
+                ) {
                     Ok(body) => Response {
                         status,
                         reason,
@@ -349,6 +394,7 @@ impl Gate {
         native: &NativeHash,
         sluis_hash: Sha256,
         url: &str,
+        advisories: Vec<String>,
         bytes: VerifiedBytes,
     ) -> Result<Vec<u8>, Response> {
         let what = describe(key);
@@ -384,6 +430,7 @@ impl Gate {
                 upstream_url: url.to_string(),
                 published_at: facts.published_at,
                 licence: facts.licence,
+                advisories,
                 state: State::Released,
                 reason: "integrity checked against the hash the registry publishes".to_string(),
             };
@@ -413,9 +460,9 @@ impl Gate {
         }
     }
 
-    /// The baseline's verdict on verified bytes about to be released: `None`
-    /// to release them, else the refusal, with the record saying why they
-    /// are held or blocked.
+    /// The baseline's verdict on verified bytes about to be released: the
+    /// advisories to record with them if they may be, else the refusal, with
+    /// the record saying why they are held or blocked.
     #[mvl::partial]
     fn judged(
         &self,
@@ -425,9 +472,17 @@ impl Gate {
         native: &NativeHash,
         sluis_hash: &Sha256,
         url: &str,
-    ) -> Option<Response> {
+    ) -> Result<Vec<String>, Response> {
         let facts = self.facts.get(key);
         let now = (self.clock)();
+        let advisories = self
+            .advisories_for(registry, &id.1, std::slice::from_ref(&id.2))
+            .pop()
+            .unwrap_or(Advisories::NotChecked);
+        let ids: Vec<String> = match &advisories {
+            Advisories::Checked(found) => found.iter().map(|a| a.id.clone()).collect(),
+            Advisories::Unavailable(_) | Advisories::NotChecked => Vec::new(),
+        };
         let candidate = Candidate {
             registry,
             package: id.1.clone(),
@@ -435,9 +490,10 @@ impl Gate {
             published_at: facts.published_at,
             first_seen: self.first_seen(id, facts.published_at, now),
             origin: Some(url.to_string()),
+            advisories,
         };
         let (state, held) = match baseline::judge(&self.policy(), &candidate, now) {
-            Verdict::Release => return None,
+            Verdict::Release => return Ok(ids),
             Verdict::Hold(held) => (State::Quarantined, held),
             Verdict::Block(held) => (State::Blocked, held),
         };
@@ -447,6 +503,7 @@ impl Gate {
             upstream_url: url.to_string(),
             published_at: facts.published_at,
             licence: facts.licence,
+            advisories: ids,
             state,
             reason: format!("{BY_POLICY}{}", held.reason),
         };
@@ -461,7 +518,7 @@ impl Gate {
                 Ok(_) | Err(_) => {}
             }
         }
-        Some(
+        Err(
             Refusal::withheld("sluis gate", &describe(key), state.name(), &held.reason)
                 .into_response_for(Some(registry)),
         )
@@ -494,9 +551,21 @@ impl Gate {
     ) -> Vec<String> {
         let now = (self.clock)();
         let policy = self.policy();
+        let names: Vec<String> = versions.iter().map(|(v, _)| v.clone()).collect();
+        // Listing doesn't wait for data that isn't there: the artifact is
+        // held when it is asked for.
+        let advisories: Vec<Advisories> = self
+            .advisories_for(registry, package, &names)
+            .into_iter()
+            .map(|a| match a {
+                Advisories::Unavailable(_) => Advisories::NotChecked,
+                checked => checked,
+            })
+            .collect();
         versions
             .into_iter()
-            .filter(|(version, facts)| {
+            .zip(advisories)
+            .filter(|((version, facts), advisories)| {
                 let id = (registry, package.to_string(), version.clone());
                 let candidate = Candidate {
                     registry,
@@ -505,10 +574,11 @@ impl Gate {
                     published_at: facts.published_at,
                     first_seen: self.first_seen(&id, facts.published_at, now),
                     origin: origin.map(str::to_string),
+                    advisories: advisories.clone(),
                 };
                 !baseline::judge(&policy, &candidate, now).released()
             })
-            .map(|(version, _)| version)
+            .map(|((version, _), _)| version)
             .collect()
     }
 
@@ -537,6 +607,7 @@ impl Gate {
             upstream_url: url.to_string(),
             published_at: facts.published_at,
             licence: facts.licence,
+            advisories: Vec::new(),
             state: State::Quarantined,
             reason: reason.clone(),
         };

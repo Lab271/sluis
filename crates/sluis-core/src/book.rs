@@ -38,7 +38,7 @@ pub type Id = (Registry, String, String);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Standing {
     /// A record whose signature verified.
-    Trusted(Record),
+    Trusted(Box<Record>),
     /// A sidecar exists but can't be trusted (unsigned, forged, or altered):
     /// the artifact is held.
     Untrusted(String),
@@ -60,6 +60,8 @@ pub struct Draft {
     pub upstream_url: String,
     pub published_at: Option<i64>,
     pub licence: Option<String>,
+    /// The OSV advisories that affect it, by ID.
+    pub advisories: Vec<String>,
     pub state: State,
     pub reason: String,
 }
@@ -275,7 +277,7 @@ impl Book {
                 if let Some(old) = entries.insert(
                     id,
                     Entry {
-                        standing: Standing::Trusted(record),
+                        standing: Standing::Trusted(Box::new(record)),
                         stamp: stamp_of(&path),
                         path,
                     },
@@ -346,7 +348,7 @@ impl Book {
             match fs::read_to_string(&path) {
                 Ok(text) => {
                     let standing = match Record::from_signed_json(&text, self.key.public_hex()) {
-                        Ok(record) => Standing::Trusted(record),
+                        Ok(record) => Standing::Trusted(Box::new(record)),
                         Err(_) => Standing::Untrusted(
                             "its sidecar changed and no longer verifies".to_string(),
                         ),
@@ -466,7 +468,7 @@ impl Book {
     #[mvl::total]
     pub fn record(&self, id: &Id) -> Option<Record> {
         match self.standing(id)? {
-            Standing::Trusted(record) => Some(record),
+            Standing::Trusted(record) => Some(*record),
             Standing::Untrusted(_) => None,
         }
     }
@@ -480,7 +482,7 @@ impl Book {
         entries
             .values()
             .filter_map(|entry| match &entry.standing {
-                Standing::Trusted(record) => Some(record.clone()),
+                Standing::Trusted(record) => Some(Record::clone(record)),
                 Standing::Untrusted(_) => None,
             })
             .collect()
@@ -579,6 +581,7 @@ impl Book {
             first_seen: previous.as_ref().map_or(now, |p| p.first_seen),
             published_at: draft.published_at,
             licence: draft.licence,
+            advisories: draft.advisories,
             state: draft.state,
             reason: draft.reason,
             state_at: now,
@@ -606,7 +609,7 @@ impl Book {
             entries.insert(
                 id.clone(),
                 Entry {
-                    standing: Standing::Trusted(record.clone()),
+                    standing: Standing::Trusted(Box::new(record.clone())),
                     stamp: stamp_of(&path),
                     path,
                 },
@@ -635,6 +638,7 @@ impl Book {
                 upstream_url: record.upstream_url,
                 published_at: record.published_at,
                 licence: record.licence,
+                advisories: record.advisories,
                 state,
                 reason: reason.to_string(),
             },
