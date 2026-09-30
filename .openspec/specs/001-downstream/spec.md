@@ -189,7 +189,7 @@ The downstream SHALL poll the layer above for policy, release-state and fact sna
 
 ### Requirement 8: Audit log upload [SHOULD]
 
-The downstream SHOULD record every artifact it serves (who, what, when, which snapshot, and for CI the OIDC claims) under `$XDG_STATE_HOME/sluis` and upload the log to the server's control plane in batches as append-only files.
+The downstream SHOULD record every artifact it serves (who, what, when, which snapshot, and for CI the OIDC claims) as append-only JSON lines in `$XDG_STATE_HOME/sluis/log/served.jsonl`, and upload it to the server's control plane in batches by tailing that file (ADR-0012).
 
 **Implementation:** `crates/sluis/src/audit_log.rs`
 
