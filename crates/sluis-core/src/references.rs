@@ -17,17 +17,31 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 /// One artifact as a request names it: registry, package, and the version
-/// (cargo) or tarball file name (npm).
-pub type ArtifactKey = (Registry, String, String);
+/// (cargo) or tarball file name (npm). Unlike [`crate::model::ArtifactId`],
+/// whose third part is always the version, npm's `artifact` is the file name,
+/// because that is what a request and a lockfile carry.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ArtifactKey {
+    pub registry: Registry,
+    pub package: String,
+    pub artifact: String,
+}
 
 /// The artifact a registry path (after `/cargo` or `/npm`) names, if it names
 /// one: a crate download or an npm tarball.
 #[mvl::total]
 pub fn artifact_key(registry: Registry, rest: &str) -> Option<ArtifactKey> {
     match registry {
-        Registry::Cargo => cargo::download_target(rest)
-            .map(|(name, version)| (registry, name.to_ascii_lowercase(), version)),
-        Registry::Npm => npm::tarball_target(rest).map(|(package, file)| (registry, package, file)),
+        Registry::Cargo => cargo::download_target(rest).map(|(name, version)| ArtifactKey {
+            registry,
+            package: name.to_ascii_lowercase(),
+            artifact: version,
+        }),
+        Registry::Npm => npm::tarball_target(rest).map(|(package, file)| ArtifactKey {
+            registry,
+            package,
+            artifact: file,
+        }),
     }
 }
 
@@ -35,8 +49,8 @@ pub fn artifact_key(registry: Registry, rest: &str) -> Option<ArtifactKey> {
 /// artifact's, an index file's or a packument's.
 #[mvl::total]
 pub fn package_name(registry: Registry, rest: &str) -> Option<String> {
-    if let Some((_, package, _)) = artifact_key(registry, rest) {
-        return Some(package);
+    if let Some(key) = artifact_key(registry, rest) {
+        return Some(key.package);
     }
     match registry {
         Registry::Cargo => match cargo::route(rest)? {
@@ -51,12 +65,11 @@ pub fn package_name(registry: Registry, rest: &str) -> Option<String> {
 /// version in an npm tarball's file name. The inverse is [`artifact_name`].
 #[mvl::total]
 pub fn artifact_id(key: &ArtifactKey) -> Option<(Registry, String, String)> {
-    let (registry, package, artifact) = key;
-    let version = match registry {
-        Registry::Cargo => Some(artifact.clone()),
-        Registry::Npm => npm::tarball_version(package, artifact),
+    let version = match key.registry {
+        Registry::Cargo => Some(key.artifact.clone()),
+        Registry::Npm => npm::tarball_version(&key.package, &key.artifact),
     }?;
-    Some((*registry, package.clone(), version))
+    Some((key.registry, key.package.clone(), version))
 }
 
 /// The artifact part of a key for a package version: the inverse of
@@ -73,19 +86,22 @@ pub fn artifact_name(id: &(Registry, String, String)) -> String {
 /// sparse index file, or the package's packument.
 #[mvl::total]
 pub fn metadata_path(key: &ArtifactKey) -> String {
-    let (registry, package, _) = key;
-    let rest = match registry {
-        Registry::Cargo => format!("/index{}", cargo::index_path(package)),
-        Registry::Npm => npm::packument_path(package),
+    let rest = match key.registry {
+        Registry::Cargo => format!("/index{}", cargo::index_path(&key.package)),
+        Registry::Npm => npm::packument_path(&key.package),
     };
-    format!("/{}{rest}", registry.name())
+    format!("/{}{rest}", key.registry.name())
 }
 
 /// The artifact's name as a developer reads it, for refusals and the log.
 #[mvl::total]
 pub fn describe(key: &ArtifactKey) -> String {
-    let (registry, package, artifact) = key;
-    format!("{package} {artifact} from the {} registry", registry.name())
+    format!(
+        "{} {} from the {} registry",
+        key.package,
+        key.artifact,
+        key.registry.name()
+    )
 }
 
 /// The hashes current metadata gives each artifact, shared by one layer's
@@ -113,10 +129,10 @@ impl References {
         let path = metadata_path(key);
         let body = fetch(&path)?;
         let rest = path
-            .strip_prefix(&format!("/{}", key.0.name()))
+            .strip_prefix(&format!("/{}", key.registry.name()))
             .unwrap_or(&path)
             .to_string();
-        self.observe(key.0, &rest, &body);
+        self.observe(key.registry, &rest, &body);
         self.lookup(key)
     }
 
@@ -136,7 +152,14 @@ impl References {
             .lock()
             .map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
             .unwrap_or_default();
-        out.sort_by(|a, b| (a.0.0.name(), &a.0.1, &a.0.2).cmp(&(b.0.0.name(), &b.0.1, &b.0.2)));
+        out.sort_by(|a, b| {
+            let (a, b) = (&a.0, &b.0);
+            (a.registry.name(), &a.package, &a.artifact).cmp(&(
+                b.registry.name(),
+                &b.package,
+                &b.artifact,
+            ))
+        });
         out
     }
 
@@ -166,7 +189,11 @@ impl References {
                 continue;
             };
             refs.insert(
-                (registry, package.to_string(), artifact.to_string()),
+                ArtifactKey {
+                    registry,
+                    package: package.to_string(),
+                    artifact: artifact.to_string(),
+                },
                 native,
             );
         }
@@ -177,10 +204,12 @@ impl References {
     #[mvl::partial]
     pub fn save(&self, path: &Path) -> io::Result<()> {
         let mut text = String::new();
-        for ((registry, package, artifact), native) in self.entries() {
+        for (key, native) in self.entries() {
             text.push_str(&format!(
-                "{}\t{package}\t{artifact}\t{}\n",
-                registry.name(),
+                "{}\t{}\t{}\t{}\n",
+                key.registry.name(),
+                key.package,
+                key.artifact,
                 native.describe()
             ));
         }
@@ -231,9 +260,16 @@ impl References {
             // Metadata is the authority for its own package: a version it no
             // longer lists (held, recalled, unpublished) is no longer a
             // reference, so nothing cached for it is served.
-            map.retain(|(r, p, _), _| !(*r == registry && *p == package));
+            map.retain(|k, _| !(k.registry == registry && k.package == package));
             for (artifact, native) in entries {
-                map.insert((registry, package.clone(), artifact), native);
+                map.insert(
+                    ArtifactKey {
+                        registry,
+                        package: package.clone(),
+                        artifact,
+                    },
+                    native,
+                );
             }
         }
     }

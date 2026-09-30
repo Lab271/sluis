@@ -805,7 +805,11 @@ impl Gate {
         let reason = format!(
             "integrity mismatch: the registry publishes {expected}, the bytes hash to {actual}"
         );
-        let facts = self.facts.get(&(id.0, id.1.clone(), artifact_name(id)));
+        let facts = self.facts.get(&ArtifactKey {
+            registry: id.0,
+            package: id.1.clone(),
+            artifact: artifact_name(id),
+        });
         let draft = Draft {
             sluis_sha256: None,
             native: native.clone(),

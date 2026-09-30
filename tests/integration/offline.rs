@@ -9,7 +9,7 @@ use crate::harness::{
 use crate::upstream_server::{CARGO_CRATE, NPM_TARBALL, Scenario, UpstreamServer, fixture};
 use sluis_core::hash::{Sha256, Sha512};
 use sluis_core::model::NativeHash;
-use sluis_core::references::References;
+use sluis_core::references::{ArtifactKey, References};
 use sluis_core::registry::Registry;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -190,7 +190,11 @@ fn offline_a_tampered_cached_artifact_is_discarded_not_served() {
     );
     let references = References::default();
     references.insert(
-        (Registry::Npm, "ms".to_string(), "ms-2.1.3.tgz".to_string()),
+        ArtifactKey {
+            registry: Registry::Npm,
+            package: "ms".to_string(),
+            artifact: "ms-2.1.3.tgz".to_string(),
+        },
         NativeHash::Npm(Sha512::of(fixture(NPM_TARBALL))),
     );
     ok(references.save(&dev.xdg.root.join("xdg-state/sluis/references")));

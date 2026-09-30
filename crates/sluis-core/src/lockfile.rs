@@ -39,5 +39,12 @@ pub fn reference(registry: Registry, entry: &LockfileEntry) -> Option<(ArtifactK
         Registry::Cargo => (entry.name.to_ascii_lowercase(), entry.version.clone()),
         Registry::Npm => (entry.name.clone(), url.rsplit('/').next()?.to_string()),
     };
-    Some(((registry, package, artifact), native))
+    Some((
+        ArtifactKey {
+            registry,
+            package,
+            artifact,
+        },
+        native,
+    ))
 }

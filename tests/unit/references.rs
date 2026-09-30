@@ -2,7 +2,7 @@
 //! keys, metadata paths, and the references file.
 
 use sluis_core::model::NativeHash;
-use sluis_core::references::{References, artifact_key, describe, metadata_path};
+use sluis_core::references::{ArtifactKey, References, artifact_key, describe, metadata_path};
 use sluis_core::registry::Registry;
 use std::fs;
 use std::path::PathBuf;
@@ -33,12 +33,16 @@ fn names_artifacts_and_their_metadata() {
     let cargo = some(artifact_key(Registry::Cargo, "/dl/Cfg-If/1.0.0/download"));
     assert_eq!(
         cargo,
-        (Registry::Cargo, "cfg-if".to_string(), "1.0.0".to_string())
+        ArtifactKey {
+            registry: Registry::Cargo,
+            package: "cfg-if".to_string(),
+            artifact: "1.0.0".to_string(),
+        }
     );
     assert_eq!(metadata_path(&cargo), "/cargo/index/cf/g-/cfg-if");
     assert_eq!(describe(&cargo), "cfg-if 1.0.0 from the cargo registry");
     let scoped = some(artifact_key(Registry::Npm, "/@a/b/-/b-1.0.0.tgz"));
-    assert_eq!(scoped.1, "@a/b");
+    assert_eq!(scoped.package, "@a/b");
     assert_eq!(metadata_path(&scoped), "/npm/@a%2fb");
     assert_eq!(artifact_key(Registry::Npm, "/ms"), None);
     assert_eq!(artifact_key(Registry::Cargo, "/index/x"), None);
@@ -61,7 +65,11 @@ fn observes_metadata_and_ignores_what_does_not_parse() {
 
 #[test]
 fn expected_uses_a_record_before_asking_for_metadata() {
-    let key = (Registry::Npm, "ms".to_string(), "ms-2.1.3.tgz".to_string());
+    let key = ArtifactKey {
+        registry: Registry::Npm,
+        package: "ms".to_string(),
+        artifact: "ms-2.1.3.tgz".to_string(),
+    };
     let refs = References::default();
     assert!(refs.expected(&key, |_| None).is_none());
     assert!(refs.lookup(&key).is_none());
@@ -132,7 +140,11 @@ fn metadata_that_no_longer_lists_a_version_drops_its_reference() {
         "/index/1/x",
         index(&[("1.0.0", "a"), ("1.1.0", "b")]).as_bytes(),
     );
-    let key = |v: &str| (Registry::Cargo, "x".to_string(), v.to_string());
+    let key = |v: &str| ArtifactKey {
+        registry: Registry::Cargo,
+        package: "x".to_string(),
+        artifact: v.to_string(),
+    };
     assert!(refs.lookup(&key("1.0.0")).is_some() && refs.lookup(&key("1.1.0")).is_some());
     // 1.1.0 was recalled: the metadata leaves it out, and it is no longer served.
     refs.observe(

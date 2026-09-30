@@ -65,7 +65,14 @@ impl FactsMap {
                 Registry::Cargo => version.clone(),
                 Registry::Npm => npm::tarball_file(&package, version),
             };
-            map.insert((registry, package.clone(), artifact), facts.clone());
+            map.insert(
+                ArtifactKey {
+                    registry,
+                    package: package.clone(),
+                    artifact,
+                },
+                facts.clone(),
+            );
         }
     }
 }
