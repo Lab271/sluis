@@ -8,6 +8,7 @@ use crate::policy::{Policy, parse};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
@@ -28,6 +29,9 @@ pub enum Reload {
 pub struct Watched {
     path: Option<PathBuf>,
     state: Mutex<(Option<Stamp>, Arc<Policy>)>,
+    /// Counts the policies that have come into force, so a view built under
+    /// one can tell it was built under another.
+    epoch: AtomicU64,
 }
 
 impl Watched {
@@ -37,6 +41,7 @@ impl Watched {
         Watched {
             path: None,
             state: Mutex::new((None, Arc::new(policy))),
+            epoch: AtomicU64::new(0),
         }
     }
 
@@ -58,6 +63,7 @@ impl Watched {
         Ok(Watched {
             path: Some(path.to_path_buf()),
             state: Mutex::new((stamp, Arc::new(policy))),
+            epoch: AtomicU64::new(0),
         })
     }
 
@@ -75,6 +81,13 @@ impl Watched {
             .lock()
             .map(|state| Arc::clone(&state.1))
             .unwrap_or_else(|_| Arc::new(Policy::default()))
+    }
+
+    /// How many times a new policy has come into force: it changes whenever
+    /// [`Watched::current`] swapped one in.
+    #[mvl::total]
+    pub fn epoch(&self) -> u64 {
+        self.epoch.load(Ordering::SeqCst)
     }
 
     /// The policy in force now: read again first if the file changed.
@@ -97,12 +110,14 @@ impl Watched {
             Ok(text) => match parse(&text) {
                 Ok(policy) => {
                     state.1 = Arc::new(policy);
+                    self.epoch.fetch_add(1, Ordering::SeqCst);
                     Reload::Loaded(path.display().to_string())
                 }
                 Err(e) => Reload::Refused(format!("{}:{}: {}", path.display(), e.line, e.what)),
             },
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
                 state.1 = Arc::new(Policy::default());
+                self.epoch.fetch_add(1, Ordering::SeqCst);
                 Reload::Loaded("the defaults (the file was removed)".to_string())
             }
             Err(e) => Reload::Refused(format!("cannot read {}: {e}", path.display())),

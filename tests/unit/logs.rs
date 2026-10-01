@@ -127,7 +127,12 @@ fn reading_resumes_at_the_offset_and_survives_a_shorter_file() {
 #[test]
 fn a_new_day_rotates_the_file_by_rename() {
     let dir = TempDir::new("logs-rotate");
-    let log = ok(JsonlLog::open(dir.path(), "served", SyncPolicy::Every));
+    let log = ok(JsonlLog::open_at(
+        dir.path(),
+        "served",
+        SyncPolicy::Every,
+        START,
+    ));
     ok(log.append_at(START + 100, entry(1)));
     ok(log.append_at(START + 200, entry(2)));
     let before = ok(fs::read_to_string(log.path()));

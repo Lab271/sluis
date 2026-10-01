@@ -74,7 +74,15 @@ impl JsonlLog {
     #[mvl::partial]
     #[mvl::effect(Fs, Clock)]
     pub fn open(dir: &Path, name: &str, policy: SyncPolicy) -> io::Result<JsonlLog> {
-        let open = open_file(&path_of(dir, name), now_unix())?;
+        JsonlLog::open_at(dir, name, policy, now_unix())
+    }
+
+    /// [`JsonlLog::open`], on the day `now` falls in: a log opened on one day
+    /// rotates at the first append of a later one.
+    #[mvl::partial]
+    #[mvl::effect(Fs)]
+    pub fn open_at(dir: &Path, name: &str, policy: SyncPolicy, now: i64) -> io::Result<JsonlLog> {
+        let open = open_file(&path_of(dir, name), now)?;
         Ok(JsonlLog {
             dir: dir.to_path_buf(),
             name: name.to_string(),

@@ -203,6 +203,13 @@ impl Advisories {
         }
     }
 
+    /// When `registry`'s data was last replaced (its manifest's time): it
+    /// differs whenever what [`Advisories::affecting`] answers may.
+    #[mvl::partial]
+    pub fn stamp(&self, registry: Registry) -> Option<std::time::SystemTime> {
+        fetched_at(&self.root, registry)
+    }
+
     /// Where the data is.
     #[mvl::total]
     pub fn root(&self) -> &Path {
