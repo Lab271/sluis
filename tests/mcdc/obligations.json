@@ -4282,7 +4282,7 @@
   {
     "id": "logs_with_retention_e9f92bd9",
     "file": "crates/sluis-core/src/logs.rs",
-    "line": 101,
+    "line": 103,
     "decision": "match self.prune(i64::from(days), now_unix()) {\n            Ok(_) | Err(_) => {}\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -4290,10 +4290,20 @@
     "wildcard_risk": false
   },
   {
-    "id": "logs_append_at_a954b526",
+    "id": "logs_append_at_9e942b6a",
     "file": "crates/sluis-core/src/logs.rs",
-    "line": 137,
-    "decision": "today > open.day",
+    "line": 139,
+    "decision": "match open.day {\n            Some(day) if today > day => self.rotate(&mut open, day, today)?,\n            Some(_) => {}\n            None => open.day = Some(today),\n        }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "logs_append_at_6cc5bd2d",
+    "file": "crates/sluis-core/src/logs.rs",
+    "line": 140,
+    "decision": "today > day",
     "conditions": 1,
     "vectors_required": 2,
     "compiler_void": false,
@@ -4302,7 +4312,7 @@
   {
     "id": "logs_append_at_b777644c",
     "file": "crates/sluis-core/src/logs.rs",
-    "line": 142,
+    "line": 146,
     "decision": "match self.policy {\n            SyncPolicy::Every => true,\n            SyncPolicy::Interval(every) => open.last_sync.elapsed() >= every,\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -4312,7 +4322,7 @@
   {
     "id": "logs_append_at_3e50adcd",
     "file": "crates/sluis-core/src/logs.rs",
-    "line": 146,
+    "line": 150,
     "decision": "due",
     "conditions": 1,
     "vectors_required": 2,
@@ -4322,7 +4332,7 @@
   {
     "id": "logs_flush_8f650e94",
     "file": "crates/sluis-core/src/logs.rs",
-    "line": 162,
+    "line": 166,
     "decision": "open.unsynced",
     "conditions": 1,
     "vectors_required": 2,
@@ -4332,7 +4342,7 @@
   {
     "id": "logs_rotate_d8ab55bc",
     "file": "crates/sluis-core/src/logs.rs",
-    "line": 180,
+    "line": 184,
     "decision": "!target.exists()",
     "conditions": 1,
     "vectors_required": 2,
@@ -4342,7 +4352,7 @@
   {
     "id": "logs_rotate_25d9d423",
     "file": "crates/sluis-core/src/logs.rs",
-    "line": 190,
+    "line": 195,
     "decision": "let Some(days) = self.retention_days",
     "conditions": 1,
     "vectors_required": 2,
@@ -4352,7 +4362,7 @@
   {
     "id": "logs_rotate_dd64b5ae",
     "file": "crates/sluis-core/src/logs.rs",
-    "line": 192,
+    "line": 197,
     "decision": "match self.prune(days, today.saturating_mul(SECONDS_PER_DAY)) {\n                Ok(_) | Err(_) => {}\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -4362,7 +4372,7 @@
   {
     "id": "logs_prune_518aab76",
     "file": "crates/sluis-core/src/logs.rs",
-    "line": 218,
+    "line": 223,
     "decision": "day < cutoff",
     "conditions": 1,
     "vectors_required": 2,
@@ -4372,7 +4382,7 @@
   {
     "id": "logs_drop_5b5e193c",
     "file": "crates/sluis-core/src/logs.rs",
-    "line": 230,
+    "line": 235,
     "decision": "match self.flush() {\n            Ok(()) | Err(_) => {}\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -4382,7 +4392,7 @@
   {
     "id": "logs_open_file_c47834fc",
     "file": "crates/sluis-core/src/logs.rs",
-    "line": 247,
+    "line": 252,
     "decision": "let Some(parent) = path.parent()",
     "conditions": 1,
     "vectors_required": 2,
@@ -4392,7 +4402,7 @@
   {
     "id": "logs_open_file_c50e2a79",
     "file": "crates/sluis-core/src/logs.rs",
-    "line": 267,
+    "line": 272,
     "decision": "file.metadata()?.len() == 0",
     "conditions": 1,
     "vectors_required": 2,
@@ -4402,7 +4412,7 @@
   {
     "id": "logs_cut_torn_tail_c2cb3a06",
     "file": "crates/sluis-core/src/logs.rs",
-    "line": 284,
+    "line": 289,
     "decision": "len == 0",
     "conditions": 1,
     "vectors_required": 2,
@@ -4412,7 +4422,7 @@
   {
     "id": "logs_cut_torn_tail_914bc68b",
     "file": "crates/sluis-core/src/logs.rs",
-    "line": 290,
+    "line": 295,
     "decision": "end > 0",
     "conditions": 1,
     "vectors_required": 2,
@@ -4422,7 +4432,7 @@
   {
     "id": "logs_cut_torn_tail_87ee2b1f",
     "file": "crates/sluis-core/src/logs.rs",
-    "line": 295,
+    "line": 300,
     "decision": "let Some(index) = chunk.iter().rposition(|b| *b == b'\\n')",
     "conditions": 1,
     "vectors_required": 2,
@@ -4432,7 +4442,7 @@
   {
     "id": "logs_cut_torn_tail_29439865",
     "file": "crates/sluis-core/src/logs.rs",
-    "line": 303,
+    "line": 308,
     "decision": "keep < len",
     "conditions": 1,
     "vectors_required": 2,
@@ -4442,7 +4452,7 @@
   {
     "id": "logs_read_complete_lines_9f01f5ef",
     "file": "crates/sluis-core/src/logs.rs",
-    "line": 319,
+    "line": 324,
     "decision": "offset > len",
     "conditions": 1,
     "vectors_required": 2,
@@ -4452,7 +4462,7 @@
   {
     "id": "logs_read_complete_lines_830d3f1e",
     "file": "crates/sluis-core/src/logs.rs",
-    "line": 323,
+    "line": 328,
     "decision": "match bytes.iter().rposition(|b| *b == b'\\n') {\n        Some(index) => index.saturating_add(1),\n        None => 0,\n    }",
     "conditions": 0,
     "vectors_required": 0,
