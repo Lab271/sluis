@@ -23,6 +23,7 @@ mod listeners;
 mod npm;
 mod offline;
 mod protocol;
+mod pypi;
 mod quarantine;
 mod recall;
 mod record;

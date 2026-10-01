@@ -1,5 +1,6 @@
-//! `sluis setup` / `--undo` (E1-S6, spec 001 Req 2): point cargo and npm at
-//! `sluis dev` by editing `~/.cargo/config.toml` and `~/.npmrc`, and record
+//! `sluis setup` / `--undo` (E1-S6, E5-S7, spec 001 Req 2): point cargo, npm,
+//! uv and pip at `sluis dev` by editing `~/.cargo/config.toml`, `~/.npmrc`,
+//! `uv.toml` and `pip.conf`, and record
 //! what changed under `$XDG_STATE_HOME/sluis/setup` so `--undo` restores the
 //! previous state byte for byte. The merge itself (`sluis_core::setup`) is
 //! pure; this module only does the reading, writing and undo-log bookkeeping.
@@ -73,10 +74,18 @@ fn fail(stderr: &mut impl Write, prefix: &str, message: &str, code: i32) -> i32 
 struct Target {
     name: &'static str,
     path: PathBuf,
+    /// `(table, key, value)`; no table for a flat ini file, `""` for the top
+    /// of a TOML file.
     edits: Vec<(Option<&'static str>, String, String)>,
+    /// An ini file with sections (pip's): values are written unquoted.
+    ini: bool,
     /// Holds the token: written user-only (0600).
     secret: bool,
 }
+
+/// The port `sluis dev` and `sluis proxy` listen on by default: the one in
+/// every `uv.lock` written through sluis (ADR-0014).
+const DEFAULT_PORT: u16 = 7271;
 
 /// A path from an environment variable, if it is set and not empty.
 #[mvl::total]
@@ -95,10 +104,22 @@ fn home() -> Option<PathBuf> {
     std::env::var("HOME").ok().map(PathBuf::from)
 }
 
+/// Where each tool's user config is.
+struct Places {
+    cargo_home: PathBuf,
+    npmrc: PathBuf,
+    uv_toml: PathBuf,
+    pip_conf: PathBuf,
+}
+
 #[mvl::total]
 #[mvl::effect(Env)]
-fn targets(port: u16, cargo_home: &Path, npmrc: &Path, token: &str) -> Vec<Target> {
+fn targets(port: u16, places: &Places, token: &str) -> Vec<Target> {
+    let cargo_home = &places.cargo_home;
     let index = format!("sparse+http://127.0.0.1:{port}/cargo/index/");
+    // uv and pip send the URL's credentials as `Basic`; the token is the
+    // password. uv keeps them out of uv.lock (tests/integration/setup.rs).
+    let pypi = format!("http://__token__:{token}@127.0.0.1:{port}/pypi/simple");
     vec![
         Target {
             name: "cargo-config",
@@ -119,6 +140,7 @@ fn targets(port: u16, cargo_home: &Path, npmrc: &Path, token: &str) -> Vec<Targe
                     "cargo:token".to_string(),
                 ),
             ],
+            ini: false,
             secret: false,
         },
         Target {
@@ -129,11 +151,12 @@ fn targets(port: u16, cargo_home: &Path, npmrc: &Path, token: &str) -> Vec<Targe
                 "token".to_string(),
                 token.to_string(),
             )],
+            ini: false,
             secret: true,
         },
         Target {
             name: "npmrc",
-            path: npmrc.to_path_buf(),
+            path: places.npmrc.clone(),
             edits: vec![
                 (
                     None,
@@ -146,6 +169,37 @@ fn targets(port: u16, cargo_home: &Path, npmrc: &Path, token: &str) -> Vec<Targe
                     token.to_string(),
                 ),
             ],
+            ini: false,
+            secret: true,
+        },
+        Target {
+            name: "uv-config",
+            path: places.uv_toml.clone(),
+            edits: vec![
+                (Some(""), "index-url".to_string(), pypi.clone()),
+                // No Python downloads from releases.astral.sh and GitHub,
+                // around sluis (spike 004, finding 12).
+                (
+                    Some(""),
+                    "python-downloads".to_string(),
+                    "never".to_string(),
+                ),
+            ],
+            ini: false,
+            secret: true,
+        },
+        Target {
+            name: "pip-config",
+            path: places.pip_conf.clone(),
+            edits: vec![
+                (Some("global"), "index-url".to_string(), pypi),
+                (
+                    Some("global"),
+                    "disable-pip-version-check".to_string(),
+                    "true".to_string(),
+                ),
+            ],
+            ini: true,
             secret: true,
         },
     ]
@@ -173,11 +227,26 @@ fn run(options: &Options) -> Result<(), String> {
     // Where each tool really reads its user config: many developers move
     // them out of $HOME (XDG-style dotfiles), and writing the default path
     // then would leave cargo and npm going around sluis.
-    let cargo_home = env_path("CARGO_HOME").unwrap_or_else(|| home_dir.join(".cargo"));
-    let npmrc = env_path("npm_config_userconfig")
-        .or_else(|| env_path("NPM_CONFIG_USERCONFIG"))
-        .unwrap_or_else(|| home_dir.join(".npmrc"));
-    for target in targets(options.port, &cargo_home, &npmrc, &token) {
+    let config_home = env_path("XDG_CONFIG_HOME").unwrap_or_else(|| home_dir.join(".config"));
+    let places = Places {
+        cargo_home: env_path("CARGO_HOME").unwrap_or_else(|| home_dir.join(".cargo")),
+        npmrc: env_path("npm_config_userconfig")
+            .or_else(|| env_path("NPM_CONFIG_USERCONFIG"))
+            .unwrap_or_else(|| home_dir.join(".npmrc")),
+        // A config file named in the environment is the one the tool reads.
+        uv_toml: env_path("UV_CONFIG_FILE")
+            .unwrap_or_else(|| config_home.join("uv").join("uv.toml")),
+        pip_conf: env_path("PIP_CONFIG_FILE")
+            .filter(|p| p != Path::new("/dev/null"))
+            .unwrap_or_else(|| pip_user_config(&home_dir, &config_home)),
+    };
+    if let (false, false) = (options.undo, options.port == DEFAULT_PORT) {
+        println!(
+            "sluis setup: warning: port {} is not the default {DEFAULT_PORT}; a uv.lock written through it records that port, and installs on machines where sluis listens on {DEFAULT_PORT} fail (ADR-0014)",
+            options.port
+        );
+    }
+    for target in targets(options.port, &places, &token) {
         let log_path = state_dir.join(format!("{}.edits", target.name));
         let legacy = legacy_path(target.name, &home_dir);
         if options.undo {
@@ -189,6 +258,18 @@ fn run(options: &Options) -> Result<(), String> {
     Ok(())
 }
 
+/// pip's per-user config: `$HOME/.config/pip/pip.conf` on macOS, where pip
+/// ignores `XDG_CONFIG_HOME`; `$XDG_CONFIG_HOME/pip/pip.conf` elsewhere.
+#[mvl::total]
+fn pip_user_config(home: &Path, config_home: &Path) -> PathBuf {
+    let base = if std::env::consts::OS == "macos" {
+        home.join(".config")
+    } else {
+        config_home.to_path_buf()
+    };
+    base.join("pip").join("pip.conf")
+}
+
 /// Where sluis 0.1.0 wrote each target: it always used `$HOME`'s defaults,
 /// and its undo logs don't name the file.
 #[mvl::total]
@@ -196,6 +277,9 @@ fn legacy_path(name: &str, home: &Path) -> PathBuf {
     match name {
         "cargo-config" => home.join(".cargo").join("config.toml"),
         "cargo-credentials" => home.join(".cargo").join("credentials.toml"),
+        // Added after 0.1.0, so their logs always name the file.
+        "uv-config" => home.join(".config").join("uv").join("uv.toml"),
+        "pip-config" => home.join(".config").join("pip").join("pip.conf"),
         _ => home.join(".npmrc"),
     }
 }
@@ -271,9 +355,10 @@ fn apply_target(
     let mut content = read_or_empty(&target.path)?;
     let mut edits = Vec::new();
     for (table, key, value) in &target.edits {
-        let (new_content, edit) = match table {
-            Some(t) => setup::set_toml_key(&content, t, key, value),
-            None => setup::set_ini_key(&content, key, value),
+        let (new_content, edit) = match (table, target.ini) {
+            (Some(t), true) => setup::set_section_key(&content, t, key, value),
+            (Some(t), false) => setup::set_toml_key(&content, t, key, value),
+            (None, _) => setup::set_ini_key(&content, key, value),
         };
         content = new_content;
         edits.push(edit);

@@ -1,7 +1,8 @@
-//! A local stand-in for crates.io and the npm registry (E2-S4, ADR-0005), for
+//! A local stand-in for crates.io, the npm registry and PyPI (E2-S4, ADR-0005), for
 //! the cases the real registries can't produce on demand: tampered bytes
 //! behind genuine metadata, forced errors, stalls and truncated bodies.
-//! Test-only; `sluis dev --upstream cargo=… --upstream npm=…` points at it.
+//! Test-only; `sluis dev --upstream cargo=… --upstream npm=… --upstream pypi=…`
+//! points at it.
 //!
 //! It serves committed fixtures (real crates and packages with their genuine
 //! hashes) at the paths layer 1 asks for, and a [`Scenario`] per path decides
@@ -24,10 +25,18 @@ pub const CARGO_CRATE: &str = "/crates/cfg-if/cfg-if-1.0.0.crate";
 pub const NPM_PACKUMENT: &str = "/ms";
 /// The ms 2.1.3 tarball.
 pub const NPM_TARBALL: &str = "/ms/-/ms-2.1.3.tgz";
+/// iniconfig's PEP 691 project page, as layer 1 asks for it: real, so its
+/// file URLs are on files.pythonhosted.org.
+pub const PYPI_PAGE: &str = "/simple/iniconfig/";
+/// The iniconfig 2.3.0 wheel, at its path on the files host (which a
+/// non-default `pypi=` origin serves too).
+pub const PYPI_WHEEL: &str = "/packages/cb/b1/3846dd7f199d53cb17f49cba7e651e9ce294d8497c8c150530ed11865bb8/iniconfig-2.3.0-py3-none-any.whl";
+/// The wheel's PEP 658 metadata file, next to it.
+pub const PYPI_METADATA: &str = "/packages/cb/b1/3846dd7f199d53cb17f49cba7e651e9ce294d8497c8c150530ed11865bb8/iniconfig-2.3.0-py3-none-any.whl.metadata";
 
 /// Each fixture: its path, content type and the real bytes, whose hashes are
 /// the ones in the committed index line and packument.
-const FIXTURES: [(&str, &str, &[u8]); 4] = [
+const FIXTURES: [(&str, &str, &[u8]); 7] = [
     (
         CARGO_INDEX,
         "text/plain",
@@ -47,6 +56,21 @@ const FIXTURES: [(&str, &str, &[u8]); 4] = [
         NPM_TARBALL,
         "application/octet-stream",
         include_bytes!("../fixtures/registry/npm/ms-2.1.3.tgz"),
+    ),
+    (
+        PYPI_PAGE,
+        "application/vnd.pypi.simple.v1+json",
+        include_bytes!("../fixtures/registry/pypi/iniconfig.json"),
+    ),
+    (
+        PYPI_WHEEL,
+        "application/octet-stream",
+        include_bytes!("../fixtures/registry/pypi/iniconfig-2.3.0-py3-none-any.whl"),
+    ),
+    (
+        PYPI_METADATA,
+        "application/octet-stream",
+        include_bytes!("../fixtures/registry/pypi/iniconfig-2.3.0-py3-none-any.whl.metadata"),
     ),
 ];
 

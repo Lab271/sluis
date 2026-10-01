@@ -84,13 +84,43 @@ fn pages_and_files_route_to_their_hosts_and_nothing_else_does() {
         // Only the files.pythonhosted.org layout, wheels and sdists.
         "/files/packages/cb/b1/3846/iniconfig-2.3.0-py3-none-any.whl",
         "/files/packages/source/i/iniconfig/iniconfig-2.3.0.tar.gz",
-        &format!("{WHEEL_PATH}.metadata"),
         "/files/packages/cb/b1/3846dd7f199d53cb17f49cba7e651e9ce294d8497c8c150530ed11865bb8/iniconfig-2.3.0.egg",
         "/integrity/iniconfig/2.3.0/x/provenance",
         "/pypi/iniconfig/json",
     ] {
         assert_eq!(route(bad), None, "{bad:?}");
     }
+}
+
+#[test]
+fn a_wheels_metadata_file_routes_and_is_hashed_by_core_metadata() {
+    let metadata = format!("{WHEEL_PATH}.metadata");
+    assert!(matches!(route(&metadata), Some(Route::File(_))));
+    assert_eq!(
+        file_target(&metadata),
+        Some(("iniconfig".to_string(), format!("{WHEEL}.metadata")))
+    );
+    assert_eq!(
+        file_version("iniconfig", &format!("{WHEEL}.metadata")).as_deref(),
+        Some("2.3.0")
+    );
+    let hashes = ok(page_hashes(&ok(json::parse(PAGE))));
+    let named = format!("{WHEEL}.metadata");
+    assert_eq!(
+        hashes
+            .iter()
+            .find(|(f, _)| *f == named)
+            .map(|(_, h)| h.clone()),
+        Some(NativeHash::Pypi(ok(Sha256::from_hex(
+            "40d773f84e4e112f495bbf4f1be9cbd2d456c0aeb6ef5311f75d1bf322f2165b"
+        ))))
+    );
+    // The sdist has no metadata file (`core-metadata: false`).
+    assert!(
+        !hashes
+            .iter()
+            .any(|(f, _)| f == "iniconfig-2.3.0.tar.gz.metadata")
+    );
 }
 
 #[test]
@@ -139,7 +169,10 @@ fn a_page_gives_every_files_hash_and_every_versions_upload_time() {
             "f631c04d2c48c52b84d0d0549c99ff3859c98df65b3101406327ecc7d53fbf12"
         ))))
     );
-    assert_eq!(hashes.len(), files(PAGE).len());
+    assert!(
+        hashes.len() > files(PAGE).len(),
+        "files and their metadata files"
+    );
     let facts = page_facts(PAGE);
     let latest = facts
         .iter()
@@ -159,7 +192,8 @@ fn a_served_page_sends_every_file_back_through_sluis() {
     let text = String::from_utf8_lossy(&served);
     assert!(!text.contains("files.pythonhosted.org"), "{text}");
     assert!(!text.contains("pypi.org/integrity"), "{text}");
-    assert!(!text.contains("core-metadata") && !text.contains("data-dist-info-metadata"));
+    // The metadata file is fetched next to the wheel, through sluis.
+    assert!(text.contains("core-metadata"), "{text}");
     let served_files = files(&served);
     assert_eq!(served_files.len(), files(PAGE).len());
     let (_, wheel) = some(served_files.into_iter().find(|(f, _)| f == WHEEL));

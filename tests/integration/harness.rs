@@ -47,7 +47,7 @@ impl Dev {
     }
 }
 
-/// `sluis dev` with cargo and npm both pointed at `server`, using `xdg` for
+/// `sluis dev` with cargo, npm and pypi all pointed at `server`, using `xdg` for
 /// its directories (so a test can prepare the store first).
 pub(crate) fn dev_against(server: &UpstreamServer, xdg: XdgSandbox) -> Dev {
     dev_with(server, xdg, &[])
@@ -57,7 +57,15 @@ pub(crate) fn dev_against(server: &UpstreamServer, xdg: XdgSandbox) -> Dev {
 pub(crate) fn dev_with(server: &UpstreamServer, xdg: XdgSandbox, extra: &[&str]) -> Dev {
     let cargo = format!("cargo={}", server.origin());
     let npm = format!("npm={}", server.origin());
-    let mut command = sluis_dev(&["--upstream", &cargo, "--upstream", &npm]);
+    let pypi = format!("pypi={}", server.origin());
+    let mut command = sluis_dev(&[
+        "--upstream",
+        &cargo,
+        "--upstream",
+        &npm,
+        "--upstream",
+        &pypi,
+    ]);
     command.args(extra).envs(xdg.env());
     let Spawned { running, port, log } = spawn_dev(command);
     Dev {
@@ -120,6 +128,11 @@ pub(crate) fn run<V: AsRef<OsStr>>(
         .env_remove("NPM_CONFIG_USERCONFIG")
         .env_remove("npm_config_userconfig")
         .env_remove("CARGO_NET_OFFLINE")
+        // uv's and pip's user config: under the sandbox's HOME, never the
+        // developer's.
+        .env_remove("XDG_CONFIG_HOME")
+        .env_remove("UV_CONFIG_FILE")
+        .env_remove("PIP_CONFIG_FILE")
         .envs(env.iter().map(|(k, v)| (*k, v.as_ref())))
         .output())
 }

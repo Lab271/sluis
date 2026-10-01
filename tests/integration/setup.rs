@@ -46,6 +46,10 @@ impl Home {
             .env("HOME", self.path())
             .env("XDG_STATE_HOME", &state)
             .env("XDG_DATA_HOME", self.path().join("data"))
+            // uv's and pip's config live under it: never the developer's.
+            .env("XDG_CONFIG_HOME", self.path().join(".config"))
+            .env_remove("UV_CONFIG_FILE")
+            .env_remove("PIP_CONFIG_FILE")
             .env_remove("CARGO_HOME")
             .env_remove("NPM_CONFIG_USERCONFIG")
             .env_remove("npm_config_userconfig")
@@ -265,4 +269,65 @@ fn undo_reverts_the_file_setup_edited_not_the_one_the_environment_names_now() {
         !first.join("config.toml").exists(),
         "the file setup created is gone"
     );
+}
+
+// == uv and pip (E5-S7, #123) ===============================================
+
+fn mode(path: &Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
+    ok(std::fs::metadata(path)).permissions().mode() & 0o777
+}
+
+#[test]
+fn setup_points_uv_and_pip_at_sluis_and_undo_restores_them_byte_for_byte() {
+    let home = Home::new();
+    let uv_toml = home.path().join(".config/uv/uv.toml");
+    let pip_conf = home.path().join(".config/pip/pip.conf");
+    ok(std::fs::create_dir_all(home.path().join(".config/pip")));
+    let original_pip = "[global]\ntimeout = 60\n\n[install]\nuser = true\n";
+    ok(std::fs::write(&pip_conf, original_pip));
+
+    let setup = home.sluis(&["setup"]);
+    assert!(setup.status.success(), "{setup:?}");
+    let token = ok(std::fs::read_to_string(
+        home.path().join("data/sluis/token"),
+    ));
+    let index = format!(
+        "http://__token__:{}@127.0.0.1:7271/pypi/simple",
+        token.trim()
+    );
+
+    let uv = read(&uv_toml).unwrap_or_default();
+    assert!(uv.contains(&format!("index-url = \"{index}\"")), "{uv}");
+    assert!(uv.contains("python-downloads = \"never\""), "{uv}");
+    let pip = read(&pip_conf).unwrap_or_default();
+    assert!(pip.contains(&format!("index-url = {index}\n")), "{pip}");
+    assert!(pip.contains("disable-pip-version-check = true"), "{pip}");
+    assert!(
+        pip.contains("timeout = 60") && pip.contains("[install]"),
+        "{pip}"
+    );
+    // Both hold the token.
+    assert_eq!(mode(&uv_toml), 0o600);
+    assert_eq!(mode(&pip_conf), 0o600);
+    assert!(!String::from_utf8_lossy(&setup.stdout).contains(token.trim()));
+
+    let undo = home.sluis(&["setup", "--undo"]);
+    assert!(undo.status.success(), "{undo:?}");
+    assert!(!uv_toml.exists(), "setup created it, undo removes it");
+    assert_eq!(read(&pip_conf).as_deref(), Some(original_pip));
+}
+
+#[test]
+fn a_port_other_than_the_default_warns_that_uv_lock_records_it() {
+    let home = Home::new();
+    let setup = home.sluis(&["setup", "--port", "7300"]);
+    assert!(setup.status.success(), "{setup:?}");
+    let out = String::from_utf8_lossy(&setup.stdout);
+    assert!(
+        out.contains("warning: port 7300") && out.contains("uv.lock"),
+        "{out}"
+    );
+    let default = home.sluis(&["setup"]);
+    assert!(!String::from_utf8_lossy(&default.stdout).contains("warning"));
 }

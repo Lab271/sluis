@@ -1,4 +1,6 @@
-use sluis_core::setup::{revert_ini_key, revert_toml_key, set_ini_key, set_toml_key};
+use sluis_core::setup::{
+    revert_ini_key, revert_toml_key, set_ini_key, set_section_key, set_toml_key,
+};
 
 #[test]
 fn toml_creates_a_missing_table_and_reverts_it_away() {
@@ -80,4 +82,42 @@ fn ini_replaces_an_existing_key_and_reverts_it_to_its_old_value() {
     );
     let back = revert_ini_key(&after, &edit);
     assert_eq!(back, original);
+}
+
+#[test]
+fn toml_top_level_keys_go_before_the_first_table_and_revert_cleanly() {
+    let (empty, edit) = set_toml_key("", "", "index-url", "http://127.0.0.1:7271/pypi/simple");
+    assert_eq!(empty, "index-url = \"http://127.0.0.1:7271/pypi/simple\"\n");
+    assert_eq!(revert_toml_key(&empty, &edit), "");
+
+    let original = "native-tls = true\n\n[pip]\nindex-url = \"https://elsewhere\"\n";
+    let (set, first) = set_toml_key(original, "", "index-url", "http://sluis");
+    let (set, second) = set_toml_key(&set, "", "python-downloads", "never");
+    assert_eq!(
+        set,
+        "native-tls = true\nindex-url = \"http://sluis\"\npython-downloads = \"never\"\n\n[pip]\nindex-url = \"https://elsewhere\"\n",
+        "the [pip] table's own index-url is not the top-level one"
+    );
+    let reverted = revert_toml_key(&revert_toml_key(&set, &second), &first);
+    assert_eq!(reverted, original);
+
+    let replaced = "index-url = \"https://mine\"\n";
+    let (set, edit) = set_toml_key(replaced, "", "index-url", "http://sluis");
+    assert_eq!(set, "index-url = \"http://sluis\"\n");
+    assert_eq!(revert_toml_key(&set, &edit), replaced);
+}
+
+#[test]
+fn ini_section_keys_are_unquoted_and_revert_byte_for_byte() {
+    let original = "[global]\ntimeout = 60\n\n[install]\nuser = true\n";
+    let (set, edit) = set_section_key(original, "global", "index-url", "http://sluis/pypi/simple");
+    assert_eq!(
+        set,
+        "[global]\ntimeout = 60\nindex-url = http://sluis/pypi/simple\n\n[install]\nuser = true\n"
+    );
+    assert_eq!(revert_toml_key(&set, &edit), original);
+
+    let (created, edit) = set_section_key("", "global", "disable-pip-version-check", "true");
+    assert_eq!(created, "[global]\ndisable-pip-version-check = true\n");
+    assert_eq!(revert_toml_key(&created, &edit), "");
 }
