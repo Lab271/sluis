@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-10-01
+
+### Fixed
+
+- A new, empty JSON-lines log takes its day from its first entry, not from
+  the clock at open. Before, entries stamped on an earlier day never rotated,
+  an entry just after midnight rotated an empty file away, and the rotation
+  tests failed on every run from 2026-10-01 (#115).
+
 ## [0.6.1] - 2026-09-30
 
 ### Changed
