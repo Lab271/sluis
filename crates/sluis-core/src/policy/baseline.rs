@@ -74,6 +74,25 @@ impl Verdict {
     }
 }
 
+/// Where the delay counts from, and why: the publish time the registry gives,
+/// else when the gate first saw the version, else `now`.
+#[mvl::total]
+fn delay_start(candidate: &Candidate, now: i64) -> (i64, &'static str) {
+    match (candidate.published_at, candidate.first_seen) {
+        (Some(published), _) => (published, "published"),
+        (None, Some(seen)) => (seen, "first seen by this sluis server"),
+        (None, None) => (now, "first seen by this sluis server"),
+    }
+}
+
+/// The instant the delay stops holding `candidate` (unix seconds): what a
+/// cached view of it is good until.
+#[mvl::total]
+pub fn delay_until(policy: &Policy, candidate: &Candidate, now: i64) -> i64 {
+    let delay = i64::from(policy.delay_days).saturating_mul(86_400);
+    delay_start(candidate, now).0.saturating_add(delay)
+}
+
 /// Judge one version against the baseline. Blocking rules come first: a
 /// version both excluded and too young is reported as excluded.
 ///
@@ -166,13 +185,8 @@ pub fn judge(policy: &Policy, candidate: &Candidate, now: i64) -> Verdict {
             });
         }
     }
-    let delay = i64::from(policy.delay_days).saturating_mul(86_400);
-    let (since, basis) = match (candidate.published_at, candidate.first_seen) {
-        (Some(published), _) => (published, "published"),
-        (None, Some(seen)) => (seen, "first seen by this sluis server"),
-        (None, None) => (now, "first seen by this sluis server"),
-    };
-    let until = since.saturating_add(delay);
+    let (since, basis) = delay_start(candidate, now);
+    let until = delay_until(policy, candidate, now);
     if now < until {
         return Verdict::Hold(Held {
             rule: "delay",
