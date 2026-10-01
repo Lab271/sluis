@@ -133,6 +133,7 @@ fn route(path: &str, body: &[u8], batches: &Mutex<Vec<usize>>) -> (u16, Vec<u8>)
     match path {
         "/crates.io/all.zip" => return (200, CRATES_ZIP.to_vec()),
         "/npm/all.zip" => return (200, NPM_ZIP.to_vec()),
+        "/PyPI/all.zip" => return (200, crate::dev::PYPI_ADVISORIES.to_vec()),
         _ => {}
     }
     if path == "/v1/querybatch" {
@@ -933,10 +934,14 @@ fn an_audit_that_could_not_run_is_exit_code_two() {
         let l = TcpListener::bind("127.0.0.1:0").expect("bind");
         l.local_addr().expect("addr").port()
     };
+    // HOME and XDG inside a sandbox with no advisory data, so `--offline`
+    // finds none whatever the machine's own cache holds.
+    let xdg = crate::dev::XdgSandbox::without_advisories("norun");
     let run = |args: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_sluis"))
             .arg("audit")
             .args(args)
+            .envs(xdg.env())
             .output()
             .expect("run sluis")
     };

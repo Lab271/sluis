@@ -60,11 +60,7 @@ pub fn run(
         let (true, true, Some(_)) = (in_scope, rescannable, &record.sluis_sha256) else {
             continue;
         };
-        let id: Id = (
-            record.registry,
-            record.package.clone(),
-            record.version.clone(),
-        );
+        let id: Id = record.id();
         book.refresh(std::slice::from_ref(&id));
         let Some(record) = book.record(&id) else {
             continue;

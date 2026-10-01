@@ -3,7 +3,7 @@ use sluis_core::registry::Registry;
 #[test]
 fn every_registry_has_a_distinct_name() {
     let names: Vec<&str> = Registry::ALL.iter().map(|r| r.name()).collect();
-    assert_eq!(names, ["cargo", "npm"]);
+    assert_eq!(names, ["cargo", "npm", "pypi"]);
 }
 
 #[test]
@@ -14,11 +14,16 @@ fn downstream_paths_map_to_registries() {
     );
     assert_eq!(Registry::from_path("/npm/ms"), Some((Registry::Npm, "/ms")));
     assert_eq!(Registry::from_path("/npm"), Some((Registry::Npm, "")));
-    for other in ["/", "/cargox/a", "/pypi/simple", "cargo/a", ""] {
+    assert_eq!(
+        Registry::from_path("/pypi/simple/ms/"),
+        Some((Registry::Pypi, "/simple/ms/"))
+    );
+    for other in ["/", "/cargox/a", "/pypix/simple", "/gems/x", "cargo/a", ""] {
         assert_eq!(Registry::from_path(other), None, "path {other:?}");
     }
     assert_eq!(Registry::from_name("npm"), Some(Registry::Npm));
-    assert_eq!(Registry::from_name("pypi"), None);
+    assert_eq!(Registry::from_name("pypi"), Some(Registry::Pypi));
+    assert_eq!(Registry::from_name("rubygems"), None);
 }
 
 // == native hashes from real metadata (E2-S1) ===============================

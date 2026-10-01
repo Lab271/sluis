@@ -145,8 +145,18 @@ fn a_new_sequence_only_when_what_it_holds_changes() {
     let (dir, book) = test_book("snapshot-issue");
     let issuer = Issuer::in_dir(dir.path().join("snapshots"));
     let policy = Policy::default();
-    let cfg = (Registry::Cargo, "cfg-if".to_string(), "1.0.0".to_string());
-    let other = (Registry::Cargo, "other".to_string(), "1.0.0".to_string());
+    let cfg = (
+        Registry::Cargo,
+        "cfg-if".to_string(),
+        "1.0.0".to_string(),
+        None,
+    );
+    let other = (
+        Registry::Cargo,
+        "other".to_string(),
+        "1.0.0".to_string(),
+        None,
+    );
     ok(book.write(&cfg, draft(State::Released)));
     let (first, _) = ok(issuer.current(&book, &policy, 1));
     assert_eq!(first, 1);

@@ -248,6 +248,9 @@ pub fn readable(registry: Registry, range: &str) -> bool {
     match registry {
         Registry::Cargo => cargo_bounds(range).is_some(),
         Registry::Npm => range.split("||").all(|a| npm_alternative(a).is_some()),
+        // PEP 440 specifiers arrive with E5-S4 (#120); until then a PyPI
+        // range is refused where the policy is read.
+        Registry::Pypi => false,
     }
 }
 
@@ -274,5 +277,7 @@ pub fn matches(registry: Registry, range: &str, version: &str) -> bool {
             }
             !readable
         }
+        // Unreadable, so it matches (see the module doc).
+        Registry::Pypi => true,
     }
 }

@@ -215,7 +215,12 @@ fn a_recall_changes_the_view_and_its_etag() {
     assert!(text(&before).contains("1.0.1"));
     // Served again from the view, until the book changes.
     assert_eq!(etag(&gate.handle(get(path, None))), etag(&before));
-    let id = (Registry::Cargo, "cfg-if".to_string(), "1.0.1".to_string());
+    let id = (
+        Registry::Cargo,
+        "cfg-if".to_string(),
+        "1.0.1".to_string(),
+        None,
+    );
     ok(book.write(
         &id,
         Draft {

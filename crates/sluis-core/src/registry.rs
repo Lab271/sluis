@@ -7,6 +7,7 @@
 
 pub mod cargo;
 pub mod npm;
+pub mod pypi;
 
 /// Every registry sluis speaks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -15,11 +16,13 @@ pub enum Registry {
     Cargo,
     /// registry.npmjs.org and other npm registries.
     Npm,
+    /// pypi.org's simple API and other PEP 691 indexes.
+    Pypi,
 }
 
 impl Registry {
     /// All registries, in a stable order.
-    pub const ALL: [Registry; 2] = [Registry::Cargo, Registry::Npm];
+    pub const ALL: [Registry; 3] = [Registry::Cargo, Registry::Npm, Registry::Pypi];
 
     /// The registry a downstream path belongs to, and the rest of the path:
     /// `/cargo/index/it/oa/itoa` gives `(Cargo, "/index/it/oa/itoa")`.
@@ -43,6 +46,7 @@ impl Registry {
         match self {
             Registry::Cargo => cargo::NAME,
             Registry::Npm => npm::NAME,
+            Registry::Pypi => pypi::NAME,
         }
     }
 
@@ -52,6 +56,7 @@ impl Registry {
         match self {
             Registry::Cargo => cargo::same_name(a, b),
             Registry::Npm => npm::same_name(a, b),
+            Registry::Pypi => pypi::same_name(a, b),
         }
     }
 
@@ -59,7 +64,7 @@ impl Registry {
     #[mvl::total]
     pub fn scope_of(self, name: &str) -> Option<&str> {
         match self {
-            Registry::Cargo => None,
+            Registry::Cargo | Registry::Pypi => None,
             Registry::Npm => npm::scope(name),
         }
     }
@@ -70,6 +75,7 @@ impl Registry {
         match self {
             Registry::Cargo => cargo::in_namespace(namespace, name),
             Registry::Npm => npm::in_namespace(namespace, name),
+            Registry::Pypi => pypi::in_namespace(namespace, name),
         }
     }
 
@@ -79,6 +85,7 @@ impl Registry {
         match self {
             Registry::Cargo => cargo::valid_namespace(namespace),
             Registry::Npm => npm::valid_namespace(namespace),
+            Registry::Pypi => pypi::valid_namespace(namespace),
         }
     }
 

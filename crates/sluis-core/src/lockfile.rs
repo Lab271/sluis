@@ -42,6 +42,8 @@ pub fn artifact_path(registry: Registry, entry: &LockfileEntry) -> Option<String
             entry.name,
             npm::tarball_name_from_url(url)?
         )),
+        // No Python lockfile is read yet: E5-S9 (#125).
+        Registry::Pypi => None,
     }
 }
 

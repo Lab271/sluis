@@ -30,6 +30,7 @@ use crate::references::{ArtifactKey, References, artifact_id, artifact_key, desc
 use crate::refusal::Refusal;
 use crate::registry::Registry;
 use crate::registry::cargo;
+use crate::registry::pypi;
 use crate::servedlog::ServedLog;
 use crate::store::{PutError, Store};
 use crate::verified::{VerifiedBytes, into_served, verify_artifact};
@@ -439,6 +440,7 @@ impl Downstream {
                 let content_type = match registry {
                     Registry::Npm => "application/json",
                     Registry::Cargo => "text/plain",
+                    Registry::Pypi => pypi::PAGE_TYPE,
                 };
                 Response {
                     status: 200,
@@ -473,7 +475,7 @@ impl Downstream {
     #[mvl::partial]
     fn withdrawn(&self, registry: Registry, key: &ArtifactKey) -> Option<Response> {
         let id = artifact_id(key)?;
-        let purl = crate::record::package_url(id.0, &id.1, &id.2);
+        let purl = crate::record::artifact_url(id.0, &id.1, &id.2, id.3.as_deref());
         let (sequence, withdrawn) = self.follower.as_ref()?.withdrawn(&purl)?;
         Some(
             Refusal::withheld(

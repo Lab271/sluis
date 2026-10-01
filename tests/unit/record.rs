@@ -6,7 +6,7 @@ use sluis_core::hash::Sha256;
 use sluis_core::json::{self, Value};
 use sluis_core::keys::ServerKey;
 use sluis_core::model::NativeHash;
-use sluis_core::record::{ReadError, Record, State, package_url};
+use sluis_core::record::{ReadError, Record, State, artifact_url, package_url, parse_package_url};
 use sluis_core::registry::Registry;
 
 fn ok<T, E: std::fmt::Debug>(r: Result<T, E>) -> T {
@@ -25,6 +25,7 @@ pub fn sample() -> Record {
         registry: Registry::Cargo,
         package: "cfg-if".to_string(),
         version: "1.0.0".to_string(),
+        file: None,
         sluis_sha256: Some(Sha256::of(b"the crate")),
         native: NativeHash::Cargo(Sha256::of(b"the crate")),
         upstream_url: "https://static.crates.io/crates/cfg-if/cfg-if-1.0.0.crate".to_string(),
@@ -297,4 +298,59 @@ fn advisories_are_cyclonedx_vulnerabilities_and_read_back() {
     );
     // None found: no empty `vulnerabilities` member.
     assert!(!sample().to_signed_json(&key).contains("vulnerabilities"));
+}
+
+#[test]
+fn one_artifact_of_several_per_version_carries_its_file_name() {
+    let dir = TempDir::new("record-file");
+    let key = key(&dir);
+    let file = "iniconfig-2.3.0-py3-none-any.whl";
+    let record = Record {
+        file: Some(file.to_string()),
+        ..sample()
+    };
+    assert_eq!(
+        record.purl(),
+        "pkg:cargo/cfg-if@1.0.0?file_name=iniconfig-2.3.0-py3-none-any.whl"
+    );
+    let text = record.to_signed_json(&key);
+    assert!(text.contains("\"sluis:file\""), "{text}");
+    assert_eq!(
+        Record::from_signed_json(&text, key.public_hex()),
+        Ok(record)
+    );
+    // A record of the only artifact of its version is written as before.
+    let plain = sample().to_signed_json(&key);
+    assert!(!plain.contains("sluis:file") && !plain.contains("file_name"));
+}
+
+#[test]
+fn a_file_name_qualifier_survives_a_purl_round_trip() {
+    let purl = artifact_url(
+        Registry::Cargo,
+        "x",
+        "1.0+local",
+        Some("x-1.0+local.tar.gz"),
+    );
+    assert_eq!(purl, "pkg:cargo/x@1.0+local?file_name=x-1.0%2Blocal.tar.gz");
+    assert_eq!(
+        parse_package_url(&purl),
+        Some((
+            Registry::Cargo,
+            "x".to_string(),
+            "1.0+local".to_string(),
+            Some("x-1.0+local.tar.gz".to_string())
+        ))
+    );
+    assert_eq!(
+        parse_package_url(&package_url(Registry::Npm, "@a/b", "1.0.0")),
+        Some((Registry::Npm, "@a/b".to_string(), "1.0.0".to_string(), None))
+    );
+    for bad in [
+        "pkg:cargo/x@1?other=y",
+        "pkg:cargo/x@1?file_name=",
+        "pkg:cargo/x@1?file_name=%G1",
+    ] {
+        assert_eq!(parse_package_url(bad), None, "{bad}");
+    }
 }

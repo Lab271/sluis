@@ -110,14 +110,18 @@ pub(crate) fn install_test_token(xdg_data: &Path) {
     ));
 }
 
+/// The committed PyPI advisory data, installed with every other set.
+pub(crate) const PYPI_ADVISORIES: &[u8] = include_bytes!("../fixtures/osv/PyPI/all.zip");
+
 /// Install OSV `all.zip` archives as advisory data under `xdg_cache`,
-/// where `sluis audit update-db` would put them.
+/// where `sluis audit update-db` would put them, with the PyPI fixture.
 pub(crate) fn install_advisories(xdg_cache: &Path, cargo: &[u8], npm: &[u8]) {
     use sluis_core::osv::db;
     use sluis_core::registry::Registry;
     let root = xdg_cache.join("sluis/osv");
     ok(db::install(&root, Registry::Cargo, cargo, ""));
     ok(db::install(&root, Registry::Npm, npm, ""));
+    ok(db::install(&root, Registry::Pypi, PYPI_ADVISORIES, ""));
 }
 
 /// [`install_advisories`] with the committed fixture data.
@@ -627,7 +631,7 @@ fn sluis_dev_forwards_through_all_three_layers() {
 fn sluis_dev_rejects_bad_arguments() {
     for args in [
         &["dev", "--port"][..],
-        &["dev", "--upstream", "pypi=http://x"],
+        &["dev", "--upstream", "rubygems=http://x"],
         &["dev", "--bogus"],
     ] {
         let out = ok(Command::new(env!("CARGO_BIN_EXE_sluis"))

@@ -195,8 +195,9 @@ fn prefetch_one(
                 &format!("/{}{}", registry.name(), metadata_path(&key)),
             )?;
         }
-        // npm ci reads nothing but the lockfile and the tarballs.
-        Registry::Npm => {}
+        // npm ci reads nothing but the lockfile and the tarballs; no Python
+        // lockfile is prefetched yet (E5-S9, #125).
+        Registry::Npm | Registry::Pypi => {}
     }
     let artifact_path = format!("/{}{rest}", registry.name());
     let body = get(port, token, &artifact_path)?;

@@ -35,8 +35,18 @@ fn released(package: &str) -> Draft {
 #[test]
 fn a_rescan_looks_only_at_the_packages_it_is_given() {
     let (_dir, book) = test_book("rescan-scope");
-    let cfg = (Registry::Cargo, "cfg-if".to_string(), "1.0.0".to_string());
-    let other = (Registry::Cargo, "other".to_string(), "1.0.0".to_string());
+    let cfg = (
+        Registry::Cargo,
+        "cfg-if".to_string(),
+        "1.0.0".to_string(),
+        None,
+    );
+    let other = (
+        Registry::Cargo,
+        "other".to_string(),
+        "1.0.0".to_string(),
+        None,
+    );
     ok(book.write(&cfg, released("cfg-if")));
     ok(book.write(&other, released("other")));
     let data_dir = TempDir::new("rescan-data");

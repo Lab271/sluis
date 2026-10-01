@@ -18,7 +18,7 @@
 use crate::book::{Book, Draft, Id, Standing};
 use crate::clock::now_unix;
 use crate::facts::{self, FactsMap};
-use crate::filter::{etag_for, released};
+use crate::filter::{etag_for, served};
 use crate::guard::with_authorization;
 use crate::hash::Sha256;
 use crate::http::Limits;
@@ -35,11 +35,9 @@ use crate::protocol::{
     require_get,
 };
 use crate::record::{BY_POLICY, State};
-use crate::references::{
-    ArtifactKey, References, artifact_id, artifact_key, artifact_name, describe,
-};
+use crate::references::{ArtifactKey, References, artifact_id, artifact_key, describe};
 use crate::refusal::Refusal;
-use crate::registry::{Registry, cargo, npm};
+use crate::registry::{Registry, cargo, npm, pypi};
 use crate::upstream::UPSTREAM_URL_HEADER;
 use crate::verified::{VerifiedBytes, into_response_body, release, verify_artifact};
 use std::collections::HashMap;
@@ -240,6 +238,7 @@ impl Gate {
             let package = match registry {
                 Registry::Cargo => cargo::crate_name(name),
                 Registry::Npm => npm::packument_name(&format!("/{name}")),
+                Registry::Pypi => pypi::normalize(name),
             }?;
             Some((registry, package))
         });
@@ -255,7 +254,7 @@ impl Gate {
         let answers = versions
             .into_iter()
             .map(|version| {
-                let id = (registry, package.clone(), version.clone());
+                let id = (registry, package.clone(), version.clone(), None);
                 self.book.refresh(std::slice::from_ref(&id));
                 let fields = match self.book.standing(&id) {
                     Some(Standing::Trusted(record)) => vec![
@@ -676,7 +675,7 @@ impl Gate {
             _ => false,
         };
         if !released {
-            let facts = self.facts.get(key);
+            let facts = self.facts.get(id);
             let draft = Draft {
                 sluis_sha256: Some(sluis_hash),
                 native: native.clone(),
@@ -726,7 +725,7 @@ impl Gate {
         sluis_hash: &Sha256,
         url: &str,
     ) -> Result<Vec<String>, Response> {
-        let facts = self.facts.get(key);
+        let facts = self.facts.get(id);
         let now = (self.clock)();
         let advisories = self
             .advisories_for(registry, &id.1, std::slice::from_ref(&id.2))
@@ -820,7 +819,7 @@ impl Gate {
         let mut refused = Vec::new();
         let mut until: Option<i64> = None;
         for ((version, facts), advisories) in versions.into_iter().zip(advisories) {
-            let id = (registry, package.to_string(), version.clone());
+            let id = (registry, package.to_string(), version.clone(), None);
             let candidate = Candidate {
                 registry,
                 package: package.to_string(),
@@ -864,11 +863,7 @@ impl Gate {
         let reason = format!(
             "integrity mismatch: the registry publishes {expected}, the bytes hash to {actual}"
         );
-        let facts = self.facts.get(&ArtifactKey {
-            registry: id.0,
-            package: id.1.clone(),
-            artifact: artifact_name(id),
-        });
+        let facts = self.facts.get(id);
         let draft = Draft {
             sluis_sha256: None,
             native: native.clone(),
@@ -997,7 +992,15 @@ impl Gate {
         self.references.observe(registry, rest, &response.body);
         self.facts.observe_versions(registry, rest, &versions);
         let (Some(package), Some(inputs)) = (package, inputs) else {
-            return response;
+            return match registry {
+                Registry::Cargo | Registry::Npm => response,
+                // A PyPI page names its project; anything else is never
+                // passed on with its file URLs unrewritten.
+                Registry::Pypi => {
+                    Refusal::not_found(format!("sluis gate: {rest} is not a PyPI project page\n"))
+                        .into_response_for(Some(registry))
+                }
+            };
         };
         let origin_etag = response.header("etag").map(str::to_string);
         let mut held = self.book.held(registry, &package);
@@ -1006,20 +1009,16 @@ impl Gate {
         held.extend(refused);
         held.sort();
         held.dedup();
-        let body = if held.is_empty() {
-            response.body.clone()
-        } else {
-            match released(registry, &response.body, &held) {
-                Ok(body) => body,
-                Err(e) => {
-                    return Refusal::unreachable(
-                        "sluis gate",
-                        "the metadata filter",
-                        &package,
-                        &crate::http::client::FetchError::Io(format!("{e:?}")),
-                    )
-                    .into_response_for(Some(registry));
-                }
+        let body = match served(registry, &response.body, &held) {
+            Ok(body) => body,
+            Err(e) => {
+                return Refusal::unreachable(
+                    "sluis gate",
+                    "the metadata filter",
+                    &package,
+                    &crate::http::client::FetchError::Io(format!("{e:?}")),
+                )
+                .into_response_for(Some(registry));
             }
         };
         let etag = etag_for(&body);
@@ -1098,6 +1097,7 @@ fn package_of(registry: Registry, rest: &str) -> Option<String> {
             cargo::Route::Config | cargo::Route::Download(_) => None,
         },
         Registry::Npm => npm::packument_name(rest),
+        Registry::Pypi => pypi::page_name(rest),
     }
 }
 

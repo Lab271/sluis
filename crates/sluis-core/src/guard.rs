@@ -10,6 +10,7 @@
 //! (`_authToken`). It is never logged or echoed in a refusal.
 
 use crate::fsutil::{create_private_dir, read_string_if_present};
+use crate::hash::from_base64;
 use crate::http::request::RequestHead;
 use crate::http::response::Response;
 use crate::refusal::Refusal;
@@ -123,7 +124,7 @@ impl Guard {
             return Ok(());
         }
         let refusal = Refusal::unauthorized(
-            "sluis: this request has no valid sluis token; run `sluis setup` to configure cargo and npm\n"
+            "sluis: this request has no valid sluis token; run `sluis setup` to configure your package managers\n"
                 .to_string(),
         );
         Err(refusal.into_response_for(registry))
@@ -135,13 +136,21 @@ impl Guard {
         &self.token
     }
 
-    /// Whether the request carries the token: raw (cargo) or `Bearer` (npm).
+    /// Whether the request carries the token: raw (cargo), `Bearer` (npm),
+    /// or as the password of `Basic` credentials (uv and pip, which send
+    /// the user and password of the index URL; the user is not checked).
     #[mvl::total]
     fn presented(&self, request: &RequestHead) -> bool {
         let Some(value) = request.header("authorization") else {
             return false;
         };
         let value = value.trim();
+        if let Some(encoded) = value.strip_prefix("Basic ") {
+            let password = from_base64(encoded.trim())
+                .and_then(|bytes| String::from_utf8(bytes).ok())
+                .and_then(|pair| pair.split_once(':').map(|(_, p)| p.to_string()));
+            return password.is_some_and(|p| constant_time_eq(p.as_bytes(), self.token.as_bytes()));
+        }
         let offered = value.strip_prefix("Bearer ").unwrap_or(value).trim();
         constant_time_eq(offered.as_bytes(), self.token.as_bytes())
     }

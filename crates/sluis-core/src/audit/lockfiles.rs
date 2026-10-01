@@ -2,6 +2,7 @@
 //! `Cargo.lock`, `package-lock.json`, `pnpm-lock.yaml` and `yarn.lock`
 //! under the given paths.
 
+use crate::lockfile::LockError;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -96,6 +97,11 @@ pub fn read(found: &[Found]) -> Result<Vec<(Registry, LockfileEntry)>, String> {
             (Registry::Npm, "pnpm-lock.yaml") => pnpm_lock(&text),
             (Registry::Npm, "yarn.lock") => yarn_lock(&text),
             (Registry::Npm, _) => package_lock(&bytes),
+            // Discovery finds no Python lockfile yet: E5-S8 (#124).
+            (Registry::Pypi, _) => Err(LockError::Syntax {
+                line: 0,
+                what: "Python lockfiles aren't audited yet",
+            }),
         }
         .map_err(|e| describe(&lockfile.path, format!("{e:?}")))?;
         locked.extend(entries.into_iter().map(|e| (lockfile.registry, e)));

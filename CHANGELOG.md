@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-10-01
+
+### Added
+
+- **PyPI through sluis (E5-S1, #117).** uv and pip resolve through all three
+  layers at `http://127.0.0.1:<port>/pypi/simple` (ADR-0014): PEP 691 JSON
+  project pages from pypi.org, files from files.pythonhosted.org, every file
+  verified against the SHA-256 its page lists. The gate serves each page with
+  its file URLs relative to the page, so clients fetch every file through
+  sluis, and leaves out the files of held versions; `core-metadata` and
+  `provenance` are left out until S2. Layer 1 always asks for JSON and never
+  passes on a redirect; project names are normalised as PEP 503 says.
+- uv and pip present the token as the password of `Basic` credentials, which
+  every layer accepts next to the raw and `Bearer` forms.
+- One record per artifact: a PyPI version's wheels and sdist each get their
+  own signed record, named by the purl `file_name` qualifier (ADR-0012
+  amended). cargo and npm records are unchanged.
+
+### Changed
+
+- Per-registry logic lives in the adapters (E5-S0, #116), and adding a
+  registry fails to compile wherever it needs a decision.
+- Not yet for PyPI, and refused rather than passed: version ranges in the
+  exclusion list (S4), the typosquat list (S5), lockfile audit (S8) and
+  prefetch (S9). The end-to-end uv and pip tests follow in #132.
+
 ## [0.7.1] - 2026-10-01
 
 ### Fixed

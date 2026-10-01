@@ -4,11 +4,11 @@
 //! snapshot sequence it was served under, and whether it was served offline.
 //! A downstream uploads its own file to the server's control plane.
 
+use crate::book::Id;
 use crate::hash::Sha256;
 use crate::json::Value;
 use crate::logs::JsonlLog;
-use crate::record::package_url;
-use crate::registry::Registry;
+use crate::record::artifact_url;
 use std::sync::Arc;
 
 /// Where layer 3 records what it served, and for whom.
@@ -31,7 +31,7 @@ impl ServedLog {
     #[mvl::effect(Fs)]
     pub fn record(
         &self,
-        id: &(Registry, String, String),
+        id: &Id,
         sluis_sha256: &Sha256,
         cache: &str,
         offline: bool,
@@ -41,7 +41,10 @@ impl ServedLog {
         let fields = vec![
             ("event".to_string(), text("served")),
             ("who".to_string(), text(&self.who)),
-            ("purl".to_string(), text(&package_url(id.0, &id.1, &id.2))),
+            (
+                "purl".to_string(),
+                text(&artifact_url(id.0, &id.1, &id.2, id.3.as_deref())),
+            ),
             ("sluis-sha256".to_string(), text(sluis_sha256.hex())),
             ("state".to_string(), text("released")),
             (

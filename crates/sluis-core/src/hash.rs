@@ -173,3 +173,32 @@ fn base64_standard(bytes: &[u8]) -> String {
     }
     out
 }
+
+/// The bytes a standard, padded base64 string spells (what HTTP `Basic`
+/// credentials are), or `None` if it isn't one.
+#[mvl::total]
+pub fn from_base64(text: &str) -> Option<Vec<u8>> {
+    let value = |c: u8| BASE64_ALPHABET.iter().position(|a| *a == c);
+    let mut out = Vec::new();
+    for chunk in text.as_bytes().chunks(4) {
+        let [a, b, c, d] = chunk else {
+            return None;
+        };
+        let (a, b) = (value(*a)?, value(*b)?);
+        let n = (a << 18) | (b << 12);
+        out.push(u8::try_from((n >> 16) & 0xff).ok()?);
+        match (c, d) {
+            (b'=', b'=') => {}
+            (c, b'=') => {
+                let n = n | (value(*c)? << 6);
+                out.push(u8::try_from((n >> 8) & 0xff).ok()?);
+            }
+            (c, d) => {
+                let n = n | (value(*c)? << 6) | value(*d)?;
+                out.push(u8::try_from((n >> 8) & 0xff).ok()?);
+                out.push(u8::try_from(n & 0xff).ok()?);
+            }
+        }
+    }
+    Some(out)
+}

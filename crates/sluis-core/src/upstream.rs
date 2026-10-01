@@ -33,6 +33,7 @@ use crate::refusal::Refusal;
 use crate::registry::Registry;
 use crate::registry::cargo;
 use crate::registry::npm;
+use crate::registry::pypi;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -142,6 +143,7 @@ impl Origin {
         let host = match registry {
             Registry::Cargo => "index.crates.io",
             Registry::Npm => "registry.npmjs.org",
+            Registry::Pypi => pypi::INDEX_HOST,
         };
         Origin {
             tls: true,
@@ -343,6 +345,23 @@ impl Upstream {
         }
     }
 
+    /// Where PyPI files are fetched from: files.pythonhosted.org, unless pypi
+    /// was pointed at another origin, which then serves files as well as the
+    /// pages (a test server, or an internal index).
+    #[mvl::total]
+    fn pypi_files_origin(&self) -> Origin {
+        let origin = self.origin(Registry::Pypi);
+        if origin == Origin::default_for(Registry::Pypi) {
+            Origin {
+                tls: true,
+                host: pypi::FILES_HOST.to_string(),
+                port: 443,
+            }
+        } else {
+            origin
+        }
+    }
+
     /// Answer a request from layer 2.
     #[mvl::partial]
     pub fn handle(&self, request: RequestHead) -> Response {
@@ -388,6 +407,27 @@ impl Upstream {
                     self.fetch_from(registry, Kind::Artifact, &metadata_origin, &path, &request)
                 }
                 None => Refusal::not_found("sluis upstream: not an npm path\n".to_string())
+                    .into_response_for(Some(registry)),
+            },
+            Registry::Pypi => match pypi::route(rest) {
+                // Always the JSON page, whatever the client asked for: it is
+                // the only one sluis parses and rewrites, and one
+                // representation keeps one mirror copy (spike 004, finding 2).
+                Some(pypi::Route::Page(path)) => self.fetch_from(
+                    registry,
+                    Kind::Metadata,
+                    &metadata_origin,
+                    &path,
+                    &asking_for(request, pypi::PAGE_TYPE),
+                ),
+                Some(pypi::Route::File(path)) => self.fetch_from(
+                    registry,
+                    Kind::Artifact,
+                    &internal.unwrap_or_else(|| self.pypi_files_origin()),
+                    &path,
+                    &request,
+                ),
+                None => Refusal::not_found("sluis upstream: not a PyPI path\n".to_string())
                     .into_response_for(Some(registry)),
             },
         }
@@ -863,6 +903,7 @@ impl Upstream {
             match registry {
                 Registry::Cargo => self.cargo_download_origin(),
                 Registry::Npm => self.origin(registry),
+                Registry::Pypi => self.pypi_files_origin(),
             },
         ]
         .iter()
@@ -934,6 +975,18 @@ fn entry_of(response: &Response, url: String) -> Entry {
         upstream_url: Some(url),
         removed_upstream: None,
     }
+}
+
+/// `request` with `accept` as its only `Accept` header.
+#[mvl::total]
+fn asking_for(mut request: RequestHead, accept: &str) -> RequestHead {
+    request
+        .headers
+        .retain(|(k, _)| !k.eq_ignore_ascii_case("accept"));
+    request
+        .headers
+        .push(("Accept".to_string(), accept.to_string()));
+    request
 }
 
 /// The mirror key of a metadata request: its path and the representation

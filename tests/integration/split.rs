@@ -108,7 +108,7 @@ fn server_and_proxy_reject_bad_arguments() {
         &["server", "--listen"][..],
         &["server", "--listen", "0.0.0.0:7272"],
         &["server", "--listen", "127.0.0.1"],
-        &["server", "--upstream", "pypi=http://x"],
+        &["server", "--upstream", "rubygems=http://x"],
         &["server", "--bogus"],
         &["proxy"],
         &["proxy", "--server", "https://127.0.0.1:1"],

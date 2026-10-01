@@ -59,3 +59,7 @@ A database engine (db-storage, sqlite, rusqlite), an event-log store, a new cryp
 - **Queries across artifacts** (blast radius, history, SBOM enrichment, 002/Req 10) are answered from the in-memory index and the logs. If they outgrow that, the answer is a read-only index built from the files, not a second source of truth.
 - **Startup time grows with the store.** Reading every sidecar is fine at the scale of one organization; a much larger store would need a persisted index, again derived from the sidecars.
 - Configuration changes are reviewable in git and auditable in `decisions.jsonl`, which is the level-0 access of ADR-0008.
+
+## Amendment: one record per artifact (2026-10-01, #117)
+
+A record is per **artifact**, not per version. cargo and npm have one artifact per version, so for them the two are the same and their sidecars are unchanged. PyPI has several (an sdist and a wheel per platform), each with its own hash: their records carry the file name, as a `sluis:file` property and as the purl `file_name` qualifier (`pkg:pypi/numpy@2.1.0?file_name=numpy-2.1.0-cp312-cp312-macosx_14_0_arm64.whl`). The book's identity is `(registry, package, version, file)`, with no file for cargo and npm. The baseline still judges by version.
