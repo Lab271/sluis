@@ -127,7 +127,12 @@ fn reading_resumes_at_the_offset_and_survives_a_shorter_file() {
 #[test]
 fn a_new_day_rotates_the_file_by_rename() {
     let dir = TempDir::new("logs-rotate");
-    let log = ok(JsonlLog::open(dir.path(), "served", SyncPolicy::Every));
+    let log = ok(JsonlLog::open_at(
+        dir.path(),
+        "served",
+        SyncPolicy::Every,
+        START,
+    ));
     ok(log.append_at(START + 100, entry(1)));
     ok(log.append_at(START + 200, entry(2)));
     let before = ok(fs::read_to_string(log.path()));
@@ -145,6 +150,23 @@ fn a_new_day_rotates_the_file_by_rename() {
     // Same-day appends after a rotation stay in the new file.
     ok(log.append_at(START + DAY + 9, entry(4)));
     assert_eq!(ok(fs::read_to_string(log.path())).lines().count(), 2);
+}
+
+#[test]
+fn a_new_file_belongs_to_the_day_of_its_first_entry_not_the_clock() {
+    let dir = TempDir::new("logs-first-entry");
+    let log = ok(JsonlLog::open(dir.path(), "served", SyncPolicy::Every));
+    // 2100-01-01: a later day than the clock's when the log was opened, and
+    // still nothing to rotate, because the file was empty.
+    let later = 4_102_444_800;
+    ok(log.append_at(later + 5, entry(1)));
+    ok(log.append_at(later + DAY + 5, entry(2)));
+    let names: Vec<String> = ok(fs::read_dir(dir.path()))
+        .map(|e| ok(e).file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with("served-"))
+        .collect();
+    assert_eq!(names, vec!["served-2100-01-01.jsonl".to_string()]);
+    assert_eq!(ok(fs::read_to_string(log.path())).lines().count(), 1);
 }
 
 #[test]

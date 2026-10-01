@@ -44,6 +44,7 @@ use crate::upstream::UPSTREAM_URL_HEADER;
 use crate::verified::{VerifiedBytes, into_response_body, release, verify_artifact};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
+use std::time::SystemTime;
 
 /// The header on a response the gate refused for integrity, so `sluis dev`
 /// can log the incident. Never forwarded to a package manager.
@@ -75,6 +76,60 @@ pub struct Gate {
     advisories: Option<Arc<AdvisoryData>>,
     /// The snapshots every downstream polls for (ADR-0013).
     issuer: Arc<crate::snapshot::Issuer>,
+    /// The metadata views built so far, one per package (#104). In memory
+    /// only, and only ever a shortcut: a view that doesn't match what the
+    /// request finds now is built again.
+    views: Views,
+}
+
+/// The views, by registry and package.
+type Views = Arc<Mutex<HashMap<(Registry, String), Arc<View>>>>;
+
+/// The most bytes of served metadata the views may hold.
+const MAX_VIEW_BYTES: usize = 128 * 1024 * 1024;
+
+/// What a package's metadata was served as, and what it was built from. It
+/// answers again only while all of that still holds.
+#[derive(Debug)]
+struct View {
+    /// The ETag layer 1 gave the document this was built from.
+    origin_etag: String,
+    /// [`Book::generation`], the released set.
+    generation: u64,
+    /// [`Watched::epoch`], the policy in force.
+    epoch: u64,
+    /// [`AdvisoryData::stamp`], OSV's data.
+    advisories: Option<SystemTime>,
+    /// The first instant a version held for the delay is released.
+    valid_until: Option<i64>,
+    /// What the gate answered: the ETag, and the headers and body to go
+    /// with it.
+    etag: String,
+    headers: Vec<(String, String)>,
+    body: Vec<u8>,
+}
+
+impl View {
+    /// Whether this view is still what the gate would build under `now`.
+    #[mvl::total]
+    fn current(&self, now: &Inputs) -> bool {
+        let same = [
+            self.generation == now.generation,
+            self.epoch == now.epoch,
+            self.advisories == now.advisories,
+            self.valid_until.is_none_or(|until| now.now < until),
+        ];
+        !same.contains(&false)
+    }
+}
+
+/// What a view is checked against: the state a request finds now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Inputs {
+    generation: u64,
+    epoch: u64,
+    advisories: Option<SystemTime>,
+    now: i64,
 }
 
 impl Gate {
@@ -98,6 +153,7 @@ impl Gate {
             seen: Arc::default(),
             advisories: None,
             issuer,
+            views: Arc::default(),
         }
     }
 
@@ -742,7 +798,8 @@ impl Gate {
     }
 
     /// The versions a metadata body lists (read with [`facts::versions`])
-    /// that the baseline doesn't release.
+    /// that the baseline doesn't release, and the first instant one held
+    /// only for the delay is released.
     #[mvl::total]
     fn refused_by_baseline(
         &self,
@@ -750,7 +807,7 @@ impl Gate {
         package: &str,
         versions: Vec<(String, facts::Facts)>,
         origin: Option<&str>,
-    ) -> Vec<String> {
+    ) -> (Vec<String>, Option<i64>) {
         let now = (self.clock)();
         let policy = self.policy();
         let names: Vec<String> = versions.iter().map(|(v, _)| v.clone()).collect();
@@ -764,27 +821,33 @@ impl Gate {
                 checked => checked,
             })
             .collect();
-        versions
-            .into_iter()
-            .zip(advisories)
-            .filter(|((version, facts), advisories)| {
-                let id = (registry, package.to_string(), version.clone());
-                let candidate = Candidate {
-                    registry,
-                    package: package.to_string(),
-                    version: version.clone(),
-                    published_at: facts.published_at,
-                    first_seen: self.first_seen(&id, facts.published_at, now),
-                    origin: origin.map(str::to_string),
-                    advisories: advisories.clone(),
-                    // Checked when the artifact is asked for, which explains
-                    // the hold; listing a look-alike isn't refused.
-                    lookalike: None,
-                };
-                !baseline::judge(&policy, &candidate, now).released()
-            })
-            .map(|((version, _), _)| version)
-            .collect()
+        let mut refused = Vec::new();
+        let mut until: Option<i64> = None;
+        for ((version, facts), advisories) in versions.into_iter().zip(advisories) {
+            let id = (registry, package.to_string(), version.clone());
+            let candidate = Candidate {
+                registry,
+                package: package.to_string(),
+                version: version.clone(),
+                published_at: facts.published_at,
+                first_seen: self.first_seen(&id, facts.published_at, now),
+                origin: origin.map(str::to_string),
+                advisories,
+                // Checked when the artifact is asked for, which explains
+                // the hold; listing a look-alike isn't refused.
+                lookalike: None,
+            };
+            match baseline::judge(&policy, &candidate, now) {
+                Verdict::Release => {}
+                Verdict::Hold(held) if held.rule == "delay" => {
+                    let release = baseline::delay_until(&policy, &candidate, now);
+                    until = Some(until.map_or(release, |u| u.min(release)));
+                    refused.push(version);
+                }
+                Verdict::Hold(_) | Verdict::Block(_) => refused.push(version),
+            }
+        }
+        (refused, until)
     }
 
     /// An artifact that failed verification: its bytes leave the mirror, and
@@ -828,16 +891,96 @@ impl Gate {
             .note_incident(&format!("{} {}: {reason}", id.1, id.2), action);
     }
 
+    /// What a view of `package`'s metadata is checked against now. The book
+    /// is read again for the package first, so a recall made by another
+    /// process shows in the generation.
+    #[mvl::partial]
+    fn inputs(&self, registry: Registry, package: &str) -> Inputs {
+        self.book.refresh_package(registry, package);
+        // The policy is read (again, if its file changed) before its epoch is.
+        let _policy = self.policy();
+        Inputs {
+            generation: self.book.generation(),
+            epoch: self.policy.epoch(),
+            advisories: self
+                .advisories
+                .as_ref()
+                .and_then(|data| data.stamp(registry)),
+            now: (self.clock)(),
+        }
+    }
+
+    /// What `view` answers `request` with: a `304` if the client has this
+    /// very document, else the document.
+    #[mvl::total]
+    fn answer_from(view: &View, request: &RequestHead) -> Response {
+        let not_modified = request
+            .header("if-none-match")
+            .is_some_and(|offered| offered.split(',').any(|e| e.trim() == view.etag));
+        if not_modified {
+            Response {
+                status: 304,
+                reason: "Not Modified".to_string(),
+                headers: view.headers.clone(),
+                body: Vec::new(),
+            }
+        } else {
+            Response {
+                status: 200,
+                reason: "OK".to_string(),
+                headers: view.headers.clone(),
+                body: view.body.clone(),
+            }
+        }
+    }
+
+    /// Keep `view` for `package`, unless it alone would fill the space.
+    #[mvl::total]
+    fn keep_view(&self, registry: Registry, package: &str, view: View) {
+        if view.body.len() > MAX_VIEW_BYTES {
+            return;
+        }
+        let Ok(mut views) = self.views.lock() else {
+            return;
+        };
+        let held: usize = views.values().map(|v| v.body.len()).sum();
+        if held.saturating_add(view.body.len()) > MAX_VIEW_BYTES {
+            views.clear();
+        }
+        views.insert((registry, package.to_string()), Arc::new(view));
+    }
+
     /// Metadata: passed on for its hashes and facts, without the versions
     /// the book holds, under an ETag of its own.
+    ///
+    /// The view is kept per package. The next request offers layer 1 the
+    /// ETag the document had, and when layer 1 says it is unchanged and
+    /// nothing the view was built from has changed (the released set, the
+    /// policy, OSV's data, the delay running out), the view answers: no
+    /// parse, no hash, and a `304` to a client that has it.
     #[mvl::partial]
     fn metadata(&self, registry: Registry, rest: &str, request: &RequestHead) -> Response {
         // The gate answers conditional requests itself, against the metadata
-        // it serves; layer 1 gets a plain request.
+        // it serves; layer 1 gets a plain request, or one with the ETag of
+        // the document the kept view was built from.
         let mut headers = self.forward(request);
         headers.retain(|(k, _)| {
             !k.eq_ignore_ascii_case("if-none-match") && !k.eq_ignore_ascii_case("if-modified-since")
         });
+        let package = package_of(registry, rest);
+        let inputs = package.as_ref().map(|p| self.inputs(registry, p));
+        let kept = match (&package, &inputs) {
+            (Some(package), Some(inputs)) => self
+                .views
+                .lock()
+                .ok()
+                .and_then(|views| views.get(&(registry, package.clone())).cloned())
+                .filter(|view| view.current(inputs)),
+            _ => None,
+        };
+        if let Some(view) = &kept {
+            headers.push(("If-None-Match".to_string(), view.origin_etag.clone()));
+        }
         let (response, origin) = match self.fetch(&request.path, &headers) {
             Ok(response) => {
                 let origin = response.header(UPSTREAM_URL_HEADER).map(str::to_string);
@@ -845,6 +988,11 @@ impl Gate {
             }
             Err(refusal) => return refusal,
         };
+        if let (304, Some(view)) = (response.status, &kept) {
+            // Unchanged at the origin, and nothing the view was built from
+            // has changed: the view is what the gate would build again.
+            return Self::answer_from(view, request);
+        }
         if response.status != 200 {
             return response;
         }
@@ -852,12 +1000,14 @@ impl Gate {
         let versions = facts::versions(registry, &response.body);
         self.references.observe(registry, rest, &response.body);
         self.facts.observe_versions(registry, rest, &versions);
-        let Some(package) = package_of(registry, rest) else {
+        let (Some(package), Some(inputs)) = (package, inputs) else {
             return response;
         };
-        self.book.refresh_package(registry, &package);
+        let origin_etag = response.header("etag").map(str::to_string);
         let mut held = self.book.held(registry, &package);
-        held.extend(self.refused_by_baseline(registry, &package, versions, origin.as_deref()));
+        let (refused, valid_until) =
+            self.refused_by_baseline(registry, &package, versions, origin.as_deref());
+        held.extend(refused);
         held.sort();
         held.dedup();
         let body = if held.is_empty() {
@@ -881,9 +1031,6 @@ impl Gate {
             }
         };
         let etag = etag_for(&body);
-        let not_modified = request
-            .header("if-none-match")
-            .is_some_and(|offered| offered.split(',').any(|e| e.trim() == etag));
         let mut headers: Vec<(String, String)> = response
             .headers
             .into_iter()
@@ -895,24 +1042,26 @@ impl Gate {
                     .any(|h| k.eq_ignore_ascii_case(h))
             })
             .collect();
-        headers.push(("ETag".to_string(), etag));
+        headers.push(("ETag".to_string(), etag.clone()));
         // What the gate lists changes with time (the delay) and with recalls:
         // a client must ask again every time, never list from its own cache.
         headers.push(("Cache-Control".to_string(), "no-cache".to_string()));
-        if not_modified {
-            return Response {
-                status: 304,
-                reason: "Not Modified".to_string(),
-                headers,
-                body: Vec::new(),
-            };
-        }
-        Response {
-            status: 200,
-            reason: "OK".to_string(),
+        let view = View {
+            origin_etag: origin_etag.clone().unwrap_or_default(),
+            generation: inputs.generation,
+            epoch: inputs.epoch,
+            advisories: inputs.advisories,
+            valid_until,
+            etag,
             headers,
             body,
+        };
+        let answer = Self::answer_from(&view, request);
+        // Without a validator from layer 1 there is nothing to ask it with.
+        if origin_etag.is_some() {
+            self.keep_view(registry, &package, view);
         }
+        answer
     }
 
     /// Record the hashes and facts a metadata body gives.
