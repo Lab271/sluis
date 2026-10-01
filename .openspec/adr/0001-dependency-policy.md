@@ -17,7 +17,7 @@ Direct runtime dependencies are limited to:
 | `rustls` | TLS 1.2/1.3, server and client, mTLS | Built with the **`ring`** crypto provider, not the default `aws-lc-rs` (maintained by AWS, C/CMake build). |
 | `ring` | SHA-256 for content addressing, SHA-512 for npm integrity, HMAC-SHA256 for S3 SigV4, Ed25519 for signed snapshots | Already pulled in by rustls. |
 | `webpki-roots` | Mozilla's root store, compiled in, for upstream TLS | No dependency on the OS trust store. |
-| `mvl` (from [mvl-rust](https://github.com/mvl-lang/mvl-rust)) | Attribute facade and IFC types (`Tainted`, labels) | Git dependency; not on crates.io. |
+| `mvl` (from [mvl-rust](https://github.com/mvl-lang/mvl-rust)) | Attribute facade and IFC types (`Tainted`, labels) | Git dependency; not on crates.io. The one dependency that bypasses sluis (`replace-with` only covers crates-io): no quarantine, cache, offline mode, kill switch or audit recall, and integrity rests on the commit hash. Its transitive crates.io dependencies do go through sluis. Way out: publish on crates.io ([mvl-rust#123](https://github.com/mvl-lang/mvl-rust/issues/123)), then drop `allow-git` in `deny.toml` and the `[[allow_source]]` entries in `sluis-policy.toml` (#25). |
 
 Everything else is written in-tree:
 

@@ -47,5 +47,10 @@ version = "2.0.119"
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
-# mvl-rust is our own tooling, pinned by commit in Cargo.toml.
+# mvl-rust is our own tooling, pinned by commit in Cargo.toml. It is the one
+# dependency that bypasses sluis: `replace-with = "sluis"` only replaces
+# crates-io, so cargo (and the CI `mvl` job) fetch it straight from GitHub,
+# with no quarantine, cache, offline mode, kill switch or audit recall, and
+# integrity resting on the commit hash. Drop this once mvl-rust is on
+# crates.io (mvl-lang/mvl-rust#123, #25).
 allow-git = ["https://github.com/mvl-lang/mvl-rust"]
