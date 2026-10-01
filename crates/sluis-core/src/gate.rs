@@ -18,7 +18,7 @@
 use crate::book::{Book, Draft, Id, Standing};
 use crate::clock::now_unix;
 use crate::facts::{self, FactsMap};
-use crate::filter::{etag_for, released};
+use crate::filter::{etag_for, served};
 use crate::guard::with_authorization;
 use crate::hash::Sha256;
 use crate::http::Limits;
@@ -37,7 +37,7 @@ use crate::protocol::{
 use crate::record::{BY_POLICY, State};
 use crate::references::{ArtifactKey, References, artifact_id, artifact_key, describe};
 use crate::refusal::Refusal;
-use crate::registry::{Registry, cargo, npm};
+use crate::registry::{Registry, cargo, npm, pypi};
 use crate::upstream::UPSTREAM_URL_HEADER;
 use crate::verified::{VerifiedBytes, into_response_body, release, verify_artifact};
 use std::collections::HashMap;
@@ -238,6 +238,7 @@ impl Gate {
             let package = match registry {
                 Registry::Cargo => cargo::crate_name(name),
                 Registry::Npm => npm::packument_name(&format!("/{name}")),
+                Registry::Pypi => pypi::normalize(name),
             }?;
             Some((registry, package))
         });
@@ -991,7 +992,15 @@ impl Gate {
         self.references.observe(registry, rest, &response.body);
         self.facts.observe_versions(registry, rest, &versions);
         let (Some(package), Some(inputs)) = (package, inputs) else {
-            return response;
+            return match registry {
+                Registry::Cargo | Registry::Npm => response,
+                // A PyPI page names its project; anything else is never
+                // passed on with its file URLs unrewritten.
+                Registry::Pypi => {
+                    Refusal::not_found(format!("sluis gate: {rest} is not a PyPI project page\n"))
+                        .into_response_for(Some(registry))
+                }
+            };
         };
         let origin_etag = response.header("etag").map(str::to_string);
         let mut held = self.book.held(registry, &package);
@@ -1000,20 +1009,16 @@ impl Gate {
         held.extend(refused);
         held.sort();
         held.dedup();
-        let body = if held.is_empty() {
-            response.body.clone()
-        } else {
-            match released(registry, &response.body, &held) {
-                Ok(body) => body,
-                Err(e) => {
-                    return Refusal::unreachable(
-                        "sluis gate",
-                        "the metadata filter",
-                        &package,
-                        &crate::http::client::FetchError::Io(format!("{e:?}")),
-                    )
-                    .into_response_for(Some(registry));
-                }
+        let body = match served(registry, &response.body, &held) {
+            Ok(body) => body,
+            Err(e) => {
+                return Refusal::unreachable(
+                    "sluis gate",
+                    "the metadata filter",
+                    &package,
+                    &crate::http::client::FetchError::Io(format!("{e:?}")),
+                )
+                .into_response_for(Some(registry));
             }
         };
         let etag = etag_for(&body);
@@ -1092,6 +1097,7 @@ fn package_of(registry: Registry, rest: &str) -> Option<String> {
             cargo::Route::Config | cargo::Route::Download(_) => None,
         },
         Registry::Npm => npm::packument_name(rest),
+        Registry::Pypi => pypi::page_name(rest),
     }
 }
 

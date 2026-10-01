@@ -11,6 +11,7 @@ use crate::model::NativeHash;
 use crate::registry::Registry;
 use crate::registry::cargo;
 use crate::registry::npm;
+use crate::registry::pypi;
 use std::collections::HashMap;
 use std::io;
 use std::path::Path;
@@ -42,6 +43,11 @@ pub fn artifact_key(registry: Registry, rest: &str) -> Option<ArtifactKey> {
             package,
             artifact: file,
         }),
+        Registry::Pypi => pypi::file_target(rest).map(|(package, file)| ArtifactKey {
+            registry,
+            package,
+            artifact: file,
+        }),
     }
 }
 
@@ -58,27 +64,35 @@ pub fn package_name(registry: Registry, rest: &str) -> Option<String> {
             cargo::Route::Config | cargo::Route::Download(_) => None,
         },
         Registry::Npm => npm::packument_name(rest),
+        Registry::Pypi => pypi::page_name(rest),
     }
 }
 
 /// The artifact's registry, package and version: cargo's version, or the
-/// version in an npm tarball's file name.
+/// version in an npm tarball's or a PyPI file's name. A PyPI version has
+/// several files, so its id carries the file name too.
 #[mvl::total]
 pub fn artifact_id(key: &ArtifactKey) -> Option<Id> {
-    let version = match key.registry {
-        Registry::Cargo => Some(key.artifact.clone()),
-        Registry::Npm => npm::tarball_version(&key.package, &key.artifact),
-    }?;
-    Some((key.registry, key.package.clone(), version, None))
+    let (version, file) = match key.registry {
+        Registry::Cargo => (Some(key.artifact.clone()), None),
+        Registry::Npm => (npm::tarball_version(&key.package, &key.artifact), None),
+        Registry::Pypi => (
+            pypi::file_version(&key.package, &key.artifact),
+            Some(key.artifact.clone()),
+        ),
+    };
+    Some((key.registry, key.package.clone(), version?, file))
 }
 
-/// The path (after `/cargo` or `/npm`) of the metadata that gives `key` its
-/// hash: the crate's sparse index file, or the package's packument.
+/// The path (after `/cargo`, `/npm` or `/pypi`) of the metadata that gives
+/// `key` its hash: the crate's sparse index file, the package's packument,
+/// or the project's page.
 #[mvl::total]
 pub fn metadata_path(key: &ArtifactKey) -> String {
     match key.registry {
         Registry::Cargo => format!("/index{}", cargo::index_path(&key.package)),
         Registry::Npm => npm::packument_path(&key.package),
+        Registry::Pypi => pypi::page_path(&key.package),
     }
 }
 
@@ -217,6 +231,14 @@ impl References {
                     json::parse(body)
                         .ok()
                         .and_then(|doc| npm::tarball_integrities(&doc).ok()),
+                )
+            }
+            Registry::Pypi => {
+                let package = pypi::page_name(rest);
+                package.zip(
+                    json::parse(body)
+                        .ok()
+                        .and_then(|page| pypi::page_hashes(&page).ok()),
                 )
             }
         };

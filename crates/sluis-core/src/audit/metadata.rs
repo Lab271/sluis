@@ -174,6 +174,8 @@ fn asks_public_registry(registry: Registry, url: &str) -> bool {
         // The npm reader only makes a `resolved` on the public registry a
         // registry source.
         Registry::Npm => true,
+        // Not audited yet: E5-S8 (#124).
+        Registry::Pypi => false,
     }
 }
 
@@ -290,6 +292,12 @@ impl Fetcher {
             )));
         }
         let (endpoint, path, headers) = match (&self.origin, registry) {
+            // Not audited yet: E5-S8 (#124).
+            (_, Registry::Pypi) => {
+                return Err(MetaError::Malformed(format!(
+                    "{name}: PyPI metadata isn't audited yet"
+                )));
+            }
             (Origin::Direct { cargo, .. }, Registry::Cargo) => {
                 (cargo, cargo::index_path(name), Vec::new())
             }
@@ -326,6 +334,9 @@ impl Fetcher {
         let response = response.map_err(|e: FetchError| MetaError::Network(format!("{e:?}")))?;
         match response.status {
             200 => match registry {
+                Registry::Pypi => Err(MetaError::Malformed(format!(
+                    "{name}: PyPI metadata isn't audited yet"
+                ))),
                 Registry::Cargo => Ok(Metadata::Index(response.body)),
                 Registry::Npm => json::parse(&response.body)
                     .map(Metadata::Packument)

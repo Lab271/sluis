@@ -140,6 +140,10 @@ fn take_value(options: &mut Options, flag: &str, value: &str) -> Result<(), Stri
             match Registry::from_name(name) {
                 Some(Registry::Cargo) => options.cargo = Some(endpoint(url)?),
                 Some(Registry::Npm) => options.npm = Some(endpoint(url)?),
+                // Python lockfiles are audited from E5-S8 (#124).
+                Some(Registry::Pypi) => {
+                    return Err("the audit doesn't read Python lockfiles yet".to_string());
+                }
                 None => {
                     return Err(format!(
                         "unknown registry `{name}`; expected {}",

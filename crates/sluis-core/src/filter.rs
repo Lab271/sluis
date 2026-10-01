@@ -13,6 +13,7 @@ use crate::json::JsonError;
 use crate::registry::Registry;
 use crate::registry::cargo;
 use crate::registry::npm;
+use crate::registry::pypi;
 
 /// Why metadata couldn't be filtered.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,6 +35,24 @@ pub fn released(registry: Registry, body: &[u8], held: &[String]) -> Result<Vec<
     match registry {
         Registry::Cargo => cargo::filter_index(body, held),
         Registry::Npm => npm::filter_packument(body, held),
+        Registry::Pypi => pypi::filter_page(body, held),
+    }
+}
+
+/// The metadata body the gate serves: without the `held` versions, and for
+/// PyPI with its file URLs pointing back through sluis (ADR-0014), held
+/// versions or not.
+#[mvl::total]
+pub fn served(registry: Registry, body: &[u8], held: &[String]) -> Result<Vec<u8>, FilterError> {
+    match registry {
+        Registry::Pypi => pypi::rewrite_page(&pypi::filter_page(body, held)?),
+        Registry::Cargo | Registry::Npm => {
+            if held.is_empty() {
+                Ok(body.to_vec())
+            } else {
+                released(registry, body, held)
+            }
+        }
     }
 }
 

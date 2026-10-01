@@ -217,7 +217,8 @@ impl Refusal {
                 self.reason.reason_phrase(),
                 &self.message,
             ),
-            Some(Registry::Cargo) | None => self.into_response(),
+            // uv and pip show a plain-text body as cargo does.
+            Some(Registry::Cargo | Registry::Pypi) | None => self.into_response(),
         }
     }
 }

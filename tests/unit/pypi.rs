@@ -1,0 +1,205 @@
+//! The PyPI adapter (E5-S1): names, routes, file names, and the PEP 691
+//! page as read and as served, against a real page for iniconfig.
+
+use sluis_core::hash::Sha256;
+use sluis_core::json::{self, Value};
+use sluis_core::model::NativeHash;
+use sluis_core::registry::pypi::{
+    self, Route, file_target, file_version, filter_page, normalize, page_facts, page_hashes,
+    page_name, rewrite_page, route,
+};
+use sluis_core::time::parse_rfc3339;
+
+const PAGE: &[u8] = include_bytes!("../fixtures/registry/pypi/iniconfig.json");
+const WHEEL: &str = "iniconfig-2.3.0-py3-none-any.whl";
+const WHEEL_PATH: &str = "/files/packages/cb/b1/3846dd7f199d53cb17f49cba7e651e9ce294d8497c8c150530ed11865bb8/iniconfig-2.3.0-py3-none-any.whl";
+
+fn ok<T, E: std::fmt::Debug>(r: Result<T, E>) -> T {
+    match r {
+        Ok(v) => v,
+        Err(e) => unreachable!("unexpected error: {e:?}"),
+    }
+}
+
+fn some<T>(o: Option<T>) -> T {
+    match o {
+        Some(v) => v,
+        None => unreachable!("expected a value"),
+    }
+}
+
+/// The file entries of a page, as `(filename, entry)`.
+fn files(body: &[u8]) -> Vec<(String, Value)> {
+    match ok(json::parse(body)).get("files") {
+        Some(Value::Array(files)) => files
+            .iter()
+            .map(|f| {
+                let name = f.get("filename").and_then(Value::as_str).unwrap_or("");
+                (name.to_string(), f.clone())
+            })
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+#[test]
+fn names_are_normalised_as_pep_503_says() {
+    assert_eq!(normalize("IniConfig").as_deref(), Some("iniconfig"));
+    assert_eq!(
+        normalize("zope.interface").as_deref(),
+        Some("zope-interface")
+    );
+    assert_eq!(normalize("Foo__Bar-.baz").as_deref(), Some("foo-bar-baz"));
+    for bad in ["", "-a", "a-", "a b", "a/b", "ä", ".."] {
+        assert_eq!(normalize(bad), None, "{bad:?}");
+    }
+    assert!(pypi::same_name("Zope_Interface", "zope.interface"));
+    assert!(!pypi::same_name("requests", "request"));
+}
+
+#[test]
+fn pages_and_files_route_to_their_hosts_and_nothing_else_does() {
+    assert_eq!(
+        route("/simple/IniConfig/"),
+        Some(Route::Page("/simple/iniconfig/".to_string()))
+    );
+    assert_eq!(
+        route(WHEEL_PATH),
+        Some(Route::File(
+            some(WHEEL_PATH.strip_prefix("/files")).to_string()
+        ))
+    );
+    assert_eq!(
+        page_name("/simple/Zope.Interface/").as_deref(),
+        Some("zope-interface")
+    );
+    for bad in [
+        // The file URLs in a page are relative to its trailing slash.
+        "/simple/iniconfig",
+        "/simple/",
+        "/simple/a%2fb/",
+        "/simple/a/../b/",
+        "/simple/a/?x=1",
+        "/simple/a/b/",
+        // Only the files.pythonhosted.org layout, wheels and sdists.
+        "/files/packages/cb/b1/3846/iniconfig-2.3.0-py3-none-any.whl",
+        "/files/packages/source/i/iniconfig/iniconfig-2.3.0.tar.gz",
+        &format!("{WHEEL_PATH}.metadata"),
+        "/files/packages/cb/b1/3846dd7f199d53cb17f49cba7e651e9ce294d8497c8c150530ed11865bb8/iniconfig-2.3.0.egg",
+        "/integrity/iniconfig/2.3.0/x/provenance",
+        "/pypi/iniconfig/json",
+    ] {
+        assert_eq!(route(bad), None, "{bad:?}");
+    }
+}
+
+#[test]
+fn a_file_name_gives_its_project_and_version() {
+    assert_eq!(
+        file_target(WHEEL_PATH),
+        Some(("iniconfig".to_string(), WHEEL.to_string()))
+    );
+    assert_eq!(file_version("iniconfig", WHEEL).as_deref(), Some("2.3.0"));
+    assert_eq!(
+        file_version("iniconfig", "iniconfig-2.3.0.tar.gz").as_deref(),
+        Some("2.3.0")
+    );
+    assert_eq!(
+        file_version(
+            "zope-interface",
+            "zope.interface-7.0-cp312-cp312-macosx_11_0_arm64.whl"
+        )
+        .as_deref(),
+        Some("7.0")
+    );
+    // With a build tag.
+    assert_eq!(
+        file_version("a", "a-1.0-1-py3-none-any.whl").as_deref(),
+        Some("1.0")
+    );
+    // Another project's file is not this one's.
+    assert_eq!(
+        file_version("iniconfig", "pytest-8.0-py3-none-any.whl"),
+        None
+    );
+    assert_eq!(file_version("iniconfig", "iniconfig-2.3.0.egg"), None);
+}
+
+#[test]
+fn a_page_gives_every_files_hash_and_every_versions_upload_time() {
+    let page = ok(json::parse(PAGE));
+    let hashes = ok(page_hashes(&page));
+    let wheel = hashes
+        .iter()
+        .find(|(f, _)| f == WHEEL)
+        .map(|(_, h)| h.clone());
+    assert_eq!(
+        wheel,
+        Some(NativeHash::Pypi(ok(Sha256::from_hex(
+            "f631c04d2c48c52b84d0d0549c99ff3859c98df65b3101406327ecc7d53fbf12"
+        ))))
+    );
+    assert_eq!(hashes.len(), files(PAGE).len());
+    let facts = page_facts(PAGE);
+    let latest = facts
+        .iter()
+        .find(|(v, _)| v == "2.3.0")
+        .map(|(_, f)| f.clone());
+    // The wheel was uploaded before the sdist: the version is as old as its
+    // first file.
+    assert_eq!(
+        latest.and_then(|f| f.published_at),
+        parse_rfc3339("2025-10-18T21:55:41.639305Z")
+    );
+}
+
+#[test]
+fn a_served_page_sends_every_file_back_through_sluis() {
+    let served = ok(rewrite_page(PAGE));
+    let text = String::from_utf8_lossy(&served);
+    assert!(!text.contains("files.pythonhosted.org"), "{text}");
+    assert!(!text.contains("pypi.org/integrity"), "{text}");
+    assert!(!text.contains("core-metadata") && !text.contains("data-dist-info-metadata"));
+    let served_files = files(&served);
+    assert_eq!(served_files.len(), files(PAGE).len());
+    let (_, wheel) = some(served_files.into_iter().find(|(f, _)| f == WHEEL));
+    let url = some(wheel.get("url").and_then(Value::as_str)).to_string();
+    // Resolved against /pypi/simple/iniconfig/, it is the file path sluis
+    // routes.
+    assert_eq!(some(url.strip_prefix("../..")), WHEEL_PATH);
+    assert!(wheel.get("hashes").is_some() && wheel.get("upload-time").is_some());
+    assert!(rewrite_page(b"<html>").is_err());
+}
+
+#[test]
+fn a_file_sluis_cant_route_is_left_out_of_the_page() {
+    let page = br#"{"meta":{"api-version":"1.4"},"name":"a","versions":["1.0"],"files":[
+        {"filename":"a-1.0.tar.gz","url":"https://elsewhere.example/a-1.0.tar.gz","hashes":{}},
+        {"filename":"a-1.0.egg","url":"https://files.pythonhosted.org/packages/aa/bb/cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc/a-1.0.egg","hashes":{}},
+        {"filename":"b-1.0.tar.gz","url":"https://files.pythonhosted.org/packages/aa/bb/cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc/b-1.0.tar.gz","hashes":{}},
+        {"filename":"a-1.0.tar.gz","url":"https://files.pythonhosted.org/packages/aa/bb/cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc/a-1.0.tar.gz","hashes":{}}
+    ]}"#;
+    let kept: Vec<String> = files(&ok(rewrite_page(page)))
+        .into_iter()
+        .map(|(f, _)| f)
+        .collect();
+    assert_eq!(kept, ["a-1.0.tar.gz"]);
+}
+
+#[test]
+fn a_held_version_leaves_the_page_with_all_its_files() {
+    let filtered = ok(filter_page(PAGE, &["2.3.0".to_string()]));
+    assert!(files(&filtered).iter().all(|(f, _)| !f.contains("-2.3.0")));
+    assert!(files(&filtered).iter().any(|(f, _)| f.contains("-2.2.0")));
+    let versions = ok(json::parse(&filtered));
+    let listed = match versions.get("versions") {
+        Some(Value::Array(v)) => v
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_string)
+            .collect(),
+        _ => Vec::<String>::new(),
+    };
+    assert!(!listed.contains(&"2.3.0".to_string()) && listed.contains(&"2.2.0".to_string()));
+    assert_eq!(files(&ok(filter_page(PAGE, &[]))).len(), files(PAGE).len());
+}

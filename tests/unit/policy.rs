@@ -92,7 +92,7 @@ fn an_exclusion_needs_its_fields_and_a_valid_range() {
             .collect();
         assert!(refused(&text).what.contains(missing), "{missing}");
     }
-    assert!(policy::parse(&exclude("registry = \"pypi\"\n")).is_err());
+    assert!(policy::parse(&exclude("registry = \"rubygems\"\n")).is_err());
     assert!(policy::parse(&exclude("registry = \"cargo\"\ndate = 2026-13-01\n")).is_err());
     for (registry, range, valid) in [
         ("cargo", ">=1.2, <2", true),
@@ -212,7 +212,7 @@ fn a_cut_names_exactly_one_thing_and_why() {
         ),
         ("[[cut]]\nhost = \"a\"\n", "missing `reason`"),
         (
-            "[[cut]]\nregistry = \"pypi\"\nreason = \"r\"\n",
+            "[[cut]]\nregistry = \"rubygems\"\nreason = \"r\"\n",
             "registry must be",
         ),
     ] {

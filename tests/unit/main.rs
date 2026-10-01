@@ -31,6 +31,7 @@ mod policy;
 mod policy_edit;
 mod pool;
 mod protocol_version;
+mod pypi;
 mod record;
 mod references;
 mod refusal;

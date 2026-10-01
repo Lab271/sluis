@@ -1,0 +1,376 @@
+//! The PyPI adapter (ADR-0010, ADR-0014): the simple API's PEP 691 JSON
+//! project pages and the distribution files they list (spike 004). Unlike
+//! cargo and npm, the client has no way to send file downloads back to sluis,
+//! so the file URLs in a page are rewritten, here to URLs relative to the
+//! page (`../../files/packages/…`): the client resolves them against
+//! `/pypi/simple/<name>/` and fetches through sluis, and no layer needs to
+//! know its own address.
+
+use crate::facts::Facts;
+use crate::filter::FilterError;
+use crate::hash::{HashError, Sha256};
+use crate::json::{self, Value};
+use crate::model::NativeHash;
+use crate::time::parse_rfc3339;
+
+/// The registry's short name.
+pub const NAME: &str = "pypi";
+
+/// pypi.org: the default origin for project pages.
+pub const INDEX_HOST: &str = "pypi.org";
+
+/// Where pypi.org's pages say the files are.
+pub const FILES_HOST: &str = "files.pythonhosted.org";
+
+/// The PEP 691 JSON media type: the only representation sluis asks for and
+/// serves (spike 004, finding 2).
+pub const PAGE_TYPE: &str = "application/vnd.pypi.simple.v1+json";
+
+/// Where a PyPI path (the part of the downstream path after `/pypi`) is
+/// served from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Route {
+    /// A project page, at this path on [`INDEX_HOST`] (`/simple/<name>/`,
+    /// the name normalised so PyPI never answers with a redirect).
+    Page(String),
+    /// A distribution file, at this path on [`FILES_HOST`]
+    /// (`/packages/<aa>/<bb>/<rest of the hash>/<file>`).
+    File(String),
+}
+
+/// A project name as PEP 503 compares it: lower case, every run of `-`, `_`
+/// and `.` one `-`. None if it isn't a valid name (PEP 508: letters and
+/// digits at both ends, `-_.` between).
+#[mvl::total]
+pub fn normalize(name: &str) -> Option<String> {
+    let ends_ok = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric());
+    let valid = ![
+        ends_ok(name.chars().next()),
+        ends_ok(name.chars().last()),
+        name.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')),
+    ]
+    .contains(&false);
+    if !valid {
+        return None;
+    }
+    let mut out = String::with_capacity(name.len());
+    for c in name.chars() {
+        if matches!(c, '-' | '_' | '.') {
+            if !out.ends_with('-') {
+                out.push('-');
+            }
+        } else {
+            out.push(c.to_ascii_lowercase());
+        }
+    }
+    Some(out)
+}
+
+/// Whether two names are the same project.
+#[mvl::total]
+pub fn same_name(a: &str, b: &str) -> bool {
+    match (normalize(a), normalize(b)) {
+        (Some(a), Some(b)) => a == b,
+        _ => a == b,
+    }
+}
+
+/// Whether `name` is in an internal `namespace`: a name prefix, compared
+/// normalised.
+#[mvl::total]
+pub fn in_namespace(namespace: &str, name: &str) -> bool {
+    match (normalize(namespace), normalize(name)) {
+        (Some(namespace), Some(name)) => name.starts_with(&namespace),
+        _ => false,
+    }
+}
+
+/// Whether `namespace` can be an internal namespace: a valid name.
+#[mvl::total]
+pub fn valid_namespace(namespace: &str) -> bool {
+    normalize(namespace).is_some()
+}
+
+/// Map a downstream path (after `/pypi`) to a [`Route`]. Pages must end in
+/// `/`: the file URLs in them are relative to it. Nothing but the strict
+/// shapes below reaches an upstream URL: no query, no escape, no `..`.
+#[mvl::total]
+pub fn route(rest: &str) -> Option<Route> {
+    if [rest.contains('?'), rest.contains('%'), rest.contains("..")].contains(&true) {
+        return None;
+    }
+    if let Some(name) = rest
+        .strip_prefix("/simple/")
+        .and_then(|r| r.strip_suffix('/'))
+    {
+        return normalize(name).map(|n| Route::Page(page_path(&n)));
+    }
+    let (package, file) = file_target(rest)?;
+    file_version(&package, &file)?;
+    rest.strip_prefix("/files")
+        .map(|p| Route::File(p.to_string()))
+}
+
+/// The page path (after `/pypi`) for a project: `/simple/<normalised>/`.
+#[mvl::total]
+pub fn page_path(package: &str) -> String {
+    format!("/simple/{}/", normalize(package).unwrap_or_default())
+}
+
+/// The project a page path (after `/pypi`) is about, normalised.
+#[mvl::total]
+pub fn page_name(rest: &str) -> Option<String> {
+    match route(rest)? {
+        Route::Page(path) => path
+            .strip_prefix("/simple/")
+            .and_then(|p| p.strip_suffix('/'))
+            .map(str::to_string),
+        Route::File(_) => None,
+    }
+}
+
+/// The project (normalised) and file name a file path (after `/pypi`) names:
+/// `/files/packages/<2 hex>/<2 hex>/<60 hex>/<file>`, the layout of
+/// files.pythonhosted.org.
+#[mvl::total]
+pub fn file_target(rest: &str) -> Option<(String, String)> {
+    let segments: Vec<&str> = rest.strip_prefix("/files/packages/")?.split('/').collect();
+    let [a, b, c, file] = segments.as_slice() else {
+        return None;
+    };
+    let hex = |s: &str, len: usize| s.len() == len && s.chars().all(|c| c.is_ascii_hexdigit());
+    let file_ok = !file.is_empty()
+        && file
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '+' | '!'));
+    if ![hex(a, 2), hex(b, 2), hex(c, 60), file_ok].contains(&false) {
+        let (name, _) = split_file_name(file)?;
+        return Some((normalize(name)?, (*file).to_string()));
+    }
+    None
+}
+
+/// A distribution file's name and version as its file name gives them: a
+/// wheel (`{name}-{version}(-{build})?-{python}-{abi}-{platform}.whl`, PEP
+/// 427) or an sdist (`{name}-{version}.tar.gz` or `.zip`). Other kinds
+/// (eggs, `.metadata` files until S2) aren't served.
+#[mvl::total]
+fn split_file_name(file: &str) -> Option<(&str, &str)> {
+    if let Some(stem) = file.strip_suffix(".whl") {
+        let parts: Vec<&str> = stem.split('-').collect();
+        return match parts.as_slice() {
+            [name, version, _, _, _] | [name, version, _, _, _, _] => Some((name, version)),
+            _ => None,
+        };
+    }
+    let stem = file
+        .strip_suffix(".tar.gz")
+        .or_else(|| file.strip_suffix(".zip"))?;
+    stem.rsplit_once('-')
+}
+
+/// The version of `package`'s file `file`: none if the file name doesn't
+/// parse or names another project.
+#[mvl::total]
+pub fn file_version(package: &str, file: &str) -> Option<String> {
+    let (name, version) = split_file_name(file)?;
+    let version_ok = !version.is_empty()
+        && version
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '!' | '+' | '_'));
+    (version_ok && same_name(name, package)).then(|| version.to_string())
+}
+
+/// The `files` of a parsed page, each with the file name it lists.
+#[mvl::total]
+fn files(page: &Value) -> Vec<(&str, &Value)> {
+    match page.get("files") {
+        Some(Value::Array(files)) => files
+            .iter()
+            .filter_map(|f| Some((f.get("filename").and_then(Value::as_str)?, f)))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// `(file name, SHA-256)` for every file a page lists: what layer 3 and the
+/// gate record as the references a file may be served from. Files without a
+/// SHA-256 are skipped; a malformed one fails.
+#[mvl::total]
+pub fn page_hashes(page: &Value) -> Result<Vec<(String, NativeHash)>, HashError> {
+    let mut out = Vec::new();
+    for (file, entry) in files(page) {
+        let sha256 = entry
+            .get("hashes")
+            .and_then(|h| h.get("sha256"))
+            .and_then(Value::as_str);
+        if let Some(hex) = sha256 {
+            out.push((file.to_string(), NativeHash::Pypi(Sha256::from_hex(hex)?)));
+        }
+    }
+    Ok(out)
+}
+
+/// `(version, facts)` for every version a page lists, published at the
+/// earliest `upload-time` among its files (always present: spike 004,
+/// finding 5).
+#[mvl::total]
+pub fn page_facts(body: &[u8]) -> Vec<(String, Facts)> {
+    let Ok(page) = json::parse(body) else {
+        return Vec::new();
+    };
+    let package = page.get("name").and_then(Value::as_str).unwrap_or("");
+    let mut out: Vec<(String, Facts)> = Vec::new();
+    for (file, entry) in files(&page) {
+        let Some(version) = file_version(package, file) else {
+            continue;
+        };
+        let uploaded = entry
+            .get("upload-time")
+            .and_then(Value::as_str)
+            .and_then(parse_rfc3339);
+        match out.iter_mut().find(|(v, _)| *v == version) {
+            Some((_, facts)) => {
+                facts.published_at = match (facts.published_at, uploaded) {
+                    (Some(a), Some(b)) => Some(a.min(b)),
+                    (a, b) => a.or(b),
+                };
+            }
+            None => out.push((
+                version,
+                Facts {
+                    published_at: uploaded,
+                    licence: None,
+                },
+            )),
+        }
+    }
+    out
+}
+
+/// A page as sluis serves it: every file URL relative to the page, files
+/// that aren't on [`FILES_HOST`] or aren't a wheel or sdist dropped, and the
+/// keys that would send the client elsewhere removed: `provenance`
+/// (pypi.org/integrity) and, until S2 serves `.metadata` files,
+/// `core-metadata` and `data-dist-info-metadata`. A page that doesn't parse
+/// is refused.
+#[mvl::total]
+pub fn rewrite_page(body: &[u8]) -> Result<Vec<u8>, FilterError> {
+    let page = json::parse(body)?;
+    let Value::Object(fields) = page else {
+        return Err(FilterError::Unparsable(
+            "the page is not a JSON object".to_string(),
+        ));
+    };
+    let package = fields
+        .iter()
+        .find(|(k, _)| k == "name")
+        .and_then(|(_, v)| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let prefix = format!("https://{FILES_HOST}/");
+    let fixed = fields
+        .into_iter()
+        .map(|(key, value)| match (key.as_str(), value) {
+            ("files", Value::Array(entries)) => (
+                key,
+                Value::Array(
+                    entries
+                        .into_iter()
+                        .filter_map(|entry| served_file(entry, &package, &prefix))
+                        .collect(),
+                ),
+            ),
+            (_, value) => (key, value),
+        })
+        .collect();
+    Ok(Value::Object(fixed).to_json().into_bytes())
+}
+
+/// One file entry as served, or none if sluis can't serve the file.
+#[mvl::total]
+fn served_file(entry: Value, package: &str, prefix: &str) -> Option<Value> {
+    let Value::Object(fields) = entry else {
+        return None;
+    };
+    let file = fields
+        .iter()
+        .find(|(k, _)| k == "filename")
+        .and_then(|(_, v)| v.as_str())?
+        .to_string();
+    let url = fields
+        .iter()
+        .find(|(k, _)| k == "url")
+        .and_then(|(_, v)| v.as_str())?;
+    let path = url.strip_prefix(prefix)?;
+    let relative = format!("../../files/{path}");
+    let (_, named) = file_target(&format!("/files/{path}"))?;
+    let ok = ![named == file, file_version(package, &file).is_some()].contains(&false);
+    if !ok {
+        return None;
+    }
+    let dropped = ["provenance", "core-metadata", "data-dist-info-metadata"];
+    Some(Value::Object(
+        fields
+            .into_iter()
+            .filter(|(k, _)| !dropped.contains(&k.as_str()))
+            .map(|(k, v)| match k.as_str() {
+                "url" => (k, Value::String(relative.clone())),
+                _ => (k, v),
+            })
+            .collect(),
+    ))
+}
+
+/// A page without the files of `held` versions, and without them in
+/// `versions`. Every other file is kept as it was.
+#[mvl::total]
+pub fn filter_page(body: &[u8], held: &[String]) -> Result<Vec<u8>, FilterError> {
+    let page = json::parse(body)?;
+    let Value::Object(fields) = page else {
+        return Err(FilterError::Unparsable(
+            "the page is not a JSON object".to_string(),
+        ));
+    };
+    let package = fields
+        .iter()
+        .find(|(k, _)| k == "name")
+        .and_then(|(_, v)| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let is_held = |version: &str| held.iter().any(|h| h == version);
+    let fixed = fields
+        .into_iter()
+        .map(|(key, value)| match (key.as_str(), value) {
+            ("files", Value::Array(entries)) => (
+                key,
+                Value::Array(
+                    entries
+                        .into_iter()
+                        .filter(|entry| {
+                            // A file whose version can't be read is dropped,
+                            // never guessed to be released.
+                            entry
+                                .get("filename")
+                                .and_then(Value::as_str)
+                                .and_then(|f| file_version(&package, f))
+                                .is_some_and(|v| !is_held(&v))
+                        })
+                        .collect(),
+                ),
+            ),
+            ("versions", Value::Array(versions)) => (
+                key,
+                Value::Array(
+                    versions
+                        .into_iter()
+                        .filter(|v| v.as_str().is_none_or(|v| !is_held(v)))
+                        .collect(),
+                ),
+            ),
+            (_, value) => (key, value),
+        })
+        .collect();
+    Ok(Value::Object(fixed).to_json().into_bytes())
+}
