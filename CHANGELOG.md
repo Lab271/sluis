@@ -7,14 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-## [0.6.2] - 2026-10-01
+## [0.7.1] - 2026-10-01
 
 ### Fixed
 
 - A new, empty JSON-lines log takes its day from its first entry, not from
-  the clock at open. Before, entries stamped on an earlier day never rotated,
-  an entry just after midnight rotated an empty file away, and the rotation
-  tests failed on every run from 2026-10-01 (#115).
+  the clock at open, so a log opened just before midnight no longer rotates
+  an empty file away at its first entry after midnight (#115).
+
+## [0.7.0] - 2026-10-01
+
+### Changed
+
+- The gate keeps the filtered metadata view of each package and answers an
+  unchanged document without parsing or hashing it: layer 1 is asked with the
+  origin's ETag, and a `304` from it, with the released set, the policy, OSV's
+  data and the delay unchanged, is answered from the view. A conditional
+  request for the `typescript` packument (15.7 MB) goes from 234 ms to 0.5 ms
+  (#104). Layer 3's second parse is tracked in #113.
+
+### Fixed
+
+- The log rotation tests no longer depend on the date they run on.
 
 ## [0.6.1] - 2026-09-30
 
