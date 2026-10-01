@@ -1,8 +1,10 @@
 //! Metadata built from the released set (E3-S5): held versions leave the
 //! cargo index file and the npm packument, and the ETag follows the set.
 
-use sluis_core::filter::{FilterError, cargo_index, etag_for, npm_packument};
+use sluis_core::filter::{FilterError, etag_for};
 use sluis_core::json::{self, Value};
+use sluis_core::registry::cargo::filter_index as cargo_index;
+use sluis_core::registry::npm::filter_packument as npm_packument;
 
 fn ok<T, E: std::fmt::Debug>(r: Result<T, E>) -> T {
     match r {

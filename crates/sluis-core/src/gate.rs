@@ -18,7 +18,7 @@
 use crate::book::{Book, Draft, Id, Standing};
 use crate::clock::now_unix;
 use crate::facts::{self, FactsMap};
-use crate::filter::{cargo_index, etag_for, npm_packument};
+use crate::filter::{etag_for, released};
 use crate::guard::with_authorization;
 use crate::hash::Sha256;
 use crate::http::Limits;
@@ -863,11 +863,7 @@ impl Gate {
         let body = if held.is_empty() {
             response.body.clone()
         } else {
-            let filtered = match registry {
-                Registry::Cargo => cargo_index(&response.body, &held),
-                Registry::Npm => npm_packument(&response.body, &held),
-            };
-            match filtered {
+            match released(registry, &response.body, &held) {
                 Ok(body) => body,
                 Err(e) => {
                     return Refusal::unreachable(

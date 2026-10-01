@@ -5,6 +5,8 @@
 //! straight-through path a package manager needs: `config.json`, the index,
 //! and downloads.
 
+use crate::facts::Facts;
+use crate::filter::FilterError;
 use crate::hash::{HashError, Sha256};
 use crate::json::{self, JsonError, Value};
 use crate::lockfile::LockError;
@@ -319,6 +321,52 @@ fn cargo_entry(fields: &[(String, String)], line: usize) -> Result<LockfileEntry
         },
         checksum_note: None,
     })
+}
+
+/// `(version, facts)` for every version in a sparse index file. The
+/// artifact part of a cargo key is the version.
+#[mvl::total]
+pub fn index_facts(body: &[u8]) -> Vec<(String, Facts)> {
+    body.split(|b| *b == b'\n')
+        .filter(|l| !l.is_empty())
+        .filter_map(|line| json::parse(line).ok())
+        .filter_map(|entry| {
+            let version = entry.get("vers").and_then(Value::as_str)?.to_string();
+            let published_at = entry
+                .get("pubtime")
+                .and_then(Value::as_str)
+                .and_then(parse_rfc3339);
+            Some((
+                version,
+                Facts {
+                    published_at,
+                    licence: None,
+                },
+            ))
+        })
+        .collect()
+}
+
+/// A cargo sparse index file without the lines of `held` versions. Every
+/// other line is kept byte for byte.
+#[mvl::total]
+pub fn filter_index(body: &[u8], held: &[String]) -> Result<Vec<u8>, FilterError> {
+    let text = std::str::from_utf8(body)
+        .map_err(|_| FilterError::Unparsable("the index file is not UTF-8".to_string()))?;
+    let mut kept: Vec<&str> = Vec::new();
+    for line in text.lines().filter(|l| !l.trim().is_empty()) {
+        let entry = json::parse(line.as_bytes()).map_err(FilterError::from)?;
+        let vers = entry.get("vers").and_then(Value::as_str);
+        match vers {
+            Some(version) if held.iter().any(|h| h == version) => {}
+            _ => kept.push(line),
+        }
+    }
+    let mut out = kept.join("\n");
+    if !kept.is_empty() {
+        out.push('\n');
+    }
+    Ok(out.into_bytes())
 }
 
 #[cfg(test)]
