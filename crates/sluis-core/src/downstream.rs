@@ -33,6 +33,8 @@ use crate::registry::cargo;
 use crate::servedlog::ServedLog;
 use crate::store::{PutError, Store};
 use crate::verified::{VerifiedBytes, into_served, verify_artifact};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 /// The response header that tells the log whether an artifact came from the
 /// store (`hit`) or through the gate (`miss`). Package managers ignore it.
@@ -69,7 +71,14 @@ pub struct Downstream {
     /// The server's snapshots (ADR-0013): what is withdrawn, and whether it
     /// has been heard from recently enough to take new artifacts.
     follower: Option<std::sync::Arc<crate::snapshot::Follower>>,
+    /// The ETag of the metadata last read for references, by path (#113).
+    /// The gate's ETag follows the document it serves, so the same one again
+    /// is a document already read.
+    observed: Arc<Mutex<HashMap<String, String>>>,
 }
+
+/// The most paths [`Downstream`] remembers the ETag of.
+const MAX_OBSERVED: usize = 4096;
 
 impl Downstream {
     /// A downstream at `public`, in front of the gate at `gate`, without a
@@ -87,6 +96,7 @@ impl Downstream {
             protocol: PROTOCOL_VERSION,
             served: None,
             follower: None,
+            observed: Arc::default(),
         }
     }
 
@@ -369,7 +379,7 @@ impl Downstream {
             &forward_headers_as(request, self.protocol),
         );
         if response.status == 200 {
-            self.references.observe(registry, rest, &response.body);
+            self.observe_once(registry, rest, &request.path, &response);
             if let Some(error) = self.keep_offline_copy(&request.path, &response.body) {
                 response
                     .headers
@@ -377,6 +387,36 @@ impl Downstream {
             }
         }
         response
+    }
+
+    /// Read the references from a metadata body, unless the gate's ETag says
+    /// it is the document already read for `path`: a package manager without
+    /// a cache of its own asks for the whole document every time, and it is
+    /// the same one until the gate's view changes.
+    #[mvl::total]
+    fn observe_once(&self, registry: Registry, rest: &str, path: &str, response: &Response) {
+        let etag = response.header("etag");
+        let seen = etag.is_some_and(|etag| {
+            self.observed
+                .lock()
+                .ok()
+                .is_some_and(|observed| observed.get(path).map(String::as_str) == Some(etag))
+        });
+        if seen {
+            return;
+        }
+        // Read outside the lock: the parse is the slow part.
+        self.references.observe(registry, rest, &response.body);
+        let Ok(mut observed) = self.observed.lock() else {
+            return;
+        };
+        if observed.len() >= MAX_OBSERVED {
+            observed.clear();
+        }
+        match etag {
+            Some(etag) => observed.insert(path.to_string(), etag.to_string()),
+            None => observed.remove(path),
+        };
     }
 
     /// Keep a metadata body for offline mode. A failed write only costs

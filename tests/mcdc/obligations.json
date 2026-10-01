@@ -1652,7 +1652,7 @@
   {
     "id": "downstream_handle_request_3def39fc",
     "file": "crates/sluis-core/src/downstream.rs",
-    "line": 159,
+    "line": 169,
     "decision": "audit.contains(&false)",
     "conditions": 1,
     "vectors_required": 2,
@@ -1662,7 +1662,7 @@
   {
     "id": "downstream_handle_request_394b3d0d",
     "file": "crates/sluis-core/src/downstream.rs",
-    "line": 162,
+    "line": 172,
     "decision": "let Some(guard) = &self.guard",
     "conditions": 1,
     "vectors_required": 2,
@@ -1672,7 +1672,7 @@
   {
     "id": "downstream_handle_request_fd4aa535",
     "file": "crates/sluis-core/src/downstream.rs",
-    "line": 163,
+    "line": 173,
     "decision": "let Err(refusal) = guard.check(&request.head, Some(Registry::Npm))",
     "conditions": 1,
     "vectors_required": 2,
@@ -1682,7 +1682,7 @@
   {
     "id": "downstream_npm_audit_0c2edaea",
     "file": "crates/sluis-core/src/downstream.rs",
-    "line": 177,
+    "line": 187,
     "decision": "self.offline",
     "conditions": 1,
     "vectors_required": 2,
@@ -1692,7 +1692,7 @@
   {
     "id": "downstream_npm_audit_bc2d5322",
     "file": "crates/sluis-core/src/downstream.rs",
-    "line": 188,
+    "line": 198,
     "decision": "gzipped",
     "conditions": 1,
     "vectors_required": 2,
@@ -1702,7 +1702,7 @@
   {
     "id": "downstream_npm_audit_d7c61e2f",
     "file": "crates/sluis-core/src/downstream.rs",
-    "line": 189,
+    "line": 199,
     "decision": "match crate::inflate::gunzip(&request.body, MAX_AUDIT_BYTES) {\n                Ok(body) => body,\n                Err(e) => return bad(&format!(\"the gzip body can't be read ({e:?})\")),\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -1712,7 +1712,7 @@
   {
     "id": "downstream_npm_audit_4e9327f7",
     "file": "crates/sluis-core/src/downstream.rs",
-    "line": 205,
+    "line": 215,
     "decision": "match self.package_advisories(name, &versions) {\n                Ok(found) if !found.is_empty() => answer.push((name.clone(), Value::Array(found))),\n                Ok(_) => {}\n                Err(refusal) => return refusal,\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -1722,7 +1722,7 @@
   {
     "id": "downstream_npm_audit_aeb19e21",
     "file": "crates/sluis-core/src/downstream.rs",
-    "line": 206,
+    "line": 216,
     "decision": "!found.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -1732,7 +1732,7 @@
   {
     "id": "downstream_package_advisories_db3aba79",
     "file": "crates/sluis-core/src/downstream.rs",
-    "line": 233,
+    "line": 243,
     "decision": "response.status != 200",
     "conditions": 1,
     "vectors_required": 2,
@@ -1742,7 +1742,7 @@
   {
     "id": "downstream_package_advisories_443108fb",
     "file": "crates/sluis-core/src/downstream.rs",
-    "line": 245,
+    "line": 255,
     "decision": "let Some(Value::Object(found)) = doc.get(\"versions\")",
     "conditions": 1,
     "vectors_required": 2,
@@ -1752,7 +1752,7 @@
   {
     "id": "downstream_package_advisories_b9ca6354",
     "file": "crates/sluis-core/src/downstream.rs",
-    "line": 261,
+    "line": 271,
     "decision": "match by_id.iter_mut().find(|(i, _, _, _)| i == id) {\n                        Some(entry) => entry.3.push(version.clone()),\n                        None => {\n                            by_id.push((id.to_string(), severity, summary, vec![version.clone()]))\n                        }\n                    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -1762,7 +1762,7 @@
   {
     "id": "downstream_handle_3944db8c",
     "file": "crates/sluis-core/src/downstream.rs",
-    "line": 286,
+    "line": 296,
     "decision": "!is_head",
     "conditions": 1,
     "vectors_required": 2,
@@ -1772,7 +1772,7 @@
   {
     "id": "downstream_respond_394b3d0d",
     "file": "crates/sluis-core/src/downstream.rs",
-    "line": 320,
+    "line": 330,
     "decision": "let Some(guard) = &self.guard",
     "conditions": 1,
     "vectors_required": 2,
@@ -1782,7 +1782,7 @@
   {
     "id": "downstream_respond_2f67e5cb",
     "file": "crates/sluis-core/src/downstream.rs",
-    "line": 322,
+    "line": 332,
     "decision": "let Err(refusal) = guard.check(&request, registry)",
     "conditions": 1,
     "vectors_required": 2,
@@ -1792,7 +1792,7 @@
   {
     "id": "downstream_respond_f5d3f1b5",
     "file": "crates/sluis-core/src/downstream.rs",
-    "line": 326,
+    "line": 336,
     "decision": "let Err(refusal) = require_read(&request)",
     "conditions": 1,
     "vectors_required": 2,
@@ -1802,7 +1802,7 @@
   {
     "id": "downstream_respond_12259b4c",
     "file": "crates/sluis-core/src/downstream.rs",
-    "line": 341,
+    "line": 351,
     "decision": "registry == Registry::Cargo && cargo::route(rest) == Some(cargo::Route::Config)",
     "conditions": 2,
     "vectors_required": 3,
@@ -1812,7 +1812,7 @@
   {
     "id": "downstream_respond_ee874a4c",
     "file": "crates/sluis-core/src/downstream.rs",
-    "line": 349,
+    "line": 359,
     "decision": "let Some(refusal) =\n            artifact_key(registry, rest).and_then(|key| self.withdrawn(registry, &key))",
     "conditions": 1,
     "vectors_required": 2,
@@ -1822,7 +1822,7 @@
   {
     "id": "downstream_respond_9f987e96",
     "file": "crates/sluis-core/src/downstream.rs",
-    "line": 354,
+    "line": 364,
     "decision": "match (artifact_key(registry, rest), self.offline) {\n            (Some(key), false) => self.artifact(registry, &key, &request),\n            (Some(key), true) => self.offline_artifact(registry, &key),\n            (None, false) => self.metadata(registry, rest, &request),\n            (None, true) => self.offline_metadata(registry, &request.path),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -1832,7 +1832,7 @@
   {
     "id": "downstream_metadata_ca509812",
     "file": "crates/sluis-core/src/downstream.rs",
-    "line": 371,
+    "line": 381,
     "decision": "response.status == 200",
     "conditions": 1,
     "vectors_required": 2,
@@ -1842,7 +1842,7 @@
   {
     "id": "downstream_metadata_6c0da7a7",
     "file": "crates/sluis-core/src/downstream.rs",
-    "line": 373,
+    "line": 383,
     "decision": "let Some(error) = self.keep_offline_copy(&request.path, &response.body)",
     "conditions": 1,
     "vectors_required": 2,
@@ -1850,9 +1850,39 @@
     "wildcard_risk": false
   },
   {
+    "id": "downstream_observe_once_ff160a32",
+    "file": "crates/sluis-core/src/downstream.rs",
+    "line": 405,
+    "decision": "seen",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "downstream_observe_once_22ea585a",
+    "file": "crates/sluis-core/src/downstream.rs",
+    "line": 413,
+    "decision": "observed.len() >= MAX_OBSERVED",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "downstream_observe_once_e8625e7d",
+    "file": "crates/sluis-core/src/downstream.rs",
+    "line": 416,
+    "decision": "match etag {\n            Some(etag) => observed.insert(path.to_string(), etag.to_string()),\n            None => observed.remove(path),\n        }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
     "id": "downstream_offline_metadata_69e4250e",
     "file": "crates/sluis-core/src/downstream.rs",
-    "line": 397,
+    "line": 437,
     "decision": "match self.store.as_ref().map(|s| s.get_metadata(path)) {\n            Some(Ok(Some(body))) => {\n                let content_type = match registry {\n                    Registry::Npm => \"application/json\",\n                    Registry::Cargo => \"text/plain\",\n                };\n                Response {\n                    status: 200,\n                    reason: \"OK\".to_string(),\n                    headers: vec![\n                        (\"Content-Type\".to_string(), content_type.to_string()),\n                        (CACHE_HEADER.to_string(), \"offline\".to_string()),\n                    ],\n                    body,\n                }\n            }\n            _ => Refusal::offline_uncached(path).into_response_for(Some(registry)),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -1862,7 +1892,7 @@
   {
     "id": "downstream_offline_metadata_3f1c6457",
     "file": "crates/sluis-core/src/downstream.rs",
-    "line": 399,
+    "line": 439,
     "decision": "match registry {\n                    Registry::Npm => \"application/json\",\n                    Registry::Cargo => \"text/plain\",\n                }",
     "conditions": 0,
     "vectors_required": 0,
@@ -1872,7 +1902,7 @@
   {
     "id": "downstream_offline_artifact_5ec54dd9",
     "file": "crates/sluis-core/src/downstream.rs",
-    "line": 425,
+    "line": 465,
     "decision": "match cached {\n            Some(bytes) => artifact_response(bytes, \"offline\"),\n            None => Refusal::offline_uncached(&describe(key)).into_response_for(Some(registry)),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -1882,7 +1912,7 @@
   {
     "id": "downstream_artifact_49c822c2",
     "file": "crates/sluis-core/src/downstream.rs",
-    "line": 460,
+    "line": 500,
     "decision": "metadata.status != 200",
     "conditions": 1,
     "vectors_required": 2,
@@ -1892,7 +1922,7 @@
   {
     "id": "downstream_artifact_f807a2ad",
     "file": "crates/sluis-core/src/downstream.rs",
-    "line": 466,
+    "line": 506,
     "decision": "let (Some(store), Some(native)) = (&self.store, &expected)",
     "conditions": 1,
     "vectors_required": 2,
@@ -1902,7 +1932,7 @@
   {
     "id": "downstream_artifact_7ddaa421",
     "file": "crates/sluis-core/src/downstream.rs",
-    "line": 467,
+    "line": 507,
     "decision": "let Ok(Some(bytes)) = store.get(native)",
     "conditions": 1,
     "vectors_required": 2,
@@ -1912,7 +1942,7 @@
   {
     "id": "downstream_artifact_4cf6874d",
     "file": "crates/sluis-core/src/downstream.rs",
-    "line": 472,
+    "line": 512,
     "decision": "let Some(age) = self.follower.as_ref().and_then(|f| f.stale())",
     "conditions": 1,
     "vectors_required": 2,
@@ -1922,7 +1952,7 @@
   {
     "id": "downstream_artifact_a23d7928",
     "file": "crates/sluis-core/src/downstream.rs",
-    "line": 482,
+    "line": 522,
     "decision": "match self.fetch_verified(registry, key, expected.as_ref(), request) {\n            Ok(verified) => verified,\n            Err(response) => return response,\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -1932,7 +1962,7 @@
   {
     "id": "downstream_artifact_706f8c74",
     "file": "crates/sluis-core/src/downstream.rs",
-    "line": 486,
+    "line": 526,
     "decision": "match (&self.store, &expected) {\n            (Some(store), Some(native)) => match store.put(native, verified) {\n                Ok(stored) => artifact_response(stored, \"miss\"),\n                // A failed write costs a refetch next time, never this answer:\n                // the bytes come back still verified, and are served.\n                Err(PutError::NotWritten(error, verified)) => {\n                    store_error = Some(format!(\"{}: {error}\", describe(key)));\n                    artifact_response(verified, \"miss\")\n                }\n                // Can't happen: `fetch_verified` verified against this hash.\n                Err(PutError::WrongHash) => {\n                    return Refusal::unverifiable(\"sluis\", &describe(key))\n                        .into_response_for(Some(registry));\n                }\n            },\n            _ => artifact_response(verified, \"miss\"),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -1942,7 +1972,7 @@
   {
     "id": "downstream_artifact_677e723d",
     "file": "crates/sluis-core/src/downstream.rs",
-    "line": 487,
+    "line": 527,
     "decision": "match store.put(native, verified) {\n                Ok(stored) => artifact_response(stored, \"miss\"),\n                // A failed write costs a refetch next time, never this answer:\n                // the bytes come back still verified, and are served.\n                Err(PutError::NotWritten(error, verified)) => {\n                    store_error = Some(format!(\"{}: {error}\", describe(key)));\n                    artifact_response(verified, \"miss\")\n                }\n                // Can't happen: `fetch_verified` verified against this hash.\n                Err(PutError::WrongHash) => {\n                    return Refusal::unverifiable(\"sluis\", &describe(key))\n                        .into_response_for(Some(registry));\n                }\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -1952,7 +1982,7 @@
   {
     "id": "downstream_artifact_3d310e72",
     "file": "crates/sluis-core/src/downstream.rs",
-    "line": 503,
+    "line": 543,
     "decision": "let Some(error) = store_error",
     "conditions": 1,
     "vectors_required": 2,
@@ -1962,7 +1992,7 @@
   {
     "id": "downstream_fetch_verified_db3aba79",
     "file": "crates/sluis-core/src/downstream.rs",
-    "line": 526,
+    "line": 566,
     "decision": "response.status != 200",
     "conditions": 1,
     "vectors_required": 2,
@@ -1972,7 +2002,7 @@
   {
     "id": "downstream_through_gate_4e18422d",
     "file": "crates/sluis-core/src/downstream.rs",
-    "line": 543,
+    "line": 583,
     "decision": "match fetch_plain(\n            &self.gate.host,\n            self.gate.port,\n            path,\n            &headers,\n            &self.limits,\n        ) {\n            Ok(response) => for_client(response),\n            Err(e) => Refusal::unreachable(\n                \"sluis\",\n                \"the gate\",\n                &format!(\"{}:{}\", self.gate.host, self.gate.port),\n                &e,\n            )\n            .into_response_for(Some(registry)),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -1982,7 +2012,7 @@
   {
     "id": "downstream_npm_advisory_d3d6b923",
     "file": "crates/sluis-core/src/downstream.rs",
-    "line": 568,
+    "line": 608,
     "decision": "match (id.starts_with(\"MAL-\"), severity) {\n        (true, _) => \"critical\",\n        (false, Some(\"medium\")) => \"moderate\",\n        (false, Some(s @ (\"low\" | \"high\" | \"critical\"))) => s,\n        (false, _) => \"high\",\n    }",
     "conditions": 0,
     "vectors_required": 0,

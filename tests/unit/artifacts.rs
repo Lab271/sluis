@@ -444,3 +444,72 @@ fn offline_downstream_serves_only_what_the_store_and_references_hold() {
     assert_ne!(no_store.handle(request(NPM_TARBALL)).status, 200);
     assert_ne!(no_store.handle(request(NPM_PACKUMENT)).status, 200);
 }
+
+/// A neighbour whose `/npm/ms` is `packument` under `etag`, which the test
+/// changes between requests; the tarball is always the genuine one.
+/// What the changing gate serves `/npm/ms` as: a body and its ETag.
+type Serving = Arc<Mutex<(Vec<u8>, String)>>;
+
+fn changing_gate() -> (LayerAddr, Serving) {
+    let listener = ok(TcpListener::bind("127.0.0.1:0"));
+    let port = ok(listener.local_addr()).port();
+    let current = Arc::new(Mutex::new((MS_PACKUMENT.to_vec(), "\"g1\"".to_string())));
+    let serving = Arc::clone(&current);
+    std::thread::spawn(move || {
+        serve(listener, Limits::standard(), move |req| {
+            if req.path == NPM_TARBALL {
+                return bytes_response(MS_TARBALL.to_vec());
+            }
+            let (body, etag) = ok(serving.lock()).clone();
+            let mut response = bytes_response(body);
+            response.headers.push(("ETag".to_string(), etag));
+            response
+        })
+    });
+    (
+        LayerAddr {
+            host: "127.0.0.1".to_string(),
+            port,
+        },
+        current,
+    )
+}
+
+/// `MS_PACKUMENT` with every integrity changed, so no tarball matches it.
+fn packument_with_other_hashes() -> Vec<u8> {
+    const MARK: &str = "sha512-";
+    let text = String::from_utf8_lossy(MS_PACKUMENT).into_owned();
+    let mut out = String::new();
+    let mut rest = text.as_str();
+    while let Some(at) = rest.find(MARK) {
+        let (head, tail) = rest.split_at(at.saturating_add(MARK.len()));
+        out.push_str(head);
+        let first = some(tail.chars().next());
+        out.push(if first == 'A' { 'B' } else { 'A' });
+        rest = &tail[first.len_utf8()..];
+    }
+    out.push_str(rest);
+    out.into_bytes()
+}
+
+#[test]
+fn downstream_reads_the_references_of_a_document_once_per_etag() {
+    let (gate, current) = changing_gate();
+    let layer3 = Downstream::in_front_of(gate, public(), Limits::standard());
+    assert_eq!(layer3.handle(request(NPM_PACKUMENT)).status, 200);
+
+    // The same ETag again names the same document, already read: whatever the
+    // body says now isn't read again, so the genuine tarball still verifies.
+    ok(current.lock()).0 = packument_with_other_hashes();
+    assert_eq!(layer3.handle(request(NPM_PACKUMENT)).status, 200);
+    let kept = layer3.handle(request(NPM_TARBALL));
+    assert_eq!(kept.status, 200, "{}", body(&kept));
+
+    // Another ETag is another document, and is read: its hashes replace the
+    // old ones, so the genuine tarball no longer matches.
+    ok(current.lock()).1 = "\"g2\"".to_string();
+    assert_eq!(layer3.handle(request(NPM_PACKUMENT)).status, 200);
+    let changed = layer3.handle(request(NPM_TARBALL));
+    assert_ne!(changed.status, 200);
+    assert!(body(&changed).contains("doesn't match its published hash"));
+}

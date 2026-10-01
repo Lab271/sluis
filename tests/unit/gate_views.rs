@@ -282,3 +282,51 @@ fn a_version_crossing_the_delay_changes_the_view_and_its_etag() {
     assert_ne!(etag(&released), etag(&held));
     CLOCK.store(NOW, Ordering::SeqCst);
 }
+
+#[test]
+#[ignore = "a measurement, not a test: run in release mode"]
+fn profile_layer_3_over_a_big_packument() {
+    use sluis_core::downstream::Downstream;
+    let (name, body) = match std::env::var("SLUIS_PROFILE_PACKUMENT") {
+        Ok(file) => {
+            let path = std::path::Path::new(&file);
+            let name = path
+                .file_stem()
+                .map_or_else(|| "ms".to_string(), |s| s.to_string_lossy().into_owned());
+            (name, ok(std::fs::read(path)))
+        }
+        Err(_) => ("ms".to_string(), packument(3_200, 5_000)),
+    };
+    let size = body.len();
+    let (addr, _) = layer1(body);
+    let (_dir, book) = crate::book::test_book("gate-views-profile-3");
+    let gate = Arc::new(Gate::in_front_of(addr, Limits::standard(), book));
+    let listener = ok(TcpListener::bind("127.0.0.1:0"));
+    let port = ok(listener.local_addr()).port();
+    std::thread::spawn(move || serve(listener, Limits::standard(), move |req| gate.handle(req)));
+    let public = LayerAddr {
+        host: "127.0.0.1".to_string(),
+        port: 7271,
+    };
+    let layer3 = Downstream::in_front_of(
+        LayerAddr {
+            host: "127.0.0.1".to_string(),
+            port,
+        },
+        public,
+        Limits::standard(),
+    );
+    let request = RequestHead {
+        method: "GET".to_string(),
+        path: format!("/npm/{name}"),
+        headers: Vec::new(),
+    };
+    assert_eq!(layer3.handle(request.clone()).status, 200);
+    let rounds = 10u32;
+    let started = Instant::now();
+    for _ in 0..rounds {
+        assert_eq!(layer3.handle(request.clone()).status, 200);
+    }
+    let per = started.elapsed() / rounds;
+    println!("PROFILE layer 3 {name} {size} bytes: {per:?} per unconditional request");
+}
