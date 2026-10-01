@@ -343,3 +343,79 @@ fn every_file_of_a_version_has_its_record_and_a_recall_reaches_them_all() {
     assert_ne!(get(proxy.port, &wheel_path()).status, 200);
     assert_ne!(get(proxy.port, &metadata_path()).status, 200);
 }
+
+// == configured by sluis setup (E5-S7, #123)
+
+impl Python {
+    /// `sluis setup --port <port>`, writing uv's and pip's config where they
+    /// read it in this sandbox, with the token sluis on `port` uses.
+    fn setup(&self, port: u16) {
+        let root = &self.xdg.root;
+        let out = ok(Command::new(env!("CARGO_BIN_EXE_sluis"))
+            .args(["setup", "--port", &port.to_string()])
+            .env("HOME", root.join("home"))
+            .env("XDG_CONFIG_HOME", root.join("client-config"))
+            .env("XDG_DATA_HOME", root.join("xdg-data"))
+            .env("XDG_STATE_HOME", root.join("setup-state"))
+            .env("CARGO_HOME", root.join("cargo-home"))
+            .env("NPM_CONFIG_USERCONFIG", root.join("npmrc"))
+            .env_remove("UV_CONFIG_FILE")
+            .env_remove("PIP_CONFIG_FILE")
+            .output());
+        assert_ok("sluis setup", &out);
+    }
+
+    /// A client configured only by what `sluis setup` wrote: no index in the
+    /// environment, config files read.
+    fn run_configured(&self, program: &str, args: &[&str]) -> Output {
+        let mut command = Command::new(program);
+        command
+            .args(args)
+            .current_dir(&self.project)
+            .envs(self.client_env())
+            .env_remove("UV_NO_CONFIG")
+            .env_remove("UV_CONFIG_FILE")
+            .env_remove("PIP_CONFIG_FILE")
+            .env_remove("UV_DEFAULT_INDEX")
+            .env_remove("UV_INDEX_URL")
+            .env_remove("PIP_INDEX_URL");
+        ok(command.output())
+    }
+}
+
+#[test]
+fn uv_and_pip_configured_by_sluis_setup_go_through_sluis() {
+    let py = Python::new("e5-setup");
+    let Spawned {
+        running: _sluis,
+        port,
+        log,
+    } = py.sluis();
+    py.setup(port);
+    py.write(
+        "pyproject.toml",
+        &format!(
+            "[project]\nname = \"e5-demo\"\nversion = \"0.1.0\"\nrequires-python = \">=3.10\"\ndependencies = [\"{DEPENDENCY}\"]\n"
+        ),
+    );
+    assert_ok("uv sync", &py.run_configured("uv", &["sync"]));
+    assert_through_sluis("uv sync", &drain(&log));
+    let lock = ok(fs::read_to_string(py.project.join("uv.lock")));
+    assert!(lock.contains(&format!("127.0.0.1:{port}/pypi/")), "{lock}");
+    assert!(
+        !lock.contains(TEST_TOKEN),
+        "uv.lock holds the token:\n{lock}"
+    );
+
+    let venv = py.xdg.root.join("venv");
+    assert_ok(
+        "python3 -m venv",
+        &py.run("python3", &["-m", "venv", &path(&venv)], &[]),
+    );
+    let pip = path(&venv.join("bin/pip"));
+    assert_ok(
+        "pip install",
+        &py.run_configured(&pip, &["install", DEPENDENCY]),
+    );
+    assert_through_sluis("pip install", &drain(&log));
+}

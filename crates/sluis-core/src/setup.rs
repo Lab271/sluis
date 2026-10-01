@@ -1,13 +1,14 @@
-//! Editing cargo's `config.toml` and npm's `.npmrc` for `sluis setup` /
-//! `--undo` (spec 001, Req 2): merging a single `key = "value"` into an
-//! existing (or new) flat TOML table, and a single `key=value` into an ini
-//! file, precisely enough that undoing restores the file byte for byte. No
-//! general TOML/ini parsing: only what source replacement and `registry=`
-//! need. No effects: these functions take and return file contents as
+//! Editing cargo's `config.toml`, npm's `.npmrc`, uv's `uv.toml` and pip's
+//! `pip.conf` for `sluis setup` / `--undo` (spec 001, Req 2): merging a
+//! single `key = "value"` into an existing (or new) flat TOML table or the
+//! top of a TOML file, a `key = value` into an ini section, and a
+//! `key=value` into a flat ini file, precisely enough that undoing restores
+//! the file byte for byte. No general TOML/ini parsing: only what source
+//! replacement, `registry=` and `index-url` need. No effects: these functions take and return file contents as
 //! strings; `src/cli/setup.rs` does the reading and writing.
 
 /// One key `sluis setup` set, and enough to put it back: the table it lives
-/// in (`None` for npm's flat file), whether `sluis setup` created that table,
+/// in (`None` for npm's flat file, `""` for the top of a TOML file), whether `sluis setup` created that table,
 /// the line that was there before (`None` if the key didn't exist), and
 /// whether the file ended with a newline before this edit.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,6 +64,20 @@ fn table_range(lines: &[String], table: &str) -> Option<(usize, usize)> {
     Some((start, end))
 }
 
+/// The half-open line range holding `table`'s keys: after its header, or for
+/// `""` the top of the file, before any table header.
+#[mvl::total]
+fn key_range(lines: &[String], table: &str) -> Option<(usize, usize)> {
+    if table.is_empty() {
+        let end = lines
+            .iter()
+            .position(|l| l.trim_start().starts_with('['))
+            .unwrap_or(lines.len());
+        return Some((0, end));
+    }
+    table_range(lines, table).map(|(start, end)| (start.saturating_add(1), end))
+}
+
 #[mvl::total]
 fn find_key(lines: &[String], start: usize, end: usize, key: &str) -> Option<usize> {
     lines
@@ -74,26 +89,39 @@ fn find_key(lines: &[String], start: usize, end: usize, key: &str) -> Option<usi
         .map(|(i, _)| i)
 }
 
-/// Sets `key = "value"` inside `[table]` in `content`, creating the table
-/// (with a blank separator line before it, if the file is non-empty) when it
-/// doesn't already exist. Idempotent to call again with the same arguments,
-/// modulo the `Edit`'s `previous` field reflecting whatever was there.
+/// Sets `key = "value"` inside `[table]` in `content` (or at the top of the
+/// file, for `""`), creating the table (with a blank separator line before
+/// it, if the file is non-empty) when it doesn't already exist. Idempotent to
+/// call again with the same arguments, modulo the `Edit`'s `previous` field
+/// reflecting whatever was there.
 #[mvl::total]
 pub fn set_toml_key(content: &str, table: &str, key: &str, value: &str) -> (String, Edit) {
+    set_line(content, table, key, format!("{key} = \"{value}\""))
+}
+
+/// Sets `key = value` (unquoted, as ini files write it) inside `[section]`
+/// in `content`, like [`set_toml_key`]: pip's `pip.conf`.
+#[mvl::total]
+pub fn set_section_key(content: &str, section: &str, key: &str, value: &str) -> (String, Edit) {
+    set_line(content, section, key, format!("{key} = {value}"))
+}
+
+/// Puts `new_line` for `key` into `table`, replacing the key's line if there
+/// is one.
+#[mvl::total]
+fn set_line(content: &str, table: &str, key: &str, new_line: String) -> (String, Edit) {
     let mut lines: Vec<String> = content.lines().map(str::to_string).collect();
-    let (start, created_table) = match table_range(&lines, table) {
-        Some((s, _)) => (s, false),
+    let created_table = match key_range(&lines, table) {
+        Some(_) => false,
         None => {
             if !lines.is_empty() {
                 lines.push(String::new());
             }
             lines.push(format!("[{table}]"));
-            (lines.len().saturating_sub(1), true)
+            true
         }
     };
-    let end = table_range(&lines, table).map_or(lines.len(), |(_, e)| e);
-    let new_line = format!("{key} = \"{value}\"");
-    let key_start = start.saturating_add(1);
+    let (key_start, end) = key_range(&lines, table).unwrap_or((lines.len(), lines.len()));
     let previous = find_key(&lines, key_start, end, key).and_then(|i| lines.get(i).cloned());
     match find_key(&lines, key_start, end, key) {
         Some(i) => {
@@ -101,7 +129,18 @@ pub fn set_toml_key(content: &str, table: &str, key: &str, value: &str) -> (Stri
                 *slot = new_line;
             }
         }
-        None => lines.insert(end, new_line),
+        None => {
+            // After the table's last line, before the blank lines that
+            // separate it from the next table.
+            let at = lines
+                .iter()
+                .enumerate()
+                .take(end)
+                .skip(key_start)
+                .rfind(|(_, l)| !l.trim().is_empty())
+                .map_or(key_start, |(i, _)| i.saturating_add(1));
+            lines.insert(at, new_line);
+        }
     }
     let edit = Edit {
         table: Some(table.to_string()),
@@ -113,18 +152,19 @@ pub fn set_toml_key(content: &str, table: &str, key: &str, value: &str) -> (Stri
     (join(&lines, true), edit)
 }
 
-/// Reverts one `Edit` made by [`set_toml_key`] against its (possibly further
-/// edited) current `content`. A no-op if the table is already gone.
+/// Reverts one `Edit` made by [`set_toml_key`] or [`set_section_key`]
+/// against its (possibly further edited) current `content`. A no-op if the
+/// table is already gone.
 #[mvl::total]
 pub fn revert_toml_key(content: &str, edit: &Edit) -> String {
     let Some(table) = edit.table.as_deref() else {
         return content.to_string();
     };
     let mut lines: Vec<String> = content.lines().map(str::to_string).collect();
-    let Some((start, end)) = table_range(&lines, table) else {
+    let Some((key_start, end)) = key_range(&lines, table) else {
         return content.to_string();
     };
-    if let Some(i) = find_key(&lines, start.saturating_add(1), end, &edit.key) {
+    if let Some(i) = find_key(&lines, key_start, end, &edit.key) {
         match &edit.previous {
             Some(prev) => {
                 if let Some(slot) = lines.get_mut(i) {

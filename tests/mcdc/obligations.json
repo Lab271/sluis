@@ -7122,7 +7122,7 @@
   {
     "id": "setup_key_name_af693318",
     "file": "crates/sluis-core/src/setup.rs",
-    "line": 27,
+    "line": 28,
     "decision": "trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with('[')",
     "conditions": 3,
     "vectors_required": 4,
@@ -7132,7 +7132,7 @@
   {
     "id": "setup_join_d37b0333",
     "file": "crates/sluis-core/src/setup.rs",
-    "line": 43,
+    "line": 44,
     "decision": "!out.is_empty() && trailing",
     "conditions": 2,
     "vectors_required": 3,
@@ -7140,19 +7140,29 @@
     "wildcard_risk": false
   },
   {
-    "id": "setup_set_toml_key_908ce2ef",
+    "id": "setup_key_range_a92ec213",
     "file": "crates/sluis-core/src/setup.rs",
-    "line": 84,
-    "decision": "match table_range(&lines, table) {\n        Some((s, _)) => (s, false),\n        None => {\n            if !lines.is_empty() {\n                lines.push(String::new());\n            }\n            lines.push(format!(\"[{table}]\"));\n            (lines.len().saturating_sub(1), true)\n        }\n    }",
+    "line": 71,
+    "decision": "table.is_empty()",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "setup_set_line_63e84d35",
+    "file": "crates/sluis-core/src/setup.rs",
+    "line": 114,
+    "decision": "match key_range(&lines, table) {\n        Some(_) => false,\n        None => {\n            if !lines.is_empty() {\n                lines.push(String::new());\n            }\n            lines.push(format!(\"[{table}]\"));\n            true\n        }\n    }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
     "wildcard_risk": false
   },
   {
-    "id": "setup_set_toml_key_46f0eaf9",
+    "id": "setup_set_line_46f0eaf9",
     "file": "crates/sluis-core/src/setup.rs",
-    "line": 87,
+    "line": 117,
     "decision": "!lines.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -7160,19 +7170,19 @@
     "wildcard_risk": false
   },
   {
-    "id": "setup_set_toml_key_2b5d47f5",
+    "id": "setup_set_line_a26e4952",
     "file": "crates/sluis-core/src/setup.rs",
-    "line": 98,
-    "decision": "match find_key(&lines, key_start, end, key) {\n        Some(i) => {\n            if let Some(slot) = lines.get_mut(i) {\n                *slot = new_line;\n            }\n        }\n        None => lines.insert(end, new_line),\n    }",
+    "line": 126,
+    "decision": "match find_key(&lines, key_start, end, key) {\n        Some(i) => {\n            if let Some(slot) = lines.get_mut(i) {\n                *slot = new_line;\n            }\n        }\n        None => {\n            // After the table's last line, before the blank lines that\n            // separate it from the next table.\n            let at = lines\n                .iter()\n                .enumerate()\n                .take(end)\n                .skip(key_start)\n                .rfind(|(_, l)| !l.trim().is_empty())\n                .map_or(key_start, |(i, _)| i.saturating_add(1));\n            lines.insert(at, new_line);\n        }\n    }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
     "wildcard_risk": false
   },
   {
-    "id": "setup_set_toml_key_6efb2d17",
+    "id": "setup_set_line_6efb2d17",
     "file": "crates/sluis-core/src/setup.rs",
-    "line": 100,
+    "line": 128,
     "decision": "let Some(slot) = lines.get_mut(i)",
     "conditions": 1,
     "vectors_required": 2,
@@ -7180,10 +7190,10 @@
     "wildcard_risk": false
   },
   {
-    "id": "setup_revert_toml_key_b7f0cff5",
+    "id": "setup_revert_toml_key_87bdab36",
     "file": "crates/sluis-core/src/setup.rs",
-    "line": 127,
-    "decision": "let Some(i) = find_key(&lines, start.saturating_add(1), end, &edit.key)",
+    "line": 167,
+    "decision": "let Some(i) = find_key(&lines, key_start, end, &edit.key)",
     "conditions": 1,
     "vectors_required": 2,
     "compiler_void": false,
@@ -7192,7 +7202,7 @@
   {
     "id": "setup_revert_toml_key_6e142071",
     "file": "crates/sluis-core/src/setup.rs",
-    "line": 128,
+    "line": 168,
     "decision": "match &edit.previous {\n            Some(prev) => {\n                if let Some(slot) = lines.get_mut(i) {\n                    *slot = prev.clone();\n                }\n            }\n            None => {\n                lines.remove(i);\n            }\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -7202,7 +7212,7 @@
   {
     "id": "setup_revert_toml_key_6efb2d17",
     "file": "crates/sluis-core/src/setup.rs",
-    "line": 130,
+    "line": 170,
     "decision": "let Some(slot) = lines.get_mut(i)",
     "conditions": 1,
     "vectors_required": 2,
@@ -7212,7 +7222,7 @@
   {
     "id": "setup_revert_toml_key_6efbce12",
     "file": "crates/sluis-core/src/setup.rs",
-    "line": 139,
+    "line": 179,
     "decision": "edit.created_table",
     "conditions": 1,
     "vectors_required": 2,
@@ -7222,7 +7232,7 @@
   {
     "id": "setup_revert_toml_key_13cba62f",
     "file": "crates/sluis-core/src/setup.rs",
-    "line": 140,
+    "line": 180,
     "decision": "let Some((header, _)) = table_range(&lines, table)",
     "conditions": 1,
     "vectors_required": 2,
@@ -7232,7 +7242,7 @@
   {
     "id": "setup_revert_toml_key_54bfc104",
     "file": "crates/sluis-core/src/setup.rs",
-    "line": 142,
+    "line": 182,
     "decision": "let Some(before) = header.checked_sub(1)",
     "conditions": 1,
     "vectors_required": 2,
@@ -7242,7 +7252,7 @@
   {
     "id": "setup_revert_toml_key_a9f675bd",
     "file": "crates/sluis-core/src/setup.rs",
-    "line": 143,
+    "line": 183,
     "decision": "lines.get(before).is_some_and(|l| l.is_empty())",
     "conditions": 1,
     "vectors_required": 2,
@@ -7252,7 +7262,7 @@
   {
     "id": "setup_set_ini_key_03b35b6e",
     "file": "crates/sluis-core/src/setup.rs",
-    "line": 162,
+    "line": 202,
     "decision": "match lines\n        .iter()\n        .position(|l| key_name(l).as_deref() == Some(key))\n    {\n        Some(i) => {\n            if let Some(slot) = lines.get_mut(i) {\n                *slot = new_line;\n            }\n        }\n        None => lines.push(new_line),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -7262,7 +7272,7 @@
   {
     "id": "setup_set_ini_key_6efb2d17",
     "file": "crates/sluis-core/src/setup.rs",
-    "line": 167,
+    "line": 207,
     "decision": "let Some(slot) = lines.get_mut(i)",
     "conditions": 1,
     "vectors_required": 2,
@@ -7272,7 +7282,7 @@
   {
     "id": "setup_revert_ini_key_d47ad127",
     "file": "crates/sluis-core/src/setup.rs",
-    "line": 187,
+    "line": 227,
     "decision": "let Some(i) = lines\n        .iter()\n        .position(|l| key_name(l).as_deref() == Some(edit.key.as_str()))",
     "conditions": 1,
     "vectors_required": 2,
@@ -7282,7 +7292,7 @@
   {
     "id": "setup_revert_ini_key_6e142071",
     "file": "crates/sluis-core/src/setup.rs",
-    "line": 191,
+    "line": 231,
     "decision": "match &edit.previous {\n            Some(prev) => {\n                if let Some(slot) = lines.get_mut(i) {\n                    *slot = prev.clone();\n                }\n            }\n            None => {\n                lines.remove(i);\n            }\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -7292,7 +7302,7 @@
   {
     "id": "setup_revert_ini_key_6efb2d17",
     "file": "crates/sluis-core/src/setup.rs",
-    "line": 193,
+    "line": 233,
     "decision": "let Some(slot) = lines.get_mut(i)",
     "conditions": 1,
     "vectors_required": 2,
@@ -10322,7 +10332,7 @@
   {
     "id": "cli_setup_parse_options_51ec676d",
     "file": "src/cli/setup.rs",
-    "line": 29,
+    "line": 30,
     "decision": "awaiting_port",
     "conditions": 1,
     "vectors_required": 2,
@@ -10332,7 +10342,7 @@
   {
     "id": "cli_setup_parse_options_c99731bd",
     "file": "src/cli/setup.rs",
-    "line": 34,
+    "line": 35,
     "decision": "match arg.as_str() {\n            \"--undo\" => options.undo = true,\n            \"--port\" => awaiting_port = true,\n            other => return Err(format!(\"unknown argument for setup: {other}\")),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -10342,7 +10352,7 @@
   {
     "id": "cli_setup_parse_options_51ec676d_2",
     "file": "src/cli/setup.rs",
-    "line": 40,
+    "line": 41,
     "decision": "awaiting_port",
     "conditions": 1,
     "vectors_required": 2,
@@ -10352,7 +10362,7 @@
   {
     "id": "cli_setup_command_aa67566f",
     "file": "src/cli/setup.rs",
-    "line": 51,
+    "line": 52,
     "decision": "match parse_options(args) {\n        Ok(o) => o,\n        Err(e) => return fail(&mut stderr, \"sluis setup\", &e, 2),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -10362,7 +10372,7 @@
   {
     "id": "cli_setup_command_bdec0d36",
     "file": "src/cli/setup.rs",
-    "line": 55,
+    "line": 56,
     "decision": "match run(&options) {\n        Ok(()) => 0,\n        Err(e) => fail(&mut stderr, \"sluis setup\", &e, 1),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -10372,7 +10382,7 @@
   {
     "id": "cli_setup_fail_e1aa6501",
     "file": "src/cli/setup.rs",
-    "line": 66,
+    "line": 67,
     "decision": "match writeln!(stderr, \"{prefix}: {message}\") {\n        Ok(()) | Err(_) => {}\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -10382,8 +10392,18 @@
   {
     "id": "cli_setup_run_ea7cfd34",
     "file": "src/cli/setup.rs",
-    "line": 163,
+    "line": 217,
     "decision": "options.undo",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_setup_run_16ef2a02",
+    "file": "src/cli/setup.rs",
+    "line": 243,
+    "decision": "let (false, false) = (options.undo, options.port == DEFAULT_PORT)",
     "conditions": 1,
     "vectors_required": 2,
     "compiler_void": false,
@@ -10392,7 +10412,7 @@
   {
     "id": "cli_setup_run_ea7cfd34_2",
     "file": "src/cli/setup.rs",
-    "line": 183,
+    "line": 252,
     "decision": "options.undo",
     "conditions": 1,
     "vectors_required": 2,
@@ -10400,10 +10420,20 @@
     "wildcard_risk": false
   },
   {
-    "id": "cli_setup_legacy_path_762adc3c",
+    "id": "cli_setup_pip_user_config_50950064",
     "file": "src/cli/setup.rs",
-    "line": 196,
-    "decision": "match name {\n        \"cargo-config\" => home.join(\".cargo\").join(\"config.toml\"),\n        \"cargo-credentials\" => home.join(\".cargo\").join(\"credentials.toml\"),\n        _ => home.join(\".npmrc\"),\n    }",
+    "line": 265,
+    "decision": "std::env::consts::OS == \"macos\"",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_setup_legacy_path_afc689fa",
+    "file": "src/cli/setup.rs",
+    "line": 277,
+    "decision": "match name {\n        \"cargo-config\" => home.join(\".cargo\").join(\"config.toml\"),\n        \"cargo-credentials\" => home.join(\".cargo\").join(\"credentials.toml\"),\n        // Added after 0.1.0, so their logs always name the file.\n        \"uv-config\" => home.join(\".config\").join(\"uv\").join(\"uv.toml\"),\n        \"pip-config\" => home.join(\".config\").join(\"pip\").join(\"pip.conf\"),\n        _ => home.join(\".npmrc\"),\n    }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
@@ -10412,7 +10442,7 @@
   {
     "id": "cli_setup_revert_2d3596ba",
     "file": "src/cli/setup.rs",
-    "line": 234,
+    "line": 318,
     "decision": "match edit.table {\n            Some(_) => setup::revert_toml_key(&content, edit),\n            None => setup::revert_ini_key(&content, edit),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -10422,7 +10452,7 @@
   {
     "id": "cli_setup_revert_b5fb57b3",
     "file": "src/cli/setup.rs",
-    "line": 239,
+    "line": 323,
     "decision": "recorded.existed",
     "conditions": 1,
     "vectors_required": 2,
@@ -10432,7 +10462,7 @@
   {
     "id": "cli_setup_revert_031c5d81",
     "file": "src/cli/setup.rs",
-    "line": 241,
+    "line": 325,
     "decision": "recorded.path.exists()",
     "conditions": 1,
     "vectors_required": 2,
@@ -10442,7 +10472,7 @@
   {
     "id": "cli_setup_apply_target_a00ae205",
     "file": "src/cli/setup.rs",
-    "line": 259,
+    "line": 343,
     "decision": "let Some(recorded) = read_log(log_path, legacy)?",
     "conditions": 1,
     "vectors_required": 2,
@@ -10452,7 +10482,7 @@
   {
     "id": "cli_setup_apply_target_7d5152d7",
     "file": "src/cli/setup.rs",
-    "line": 262,
+    "line": 346,
     "decision": "recorded.path != target.path",
     "conditions": 1,
     "vectors_required": 2,
@@ -10460,10 +10490,10 @@
     "wildcard_risk": false
   },
   {
-    "id": "cli_setup_apply_target_3b283201",
+    "id": "cli_setup_apply_target_82def29a",
     "file": "src/cli/setup.rs",
-    "line": 274,
-    "decision": "match table {\n            Some(t) => setup::set_toml_key(&content, t, key, value),\n            None => setup::set_ini_key(&content, key, value),\n        }",
+    "line": 358,
+    "decision": "match (table, target.ini) {\n            (Some(t), true) => setup::set_section_key(&content, t, key, value),\n            (Some(t), false) => setup::set_toml_key(&content, t, key, value),\n            (None, _) => setup::set_ini_key(&content, key, value),\n        }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
@@ -10472,7 +10502,7 @@
   {
     "id": "cli_setup_apply_target_5cec5481",
     "file": "src/cli/setup.rs",
-    "line": 281,
+    "line": 366,
     "decision": "target.secret",
     "conditions": 1,
     "vectors_required": 2,
@@ -10482,7 +10512,7 @@
   {
     "id": "cli_setup_read_or_empty_f5dee4ae",
     "file": "src/cli/setup.rs",
-    "line": 310,
+    "line": 395,
     "decision": "match std::fs::read_to_string(path) {\n        Ok(s) => Ok(s),\n        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),\n        Err(e) => Err(format!(\"cannot read {}: {e}\", path.display())),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -10492,7 +10522,7 @@
   {
     "id": "cli_setup_read_or_empty_c89b1440",
     "file": "src/cli/setup.rs",
-    "line": 312,
+    "line": 397,
     "decision": "e.kind() == std::io::ErrorKind::NotFound",
     "conditions": 1,
     "vectors_required": 2,
@@ -10502,7 +10532,7 @@
   {
     "id": "cli_setup_write_secret_file_c47834fc",
     "file": "src/cli/setup.rs",
-    "line": 325,
+    "line": 410,
     "decision": "let Some(parent) = path.parent()",
     "conditions": 1,
     "vectors_required": 2,
@@ -10512,7 +10542,7 @@
   {
     "id": "cli_setup_write_secret_file_5062c324",
     "file": "src/cli/setup.rs",
-    "line": 328,
+    "line": 413,
     "decision": "path.exists()",
     "conditions": 1,
     "vectors_required": 2,
@@ -10522,7 +10552,7 @@
   {
     "id": "cli_setup_write_file_c47834fc",
     "file": "src/cli/setup.rs",
-    "line": 344,
+    "line": 429,
     "decision": "let Some(parent) = path.parent()",
     "conditions": 1,
     "vectors_required": 2,
@@ -10532,7 +10562,7 @@
   {
     "id": "cli_setup_serialize_log_1516acb0",
     "file": "src/cli/setup.rs",
-    "line": 354,
+    "line": 439,
     "decision": "existed",
     "conditions": 1,
     "vectors_required": 2,
@@ -10542,7 +10572,7 @@
   {
     "id": "cli_setup_parse_log_fe961cb6",
     "file": "src/cli/setup.rs",
-    "line": 398,
+    "line": 483,
     "decision": "path.is_some()",
     "conditions": 1,
     "vectors_required": 2,
@@ -10552,7 +10582,7 @@
   {
     "id": "cli_setup_parse_log_a14c2d5c",
     "file": "src/cli/setup.rs",
-    "line": 401,
+    "line": 486,
     "decision": "match lines.next()? {\n        \"existed=1\" => true,\n        \"existed=0\" => false,\n        _ => return None,\n    }",
     "conditions": 0,
     "vectors_required": 0,
