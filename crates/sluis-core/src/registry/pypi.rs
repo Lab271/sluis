@@ -151,12 +151,20 @@ pub fn file_target(rest: &str) -> Option<(String, String)> {
     None
 }
 
-/// A distribution file's name and version as its file name gives them: a
-/// wheel (`{name}-{version}(-{build})?-{python}-{abi}-{platform}.whl`, PEP
-/// 427) or an sdist (`{name}-{version}.tar.gz` or `.zip`). Other kinds
-/// (eggs, `.metadata` files until S2) aren't served.
+/// A file's project name and version as its file name gives them: a
+/// distribution's, or for a PEP 658 metadata file (`<distribution>.metadata`)
+/// the distribution's it describes.
 #[mvl::total]
 fn split_file_name(file: &str) -> Option<(&str, &str)> {
+    split_distribution(file.strip_suffix(".metadata").unwrap_or(file))
+}
+
+/// A distribution's name and version as its file name gives them: a wheel
+/// (`{name}-{version}(-{build})?-{python}-{abi}-{platform}.whl`, PEP 427)
+/// or an sdist (`{name}-{version}.tar.gz` or `.zip`). Other kinds (eggs,
+/// `.tar.bz2`) aren't served.
+#[mvl::total]
+fn split_distribution(file: &str) -> Option<(&str, &str)> {
     if let Some(stem) = file.strip_suffix(".whl") {
         let parts: Vec<&str> = stem.split('-').collect();
         return match parts.as_slice() {
@@ -194,8 +202,10 @@ fn files(page: &Value) -> Vec<(&str, &Value)> {
     }
 }
 
-/// `(file name, SHA-256)` for every file a page lists: what layer 3 and the
-/// gate record as the references a file may be served from. Files without a
+/// `(file name, SHA-256)` for every file a page lists, and for its PEP 658
+/// metadata file (`<file>.metadata`, hashed by `core-metadata`, or the older
+/// `data-dist-info-metadata`) where it has one: what layer 3 and the gate
+/// record as the references a file may be served from. Files without a
 /// SHA-256 are skipped; a malformed one fails.
 #[mvl::total]
 pub fn page_hashes(page: &Value) -> Result<Vec<(String, NativeHash)>, HashError> {
@@ -207,6 +217,15 @@ pub fn page_hashes(page: &Value) -> Result<Vec<(String, NativeHash)>, HashError>
             .and_then(Value::as_str);
         if let Some(hex) = sha256 {
             out.push((file.to_string(), NativeHash::Pypi(Sha256::from_hex(hex)?)));
+        }
+        let metadata = ["core-metadata", "data-dist-info-metadata"]
+            .iter()
+            .find_map(|key| entry.get(key)?.get("sha256")?.as_str());
+        if let Some(hex) = metadata {
+            out.push((
+                format!("{file}.metadata"),
+                NativeHash::Pypi(Sha256::from_hex(hex)?),
+            ));
         }
     }
     Ok(out)
@@ -251,9 +270,9 @@ pub fn page_facts(body: &[u8]) -> Vec<(String, Facts)> {
 
 /// A page as sluis serves it: every file URL relative to the page, files
 /// that aren't on [`FILES_HOST`] or aren't a wheel or sdist dropped, and the
-/// keys that would send the client elsewhere removed: `provenance`
-/// (pypi.org/integrity) and, until S2 serves `.metadata` files,
-/// `core-metadata` and `data-dist-info-metadata`. A page that doesn't parse
+/// key that would send the client elsewhere removed: `provenance`
+/// (pypi.org/integrity). `core-metadata` stays: the client fetches the
+/// metadata file next to the distribution, through sluis. A page that doesn't parse
 /// is refused.
 #[mvl::total]
 pub fn rewrite_page(body: &[u8]) -> Result<Vec<u8>, FilterError> {
@@ -310,7 +329,7 @@ fn served_file(entry: Value, package: &str, prefix: &str) -> Option<Value> {
     if !ok {
         return None;
     }
-    let dropped = ["provenance", "core-metadata", "data-dist-info-metadata"];
+    let dropped = ["provenance"];
     Some(Value::Object(
         fields
             .into_iter()

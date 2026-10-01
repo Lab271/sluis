@@ -523,6 +523,27 @@ impl Book {
         }
     }
 
+    /// The artifacts an id names: itself if it names a file, else every
+    /// artifact of its version the book knows (a PyPI version's wheels,
+    /// sdist and their `.metadata` files; cargo's and npm's one).
+    #[mvl::total]
+    pub fn artifacts_of(&self, id: &Id) -> Vec<Id> {
+        if id.3.is_some() {
+            return vec![id.clone()];
+        }
+        let Ok(entries) = self.entries.lock() else {
+            return Vec::new();
+        };
+        let mut ids: Vec<Id> = entries
+            .keys()
+            .filter(|(r, p, v, _)| *r == id.0 && *p == id.1 && *v == id.2)
+            .cloned()
+            .collect();
+        // They share registry, package and version.
+        ids.sort_by(|a, b| a.3.cmp(&b.3));
+        ids
+    }
+
     /// Every trusted record.
     #[mvl::total]
     pub fn records(&self) -> Vec<Record> {

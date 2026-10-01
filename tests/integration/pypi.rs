@@ -4,7 +4,11 @@
 
 use crate::dev::{Spawned, TEST_TOKEN, XdgSandbox, ok, sluis_dev, spawn_dev};
 use crate::harness::{body, dev_against, get};
-use crate::upstream_server::{PYPI_PAGE, PYPI_WHEEL, Scenario, UpstreamServer, fixture};
+use crate::record::{Stack, record_of, sluis, text};
+use crate::upstream_server::{
+    PYPI_METADATA, PYPI_PAGE, PYPI_WHEEL, Scenario, UpstreamServer, fixture,
+};
+use sluis_core::record::State;
 use sluis_core::registry::pypi::PAGE_TYPE;
 use sluis_core::time::format_rfc3339;
 use std::fs;
@@ -130,7 +134,15 @@ fn uv_sync_through_sluis() {
 
     let sync = py.run("uv", &["sync"], &index);
     assert_ok("uv sync", &sync);
-    assert_through_sluis("uv sync", &drain(&log));
+    let cold = drain(&log);
+    assert_through_sluis("uv sync", &cold);
+    // uv resolves from the PEP 658 metadata file, which comes through sluis
+    // too (E5-S2).
+    assert!(
+        cold.iter().any(|l| l.contains(".whl.metadata")),
+        "uv fetched no metadata file through sluis:\n{}",
+        cold.join("\n")
+    );
 
     // ADR-0014: the lockfile records sluis's fixed index URL, never the
     // file host, and never the token.
@@ -265,4 +277,69 @@ fn a_version_younger_than_the_delay_leaves_the_page_with_its_files() {
     // Asked for anyway, the file is held, not served.
     let wheel = get(dev.port, &wheel_path());
     assert_eq!(wheel.status, 403, "{}", body(&wheel));
+}
+
+// == PEP 658 metadata files (E5-S2, #118)
+
+const WHEEL_PURL: &str = "pkg:pypi/iniconfig@2.3.0?file_name=iniconfig-2.3.0-py3-none-any.whl";
+const METADATA_PURL: &str =
+    "pkg:pypi/iniconfig@2.3.0?file_name=iniconfig-2.3.0-py3-none-any.whl.metadata";
+
+fn metadata_path() -> String {
+    format!("/pypi/files{PYPI_METADATA}")
+}
+
+#[test]
+fn a_wheels_metadata_file_comes_through_and_a_tampered_one_is_refused() {
+    let server = UpstreamServer::start();
+    let dev = dev_against(&server, XdgSandbox::new("e5-meta"));
+    let metadata = get(dev.port, &metadata_path());
+    assert_eq!(metadata.status, 200, "{}", body(&metadata));
+    assert_eq!(metadata.body, fixture(PYPI_METADATA));
+
+    let server = UpstreamServer::start();
+    server.set(PYPI_METADATA, Scenario::Tampered);
+    let dev = dev_against(&server, XdgSandbox::new("e5-meta-tamper"));
+    let metadata = get(dev.port, &metadata_path());
+    assert_eq!(metadata.status, 502, "{}", body(&metadata));
+    assert!(
+        body(&metadata).contains("doesn't match its published hash"),
+        "{}",
+        body(&metadata)
+    );
+}
+
+#[test]
+fn every_file_of_a_version_has_its_record_and_a_recall_reaches_them_all() {
+    let stack = Stack::start("e5-records");
+    let proxy = stack.proxy(0);
+    assert_eq!(get(proxy.port, &wheel_path()).status, 200);
+    assert_eq!(get(proxy.port, &metadata_path()).status, 200);
+    for purl in [WHEEL_PURL, METADATA_PURL] {
+        assert_eq!(record_of(&stack.xdg, purl).state, State::Released, "{purl}");
+    }
+    // A second fetch costs the index nothing: the mirror has it.
+    let fetched = stack.upstream.requests(PYPI_WHEEL);
+    assert_eq!(get(stack.proxy(1).port, &wheel_path()).status, 200);
+    assert_eq!(stack.upstream.requests(PYPI_WHEEL), fetched);
+
+    // The version's purl, without a file name, names every file of it.
+    let out = sluis(
+        &stack.xdg,
+        &[
+            "server",
+            "recall",
+            "pkg:pypi/iniconfig@2.3.0",
+            "--reason",
+            "by hand",
+        ],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    for purl in [WHEEL_PURL, METADATA_PURL] {
+        assert_eq!(record_of(&stack.xdg, purl).state, State::Recalled, "{purl}");
+        assert!(text(&out).contains(purl), "{}", text(&out));
+    }
+    let proxy = stack.proxy(2);
+    assert_ne!(get(proxy.port, &wheel_path()).status, 200);
+    assert_ne!(get(proxy.port, &metadata_path()).status, 200);
 }

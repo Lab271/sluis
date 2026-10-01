@@ -77,36 +77,50 @@ fn change(action: &str, args: &[String]) -> Result<(), (String, i32)> {
     })?;
     let id = parse_package_url(purl).ok_or_else(|| {
         (
-            format!("not a package URL sluis knows (pkg:cargo/… or pkg:npm/…): {purl}"),
+            format!("not a package URL sluis knows (pkg:cargo/…, pkg:npm/… or pkg:pypi/…): {purl}"),
             2,
         )
     })?;
     let (book, _) = open_book(true).map_err(|e| (e, 1))?;
-    match book.set_state(&id, state, reason.unwrap_or(default_reason)) {
-        Ok(record) => {
-            println!(
+    // A purl without a file name names its version: every artifact of it.
+    let ids = book.artifacts_of(&id);
+    if ids.is_empty() {
+        return Err((
+            format!(
+                "the server has no record of {purl}; an artifact is recorded when it is first fetched"
+            ),
+            1,
+        ));
+    }
+    for id in &ids {
+        match book.set_state(id, state, reason.unwrap_or(default_reason)) {
+            Ok(record) => println!(
                 "{} is now {} (revision {}): {}",
                 record.purl(),
                 record.state.name(),
                 record.revision,
                 record.reason
-            );
-            Ok(())
+            ),
+            Err(ChangeError::Unknown) => {
+                return Err((
+                    format!(
+                        "the server has no record of {purl}; an artifact is recorded when it is first fetched"
+                    ),
+                    1,
+                ));
+            }
+            Err(ChangeError::NoBytes) => {
+                return Err((
+                    format!(
+                        "{purl} was refused and no bytes were kept; it is released when it is fetched again and verifies"
+                    ),
+                    1,
+                ));
+            }
+            Err(ChangeError::Io(e)) => return Err((format!("cannot write the record: {e}"), 1)),
         }
-        Err(ChangeError::Unknown) => Err((
-            format!(
-                "the server has no record of {purl}; an artifact is recorded when it is first fetched"
-            ),
-            1,
-        )),
-        Err(ChangeError::NoBytes) => Err((
-            format!(
-                "{purl} was refused and no bytes were kept; it is released when it is fetched again and verifies"
-            ),
-            1,
-        )),
-        Err(ChangeError::Io(e)) => Err((format!("cannot write the record: {e}"), 1)),
     }
+    Ok(())
 }
 
 /// Check every stored artifact against the advisory data now, and recall

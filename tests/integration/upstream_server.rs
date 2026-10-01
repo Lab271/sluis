@@ -31,10 +31,12 @@ pub const PYPI_PAGE: &str = "/simple/iniconfig/";
 /// The iniconfig 2.3.0 wheel, at its path on the files host (which a
 /// non-default `pypi=` origin serves too).
 pub const PYPI_WHEEL: &str = "/packages/cb/b1/3846dd7f199d53cb17f49cba7e651e9ce294d8497c8c150530ed11865bb8/iniconfig-2.3.0-py3-none-any.whl";
+/// The wheel's PEP 658 metadata file, next to it.
+pub const PYPI_METADATA: &str = "/packages/cb/b1/3846dd7f199d53cb17f49cba7e651e9ce294d8497c8c150530ed11865bb8/iniconfig-2.3.0-py3-none-any.whl.metadata";
 
 /// Each fixture: its path, content type and the real bytes, whose hashes are
 /// the ones in the committed index line and packument.
-const FIXTURES: [(&str, &str, &[u8]); 6] = [
+const FIXTURES: [(&str, &str, &[u8]); 7] = [
     (
         CARGO_INDEX,
         "text/plain",
@@ -64,6 +66,11 @@ const FIXTURES: [(&str, &str, &[u8]); 6] = [
         PYPI_WHEEL,
         "application/octet-stream",
         include_bytes!("../fixtures/registry/pypi/iniconfig-2.3.0-py3-none-any.whl"),
+    ),
+    (
+        PYPI_METADATA,
+        "application/octet-stream",
+        include_bytes!("../fixtures/registry/pypi/iniconfig-2.3.0-py3-none-any.whl.metadata"),
     ),
 ];
 
