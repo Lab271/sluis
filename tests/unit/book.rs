@@ -24,7 +24,12 @@ fn ok<T, E: std::fmt::Debug>(r: Result<T, E>) -> T {
 }
 
 fn id(version: &str) -> Id {
-    (Registry::Cargo, "cfg-if".to_string(), version.to_string())
+    (
+        Registry::Cargo,
+        "cfg-if".to_string(),
+        version.to_string(),
+        None,
+    )
 }
 
 fn draft(version: &str, state: State, blob: Option<&[u8]>) -> Draft {

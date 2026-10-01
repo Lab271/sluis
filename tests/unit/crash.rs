@@ -33,7 +33,12 @@ fn crash_child_writer() {
         Ok(b) => b,
         Err(e) => unreachable!("{e}"),
     };
-    let id = (Registry::Cargo, "cfg-if".to_string(), "1.0.0".to_string());
+    let id = (
+        Registry::Cargo,
+        "cfg-if".to_string(),
+        "1.0.0".to_string(),
+        None,
+    );
     let base = sample();
     for round in 0u64.. {
         // Alternating states and growing reasons, so files differ in length

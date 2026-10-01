@@ -74,6 +74,10 @@ pub struct Record {
     /// The package name (`cfg-if`, `@scope/name`).
     pub package: String,
     pub version: String,
+    /// The artifact's file name, for registries with several artifacts per
+    /// version (PyPI's wheels and sdist); none for cargo and npm, whose one
+    /// artifact per version the version names.
+    pub file: Option<String>,
     /// sluis's SHA-256 of the bytes; `None` for an artifact whose bytes were
     /// refused and not kept.
     pub sluis_sha256: Option<Sha256>,
@@ -107,18 +111,69 @@ pub fn package_url(registry: Registry, package: &str, version: &str) -> String {
     format!("pkg:{}/{package}@{version}", registry.name())
 }
 
-/// The artifact a package URL names: the inverse of [`package_url`], for the
-/// cargo and npm URLs sluis writes.
+/// [`package_url`] for one artifact of a version: with the `file_name`
+/// qualifier when the version has several (`…@1.0?file_name=x-1.0.tar.gz`).
 #[mvl::total]
-pub fn parse_package_url(text: &str) -> Option<(Registry, String, String)> {
+pub fn artifact_url(
+    registry: Registry,
+    package: &str,
+    version: &str,
+    file: Option<&str>,
+) -> String {
+    let base = package_url(registry, package, version);
+    match file {
+        Some(file) => format!("{base}?file_name={}", encode_qualifier(file)),
+        None => base,
+    }
+}
+
+/// A qualifier value as a purl writes it: anything but letters, digits and
+/// `.-_` percent-encoded.
+#[mvl::total]
+fn encode_qualifier(value: &str) -> String {
+    value
+        .bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'.' | b'-' | b'_' => (b as char).to_string(),
+            other => format!("%{other:02X}"),
+        })
+        .collect()
+}
+
+/// The inverse of [`encode_qualifier`]; none for a malformed escape.
+#[mvl::total]
+fn decode_qualifier(value: &str) -> Option<String> {
+    let mut parts = value.split('%');
+    let mut out: Vec<u8> = parts.next()?.as_bytes().to_vec();
+    for part in parts {
+        out.push(u8::from_str_radix(part.get(..2)?, 16).ok()?);
+        out.extend_from_slice(part.get(2..)?.as_bytes());
+    }
+    String::from_utf8(out).ok()
+}
+
+/// The artifact a package URL names: the inverse of [`artifact_url`], for
+/// the URLs sluis writes. Only the `file_name` qualifier is understood.
+#[mvl::total]
+pub fn parse_package_url(text: &str) -> Option<(Registry, String, String, Option<String>)> {
     let rest = text.strip_prefix("pkg:")?;
+    let (rest, file) = match rest.split_once('?') {
+        Some((rest, qualifiers)) => {
+            let value = qualifiers.strip_prefix("file_name=")?;
+            (
+                rest,
+                Some(decode_qualifier(value).filter(|f| !f.is_empty())?),
+            )
+        }
+        None => (rest, None),
+    };
     let (registry, rest) = rest.split_once('/')?;
     let registry = Registry::from_name(registry)?;
     // The version follows the last `@` that isn't a scope's (`%40`).
     let (package, version) = rest.rsplit_once('@')?;
     let package = package.replace("%40", "@");
     let valid = ![package.is_empty(), version.is_empty()].contains(&true);
-    valid.then(|| (registry, package, version.to_string()))
+    valid.then(|| (registry, package, version.to_string(), file))
 }
 
 /// Why a document isn't a trusted record.
@@ -142,10 +197,26 @@ impl Record {
         self.reason.starts_with(BY_POLICY)
     }
 
+    /// The book's identity of this record's artifact.
+    #[mvl::total]
+    pub fn id(&self) -> crate::book::Id {
+        (
+            self.registry,
+            self.package.clone(),
+            self.version.clone(),
+            self.file.clone(),
+        )
+    }
+
     /// The purl of this record's artifact.
     #[mvl::total]
     pub fn purl(&self) -> String {
-        package_url(self.registry, &self.package, &self.version)
+        artifact_url(
+            self.registry,
+            &self.package,
+            &self.version,
+            self.file.as_deref(),
+        )
     }
 
     /// The signed document as text: the CycloneDX JSON, then the signature.
@@ -182,6 +253,9 @@ impl Record {
         ];
         if let Some(published) = self.published_at {
             properties.push(property("published", format_rfc3339(published)));
+        }
+        if let Some(file) = &self.file {
+            properties.push(property("file", file.clone()));
         }
         let purl = self.purl();
         let vulnerabilities: Vec<Value> = self
@@ -367,6 +441,7 @@ impl Record {
             version: field("version")
                 .ok_or_else(|| bad("no version"))?
                 .to_string(),
+            file: property("file").map(str::to_string),
             sluis_sha256,
             native: property("native-hash")
                 .and_then(NativeHash::from_description)

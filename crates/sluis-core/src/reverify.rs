@@ -67,11 +67,7 @@ pub fn run(book: &Book, rate_bytes_per_sec: u64) -> io::Result<Report> {
         let (State::Released, Some(expected)) = (record.state, record.sluis_sha256.clone()) else {
             continue;
         };
-        let id = (
-            record.registry,
-            record.package.clone(),
-            record.version.clone(),
-        );
+        let id = record.id();
         // A change made by an administrator while this ran.
         book.refresh(std::slice::from_ref(&id));
         if book.record(&id).map(|r| r.state) != Some(State::Released) {

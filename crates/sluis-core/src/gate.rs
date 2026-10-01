@@ -255,7 +255,7 @@ impl Gate {
         let answers = versions
             .into_iter()
             .map(|version| {
-                let id = (registry, package.clone(), version.clone());
+                let id = (registry, package.clone(), version.clone(), None);
                 self.book.refresh(std::slice::from_ref(&id));
                 let fields = match self.book.standing(&id) {
                     Some(Standing::Trusted(record)) => vec![
@@ -820,7 +820,7 @@ impl Gate {
         let mut refused = Vec::new();
         let mut until: Option<i64> = None;
         for ((version, facts), advisories) in versions.into_iter().zip(advisories) {
-            let id = (registry, package.to_string(), version.clone());
+            let id = (registry, package.to_string(), version.clone(), None);
             let candidate = Candidate {
                 registry,
                 package: package.to_string(),

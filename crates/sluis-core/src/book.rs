@@ -22,7 +22,7 @@ use crate::keys::ServerKey;
 use crate::logs::JsonlLog;
 use crate::mirror::Mirror;
 use crate::model::NativeHash;
-use crate::record::{ReadError, Record, State, package_url};
+use crate::record::{ReadError, Record, State, artifact_url};
 use crate::registry::Registry;
 use crate::verified::ReleasePermit;
 use std::collections::{HashMap, HashSet};
@@ -31,8 +31,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-/// An artifact: registry, package and version.
-pub type Id = (Registry, String, String);
+/// An artifact: registry, package, version, and the file name where a
+/// version has several artifacts (PyPI; see [`Record::file`]).
+pub type Id = (Registry, String, String, Option<String>);
 
 /// What the book knows of one artifact.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -208,7 +209,7 @@ impl Book {
 
     #[mvl::total]
     fn quarantine_path(&self, id: &Id) -> PathBuf {
-        let name = Sha256::of(package_url(id.0, &id.1, &id.2).as_bytes());
+        let name = Sha256::of(artifact_url(id.0, &id.1, &id.2, id.3.as_deref()).as_bytes());
         quarantine_dir(&self.mirror).join(format!("{}.cdx.json", name.hex()))
     }
 
@@ -231,7 +232,7 @@ impl Book {
                     };
                     // Name the artifact from the untrusted text, only to hold it.
                     if let Ok(named) = Record::from_unverified_json(&text) {
-                        let id = (named.registry, named.package, named.version);
+                        let id = named.id();
                         if let Ok(mut entries) = self.entries.lock() {
                             entries.insert(
                                 id,
@@ -266,11 +267,7 @@ impl Book {
     #[mvl::partial]
     #[mvl::effect(Fs)]
     fn adopt(&self, record: Record, path: PathBuf) {
-        let id = (
-            record.registry,
-            record.package.clone(),
-            record.version.clone(),
-        );
+        let id = record.id();
         let Ok(mut entries) = self.entries.lock() else {
             return;
         };
@@ -397,7 +394,7 @@ impl Book {
         let ids: Vec<Id> = match self.entries.lock() {
             Ok(entries) => entries
                 .keys()
-                .filter(|(r, p, _)| *r == registry && p == package)
+                .filter(|(r, p, _, _)| *r == registry && p == package)
                 .cloned()
                 .collect(),
             Err(_) => return,
@@ -552,14 +549,14 @@ impl Book {
         };
         let mut held: Vec<String> = entries
             .iter()
-            .filter(|((r, p, _), _)| *r == registry && p == package)
+            .filter(|((r, p, _, _), _)| *r == registry && p == package)
             .filter(|(_, entry)| match &entry.standing {
                 Standing::Trusted(record) => {
                     ![record.state == State::Released, record.by_policy()].contains(&true)
                 }
                 Standing::Untrusted(_) => true,
             })
-            .map(|((_, _, version), _)| version.clone())
+            .map(|((_, _, version, _), _)| version.clone())
             .collect();
         held.sort();
         held
@@ -628,6 +625,7 @@ impl Book {
             registry: id.0,
             package: id.1.clone(),
             version: id.2.clone(),
+            file: id.3.clone(),
             sluis_sha256: draft.sluis_sha256,
             native: draft.native,
             upstream_url: draft.upstream_url,

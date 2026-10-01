@@ -4,6 +4,7 @@
 //! hasn't seen it. The records live in memory only, so nothing restored from
 //! disk can forge them.
 
+use crate::book::Id;
 use crate::fsutil::{read_string_if_present, write_atomic};
 use crate::json;
 use crate::model::NativeHash;
@@ -63,18 +64,21 @@ pub fn package_name(registry: Registry, rest: &str) -> Option<String> {
 /// The artifact's registry, package and version: cargo's version, or the
 /// version in an npm tarball's file name. The inverse is [`artifact_name`].
 #[mvl::total]
-pub fn artifact_id(key: &ArtifactKey) -> Option<(Registry, String, String)> {
+pub fn artifact_id(key: &ArtifactKey) -> Option<Id> {
     let version = match key.registry {
         Registry::Cargo => Some(key.artifact.clone()),
         Registry::Npm => npm::tarball_version(&key.package, &key.artifact),
     }?;
-    Some((key.registry, key.package.clone(), version))
+    Some((key.registry, key.package.clone(), version, None))
 }
 
 /// The artifact part of a key for a package version: the inverse of
 /// [`artifact_id`].
 #[mvl::total]
-pub fn artifact_name(id: &(Registry, String, String)) -> String {
+pub fn artifact_name(id: &Id) -> String {
+    if let Some(file) = &id.3 {
+        return file.clone();
+    }
     match id.0 {
         Registry::Cargo => id.2.clone(),
         Registry::Npm => npm::tarball_file(&id.1, &id.2),

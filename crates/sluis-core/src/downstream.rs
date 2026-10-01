@@ -473,7 +473,7 @@ impl Downstream {
     #[mvl::partial]
     fn withdrawn(&self, registry: Registry, key: &ArtifactKey) -> Option<Response> {
         let id = artifact_id(key)?;
-        let purl = crate::record::package_url(id.0, &id.1, &id.2);
+        let purl = crate::record::artifact_url(id.0, &id.1, &id.2, id.3.as_deref());
         let (sequence, withdrawn) = self.follower.as_ref()?.withdrawn(&purl)?;
         Some(
             Refusal::withheld(
