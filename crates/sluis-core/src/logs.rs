@@ -62,8 +62,9 @@ pub struct JsonlLog {
 #[derive(Debug)]
 struct Open {
     file: File,
-    /// The day (days since the epoch) of this file's content.
-    day: i64,
+    /// The day (days since the epoch) of this file's content; none while
+    /// the file is empty, so its first line dates it.
+    day: Option<i64>,
     last_sync: Instant,
     unsynced: bool,
 }
@@ -126,9 +127,10 @@ impl JsonlLog {
             .lock()
             .map_err(|_| io::Error::other("the log's lock is poisoned"))?;
         let today = now.div_euclid(SECONDS_PER_DAY);
-        if today > open.day {
-            self.rotate(&mut open, today)?;
+        if let Some(day) = open.day.filter(|day| today > *day) {
+            self.rotate(&mut open, day, today)?;
         }
+        open.day.get_or_insert(today);
         open.file.write_all(text.as_bytes())?;
         open.unsynced = true;
         let due = match self.policy {
@@ -162,9 +164,9 @@ impl JsonlLog {
     /// Rename the live file for its day and start a new one.
     #[mvl::partial]
     #[mvl::effect(Fs)]
-    fn rotate(&self, open: &mut Open, today: i64) -> io::Result<()> {
+    fn rotate(&self, open: &mut Open, day: i64, today: i64) -> io::Result<()> {
         open.file.sync_all()?;
-        let date = format_rfc3339(open.day.saturating_mul(SECONDS_PER_DAY));
+        let date = format_rfc3339(day.saturating_mul(SECONDS_PER_DAY));
         let date = date.get(..10).unwrap_or("unknown");
         let mut target = self.dir.join(format!("{}-{date}.jsonl", self.name));
         // A restart on the same day can rotate twice; never overwrite.
@@ -231,8 +233,8 @@ fn path_of(dir: &Path, name: &str) -> PathBuf {
 }
 
 /// Open `path` for appending, cutting off a last line that has no newline,
-/// and note which day the file's content belongs to: its last modification,
-/// or `now` for a new file.
+/// and note which day the file's content belongs to: its last modification
+/// (`now` if the filesystem doesn't say), or none for an empty file.
 #[mvl::partial]
 #[mvl::effect(Fs)]
 fn open_file(path: &Path, now: i64) -> io::Result<Open> {
@@ -255,15 +257,11 @@ fn open_file(path: &Path, now: i64) -> io::Result<Open> {
     let len = file.metadata()?.len();
     cut_torn_tail(&mut file, len)?;
     // Whatever is in the file belongs to the day it was last written; an
-    // empty file starts today.
-    let dated = if file.metadata()?.len() == 0 {
-        now
-    } else {
-        modified
-    };
+    // empty file belongs to no day until its first line.
+    let day = (file.metadata()?.len() > 0).then(|| modified.div_euclid(SECONDS_PER_DAY));
     Ok(Open {
         file,
-        day: dated.div_euclid(SECONDS_PER_DAY),
+        day,
         last_sync: Instant::now(),
         unsynced: false,
     })
