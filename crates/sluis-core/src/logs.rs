@@ -62,8 +62,8 @@ pub struct JsonlLog {
 #[derive(Debug)]
 struct Open {
     file: File,
-    /// The day (days since the epoch) of this file's content; none while
-    /// the file is empty, so its first line dates it.
+    /// The day (days since the epoch) of this file's content; `None` while
+    /// the file is empty, until the first entry dates it.
     day: Option<i64>,
     last_sync: Instant,
     unsynced: bool,
@@ -75,7 +75,16 @@ impl JsonlLog {
     #[mvl::partial]
     #[mvl::effect(Fs, Clock)]
     pub fn open(dir: &Path, name: &str, policy: SyncPolicy) -> io::Result<JsonlLog> {
-        let open = open_file(&path_of(dir, name), now_unix())?;
+        JsonlLog::open_at(dir, name, policy, now_unix())
+    }
+
+    /// [`JsonlLog::open`], with `now` for the clock: it dates existing content
+    /// whose modification time cannot be read. An empty file takes the day of
+    /// its first entry either way.
+    #[mvl::partial]
+    #[mvl::effect(Fs)]
+    pub fn open_at(dir: &Path, name: &str, policy: SyncPolicy, now: i64) -> io::Result<JsonlLog> {
+        let open = open_file(&path_of(dir, name), now)?;
         Ok(JsonlLog {
             dir: dir.to_path_buf(),
             name: name.to_string(),
@@ -127,10 +136,11 @@ impl JsonlLog {
             .lock()
             .map_err(|_| io::Error::other("the log's lock is poisoned"))?;
         let today = now.div_euclid(SECONDS_PER_DAY);
-        if let Some(day) = open.day.filter(|day| today > *day) {
-            self.rotate(&mut open, day, today)?;
+        match open.day {
+            Some(day) if today > day => self.rotate(&mut open, day, today)?,
+            Some(_) => {}
+            None => open.day = Some(today),
         }
-        open.day.get_or_insert(today);
         open.file.write_all(text.as_bytes())?;
         open.unsynced = true;
         let due = match self.policy {
@@ -181,6 +191,7 @@ impl JsonlLog {
         fs::rename(self.path(), &target)?;
         File::open(&self.dir)?.sync_all()?;
         *open = open_file(&self.path(), today.saturating_mul(SECONDS_PER_DAY))?;
+        open.day = Some(today);
         if let Some(days) = self.retention_days {
             // A failure to prune leaves old files, nothing worse.
             match self.prune(days, today.saturating_mul(SECONDS_PER_DAY)) {
@@ -233,8 +244,8 @@ fn path_of(dir: &Path, name: &str) -> PathBuf {
 }
 
 /// Open `path` for appending, cutting off a last line that has no newline,
-/// and note which day the file's content belongs to: its last modification
-/// (`now` if the filesystem doesn't say), or none for an empty file.
+/// and note which day the file's content belongs to: its last modification,
+/// or none yet for an empty file.
 #[mvl::partial]
 #[mvl::effect(Fs)]
 fn open_file(path: &Path, now: i64) -> io::Result<Open> {
@@ -257,8 +268,12 @@ fn open_file(path: &Path, now: i64) -> io::Result<Open> {
     let len = file.metadata()?.len();
     cut_torn_tail(&mut file, len)?;
     // Whatever is in the file belongs to the day it was last written; an
-    // empty file belongs to no day until its first line.
-    let day = (file.metadata()?.len() > 0).then(|| modified.div_euclid(SECONDS_PER_DAY));
+    // empty file belongs to the day of its first entry, not the clock's.
+    let day = if file.metadata()?.len() == 0 {
+        None
+    } else {
+        Some(modified.div_euclid(SECONDS_PER_DAY))
+    };
     Ok(Open {
         file,
         day,

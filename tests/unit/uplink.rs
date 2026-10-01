@@ -176,7 +176,12 @@ fn after_a_rotation_the_upload_finishes_the_old_file_then_the_new_one() {
     let server = TempDir::new("uplink-rotate-server");
     let (addr, plane) = control_plane(server.path().to_path_buf());
     let dir = TempDir::new("uplink-rotate-client");
-    let log = ok(JsonlLog::open(dir.path(), "served", SyncPolicy::Every));
+    let log = ok(JsonlLog::open_at(
+        dir.path(),
+        "served",
+        SyncPolicy::Every,
+        START,
+    ));
     let mut uplink = ok(Uplink::open(dir.path(), addr, "token".to_string()));
 
     for n in 0..3 {
