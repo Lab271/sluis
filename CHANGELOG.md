@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-10-01
+
+### Added
+
+- **Python, wave A (E5, #127): uv and pip work through sluis.**
+  - `sluis setup` configures uv (`uv.toml`: `index-url`, `python-downloads =
+    "never"`) and pip (`pip.conf`: `[global] index-url`,
+    `disable-pip-version-check`), with the token as the password of the
+    index URL, user-only, and `--undo` restoring both byte for byte. Each
+    file is written where the tool reads it: `UV_CONFIG_FILE` and
+    `PIP_CONFIG_FILE` if set, and on macOS pip's `$HOME/.config/pip`. A
+    `--port` other than 7271 warns that `uv.lock` records it (#123).
+  - PEP 658 metadata files: a wheel's `.metadata` is verified against the
+    page's `core-metadata` hash, kept with its own signed record and gated
+    with its version, so uv resolves from it through sluis instead of
+    downloading wheels. `sluis server recall`, `block` and `release` on a
+    purl without `file_name` apply to every file of the version (#118).
+  - Real `uv sync`, `uv sync --frozen`, `pip install` and `pip install
+    --require-hashes` run through sluis in the test suite, in both
+    topologies, with HTTPS anywhere else refused: `uv.lock` records sluis's
+    address and never the token. CI installs uv for them (#132).
+
 ## [0.8.0] - 2026-10-01
 
 ### Added
