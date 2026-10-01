@@ -310,10 +310,10 @@ fn a_stalled_upstream_fails_within_the_timeout() {
 
 #[test]
 fn an_unreachable_upstream_fails_to_connect() {
-    // Bind and drop, so the port is very likely closed.
-    let port = ok(ok(TcpListener::bind("127.0.0.1:0")).local_addr()).port();
+    // Nothing listens on port 1. A port bound and dropped here could be taken
+    // by a parallel test in between, which then resets the connection.
     let tls = ok(TlsClient::with_mozilla_roots());
-    let result = fetch(&tls, "127.0.0.1", port, "/", &[], &Limits::standard());
+    let result = fetch(&tls, "127.0.0.1", 1, "/", &[], &Limits::standard());
     assert!(
         matches!(result, Err(FetchError::Connect(_))),
         "got {result:?}"
