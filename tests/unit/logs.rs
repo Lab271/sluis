@@ -148,6 +148,23 @@ fn a_new_day_rotates_the_file_by_rename() {
 }
 
 #[test]
+fn a_new_file_belongs_to_the_day_of_its_first_entry_not_the_clock() {
+    let dir = TempDir::new("logs-first-entry");
+    let log = ok(JsonlLog::open(dir.path(), "served", SyncPolicy::Every));
+    // 2100-01-01: a later day than the clock's when the log was opened, and
+    // still nothing to rotate, because the file was empty.
+    let later = 4_102_444_800;
+    ok(log.append_at(later + 5, entry(1)));
+    ok(log.append_at(later + DAY + 5, entry(2)));
+    let names: Vec<String> = ok(fs::read_dir(dir.path()))
+        .map(|e| ok(e).file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with("served-"))
+        .collect();
+    assert_eq!(names, vec!["served-2100-01-01.jsonl".to_string()]);
+    assert_eq!(ok(fs::read_to_string(log.path())).lines().count(), 1);
+}
+
+#[test]
 fn rotating_twice_for_one_day_never_overwrites() {
     let dir = TempDir::new("logs-rotate-twice");
     let day = |n: i64| START + n * DAY + 10;

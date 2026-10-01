@@ -62,8 +62,9 @@ pub struct JsonlLog {
 #[derive(Debug)]
 struct Open {
     file: File,
-    /// The day (days since the epoch) of this file's content.
-    day: i64,
+    /// The day (days since the epoch) of this file's content; `None` while
+    /// the file is empty, until the first entry dates it.
+    day: Option<i64>,
     last_sync: Instant,
     unsynced: bool,
 }
@@ -126,8 +127,10 @@ impl JsonlLog {
             .lock()
             .map_err(|_| io::Error::other("the log's lock is poisoned"))?;
         let today = now.div_euclid(SECONDS_PER_DAY);
-        if today > open.day {
-            self.rotate(&mut open, today)?;
+        match open.day {
+            Some(day) if today > day => self.rotate(&mut open, day, today)?,
+            Some(_) => {}
+            None => open.day = Some(today),
         }
         open.file.write_all(text.as_bytes())?;
         open.unsynced = true;
@@ -162,9 +165,9 @@ impl JsonlLog {
     /// Rename the live file for its day and start a new one.
     #[mvl::partial]
     #[mvl::effect(Fs)]
-    fn rotate(&self, open: &mut Open, today: i64) -> io::Result<()> {
+    fn rotate(&self, open: &mut Open, day: i64, today: i64) -> io::Result<()> {
         open.file.sync_all()?;
-        let date = format_rfc3339(open.day.saturating_mul(SECONDS_PER_DAY));
+        let date = format_rfc3339(day.saturating_mul(SECONDS_PER_DAY));
         let date = date.get(..10).unwrap_or("unknown");
         let mut target = self.dir.join(format!("{}-{date}.jsonl", self.name));
         // A restart on the same day can rotate twice; never overwrite.
@@ -179,6 +182,7 @@ impl JsonlLog {
         fs::rename(self.path(), &target)?;
         File::open(&self.dir)?.sync_all()?;
         *open = open_file(&self.path(), today.saturating_mul(SECONDS_PER_DAY))?;
+        open.day = Some(today);
         if let Some(days) = self.retention_days {
             // A failure to prune leaves old files, nothing worse.
             match self.prune(days, today.saturating_mul(SECONDS_PER_DAY)) {
@@ -232,7 +236,7 @@ fn path_of(dir: &Path, name: &str) -> PathBuf {
 
 /// Open `path` for appending, cutting off a last line that has no newline,
 /// and note which day the file's content belongs to: its last modification,
-/// or `now` for a new file.
+/// or none yet for an empty file.
 #[mvl::partial]
 #[mvl::effect(Fs)]
 fn open_file(path: &Path, now: i64) -> io::Result<Open> {
@@ -255,15 +259,15 @@ fn open_file(path: &Path, now: i64) -> io::Result<Open> {
     let len = file.metadata()?.len();
     cut_torn_tail(&mut file, len)?;
     // Whatever is in the file belongs to the day it was last written; an
-    // empty file starts today.
-    let dated = if file.metadata()?.len() == 0 {
-        now
+    // empty file belongs to the day of its first entry, not the clock's.
+    let day = if file.metadata()?.len() == 0 {
+        None
     } else {
-        modified
+        Some(modified.div_euclid(SECONDS_PER_DAY))
     };
     Ok(Open {
         file,
-        day: dated.div_euclid(SECONDS_PER_DAY),
+        day,
         last_sync: Instant::now(),
         unsynced: false,
     })
