@@ -403,6 +403,16 @@ pub fn valid_namespace(namespace: &str) -> bool {
     !namespace.contains('/')
 }
 
+/// A crate name as a path segment names it: letters, digits, `-` and `_`,
+/// lower-cased; none if it can't be one.
+#[mvl::total]
+pub fn crate_name(name: &str) -> Option<String> {
+    let valid = name
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'));
+    (valid && !name.is_empty()).then(|| name.to_ascii_lowercase())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

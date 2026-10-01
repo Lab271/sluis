@@ -183,15 +183,20 @@ fn prefetch_one(
             entry.name
         )
     })?;
-    if registry == Registry::Cargo {
-        // The index file cargo will ask for offline.
-        let key = artifact_key(registry, &rest)
-            .ok_or_else(|| format!("{} {} is not a cargo artifact", entry.name, entry.version))?;
-        get(
-            port,
-            token,
-            &format!("/{}{}", registry.name(), metadata_path(&key)),
-        )?;
+    match registry {
+        Registry::Cargo => {
+            // The index file cargo will ask for offline.
+            let key = artifact_key(registry, &rest).ok_or_else(|| {
+                format!("{} {} is not a cargo artifact", entry.name, entry.version)
+            })?;
+            get(
+                port,
+                token,
+                &format!("/{}{}", registry.name(), metadata_path(&key)),
+            )?;
+        }
+        // npm ci reads nothing but the lockfile and the tarballs.
+        Registry::Npm => {}
     }
     let artifact_path = format!("/{}{rest}", registry.name());
     let body = get(port, token, &artifact_path)?;

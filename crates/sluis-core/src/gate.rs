@@ -179,18 +179,14 @@ impl Gate {
             .filter(|v| !v.is_empty())
             .map(str::to_string)
             .collect();
-        let package = match target.split_once('/') {
-            Some(("npm", name)) => {
-                npm::packument_name(&format!("/{name}")).map(|n| (Registry::Npm, n))
-            }
-            Some(("cargo", name)) => {
-                let valid = name
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'));
-                (valid && !name.is_empty()).then(|| (Registry::Cargo, name.to_ascii_lowercase()))
-            }
-            _ => None,
-        };
+        let package = target.split_once('/').and_then(|(registry, name)| {
+            let registry = Registry::from_name(registry)?;
+            let package = match registry {
+                Registry::Cargo => cargo::crate_name(name),
+                Registry::Npm => npm::packument_name(&format!("/{name}")),
+            }?;
+            Some((registry, package))
+        });
         let Some((registry, package)) = package else {
             return Refusal::not_found(format!(
                 "sluis gate: {}{target} names no package\n",
