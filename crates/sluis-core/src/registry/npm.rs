@@ -383,6 +383,38 @@ fn highest_below(versions: &[String], limit: &str) -> Option<String> {
     best(false).or_else(|| best(true))
 }
 
+/// Whether two names are the same package: npm names are exact.
+#[mvl::total]
+pub fn same_name(a: &str, b: &str) -> bool {
+    a == b
+}
+
+/// The scope of a scoped name, `@scope` for `@scope/name`.
+#[mvl::total]
+pub fn scope(name: &str) -> Option<&str> {
+    name.split_once('/')
+        .map(|(scope, _)| scope)
+        .filter(|scope| scope.starts_with('@'))
+}
+
+/// Whether `name` is in an internal `namespace`, which for npm is a scope.
+#[mvl::total]
+pub fn in_namespace(namespace: &str, name: &str) -> bool {
+    scope(name) == Some(namespace)
+}
+
+/// Whether `namespace` can be an internal namespace: a scope, `@` and a
+/// name, no `/`.
+#[mvl::total]
+pub fn valid_namespace(namespace: &str) -> bool {
+    ![
+        namespace.starts_with('@'),
+        namespace.len() > 1,
+        !namespace.contains('/'),
+    ]
+    .contains(&false)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

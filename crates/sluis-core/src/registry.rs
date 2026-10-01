@@ -45,4 +45,54 @@ impl Registry {
             Registry::Npm => npm::NAME,
         }
     }
+
+    /// Whether two names are the same package in this registry.
+    #[mvl::total]
+    pub fn same_package(self, a: &str, b: &str) -> bool {
+        match self {
+            Registry::Cargo => cargo::same_name(a, b),
+            Registry::Npm => npm::same_name(a, b),
+        }
+    }
+
+    /// A name's scope, for registries that have them (npm's `@scope`).
+    #[mvl::total]
+    pub fn scope_of(self, name: &str) -> Option<&str> {
+        match self {
+            Registry::Cargo => None,
+            Registry::Npm => npm::scope(name),
+        }
+    }
+
+    /// Whether `name` is in an internal `namespace` (spec 002, Req 20).
+    #[mvl::total]
+    pub fn namespace_holds(self, namespace: &str, name: &str) -> bool {
+        match self {
+            Registry::Cargo => cargo::in_namespace(namespace, name),
+            Registry::Npm => npm::in_namespace(namespace, name),
+        }
+    }
+
+    /// Whether `namespace` is a well-formed internal namespace.
+    #[mvl::total]
+    pub fn namespace_is_valid(self, namespace: &str) -> bool {
+        match self {
+            Registry::Cargo => cargo::valid_namespace(namespace),
+            Registry::Npm => npm::valid_namespace(namespace),
+        }
+    }
+
+    /// The registries' short names for a message: `` `cargo` or `npm` ``.
+    #[mvl::total]
+    pub fn names() -> String {
+        let quoted: Vec<String> = Registry::ALL
+            .iter()
+            .map(|r| format!("`{}`", r.name()))
+            .collect();
+        match quoted.split_last() {
+            Some((last, [])) => last.clone(),
+            Some((last, rest)) => format!("{} or {last}", rest.join(", ")),
+            None => String::new(),
+        }
+    }
 }

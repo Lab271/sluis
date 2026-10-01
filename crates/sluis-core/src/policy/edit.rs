@@ -4,7 +4,7 @@
 //! wrote it. Every result is parsed again before it is returned: an edit
 //! never produces a file the server would refuse.
 
-use crate::policy::{Exclusion, parse, same_name};
+use crate::policy::{Exclusion, parse};
 use crate::registry::Registry;
 use crate::toml;
 
@@ -120,7 +120,7 @@ pub fn remove_exclusion(
 fn same_exclusion(e: &Exclusion, registry: Registry, name: &str, versions: Option<&str>) -> bool {
     ![
         e.registry == registry,
-        same_name(registry, &e.name, name),
+        registry.same_package(&e.name, name),
         e.versions.as_deref() == versions,
     ]
     .contains(&false)

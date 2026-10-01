@@ -55,11 +55,7 @@ pub fn lookalike(registry: Registry, name: &str) -> Option<Lookalike> {
 #[mvl::total]
 pub fn lookalike_in(list: &[&str], registry: Registry, name: &str) -> Option<Lookalike> {
     let wanted = normalise(name);
-    let same = |a: &str| match registry {
-        // crates.io treats `-` and `_`, and case, as the same crate.
-        Registry::Cargo => normalise(a) == wanted,
-        Registry::Npm => a == name,
-    };
+    let same = |a: &str| registry.same_package(a, name);
     if [
         list.iter().any(|p| same(p)),
         wanted.chars().count() < MIN_LEN,
@@ -98,15 +94,9 @@ fn ignored(registry: Registry, name: &str, popular: &str, ours: &str, theirs: &s
             .filter(|c| !c.is_ascii_digit())
             .collect::<String>()
     };
-    let scope = |s: &str| {
-        s.strip_prefix('@')
-            .and_then(|r| r.split_once('/'))
-            .map(|(s, _)| s.to_string())
-    };
-    let same_scope = match registry {
-        Registry::Npm => scope(name).is_some_and(|s| scope(popular).as_ref() == Some(&s)),
-        Registry::Cargo => false,
-    };
+    let same_scope = registry
+        .scope_of(name)
+        .is_some_and(|s| registry.scope_of(popular) == Some(s));
     let digits_only = ![ours != theirs, letters(ours) == letters(theirs)].contains(&false);
     [digits_only, same_scope].contains(&true)
 }

@@ -369,6 +369,40 @@ pub fn filter_index(body: &[u8], held: &[String]) -> Result<Vec<u8>, FilterError
     Ok(out.into_bytes())
 }
 
+/// A crate name as crates.io compares it: lower case, `_` taken as `-`.
+#[mvl::total]
+fn fold(name: &str) -> String {
+    name.chars()
+        .map(|c| {
+            if c == '_' {
+                '-'
+            } else {
+                c.to_ascii_lowercase()
+            }
+        })
+        .collect()
+}
+
+/// Whether two names are the same crate: crates.io ignores case and treats
+/// `-` and `_` as one.
+#[mvl::total]
+pub fn same_name(a: &str, b: &str) -> bool {
+    fold(a) == fold(b)
+}
+
+/// Whether `name` is in an internal `namespace`: a name prefix, compared
+/// the way crate names are.
+#[mvl::total]
+pub fn in_namespace(namespace: &str, name: &str) -> bool {
+    fold(name).starts_with(&fold(namespace))
+}
+
+/// Whether `namespace` can be an internal namespace: a name prefix, no `/`.
+#[mvl::total]
+pub fn valid_namespace(namespace: &str) -> bool {
+    !namespace.contains('/')
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
