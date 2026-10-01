@@ -49,6 +49,68 @@ fn only_loopback_hosts_pass() {
     assert!(!host_is_loopback(&request("/", &[])), "no Host at all");
 }
 
+/// Standard padded base64, for building `Basic` credentials.
+fn base64(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let sextet = |n: u32, shift: u32| {
+        char::from(
+            ALPHABET
+                .get(((n >> shift) & 0x3f) as usize)
+                .copied()
+                .unwrap_or(b'A'),
+        )
+    };
+    let mut out = String::new();
+    for chunk in bytes.chunks(3) {
+        let at = |i: usize| u32::from(chunk.get(i).copied().unwrap_or(0));
+        let n = (at(0) << 16) | (at(1) << 8) | at(2);
+        out.push(sextet(n, 18));
+        out.push(sextet(n, 12));
+        out.push(if chunk.len() > 1 { sextet(n, 6) } else { '=' });
+        out.push(if chunk.len() > 2 { sextet(n, 0) } else { '=' });
+    }
+    out
+}
+
+#[test]
+fn uv_and_pip_present_the_token_as_a_basic_password() {
+    let guard = Guard::new(TOKEN.to_string());
+    let host = ("Host", "127.0.0.1:7271");
+    let basic = |pair: &str| format!("Basic {}", base64(pair.as_bytes()));
+    for user in ["__token__", "sluis", ""] {
+        let auth = basic(&format!("{user}:{TOKEN}"));
+        assert!(
+            guard
+                .check(
+                    &request("/pypi/simple/ms/", &[host, ("Authorization", &auth)]),
+                    None
+                )
+                .is_ok(),
+            "{user:?}"
+        );
+    }
+    for auth in [
+        basic("__token__:wrong"),
+        // The token as the user name, not the password.
+        basic(&format!("{TOKEN}:")),
+        basic(TOKEN),
+        format!("Basic {TOKEN}"),
+        "Basic !!!!".to_string(),
+        format!(
+            "Basic {}",
+            base64(format!("__token__:{TOKEN}").as_bytes())
+                .get(1..)
+                .unwrap_or("")
+        ),
+    ] {
+        let refused = guard.check(
+            &request("/pypi/simple/ms/", &[host, ("Authorization", &auth)]),
+            Some(Registry::Pypi),
+        );
+        assert!(refused.is_err(), "{auth:?} must be refused");
+    }
+}
+
 #[test]
 fn the_guard_wants_the_token_raw_or_as_a_bearer() {
     let guard = Guard::new(TOKEN.to_string());
