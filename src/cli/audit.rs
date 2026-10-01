@@ -140,7 +140,12 @@ fn take_value(options: &mut Options, flag: &str, value: &str) -> Result<(), Stri
             match Registry::from_name(name) {
                 Some(Registry::Cargo) => options.cargo = Some(endpoint(url)?),
                 Some(Registry::Npm) => options.npm = Some(endpoint(url)?),
-                None => return Err(format!("unknown registry `{name}`; expected cargo or npm")),
+                None => {
+                    return Err(format!(
+                        "unknown registry `{name}`; expected {}",
+                        Registry::names()
+                    ));
+                }
             }
         }
     }

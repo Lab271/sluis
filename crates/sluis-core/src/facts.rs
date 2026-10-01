@@ -4,12 +4,10 @@
 //! sidecar). Best effort: metadata that doesn't say, or doesn't parse,
 //! records nothing.
 
-use crate::json::{self, Value};
 use crate::references::ArtifactKey;
 use crate::registry::Registry;
 use crate::registry::cargo;
 use crate::registry::npm;
-use crate::time::parse_rfc3339;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -82,65 +80,7 @@ impl FactsMap {
 #[mvl::total]
 pub fn versions(registry: Registry, body: &[u8]) -> Vec<(String, Facts)> {
     match registry {
-        Registry::Cargo => cargo_facts(body),
-        Registry::Npm => npm_facts(body),
+        Registry::Cargo => cargo::index_facts(body),
+        Registry::Npm => npm::packument_facts(body),
     }
-}
-
-/// `(version, facts)` for every version in a sparse index file. The
-/// artifact part of a cargo key is the version.
-#[mvl::total]
-fn cargo_facts(body: &[u8]) -> Vec<(String, Facts)> {
-    body.split(|b| *b == b'\n')
-        .filter(|l| !l.is_empty())
-        .filter_map(|line| json::parse(line).ok())
-        .filter_map(|entry| {
-            let version = entry.get("vers").and_then(Value::as_str)?.to_string();
-            let published_at = entry
-                .get("pubtime")
-                .and_then(Value::as_str)
-                .and_then(parse_rfc3339);
-            Some((
-                version,
-                Facts {
-                    published_at,
-                    licence: None,
-                },
-            ))
-        })
-        .collect()
-}
-
-/// `(version, facts)` for every version in a packument.
-#[mvl::total]
-fn npm_facts(body: &[u8]) -> Vec<(String, Facts)> {
-    let Ok(document) = json::parse(body) else {
-        return Vec::new();
-    };
-    let Some(Value::Object(versions)) = document.get("versions") else {
-        return Vec::new();
-    };
-    versions
-        .iter()
-        .map(|(version, entry)| {
-            let published_at = npm::version_published_at(&document, version)
-                .as_deref()
-                .and_then(parse_rfc3339);
-            let licence = match entry.get("license") {
-                Some(Value::String(s)) => Some(s.clone()),
-                Some(other) => other
-                    .get("type")
-                    .and_then(Value::as_str)
-                    .map(str::to_string),
-                None => None,
-            };
-            (
-                version.clone(),
-                Facts {
-                    published_at,
-                    licence,
-                },
-            )
-        })
-        .collect()
 }

@@ -217,7 +217,7 @@ impl Refusal {
                 self.reason.reason_phrase(),
                 &self.message,
             ),
-            _ => self.into_response(),
+            Some(Registry::Cargo) | None => self.into_response(),
         }
     }
 }

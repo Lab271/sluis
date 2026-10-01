@@ -51,37 +51,12 @@ impl Exclusion {
     /// Whether this exclusion covers `version` of `name` in `registry`.
     #[mvl::total]
     pub fn covers(&self, registry: Registry, name: &str, version: &str) -> bool {
-        let named = self.registry == registry && same_name(registry, &self.name, name);
+        let named = self.registry == registry && registry.same_package(&self.name, name);
         let in_range = self
             .versions
             .as_deref()
             .is_none_or(|range| crate::audit::ranges::matches(registry, range, version));
         ![named, in_range].contains(&false)
-    }
-}
-
-/// Whether two names are the same package: cargo treats `-` and `_` as one
-/// and ignores case; npm names are exact.
-#[mvl::total]
-pub fn same_name(registry: Registry, a: &str, b: &str) -> bool {
-    match registry {
-        Registry::Cargo => a
-            .chars()
-            .map(|c| {
-                if c == '_' {
-                    '-'
-                } else {
-                    c.to_ascii_lowercase()
-                }
-            })
-            .eq(b.chars().map(|c| {
-                if c == '_' {
-                    '-'
-                } else {
-                    c.to_ascii_lowercase()
-                }
-            })),
-        Registry::Npm => a == b,
     }
 }
 
@@ -132,18 +107,7 @@ impl Internal {
     /// Whether `name` is in this namespace.
     #[mvl::total]
     pub fn owns(&self, registry: Registry, name: &str) -> bool {
-        if registry != self.registry {
-            return false;
-        }
-        match registry {
-            Registry::Cargo => {
-                let fold = |s: &str| s.to_ascii_lowercase().replace('_', "-");
-                fold(name).starts_with(&fold(&self.namespace))
-            }
-            Registry::Npm => name
-                .strip_prefix(self.namespace.as_str())
-                .is_some_and(|rest| rest.starts_with('/')),
-        }
+        registry == self.registry && registry.namespace_holds(&self.namespace, name)
     }
 }
 
@@ -227,7 +191,7 @@ impl Policy {
     pub fn name_allowed(&self, registry: Registry, name: &str) -> bool {
         self.allowed_names
             .iter()
-            .any(|a| a.registry == registry && same_name(registry, &a.name, name))
+            .any(|a| a.registry == registry && registry.same_package(&a.name, name))
     }
 
     /// The cut that applies to fetching from `url` for `registry`, if any.
@@ -357,8 +321,12 @@ fn top(table: &Table, policy: &mut Policy) -> Result<(), PolicyError> {
 fn exclusion(table: &Table) -> Result<Exclusion, PolicyError> {
     check_keys(table, &["registry", "name", "versions", "reason", "date"])?;
     let registry_name = string(table, "registry")?;
-    let registry = Registry::from_name(&registry_name)
-        .ok_or_else(|| err(table.line, "registry must be `cargo` or `npm`"))?;
+    let registry = Registry::from_name(&registry_name).ok_or_else(|| {
+        err(
+            table.line,
+            format!("registry must be {}", Registry::names()),
+        )
+    })?;
     let versions = optional_string(table, "versions")?;
     if let Some(range) = versions.as_ref().filter(|r| !valid_range(registry, r)) {
         return Err(err(
@@ -396,19 +364,14 @@ fn allowed_source(table: &Table) -> Result<AllowedSource, PolicyError> {
 fn internal(table: &Table) -> Result<Internal, PolicyError> {
     check_keys(table, &["registry", "namespace", "origin", "jurisdiction"])?;
     let registry_name = string(table, "registry")?;
-    let registry = Registry::from_name(&registry_name)
-        .ok_or_else(|| err(table.line, "registry must be `cargo` or `npm`"))?;
+    let registry = Registry::from_name(&registry_name).ok_or_else(|| {
+        err(
+            table.line,
+            format!("registry must be {}", Registry::names()),
+        )
+    })?;
     let namespace = string(table, "namespace")?;
-    let scope_ok = match registry {
-        Registry::Npm => ![
-            namespace.starts_with('@'),
-            namespace.len() > 1,
-            !namespace.contains('/'),
-        ]
-        .contains(&false),
-        Registry::Cargo => !namespace.contains('/'),
-    };
-    if !scope_ok {
+    if !registry.namespace_is_valid(&namespace) {
         return Err(err(
             table.line,
             "an npm namespace is a scope (`@acme`), a cargo namespace a name prefix (`acme-`)",
@@ -438,8 +401,12 @@ fn allowed_name(table: &Table) -> Result<AllowedName, PolicyError> {
     check_keys(table, &["registry", "name", "reason"])?;
     let registry_name = string(table, "registry")?;
     Ok(AllowedName {
-        registry: Registry::from_name(&registry_name)
-            .ok_or_else(|| err(table.line, "registry must be `cargo` or `npm`"))?,
+        registry: Registry::from_name(&registry_name).ok_or_else(|| {
+            err(
+                table.line,
+                format!("registry must be {}", Registry::names()),
+            )
+        })?,
         name: string(table, "name")?,
         reason: string(table, "reason")?,
     })
@@ -452,10 +419,14 @@ fn cut(table: &Table) -> Result<Cut, PolicyError> {
     let host = optional_string(table, "host")?;
     let jurisdiction = optional_string(table, "jurisdiction")?;
     let what = match (registry, host, jurisdiction) {
-        (Some(name), None, None) => CutOff::Registry(
-            Registry::from_name(&name)
-                .ok_or_else(|| err(table.line, "registry must be `cargo` or `npm`"))?,
-        ),
+        (Some(name), None, None) => {
+            CutOff::Registry(Registry::from_name(&name).ok_or_else(|| {
+                err(
+                    table.line,
+                    format!("registry must be {}", Registry::names()),
+                )
+            })?)
+        }
         (None, Some(host), None) => CutOff::Host(host),
         (None, None, Some(j)) => CutOff::Jurisdiction(j),
         _ => {

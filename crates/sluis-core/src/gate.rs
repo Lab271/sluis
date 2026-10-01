@@ -18,7 +18,7 @@
 use crate::book::{Book, Draft, Id, Standing};
 use crate::clock::now_unix;
 use crate::facts::{self, FactsMap};
-use crate::filter::{cargo_index, etag_for, npm_packument};
+use crate::filter::{etag_for, released};
 use crate::guard::with_authorization;
 use crate::hash::Sha256;
 use crate::http::Limits;
@@ -235,18 +235,14 @@ impl Gate {
             .filter(|v| !v.is_empty())
             .map(str::to_string)
             .collect();
-        let package = match target.split_once('/') {
-            Some(("npm", name)) => {
-                npm::packument_name(&format!("/{name}")).map(|n| (Registry::Npm, n))
-            }
-            Some(("cargo", name)) => {
-                let valid = name
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'));
-                (valid && !name.is_empty()).then(|| (Registry::Cargo, name.to_ascii_lowercase()))
-            }
-            _ => None,
-        };
+        let package = target.split_once('/').and_then(|(registry, name)| {
+            let registry = Registry::from_name(registry)?;
+            let package = match registry {
+                Registry::Cargo => cargo::crate_name(name),
+                Registry::Npm => npm::packument_name(&format!("/{name}")),
+            }?;
+            Some((registry, package))
+        });
         let Some((registry, package)) = package else {
             return Refusal::not_found(format!(
                 "sluis gate: {}{target} names no package\n",
@@ -1013,11 +1009,7 @@ impl Gate {
         let body = if held.is_empty() {
             response.body.clone()
         } else {
-            let filtered = match registry {
-                Registry::Cargo => cargo_index(&response.body, &held),
-                Registry::Npm => npm_packument(&response.body, &held),
-            };
-            match filtered {
+            match released(registry, &response.body, &held) {
                 Ok(body) => body,
                 Err(e) => {
                     return Refusal::unreachable(

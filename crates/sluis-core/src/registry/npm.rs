@@ -2,15 +2,18 @@
 //! model. Publish time from the full packument's `time` map, native hash from
 //! `integrity`; tarball URLs are left unchanged (spike 002, finding 3), so
 //! `replace-registry-host` keeps lockfiles portable and this adapter never
-//! rewrites a body.
+//! rewrites a tarball URL.
 
 pub mod pnpm;
 pub mod yarn;
 
+use crate::facts::Facts;
+use crate::filter::FilterError;
 use crate::hash::{HashError, Sha512};
 use crate::json::{self, Value};
 use crate::lockfile::LockError;
 use crate::model::{LockSource, LockfileEntry, NativeHash, RegistryFacts};
+use crate::osv::version::Version;
 use crate::time::parse_rfc3339;
 
 /// The registry's short name.
@@ -269,6 +272,147 @@ pub fn package_lock(bytes: &[u8]) -> Result<Vec<LockfileEntry>, LockError> {
         });
     }
     Ok(entries)
+}
+
+/// `(version, facts)` for every version in a packument.
+#[mvl::total]
+pub fn packument_facts(body: &[u8]) -> Vec<(String, Facts)> {
+    let Ok(document) = json::parse(body) else {
+        return Vec::new();
+    };
+    let Some(Value::Object(versions)) = document.get("versions") else {
+        return Vec::new();
+    };
+    versions
+        .iter()
+        .map(|(version, entry)| {
+            let published_at = version_published_at(&document, version)
+                .as_deref()
+                .and_then(parse_rfc3339);
+            let licence = match entry.get("license") {
+                Some(Value::String(s)) => Some(s.clone()),
+                Some(other) => other
+                    .get("type")
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+                None => None,
+            };
+            (
+                version.clone(),
+                Facts {
+                    published_at,
+                    licence,
+                },
+            )
+        })
+        .collect()
+}
+
+/// An npm packument without the `held` versions: they leave `versions` and
+/// `time`, and a dist-tag that pointed at one moves to the highest release
+/// left (or goes, if none is).
+#[mvl::total]
+pub fn filter_packument(body: &[u8], held: &[String]) -> Result<Vec<u8>, FilterError> {
+    let document = json::parse(body).map_err(FilterError::from)?;
+    let Value::Object(fields) = document else {
+        return Err(FilterError::Unparsable(
+            "the packument is not a JSON object".to_string(),
+        ));
+    };
+    let is_held = |version: &str| held.iter().any(|h| h == version);
+    let remaining: Vec<String> = match fields.iter().find(|(k, _)| k == "versions") {
+        Some((_, Value::Object(versions))) => versions
+            .iter()
+            .map(|(v, _)| v.clone())
+            .filter(|v| !is_held(v))
+            .collect(),
+        _ => Vec::new(),
+    };
+    let fixed = fields
+        .into_iter()
+        .map(|(key, value)| match (key.as_str(), value) {
+            ("versions" | "time", Value::Object(entries)) => (
+                key,
+                Value::Object(entries.into_iter().filter(|(v, _)| !is_held(v)).collect()),
+            ),
+            ("dist-tags", Value::Object(tags)) => (
+                key,
+                Value::Object(
+                    tags.into_iter()
+                        .filter_map(|(tag, target)| retarget(tag, target, &is_held, &remaining))
+                        .collect(),
+                ),
+            ),
+            (_, value) => (key, value),
+        })
+        .collect();
+    Ok(Value::Object(fixed).to_json().into_bytes())
+}
+
+/// A dist-tag after held versions are gone: unchanged, moved to the highest
+/// version that remains at or below the one it pointed at (so a tag never
+/// jumps to a newer line than it was on), or dropped.
+#[mvl::total]
+fn retarget(
+    tag: String,
+    target: Value,
+    is_held: &impl Fn(&str) -> bool,
+    remaining: &[String],
+) -> Option<(String, Value)> {
+    let Some(held) = target.as_str().filter(|t| is_held(t)) else {
+        return Some((tag, target));
+    };
+    highest_below(remaining, held).map(|v| (tag, Value::String(v)))
+}
+
+/// The highest version by semver at or below `limit`, preferring releases to
+/// pre-releases; none if every remaining version is newer.
+#[mvl::total]
+fn highest_below(versions: &[String], limit: &str) -> Option<String> {
+    let ceiling = Version::parse(limit)?;
+    let best = |pre: bool| {
+        versions
+            .iter()
+            .filter_map(|v| {
+                let parsed = Version::parse(v)?;
+                (v.contains('-') == pre && parsed <= ceiling).then(|| (parsed, v.clone()))
+            })
+            .max_by(|a, b| a.0.cmp(&b.0))
+            .map(|(_, v)| v)
+    };
+    best(false).or_else(|| best(true))
+}
+
+/// Whether two names are the same package: npm names are exact.
+#[mvl::total]
+pub fn same_name(a: &str, b: &str) -> bool {
+    a == b
+}
+
+/// The scope of a scoped name, `@scope` for `@scope/name`.
+#[mvl::total]
+pub fn scope(name: &str) -> Option<&str> {
+    name.split_once('/')
+        .map(|(scope, _)| scope)
+        .filter(|scope| scope.starts_with('@'))
+}
+
+/// Whether `name` is in an internal `namespace`, which for npm is a scope.
+#[mvl::total]
+pub fn in_namespace(namespace: &str, name: &str) -> bool {
+    scope(name) == Some(namespace)
+}
+
+/// Whether `namespace` can be an internal namespace: a scope, `@` and a
+/// name, no `/`.
+#[mvl::total]
+pub fn valid_namespace(namespace: &str) -> bool {
+    ![
+        namespace.starts_with('@'),
+        namespace.len() > 1,
+        !namespace.contains('/'),
+    ]
+    .contains(&false)
 }
 
 #[cfg(test)]

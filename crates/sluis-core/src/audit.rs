@@ -13,7 +13,7 @@ use std::path::PathBuf;
 
 use crate::model::{LockSource, LockfileEntry};
 use crate::osv::{self, Endpoint, Verdict};
-use crate::policy::{Policy, same_name};
+use crate::policy::Policy;
 use crate::registry::Registry;
 
 pub mod images;
@@ -159,7 +159,7 @@ fn sources(locked: &[(Registry, LockfileEntry)], policy: &Policy) -> Vec<Finding
         let allowed = policy
             .allowed_sources
             .iter()
-            .any(|a| same_name(*registry, &a.name, &entry.name) && a.source == *source);
+            .any(|a| registry.same_package(&a.name, &entry.name) && a.source == *source);
         if !allowed {
             out.push(Finding {
                 rule: "source",
