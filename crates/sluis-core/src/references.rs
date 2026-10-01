@@ -62,7 +62,7 @@ pub fn package_name(registry: Registry, rest: &str) -> Option<String> {
 }
 
 /// The artifact's registry, package and version: cargo's version, or the
-/// version in an npm tarball's file name. The inverse is [`artifact_name`].
+/// version in an npm tarball's file name.
 #[mvl::total]
 pub fn artifact_id(key: &ArtifactKey) -> Option<Id> {
     let version = match key.registry {
@@ -70,19 +70,6 @@ pub fn artifact_id(key: &ArtifactKey) -> Option<Id> {
         Registry::Npm => npm::tarball_version(&key.package, &key.artifact),
     }?;
     Some((key.registry, key.package.clone(), version, None))
-}
-
-/// The artifact part of a key for a package version: the inverse of
-/// [`artifact_id`].
-#[mvl::total]
-pub fn artifact_name(id: &Id) -> String {
-    if let Some(file) = &id.3 {
-        return file.clone();
-    }
-    match id.0 {
-        Registry::Cargo => id.2.clone(),
-        Registry::Npm => npm::tarball_file(&id.1, &id.2),
-    }
 }
 
 /// The path (after `/cargo` or `/npm`) of the metadata that gives `key` its

@@ -2022,7 +2022,7 @@
   {
     "id": "facts_observe_versions_630e7bbd",
     "file": "crates/sluis-core/src/facts.rs",
-    "line": 48,
+    "line": 53,
     "decision": "match registry {\n            Registry::Cargo => match cargo::route(rest) {\n                Some(cargo::Route::Index(path)) => Some(cargo::index_name(&path).to_string()),\n                _ => None,\n            },\n            Registry::Npm => npm::packument_name(rest),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -2032,7 +2032,7 @@
   {
     "id": "facts_observe_versions_5e4a1ce0",
     "file": "crates/sluis-core/src/facts.rs",
-    "line": 49,
+    "line": 54,
     "decision": "match cargo::route(rest) {\n                Some(cargo::Route::Index(path)) => Some(cargo::index_name(&path).to_string()),\n                _ => None,\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -2040,19 +2040,9 @@
     "wildcard_risk": true
   },
   {
-    "id": "facts_observe_versions_d322c73f",
-    "file": "crates/sluis-core/src/facts.rs",
-    "line": 62,
-    "decision": "match registry {\n                Registry::Cargo => version.clone(),\n                Registry::Npm => npm::tarball_file(&package, version),\n            }",
-    "conditions": 0,
-    "vectors_required": 0,
-    "compiler_void": true,
-    "wildcard_risk": false
-  },
-  {
     "id": "facts_versions_a569cda3",
     "file": "crates/sluis-core/src/facts.rs",
-    "line": 82,
+    "line": 76,
     "decision": "match registry {\n        Registry::Cargo => cargo::index_facts(body),\n        Registry::Npm => npm::packument_facts(body),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -2162,7 +2152,7 @@
   {
     "id": "gate_policy_7ddae8d5",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 178,
+    "line": 176,
     "decision": "match reload {\n            Some(Reload::Loaded(from)) => self.book.note_policy(\"loaded\", &from),\n            Some(Reload::Refused(why)) => self\n                .book\n                .note_policy(\"refused, the policy in force stays\", &why),\n            None => {}\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -2172,7 +2162,7 @@
   {
     "id": "gate_advisories_for_c2cbe086",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 211,
+    "line": 209,
     "decision": "match data.affecting(registry, package, versions) {\n            Ok(found) => found.into_iter().map(Advisories::Checked).collect(),\n            Err(e) => {\n                let why = match e {\n                    crate::osv::OsvError::NoDatabase(why) | crate::osv::OsvError::Database(why) => {\n                        why\n                    }\n                    other => format!(\"{other:?}\"),\n                };\n                vec![Advisories::Unavailable(why); versions.len()]\n            }\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -2182,7 +2172,7 @@
   {
     "id": "gate_advisories_for_0df4d1fd",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 214,
+    "line": 212,
     "decision": "match e {\n                    crate::osv::OsvError::NoDatabase(why) | crate::osv::OsvError::Database(why) => {\n                        why\n                    }\n                    other => format!(\"{other:?}\"),\n                }",
     "conditions": 0,
     "vectors_required": 0,
@@ -2192,7 +2182,7 @@
   {
     "id": "gate_state_answer_d2e79fec",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 240,
+    "line": 238,
     "decision": "match registry {\n                Registry::Cargo => cargo::crate_name(name),\n                Registry::Npm => npm::packument_name(&format!(\"/{name}\")),\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -2202,7 +2192,7 @@
   {
     "id": "gate_state_answer_674b8a86",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 260,
+    "line": 258,
     "decision": "match self.book.standing(&id) {\n                    Some(Standing::Trusted(record)) => vec![\n                        (\"state\".to_string(), text(record.state.name())),\n                        (\"native\".to_string(), text(&record.native.describe())),\n                        (\"reason\".to_string(), text(&record.reason)),\n                    ],\n                    Some(Standing::Untrusted(why)) => vec![\n                        (\"state\".to_string(), text(\"quarantined\")),\n                        (\n                            \"reason\".to_string(),\n                            text(&format!(\"its record can't be trusted: {why}\")),\n                        ),\n                    ],\n                    None => vec![(\"state\".to_string(), text(\"unknown\"))],\n                }",
     "conditions": 0,
     "vectors_required": 0,
@@ -2212,7 +2202,7 @@
   {
     "id": "gate_snapshot_0a7ab2a8",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 289,
+    "line": 287,
     "decision": "match self.issuer.current(&self.book, &policy, (self.clock)()) {\n            Ok((sequence, text)) => {\n                let etag = format!(\"\\\"sluis-snapshot-{sequence}\\\"\");\n                let held = request\n                    .header(\"if-none-match\")\n                    .is_some_and(|offered| offered.split(',').any(|e| e.trim() == etag));\n                let mut response = if held {\n                    json_response(304, \"Not Modified\", Vec::new(), \"application/json\")\n                } else {\n                    json_response(200, \"OK\", text.into_bytes(), \"application/json\")\n                };\n                response.headers.push((\"ETag\".to_string(), etag));\n                response\n            }\n            Err(e) => crate::http::server::text(\n                503,\n                \"Service Unavailable\",\n                &format!(\"sluis gate: the snapshot can't be issued: {e}\\n\"),\n            ),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -2222,7 +2212,7 @@
   {
     "id": "gate_snapshot_553b4c72",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 295,
+    "line": 293,
     "decision": "held",
     "conditions": 1,
     "vectors_required": 2,
@@ -2232,7 +2222,7 @@
   {
     "id": "gate_advisories_answer_ef04e0b2",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 324,
+    "line": 322,
     "decision": "match target.split_once('/') {\n            Some((\"npm\", name)) => npm::packument_name(&format!(\"/{name}\")),\n            _ => None,\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -2242,7 +2232,7 @@
   {
     "id": "gate_advisories_answer_5f9587b5",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 340,
+    "line": 338,
     "decision": "match advisories {\n                Advisories::Checked(list) => found.push((version.clone(), list)),\n                Advisories::Unavailable(why) => {\n                    return crate::http::server::text(\n                        503,\n                        \"Service Unavailable\",\n                        &format!(\n                            \"sluis gate: the advisories of {package} can't be checked: {why}\\n\"\n                        ),\n                    );\n                }\n                Advisories::NotChecked => {\n                    return crate::http::server::text(\n                        503,\n                        \"Service Unavailable\",\n                        \"sluis gate: this gate has no advisory data\\n\",\n                    );\n                }\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -2252,7 +2242,7 @@
   {
     "id": "gate_handle_f1d9de42",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 424,
+    "line": 422,
     "decision": "let Err(refusal) =\n            require_get(&request).and_then(|()| check_version_as(&request, self.protocol))",
     "conditions": 1,
     "vectors_required": 2,
@@ -2262,7 +2252,7 @@
   {
     "id": "gate_handle_aafb593f",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 432,
+    "line": 430,
     "decision": "let Some(rest) = request.path.strip_prefix(ADVISORIES_PATH)",
     "conditions": 1,
     "vectors_required": 2,
@@ -2272,7 +2262,7 @@
   {
     "id": "gate_handle_362b366c",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 435,
+    "line": 433,
     "decision": "let Some(rest) = request.path.strip_prefix(crate::protocol::STATE_PATH)",
     "conditions": 1,
     "vectors_required": 2,
@@ -2282,7 +2272,7 @@
   {
     "id": "gate_handle_3f8aefe1",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 438,
+    "line": 436,
     "decision": "request.path == crate::snapshot::SNAPSHOT_PATH",
     "conditions": 1,
     "vectors_required": 2,
@@ -2292,7 +2282,7 @@
   {
     "id": "gate_handle_8ddad78f",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 441,
+    "line": 439,
     "decision": "request.path == crate::snapshot::KEY_PATH",
     "conditions": 1,
     "vectors_required": 2,
@@ -2302,7 +2292,7 @@
   {
     "id": "gate_handle_633e6539",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 450,
+    "line": 448,
     "decision": "match self.fetch(&request.path, &self.forward(&request)) {\n                Ok(response) => pass_back(response),\n                Err(refusal) => refusal,\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -2312,7 +2302,7 @@
   {
     "id": "gate_handle_808b0922",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 455,
+    "line": 453,
     "decision": "match artifact_key(registry, rest) {\n            Some(key) => self.artifact(registry, &key, &request),\n            None => self.metadata(registry, rest, &request),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -2322,7 +2312,7 @@
   {
     "id": "gate_artifact_cc3cf5dc",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 471,
+    "line": 469,
     "decision": "let Some(id) = &id",
     "conditions": 1,
     "vectors_required": 2,
@@ -2332,7 +2322,7 @@
   {
     "id": "gate_artifact_1e31f656",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 473,
+    "line": 471,
     "decision": "let Some(refusal) = self.withheld(registry, key, id)",
     "conditions": 1,
     "vectors_required": 2,
@@ -2342,7 +2332,7 @@
   {
     "id": "gate_artifact_cb9771a5",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 477,
+    "line": 475,
     "decision": "match self.fetch(&request.path, &self.forward(request)) {\n            Ok(response) => response,\n            Err(refusal) => return refusal,\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -2352,7 +2342,7 @@
   {
     "id": "gate_artifact_db3aba79",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 481,
+    "line": 479,
     "decision": "response.status != 200",
     "conditions": 1,
     "vectors_required": 2,
@@ -2362,7 +2352,7 @@
   {
     "id": "gate_unfetchable_ba7b342c",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 499,
+    "line": 497,
     "decision": "match held {\n            Some(record) if record.state == State::Quarantined => Refusal::withheld(\n                \"sluis gate\",\n                &describe(key),\n                \"held in quarantine\",\n                &format!(\n                    \"{}; and it can't be fetched again to check it (the registry answered {})\",\n                    record.reason, response.status\n                ),\n            )\n            .into_response_for(Some(registry)),\n            _ => pass_back(response),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -2372,7 +2362,7 @@
   {
     "id": "gate_unfetchable_1dceef2e",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 500,
+    "line": 498,
     "decision": "record.state == State::Quarantined",
     "conditions": 1,
     "vectors_required": 2,
@@ -2382,7 +2372,7 @@
   {
     "id": "gate_withheld_77bae4e8",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 517,
+    "line": 515,
     "decision": "match self.book.standing(id)? {\n            Standing::Trusted(record) => match record.state {\n                // A block the baseline made is judged again once the bytes\n                // are verified: the policy may no longer hold it.\n                State::Blocked if record.by_policy() => None,\n                State::Recalled | State::Blocked => Some(\n                    Refusal::withheld(\n                        \"sluis gate\",\n                        &describe(key),\n                        record.state.name(),\n                        &record.reason,\n                    )\n                    .into_response_for(Some(registry)),\n                ),\n                State::Quarantined | State::Released => None,\n            },\n            Standing::Untrusted(why) => Some(incident(\n                Refusal::withheld(\n                    \"sluis gate\",\n                    &describe(key),\n                    \"held\",\n                    &format!(\"its record can't be trusted: {why}\"),\n                ),\n                registry,\n            )),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -2392,7 +2382,7 @@
   {
     "id": "gate_withheld_96e6ca1d",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 518,
+    "line": 516,
     "decision": "match record.state {\n                // A block the baseline made is judged again once the bytes\n                // are verified: the policy may no longer hold it.\n                State::Blocked if record.by_policy() => None,\n                State::Recalled | State::Blocked => Some(\n                    Refusal::withheld(\n                        \"sluis gate\",\n                        &describe(key),\n                        record.state.name(),\n                        &record.reason,\n                    )\n                    .into_response_for(Some(registry)),\n                ),\n                State::Quarantined | State::Released => None,\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -2402,7 +2392,7 @@
   {
     "id": "gate_withheld_0e724860",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 521,
+    "line": 519,
     "decision": "record.by_policy()",
     "conditions": 1,
     "vectors_required": 2,
@@ -2412,7 +2402,7 @@
   {
     "id": "gate_verified_5db0c58b",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 590,
+    "line": 588,
     "decision": "self.book.blob_untrusted(&sluis_hash)",
     "conditions": 1,
     "vectors_required": 2,
@@ -2422,7 +2412,7 @@
   {
     "id": "gate_verified_d65d1a10",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 601,
+    "line": 599,
     "decision": "match verify_artifact(\"sluis gate\", key, Some(&native), body) {\n            Ok(bytes) => {\n                let advisories = match self.judged(registry, key, &id, &native, &sluis_hash, &url) {\n                    Ok(advisories) => advisories,\n                    Err(refusal) => return refusal,\n                };\n                let headers = pass_back(Response {\n                    status,\n                    reason: reason.clone(),\n                    headers,\n                    body: Vec::new(),\n                })\n                .headers;\n                match self.release(\n                    registry, key, &id, &native, sluis_hash, &url, advisories, bytes,\n                ) {\n                    Ok(body) => Response {\n                        status,\n                        reason,\n                        headers,\n                        body,\n                    },\n                    Err(refusal) => refusal,\n                }\n            }\n            Err(rejected) => {\n                if let Some(mismatch) = &rejected.mismatch {\n                    let expected = mismatch.expected.describe();\n                    let actual = mismatch.actual.describe();\n                    self.quarantine(&id, &native, &url, &expected, &actual, &sluis_hash);\n                }\n                incident(rejected.refusal, registry)\n            }\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -2432,7 +2422,7 @@
   {
     "id": "gate_verified_1399b724",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 603,
+    "line": 601,
     "decision": "match self.judged(registry, key, &id, &native, &sluis_hash, &url) {\n                    Ok(advisories) => advisories,\n                    Err(refusal) => return refusal,\n                }",
     "conditions": 0,
     "vectors_required": 0,
@@ -2442,7 +2432,7 @@
   {
     "id": "gate_verified_3a0bed28",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 614,
+    "line": 612,
     "decision": "match self.release(\n                    registry, key, &id, &native, sluis_hash, &url, advisories, bytes,\n                ) {\n                    Ok(body) => Response {\n                        status,\n                        reason,\n                        headers,\n                        body,\n                    },\n                    Err(refusal) => refusal,\n                }",
     "conditions": 0,
     "vectors_required": 0,
@@ -2452,7 +2442,7 @@
   {
     "id": "gate_verified_3a6309ef",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 627,
+    "line": 625,
     "decision": "let Some(mismatch) = &rejected.mismatch",
     "conditions": 1,
     "vectors_required": 2,
@@ -2462,7 +2452,7 @@
   {
     "id": "gate_release_7d0e31a9",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 656,
+    "line": 654,
     "decision": "match self.book.record(id) {\n            Some(record) if record.state == State::Released => {\n                // What was released is what is being served again.\n                if record.sluis_sha256.as_ref() != Some(&sluis_hash) {\n                    self.book.note_incident(\n                        &format!(\"{what}: the bytes differ from the released record\"),\n                        \"refused\",\n                    );\n                    return Err(incident(\n                        Refusal::withheld(\n                            \"sluis gate\",\n                            &what,\n                            \"held\",\n                            \"its bytes differ from what its record released\",\n                        ),\n                        registry,\n                    ));\n                }\n                true\n            }\n            _ => false,\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -2472,7 +2462,7 @@
   {
     "id": "gate_release_2d689f8e",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 657,
+    "line": 655,
     "decision": "record.state == State::Released",
     "conditions": 1,
     "vectors_required": 2,
@@ -2482,7 +2472,7 @@
   {
     "id": "gate_release_c253c28b",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 659,
+    "line": 657,
     "decision": "record.sluis_sha256.as_ref() != Some(&sluis_hash)",
     "conditions": 1,
     "vectors_required": 2,
@@ -2492,7 +2482,7 @@
   {
     "id": "gate_release_2201af09",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 678,
+    "line": 676,
     "decision": "!released",
     "conditions": 1,
     "vectors_required": 2,
@@ -2502,7 +2492,7 @@
   {
     "id": "gate_release_e3bf636f",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 690,
+    "line": 688,
     "decision": "let Err(e) = self.book.write(id, draft)",
     "conditions": 1,
     "vectors_required": 2,
@@ -2512,7 +2502,7 @@
   {
     "id": "gate_release_1e31f656",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 692,
+    "line": 690,
     "decision": "let Some(refusal) = self.withheld(registry, key, id)",
     "conditions": 1,
     "vectors_required": 2,
@@ -2522,7 +2512,7 @@
   {
     "id": "gate_release_7ae027ae",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 704,
+    "line": 702,
     "decision": "match self.book.permit(id) {\n            Some(permit) => Ok(into_response_body(release(bytes, &permit))),\n            None => Err(Refusal::withheld(\n                \"sluis gate\",\n                &what,\n                \"held\",\n                \"its record no longer says released\",\n            )\n            .into_response_for(Some(registry))),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -2532,7 +2522,7 @@
   {
     "id": "gate_judged_41a6d466",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 735,
+    "line": 733,
     "decision": "match &advisories {\n            Advisories::Checked(found) => found.iter().map(|a| a.id.clone()).collect(),\n            Advisories::Unavailable(_) | Advisories::NotChecked => Vec::new(),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -2542,7 +2532,7 @@
   {
     "id": "gate_judged_5633d3c9",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 749,
+    "line": 747,
     "decision": "match baseline::judge(&self.policy(), &candidate, now) {\n            Verdict::Release => return Ok(ids),\n            Verdict::Hold(held) => (State::Quarantined, held),\n            Verdict::Block(held) => (State::Blocked, held),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -2552,7 +2542,7 @@
   {
     "id": "gate_judged_b2113918",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 770,
+    "line": 768,
     "decision": "!unchanged",
     "conditions": 1,
     "vectors_required": 2,
@@ -2562,7 +2552,7 @@
   {
     "id": "gate_judged_3ed7db7e",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 771,
+    "line": 769,
     "decision": "match self.book.write(id, draft) {\n                Ok(_) | Err(_) => {}\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -2572,7 +2562,7 @@
   {
     "id": "gate_first_seen_e6ff3739",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 786,
+    "line": 784,
     "decision": "let Some(record) = self.book.record(id)",
     "conditions": 1,
     "vectors_required": 2,
@@ -2582,7 +2572,7 @@
   {
     "id": "gate_first_seen_95ab6636",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 789,
+    "line": 787,
     "decision": "published_at.is_some()",
     "conditions": 1,
     "vectors_required": 2,
@@ -2592,7 +2582,7 @@
   {
     "id": "gate_refused_by_baseline_848271ab",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 815,
+    "line": 813,
     "decision": "match a {\n                Advisories::Unavailable(_) => Advisories::NotChecked,\n                checked => checked,\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -2602,7 +2592,7 @@
   {
     "id": "gate_refused_by_baseline_03948e62",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 836,
+    "line": 834,
     "decision": "match baseline::judge(&policy, &candidate, now) {\n                Verdict::Release => {}\n                Verdict::Hold(held) if held.rule == \"delay\" => {\n                    let release = baseline::delay_until(&policy, &candidate, now);\n                    until = Some(until.map_or(release, |u| u.min(release)));\n                    refused.push(version);\n                }\n                Verdict::Hold(_) | Verdict::Block(_) => refused.push(version),\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -2612,7 +2602,7 @@
   {
     "id": "gate_refused_by_baseline_76e539a3",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 838,
+    "line": 836,
     "decision": "held.rule == \"delay\"",
     "conditions": 1,
     "vectors_required": 2,
@@ -2622,7 +2612,7 @@
   {
     "id": "gate_quarantine_f6e4a983",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 861,
+    "line": 859,
     "decision": "match self.book.discard(sluis_hash) {\n            Ok(()) | Err(_) => {}\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -2632,7 +2622,7 @@
   {
     "id": "gate_quarantine_049d6c15",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 882,
+    "line": 876,
     "decision": "match self.book.write(id, draft) {\n            Ok(_) => \"quarantined, bytes dropped\",\n            Err(_) => \"bytes dropped (the record could not be written)\",\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -2642,7 +2632,7 @@
   {
     "id": "gate_answer_from_2f46d49f",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 916,
+    "line": 910,
     "decision": "not_modified",
     "conditions": 1,
     "vectors_required": 2,
@@ -2652,7 +2642,7 @@
   {
     "id": "gate_keep_view_77118e05",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 936,
+    "line": 930,
     "decision": "view.body.len() > MAX_VIEW_BYTES",
     "conditions": 1,
     "vectors_required": 2,
@@ -2662,7 +2652,7 @@
   {
     "id": "gate_keep_view_19844f2a",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 943,
+    "line": 937,
     "decision": "held.saturating_add(view.body.len()) > MAX_VIEW_BYTES",
     "conditions": 1,
     "vectors_required": 2,
@@ -2672,7 +2662,7 @@
   {
     "id": "gate_metadata_801eb95c",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 968,
+    "line": 962,
     "decision": "match (&package, &inputs) {\n            (Some(package), Some(inputs)) => self\n                .views\n                .lock()\n                .ok()\n                .and_then(|views| views.get(&(registry, package.clone())).cloned())\n                .filter(|view| view.current(inputs)),\n            _ => None,\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -2682,7 +2672,7 @@
   {
     "id": "gate_metadata_7630abdf",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 977,
+    "line": 971,
     "decision": "let Some(view) = &kept",
     "conditions": 1,
     "vectors_required": 2,
@@ -2692,7 +2682,7 @@
   {
     "id": "gate_metadata_f157e28a",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 980,
+    "line": 974,
     "decision": "match self.fetch(&request.path, &headers) {\n            Ok(response) => {\n                let origin = response.header(UPSTREAM_URL_HEADER).map(str::to_string);\n                (pass_back(response), origin)\n            }\n            Err(refusal) => return refusal,\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -2702,7 +2692,7 @@
   {
     "id": "gate_metadata_a403f210",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 987,
+    "line": 981,
     "decision": "let (304, Some(view)) = (response.status, &kept)",
     "conditions": 1,
     "vectors_required": 2,
@@ -2712,7 +2702,7 @@
   {
     "id": "gate_metadata_db3aba79",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 992,
+    "line": 986,
     "decision": "response.status != 200",
     "conditions": 1,
     "vectors_required": 2,
@@ -2722,7 +2712,7 @@
   {
     "id": "gate_metadata_35110432",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 1009,
+    "line": 1003,
     "decision": "held.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -2732,7 +2722,7 @@
   {
     "id": "gate_metadata_c7a1200f",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 1012,
+    "line": 1006,
     "decision": "match released(registry, &response.body, &held) {\n                Ok(body) => body,\n                Err(e) => {\n                    return Refusal::unreachable(\n                        \"sluis gate\",\n                        \"the metadata filter\",\n                        &package,\n                        &crate::http::client::FetchError::Io(format!(\"{e:?}\")),\n                    )\n                    .into_response_for(Some(registry));\n                }\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -2742,7 +2732,7 @@
   {
     "id": "gate_metadata_08023bb1",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 1053,
+    "line": 1047,
     "decision": "origin_etag.is_some()",
     "conditions": 1,
     "vectors_required": 2,
@@ -2752,7 +2742,7 @@
   {
     "id": "gate_package_of_462d7c2c",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 1095,
+    "line": 1089,
     "decision": "match registry {\n        Registry::Cargo => match cargo::route(rest)? {\n            cargo::Route::Index(path) => Some(cargo::index_name(&path).to_string()),\n            cargo::Route::Config | cargo::Route::Download(_) => None,\n        },\n        Registry::Npm => npm::packument_name(rest),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -2762,7 +2752,7 @@
   {
     "id": "gate_package_of_518e04e5",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 1096,
+    "line": 1090,
     "decision": "match cargo::route(rest)? {\n            cargo::Route::Index(path) => Some(cargo::index_name(&path).to_string()),\n            cargo::Route::Config | cargo::Route::Download(_) => None,\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -5810,29 +5800,9 @@
     "wildcard_risk": false
   },
   {
-    "id": "references_artifact_name_b63c577d",
-    "file": "crates/sluis-core/src/references.rs",
-    "line": 79,
-    "decision": "let Some(file) = &id.3",
-    "conditions": 1,
-    "vectors_required": 2,
-    "compiler_void": false,
-    "wildcard_risk": false
-  },
-  {
-    "id": "references_artifact_name_3c45b139",
-    "file": "crates/sluis-core/src/references.rs",
-    "line": 82,
-    "decision": "match id.0 {\n        Registry::Cargo => id.2.clone(),\n        Registry::Npm => npm::tarball_file(&id.1, &id.2),\n    }",
-    "conditions": 0,
-    "vectors_required": 0,
-    "compiler_void": true,
-    "wildcard_risk": false
-  },
-  {
     "id": "references_metadata_path_70c2d345",
     "file": "crates/sluis-core/src/references.rs",
-    "line": 92,
+    "line": 79,
     "decision": "match key.registry {\n        Registry::Cargo => format!(\"/index{}\", cargo::index_path(&key.package)),\n        Registry::Npm => npm::packument_path(&key.package),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -5842,7 +5812,7 @@
   {
     "id": "references_expected_7bc51013",
     "file": "crates/sluis-core/src/references.rs",
-    "line": 128,
+    "line": 115,
     "decision": "let Some(native) = self.lookup(key)",
     "conditions": 1,
     "vectors_required": 2,
@@ -5852,7 +5822,7 @@
   {
     "id": "references_insert_e21fec4c",
     "file": "crates/sluis-core/src/references.rs",
-    "line": 140,
+    "line": 127,
     "decision": "let Ok(mut map) = self.0.lock()",
     "conditions": 1,
     "vectors_required": 2,
@@ -5862,7 +5832,7 @@
   {
     "id": "references_observe_92cb0572",
     "file": "crates/sluis-core/src/references.rs",
-    "line": 219,
+    "line": 206,
     "decision": "match registry {\n            Registry::Cargo => match cargo::route(rest) {\n                Some(cargo::Route::Index(path)) => {\n                    let package = cargo::index_name(&path).to_string();\n                    cargo::index_cksums(body).ok().map(|e| (package, e))\n                }\n                _ => None,\n            },\n            Registry::Npm => {\n                let package = npm::packument_name(rest);\n                package.zip(\n                    json::parse(body)\n                        .ok()\n                        .and_then(|doc| npm::tarball_integrities(&doc).ok()),\n                )\n            }\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -5872,7 +5842,7 @@
   {
     "id": "references_observe_fbe192ce",
     "file": "crates/sluis-core/src/references.rs",
-    "line": 220,
+    "line": 207,
     "decision": "match cargo::route(rest) {\n                Some(cargo::Route::Index(path)) => {\n                    let package = cargo::index_name(&path).to_string();\n                    cargo::index_cksums(body).ok().map(|e| (package, e))\n                }\n                _ => None,\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -5882,7 +5852,7 @@
   {
     "id": "references_observe_e21fec4c",
     "file": "crates/sluis-core/src/references.rs",
-    "line": 239,
+    "line": 226,
     "decision": "let Ok(mut map) = self.0.lock()",
     "conditions": 1,
     "vectors_required": 2,

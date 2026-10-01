@@ -35,9 +35,7 @@ use crate::protocol::{
     require_get,
 };
 use crate::record::{BY_POLICY, State};
-use crate::references::{
-    ArtifactKey, References, artifact_id, artifact_key, artifact_name, describe,
-};
+use crate::references::{ArtifactKey, References, artifact_id, artifact_key, describe};
 use crate::refusal::Refusal;
 use crate::registry::{Registry, cargo, npm};
 use crate::upstream::UPSTREAM_URL_HEADER;
@@ -676,7 +674,7 @@ impl Gate {
             _ => false,
         };
         if !released {
-            let facts = self.facts.get(key);
+            let facts = self.facts.get(id);
             let draft = Draft {
                 sluis_sha256: Some(sluis_hash),
                 native: native.clone(),
@@ -726,7 +724,7 @@ impl Gate {
         sluis_hash: &Sha256,
         url: &str,
     ) -> Result<Vec<String>, Response> {
-        let facts = self.facts.get(key);
+        let facts = self.facts.get(id);
         let now = (self.clock)();
         let advisories = self
             .advisories_for(registry, &id.1, std::slice::from_ref(&id.2))
@@ -864,11 +862,7 @@ impl Gate {
         let reason = format!(
             "integrity mismatch: the registry publishes {expected}, the bytes hash to {actual}"
         );
-        let facts = self.facts.get(&ArtifactKey {
-            registry: id.0,
-            package: id.1.clone(),
-            artifact: artifact_name(id),
-        });
+        let facts = self.facts.get(id);
         let draft = Draft {
             sluis_sha256: None,
             native: native.clone(),

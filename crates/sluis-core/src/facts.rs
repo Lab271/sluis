@@ -4,7 +4,7 @@
 //! sidecar). Best effort: metadata that doesn't say, or doesn't parse,
 //! records nothing.
 
-use crate::references::ArtifactKey;
+use crate::book::Id;
 use crate::registry::Registry;
 use crate::registry::cargo;
 use crate::registry::npm;
@@ -19,18 +19,23 @@ pub struct Facts {
     pub licence: Option<String>,
 }
 
-/// The facts seen so far, shared by one layer's request threads.
+/// The facts seen so far, by registry, package and version (a version's
+/// artifacts share them), shared by one layer's request threads.
 #[derive(Debug, Clone, Default)]
-pub struct FactsMap(Arc<Mutex<HashMap<ArtifactKey, Facts>>>);
+pub struct FactsMap(Arc<Mutex<HashMap<VersionId, Facts>>>);
+
+/// A package version: registry, package and version.
+type VersionId = (Registry, String, String);
 
 impl FactsMap {
-    /// The facts recorded for `key`, if any.
+    /// The facts recorded for the version of `id`, if any.
     #[mvl::total]
-    pub fn get(&self, key: &ArtifactKey) -> Facts {
+    pub fn get(&self, id: &Id) -> Facts {
+        let version = (id.0, id.1.clone(), id.2.clone());
         self.0
             .lock()
             .ok()
-            .and_then(|m| m.get(key).cloned())
+            .and_then(|m| m.get(&version).cloned())
             .unwrap_or_default()
     }
 
@@ -59,18 +64,7 @@ impl FactsMap {
             return;
         };
         for (version, facts) in versions {
-            let artifact = match registry {
-                Registry::Cargo => version.clone(),
-                Registry::Npm => npm::tarball_file(&package, version),
-            };
-            map.insert(
-                ArtifactKey {
-                    registry,
-                    package: package.clone(),
-                    artifact,
-                },
-                facts.clone(),
-            );
+            map.insert((registry, package.clone(), version.clone()), facts.clone());
         }
     }
 }
