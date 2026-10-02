@@ -6,14 +6,14 @@ sluis is **a developer tool first**. A developer resolves through sluis; the loc
 
 Rust (cargo) and JavaScript (npm) go first, together: Rust because its protocol is the cleanest to get the architecture right, JavaScript because that's where the big attacks happen, and because two ecosystems from the start keep the gate from being shaped around one.
 
-**Five milestones, fourteen epics, eleven MVPs.** Epics become GitHub issues with the `epic` label; their stories become sub-issues that cite spec requirements (`Refs: 001/Req-3`). Every MVP names a **value signal**: the thing to measure to know it's delivering.
+**Five milestones, fifteen epics, eleven MVPs.** Epics become GitHub issues with the `epic` label; their stories become sub-issues that cite spec requirements (`Refs: 001/Req-3`). Every MVP names a **value signal**: the thing to measure to know it's delivering.
 
 | Milestone | Epics | MVPs |
 |---|---|---|
 | **M1: Local, for Rust and JavaScript** | E1 Straight through, E2 Cache, universal hashes and offline, E2b Standalone audit | **MVP 1** cargo and npm through sluis · **MVP 2** cached, verified, offline · **MVP 2b** every CI job audits its lockfile |
 | **M2: The gate, for Rust and JavaScript** | E3 Quarantine core, E4 Protection and audit | **MVP 3** the gate verifies and keeps · **MVP 4** compromised versions stay out, on laptops and in CI |
 | **M3: More languages** | E5 Python, E6 Go | **MVP 5** four languages protected |
-| **M4: Shared** | E7 Control plane and management, E8 Shared server, E9 Human access and SSO | **MVP 6** one server for the organization, on its own network · **MVP 7** public, with SSO |
+| **M4: Shared** | E7 Control plane, machine side, E8 Shared server, E7b Management, E9 Human access and SSO | **MVP 6** one server for the organization, on its own network · **MVP 7** public, with SSO |
 | **M5: Added value** | E10 Facts and SBOM, E11 CI/CD proxy, E12 LLM regeneration advisor, E13 Containers (OCI) | **MVP 8** every team and CI job behind sluis · **MVP 9** sluis advises what to regenerate · **MVP 10** containers through sluis |
 
 ## Topology from day one
@@ -23,7 +23,7 @@ sluis is three layers: upstream, gate, downstream (ADR-0003), in one binary (ADR
 ## Assumptions to confirm
 
 - **Publishing is out of scope for v1.** The `api` field in cargo's `config.json` stays empty (spike 001, finding 8); internal packages come from an internal upstream (E4).
-- **Plain HTTP between the layers until M4.** They run on loopback until the server leaves the machine, and every request between them carries the per-user token (E2, story 6). The control plane starts minimal in E3 (machine calls only) and becomes complete in E7; mTLS arrives in E8, human access over the network in E9, the OIDC exchange for CI jobs in E11.
+- **Plain HTTP between the layers until M4.** They run on loopback until the server leaves the machine, and every request between them carries the per-user token (E2, story 6). The control plane starts minimal in E3 (machine calls only) gets its machine side in E7 and its management side in E7b; mTLS arrives in E8, human access over the network in E9, the OIDC exchange for CI jobs in E11.
 
 ---
 
@@ -148,19 +148,16 @@ Each language arrives with M1 and M2 already in place. What each epic adds is th
 
 ## M4: Shared
 
-### E7: Control plane and management
+### E7: Control plane, machine side
 
-The control plane from E3 becomes complete (ADR-0008), managed through configuration files and the CLI on the server itself (access level 0). This is enough to run a shared server.
+The control plane from E3 gets what a shared server needs (ADR-0008), managed through configuration files and the CLI on the server itself (access level 0): the split between the two planes, configuration reload, enrollment and keys. The human side, the admin API, the web interface and the security team's workplace, follows in E7b, after E8, so a shared server runs sooner.
 
 *Stories:*
 
 1. **Two planes.** The proxy port is one-way and read-only (`GET`/`HEAD` for artifacts, metadata and snapshots, no cookies, no HTML). The management port (443) takes every state change: machine calls and, from E9, human access. Separate limits and threads.
 2. **Configuration files as the source of truth.** The baseline, exclusions, kill switch, CI trust configuration and, later, accounts and identity-provider settings as files on the server (in git); reload on `SIGHUP` or restart with a logged diff and a new snapshot.
-3. **Admin API and `sluis admin`** on the server itself, writing to the configuration files, and a thin server-rendered web interface on the same API, without a JavaScript framework, on loopback until E9.
-4. **Enrollment by one-time code.** `sluis admin enroll --for <name>` issues a code; `sluis login --code` exchanges it for a short-lived client certificate.
-5. **Key management and rotation** for the snapshot and sidecar signing key and the client-certificate CA: generation, protected storage, scheduled rotation with overlap so downstreams trust old and new keys during the switch, and a documented procedure for a compromised key. (The Nix binary cache's signing key has most likely never been rotated since 2015.)
-6. **The security team's workplace:** quarantine (what's waiting, why, until when), incidents (recalls, integrity failures, affected machines and builds, the blast radius), exclusions, the kill switch, **break-glass approvals with a second approver**, audit-log search, reports.
-7. **Notifications.** A recall or a new advisory that affects a team reaches it by webhook, mail or chat.
+3. **Enrollment by one-time code.** `sluis admin enroll --for <name>` issues a code; `sluis login --code` exchanges it for a short-lived client certificate.
+4. **Key management and rotation** for the snapshot and sidecar signing key and the client-certificate CA: generation, protected storage, scheduled rotation with overlap so downstreams trust old and new keys during the switch, and a documented procedure for a compromised key. (The Nix binary cache's signing key has most likely never been rotated since 2015.)
 
 ### E8: Shared server
 
@@ -177,6 +174,16 @@ The control plane from E3 becomes complete (ADR-0008), managed through configura
 
 > **MVP 6: one server for the organization, on its own network.** Developers across teams resolve through one shared server over mTLS, each team with its own stricter rules; the second developer to need a package costs the registry nothing; a recall reaches every machine that cached it; the server survives being restored from backup.
 > *Value signal:* share of developers resolving through the shared server; registry traffic saved.
+
+### E7b: Management (after E8)
+
+The rest of the control plane from E7, once a shared server exists to manage. Until then, the security team works through the configuration files and `sluis admin` on the server: MVP 6 has no quarantine view, no incident view and no break-glass approvals.
+
+*Stories:*
+
+1. **Admin API and `sluis admin`** on the server itself, writing to the configuration files, and a thin server-rendered web interface on the same API, without a JavaScript framework, on loopback until E9.
+2. **The security team's workplace:** quarantine (what's waiting, why, until when), incidents (recalls, integrity failures, affected machines and builds, the blast radius), exclusions, the kill switch, **break-glass approvals with a second approver**, audit-log search, reports.
+3. **Notifications.** A recall or a new advisory that affects a team reaches it by webhook, mail or chat.
 
 ### E9: Human access and SSO
 
