@@ -9,8 +9,9 @@
 
 // Imported under another name: the totality check counts a call to a
 // function named `judge` from `judge` as recursion.
+use crate::model::InstallCode;
 use crate::osv::{Advisory, Verdict as AdvisoryVerdict, judge as advisory_verdict};
-use crate::policy::{Policy, origin_key};
+use crate::policy::{Permit, Policy, origin_key};
 use crate::registry::Registry;
 use crate::time::format_rfc3339;
 use crate::typosquat::Lookalike;
@@ -32,6 +33,9 @@ pub struct Candidate {
     pub advisories: Advisories,
     /// The popular name its name is close to, if any.
     pub lookalike: Option<Lookalike>,
+    /// The code it runs on install, for one artifact; nothing known when
+    /// judging a version from metadata.
+    pub install_code: InstallCode,
 }
 
 /// What is known of a version's advisories.
@@ -166,6 +170,21 @@ pub fn judge(policy: &Policy, candidate: &Candidate, now: i64) -> Verdict {
             });
         }
         Advisories::NotChecked => {}
+    }
+    if let (true, Permit::Refuse) = (candidate.install_code.build, policy.sdists) {
+        return Verdict::Block(Held {
+            rule: "install-code",
+            reason: "it builds from source on install, and the policy refuses sdists (sdists = \"refuse\"): use a wheel".to_string(),
+        });
+    }
+    if let (false, Permit::Refuse) = (candidate.install_code.startup.is_empty(), policy.pth_files) {
+        return Verdict::Block(Held {
+            rule: "install-code",
+            reason: format!(
+                "it runs code at interpreter start ({}), and the policy refuses .pth files (pth_files = \"refuse\")",
+                candidate.install_code.startup.join(", ")
+            ),
+        });
     }
     if let Some(lookalike) = &candidate.lookalike {
         let near = [

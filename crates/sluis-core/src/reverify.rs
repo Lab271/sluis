@@ -111,6 +111,7 @@ pub fn run(book: &Book, rate_bytes_per_sec: u64) -> io::Result<Report> {
                 published_at: record.published_at,
                 licence: record.licence,
                 yanked: record.yanked,
+                install_code: record.install_code,
                 advisories: record.advisories,
                 state: State::Quarantined,
                 reason: reason.clone(),

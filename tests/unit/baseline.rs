@@ -1,6 +1,7 @@
 //! The security baseline (E4-S1, spec 002, Req 3): a pure function of the
 //! policy, the version's facts and the time.
 
+use sluis_core::model::InstallCode;
 use sluis_core::osv::Advisory;
 use sluis_core::policy::baseline::{Advisories, Candidate, Verdict, judge};
 use sluis_core::policy::{self, Policy, Severity};
@@ -37,6 +38,7 @@ fn candidate(registry: Registry, package: &str, version: &str) -> Candidate {
         origin: None,
         advisories: Advisories::Checked(Vec::new()),
         lookalike: None,
+        install_code: InstallCode::default(),
     }
 }
 
@@ -476,4 +478,35 @@ fn a_lookalike_is_held_unless_the_policy_allows_it() {
         ..Policy::default()
     };
     assert!(judge(&off, &c, NOW).released());
+}
+
+#[test]
+fn the_policy_can_refuse_sdists_and_pth_files() {
+    let sdist = Candidate {
+        install_code: InstallCode {
+            build: true,
+            startup: Vec::new(),
+        },
+        ..candidate(Registry::Pypi, "a", "1.0")
+    };
+    let pth = Candidate {
+        install_code: InstallCode {
+            build: false,
+            startup: vec!["evil.pth".to_string()],
+        },
+        ..candidate(Registry::Pypi, "a", "1.0")
+    };
+    // Recorded, not refused, by default.
+    assert_eq!(rule(&judge(&Policy::default(), &sdist, NOW)), None);
+    assert_eq!(rule(&judge(&Policy::default(), &pth, NOW)), None);
+    let strict = ok(policy::parse(
+        "sdists = \"refuse\"\npth_files = \"refuse\"\n",
+    ));
+    for candidate in [&sdist, &pth] {
+        let verdict = judge(&strict, candidate, NOW);
+        assert!(matches!(verdict, Verdict::Block(_)), "{verdict:?}");
+        assert_eq!(rule(&verdict), Some("install-code"));
+    }
+    assert!(policy::parse("sdists = \"never\"\n").is_err());
+    assert!(policy::parse("pth_files = 1\n").is_err());
 }

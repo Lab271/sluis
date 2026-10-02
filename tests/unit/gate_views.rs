@@ -230,6 +230,7 @@ fn a_recall_changes_the_view_and_its_etag() {
             published_at: Some(1_600_000_000),
             licence: None,
             yanked: None,
+            install_code: None,
             advisories: Vec::new(),
             state: State::Recalled,
             reason: "test: recalled".to_string(),

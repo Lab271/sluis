@@ -63,6 +63,8 @@ pub struct Draft {
     pub licence: Option<String>,
     /// Why the registry withdrew it, if it did (see [`Record::yanked`]).
     pub yanked: Option<String>,
+    /// The code it runs on install (see [`Record::install_code`]).
+    pub install_code: Option<String>,
     /// The OSV advisories that affect it, by ID.
     pub advisories: Vec<String>,
     pub state: State,
@@ -656,6 +658,7 @@ impl Book {
             published_at: draft.published_at,
             licence: draft.licence,
             yanked: draft.yanked,
+            install_code: draft.install_code,
             advisories: draft.advisories,
             state: draft.state,
             reason: draft.reason,
@@ -719,6 +722,7 @@ impl Book {
                 published_at: record.published_at,
                 licence: record.licence,
                 yanked: record.yanked,
+                install_code: record.install_code,
                 advisories: record.advisories,
                 state,
                 reason: reason.to_string(),

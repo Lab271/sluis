@@ -135,6 +135,7 @@ fn draft(state: State) -> Draft {
         published_at: Some(1_600_000_000),
         licence: None,
         yanked: None,
+        install_code: None,
         advisories: Vec::new(),
         state,
         reason: format!("test: {}", state.name()),

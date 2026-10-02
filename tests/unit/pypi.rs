@@ -430,3 +430,41 @@ fn exclusions_and_look_alikes_compare_pypi_names_as_pep_503_does() {
     assert_eq!(lookalike(Registry::Pypi, "Requests"), None);
     assert_eq!(lookalike(Registry::Pypi, "typing_extensions"), None);
 }
+
+// == install-time code (E5-S6, #122)
+
+const PTH_WHEEL: &[u8] = include_bytes!("../fixtures/registry/pypi/pthpkg-1.0-py3-none-any.whl");
+const INICONFIG_WHEEL: &[u8] =
+    include_bytes!("../fixtures/registry/pypi/iniconfig-2.3.0-py3-none-any.whl");
+
+#[test]
+fn install_time_code_is_read_from_a_files_name_and_its_zip_directory() {
+    use sluis_core::registry::pypi::install_code;
+    // An sdist builds on install, whatever its bytes.
+    let sdist = install_code("iniconfig-2.3.0.tar.gz", b"");
+    assert!(sdist.build && sdist.startup.is_empty());
+    assert!(some(sdist.describe()).contains("builds from source"));
+    // A plain wheel runs nothing.
+    assert_eq!(install_code(WHEEL, INICONFIG_WHEEL).describe(), None);
+    // Only a top-level .pth runs at interpreter start.
+    let pth = install_code("pthpkg-1.0-py3-none-any.whl", PTH_WHEEL);
+    assert_eq!(pth.startup, ["evil.pth"]);
+    assert!(!pth.build);
+    assert!(some(pth.describe()).contains("evil.pth"));
+    // A metadata file is not installed.
+    assert_eq!(
+        install_code(&format!("{WHEEL}.metadata"), PTH_WHEEL).describe(),
+        None
+    );
+    // A wheel whose directory can't be read is never taken for harmless.
+    assert!(!install_code(WHEEL, b"not a zip").startup.is_empty());
+}
+
+#[test]
+fn a_wheels_only_page_keeps_the_wheels_and_their_metadata_hashes() {
+    let page = ok(pypi::wheels_only(PAGE));
+    let names: Vec<String> = files(&page).into_iter().map(|(f, _)| f).collect();
+    assert!(!names.is_empty());
+    assert!(names.iter().all(|f| f.ends_with(".whl")), "{names:?}");
+    assert!(String::from_utf8_lossy(&page).contains("core-metadata"));
+}

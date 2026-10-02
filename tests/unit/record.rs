@@ -33,6 +33,7 @@ pub fn sample() -> Record {
         published_at: Some(1_600_000_000),
         licence: Some("MIT OR Apache-2.0".to_string()),
         yanked: None,
+        install_code: None,
         advisories: Vec::new(),
         state: State::Released,
         reason: "integrity checked".to_string(),
@@ -219,6 +220,7 @@ fn a_record_without_bytes_or_facts_round_trips() {
         published_at: None,
         licence: None,
         yanked: None,
+        install_code: None,
         advisories: Vec::new(),
         state: State::Quarantined,
         ..sample()

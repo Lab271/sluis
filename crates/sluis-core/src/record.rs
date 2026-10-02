@@ -92,6 +92,10 @@ pub struct Record {
     /// The registry withdrew it, and why if it said: a fact, not a state
     /// (PyPI yanks, PEP 592). `sluis:yanked` in the sidecar when set.
     pub yanked: Option<String>,
+    /// The code it runs on install or at interpreter start, as sluis found
+    /// it (an sdist's build, a wheel's `.pth` files): a fact for the policy
+    /// and for whoever reads the record. `sluis:install-code` when set.
+    pub install_code: Option<String>,
     /// The OSV advisories that affect it, by ID, as last checked.
     pub advisories: Vec<String>,
     pub state: State,
@@ -262,6 +266,9 @@ impl Record {
         }
         if let Some(why) = &self.yanked {
             properties.push(property("yanked", why.clone()));
+        }
+        if let Some(code) = &self.install_code {
+            properties.push(property("install-code", code.clone()));
         }
         let purl = self.purl();
         let vulnerabilities: Vec<Value> = self
@@ -457,6 +464,7 @@ impl Record {
             published_at: seconds("published"),
             licence,
             yanked: property("yanked").map(str::to_string),
+            install_code: property("install-code").map(str::to_string),
             advisories,
             state: property("state")
                 .and_then(State::from_name)

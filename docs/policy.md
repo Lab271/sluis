@@ -29,8 +29,8 @@ confusion. The gate also refuses such a name from any other origin, and
 
 | Key | Value |
 |---|---|
-| `registry` | Required. `"cargo"` or `"npm"`. |
-| `namespace` | Required. For cargo a name prefix (`"acme-"`, matched as cargo matches names); for npm a scope (`"@acme"`). |
+| `registry` | Required. `"cargo"`, `"npm"` or `"pypi"`. |
+| `namespace` | Required. For cargo a name prefix (`"acme-"`, matched as cargo matches names); for npm a scope (`"@acme"`); for PyPI a name prefix, compared PEP 503-normalised (`"acme"` owns `ACME.Tools`). |
 | `origin` | Required. The internal registry, `https://host[:port]` (or `http://` on the server's own network), without a path. It serves the names' metadata and their artifacts, at the same paths as the public registry. |
 | `jurisdiction` | Optional. Where it is (`"NL"`, `"EU"`), for the kill switch. |
 
@@ -123,6 +123,8 @@ Comments start with `#`.
 | `cve_threshold` | `"low"`, `"medium"`, `"high"` or `"critical"`. An advisory at or above it fails. | absent: advisories warn only |
 | `on_yanked` | `"warn"` or `"fail"`: what happens to a locked version the registry has withdrawn (cargo: yanked; npm: unpublished, so no longer in the packument). | `"warn"` |
 | `typosquat_distance` | `0`, `1` or `2`: how many edits from one of the 5000 most downloaded names of its registry make a name a look-alike; `0` turns the check off. The server holds a look-alike, the audit fails it. | `1` |
+| `sdists` | `"allow"` or `"refuse"`. A PyPI sdist builds from source on install, running its build backend. Refused, the server blocks sdists and serves pages with wheels only, so uv and pip pick a wheel. Either way the record says which files build. | `"allow"` |
+| `pth_files` | `"allow"` or `"refuse"`. A wheel's top-level `.pth` file runs at every interpreter start (the LiteLLM case). Refused, the server blocks such wheels. Either way the record names the `.pth` files. | `"allow"` |
 
 ## `[[exclude]]`: packages that must not be used
 

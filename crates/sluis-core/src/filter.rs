@@ -10,6 +10,7 @@
 
 use crate::hash::Sha256;
 use crate::json::JsonError;
+use crate::policy::{Permit, Policy};
 use crate::registry::Registry;
 use crate::registry::cargo;
 use crate::registry::npm;
@@ -41,11 +42,23 @@ pub fn released(registry: Registry, body: &[u8], held: &[String]) -> Result<Vec<
 
 /// The metadata body the gate serves: without the `held` versions, and for
 /// PyPI with its file URLs pointing back through sluis (ADR-0014), held
-/// versions or not.
+/// versions or not, and without sdists when the policy refuses them.
 #[mvl::total]
-pub fn served(registry: Registry, body: &[u8], held: &[String]) -> Result<Vec<u8>, FilterError> {
+pub fn served(
+    registry: Registry,
+    body: &[u8],
+    held: &[String],
+    policy: &Policy,
+) -> Result<Vec<u8>, FilterError> {
     match registry {
-        Registry::Pypi => pypi::rewrite_page(&pypi::filter_page(body, held)?),
+        Registry::Pypi => {
+            let page = pypi::filter_page(body, held)?;
+            let page = match policy.sdists {
+                Permit::Refuse => pypi::wheels_only(&page)?,
+                Permit::Allow => page,
+            };
+            pypi::rewrite_page(&page)
+        }
         Registry::Cargo | Registry::Npm => {
             if held.is_empty() {
                 Ok(body.to_vec())
