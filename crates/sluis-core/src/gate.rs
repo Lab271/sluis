@@ -25,7 +25,7 @@ use crate::http::Limits;
 use crate::http::client::fetch_plain;
 use crate::http::request::RequestHead;
 use crate::http::response::Response;
-use crate::model::NativeHash;
+use crate::model::{InstallCode, NativeHash};
 use crate::osv::db::Advisories as AdvisoryData;
 use crate::policy::Policy;
 use crate::policy::baseline::{self, Advisories, Candidate, Verdict};
@@ -36,7 +36,7 @@ use crate::protocol::{
 };
 use crate::record::{BY_POLICY, State};
 use crate::references::{ArtifactKey, References, artifact_id, artifact_key, describe};
-use crate::refusal::Refusal;
+use crate::refusal::{Reason, Refusal};
 use crate::registry::{Registry, cargo, npm, pypi};
 use crate::upstream::UPSTREAM_URL_HEADER;
 use crate::verified::{VerifiedBytes, into_response_body, release, verify_artifact};
@@ -597,9 +597,18 @@ impl Gate {
                 registry,
             );
         }
+        // What it runs on install, read from its name and zip directory
+        // before the bytes go into verification; they are released only if
+        // they verify.
+        let install = match registry {
+            Registry::Pypi => pypi::install_code(&key.artifact, &body),
+            // npm's lifecycle scripts and cargo's build.rs arrive with E10.
+            Registry::Cargo | Registry::Npm => InstallCode::default(),
+        };
         match verify_artifact("sluis gate", key, Some(&native), body) {
             Ok(bytes) => {
-                let advisories = match self.judged(registry, key, &id, &native, &sluis_hash, &url) {
+                let judged = self.judged(registry, key, &id, &native, &sluis_hash, &url, &install);
+                let advisories = match judged {
                     Ok(advisories) => advisories,
                     Err(refusal) => return refusal,
                 };
@@ -611,7 +620,15 @@ impl Gate {
                 })
                 .headers;
                 match self.release(
-                    registry, key, &id, &native, sluis_hash, &url, advisories, bytes,
+                    registry,
+                    key,
+                    &id,
+                    &native,
+                    sluis_hash,
+                    &url,
+                    advisories,
+                    install.describe(),
+                    bytes,
                 ) {
                     Ok(body) => Response {
                         status,
@@ -647,6 +664,7 @@ impl Gate {
         sluis_hash: Sha256,
         url: &str,
         advisories: Vec<String>,
+        install_code: Option<String>,
         bytes: VerifiedBytes,
     ) -> Result<Vec<u8>, Response> {
         let what = describe(key);
@@ -682,6 +700,8 @@ impl Gate {
                 upstream_url: url.to_string(),
                 published_at: facts.published_at,
                 licence: facts.licence,
+                yanked: facts.yanked,
+                install_code,
                 advisories,
                 state: State::Released,
                 reason: "integrity checked against the hash the registry publishes".to_string(),
@@ -716,6 +736,7 @@ impl Gate {
     /// advisories to record with them if they may be, else the refusal, with
     /// the record saying why they are held or blocked.
     #[mvl::partial]
+    #[allow(clippy::too_many_arguments)]
     fn judged(
         &self,
         registry: Registry,
@@ -724,6 +745,7 @@ impl Gate {
         native: &NativeHash,
         sluis_hash: &Sha256,
         url: &str,
+        install: &InstallCode,
     ) -> Result<Vec<String>, Response> {
         let facts = self.facts.get(id);
         let now = (self.clock)();
@@ -744,6 +766,7 @@ impl Gate {
             origin: Some(url.to_string()),
             advisories,
             lookalike: crate::typosquat::lookalike(registry, &id.1),
+            install_code: install.clone(),
         };
         let (state, held) = match baseline::judge(&self.policy(), &candidate, now) {
             Verdict::Release => return Ok(ids),
@@ -756,6 +779,8 @@ impl Gate {
             upstream_url: url.to_string(),
             published_at: facts.published_at,
             licence: facts.licence,
+            yanked: facts.yanked,
+            install_code: install.describe(),
             advisories: ids,
             state,
             reason: format!("{BY_POLICY}{}", held.reason),
@@ -831,6 +856,8 @@ impl Gate {
                 // Checked when the artifact is asked for, which explains
                 // the hold; listing a look-alike isn't refused.
                 lookalike: None,
+                // Per file, judged when the file is fetched.
+                install_code: InstallCode::default(),
             };
             match baseline::judge(&policy, &candidate, now) {
                 Verdict::Release => {}
@@ -870,6 +897,9 @@ impl Gate {
             upstream_url: url.to_string(),
             published_at: facts.published_at,
             licence: facts.licence,
+            yanked: facts.yanked,
+            // Its bytes didn't verify: nothing is known of what it runs.
+            install_code: None,
             advisories: Vec::new(),
             state: State::Quarantined,
             reason: reason.clone(),
@@ -880,6 +910,35 @@ impl Gate {
         };
         self.book
             .note_incident(&format!("{} {}: {reason}", id.1, id.2), action);
+    }
+
+    /// Recall every released artifact of a project its registry quarantined,
+    /// so the signed snapshot takes the recall to every downstream, which
+    /// then refuses what it cached too. Not by policy: a rescan leaves it,
+    /// and an administrator releases it once the registry lifts the
+    /// quarantine.
+    #[mvl::partial]
+    fn recall_quarantined(&self, registry: Registry, package: &str) {
+        self.book.refresh_package(registry, package);
+        for id in self.book.ids() {
+            let mine = [id.0 == registry, id.1 == package];
+            if mine.contains(&false) {
+                continue;
+            }
+            if self.book.record(&id).map(|r| r.state) != Some(State::Released) {
+                continue;
+            }
+            let reason = "quarantined by its registry (PyPI project status, PEP 792)";
+            match self.book.set_state(&id, State::Recalled, reason) {
+                Ok(record) => self
+                    .book
+                    .note_incident(&format!("{}: {reason}", record.purl()), "recalled"),
+                Err(_) => self.book.note_incident(
+                    &format!("{} {}: {reason}", id.1, id.2),
+                    "could not be recalled",
+                ),
+            }
+        }
     }
 
     /// What a view of `package`'s metadata is checked against now. The book
@@ -991,6 +1050,22 @@ impl Gate {
         let versions = facts::versions(registry, &response.body);
         self.references.observe(registry, rest, &response.body);
         self.facts.observe_versions(registry, rest, &versions);
+        // PyPI quarantines a project it suspects (PEP 792, spike 004,
+        // finding 8): the page lists no files, so what was cached of it lost
+        // its references just above, and the page itself is refused.
+        if let (Registry::Pypi, Some("quarantined")) =
+            (registry, pypi::project_status(&response.body).as_deref())
+        {
+            let name = package.as_deref().unwrap_or(rest);
+            self.recall_quarantined(registry, name);
+            return Refusal::new(
+                Reason::Withheld,
+                format!(
+                    "sluis gate: {name} is quarantined by PyPI (its project status), so nothing of it is served\n"
+                ),
+            )
+            .into_response_for(Some(registry));
+        }
         let (Some(package), Some(inputs)) = (package, inputs) else {
             return match registry {
                 Registry::Cargo | Registry::Npm => response,
@@ -1009,7 +1084,7 @@ impl Gate {
         held.extend(refused);
         held.sort();
         held.dedup();
-        let body = match served(registry, &response.body, &held) {
+        let body = match served(registry, &response.body, &held, &self.policy()) {
             Ok(body) => body,
             Err(e) => {
                 return Refusal::unreachable(

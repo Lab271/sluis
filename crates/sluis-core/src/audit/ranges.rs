@@ -1,7 +1,9 @@
 //! Version ranges of the policy's exclusion list (E2b-S5), in each
 //! ecosystem's own syntax: cargo requirements (`>=0.2, <0.5`, `^1.2`, `~1`,
 //! `1.*`, a bare `1.2` meaning `^1.2`) and npm ranges (`>=1.3.0 <1.4.0 ||
-//! 2.x`, `1.2.3 - 2.3.4`, `^`, `~`, x-ranges, a bare `1.2` meaning `1.2.x`).
+//! 2.x`, `1.2.3 - 2.3.4`, `^`, `~`, x-ranges, a bare `1.2` meaning `1.2.x`),
+//! and PyPI's PEP 440 specifiers (`>=1.0, <2.0`, `~=1.4`, `==1.4.*`, read by
+//! `registry::pypi::version`).
 //!
 //! Every range is lowered to bounds on a [`Version`] and checked. Pre-release
 //! versions are compared by order only, without npm's or cargo's extra rule
@@ -11,6 +13,7 @@
 
 use crate::osv::version::Version;
 use crate::registry::Registry;
+use crate::registry::pypi::version as pep440;
 
 /// How a bound compares.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -248,9 +251,7 @@ pub fn readable(registry: Registry, range: &str) -> bool {
     match registry {
         Registry::Cargo => cargo_bounds(range).is_some(),
         Registry::Npm => range.split("||").all(|a| npm_alternative(a).is_some()),
-        // PEP 440 specifiers arrive with E5-S4 (#120); until then a PyPI
-        // range is refused where the policy is read.
-        Registry::Pypi => false,
+        Registry::Pypi => pep440::specifier_readable(range),
     }
 }
 
@@ -258,6 +259,10 @@ pub fn readable(registry: Registry, range: &str) -> bool {
 /// version this can't read matches (see the module doc).
 #[mvl::total]
 pub fn matches(registry: Registry, range: &str, version: &str) -> bool {
+    // PEP 440, not semver: `1.0a1` and `1!2.0` are PyPI versions.
+    if registry == Registry::Pypi {
+        return pep440::specifier_matches(range, version).unwrap_or(true);
+    }
     let Some(version) = Version::parse(version) else {
         return true;
     };
@@ -277,7 +282,7 @@ pub fn matches(registry: Registry, range: &str, version: &str) -> bool {
             }
             !readable
         }
-        // Unreadable, so it matches (see the module doc).
+        // Read above, as PEP 440.
         Registry::Pypi => true,
     }
 }

@@ -5,14 +5,14 @@ exclude = ["tests/spike"]
 resolver = "3"
 
 [workspace.package]
-version = "0.9.0"
+version = "0.10.0"
 edition = "2024"
 license = "Apache-2.0"
 repository = "https://github.com/iheitlager/sluis"
 rust-version = "1.85"
 
 [workspace.dependencies]
-sluis-core = { path = "crates/sluis-core", version = "0.9.0" }
+sluis-core = { path = "crates/sluis-core", version = "0.10.0" }
 # mvl-rust attribute facade (ADR-0004); not on crates.io, pinned by commit.
 mvl = { git = "https://github.com/mvl-lang/mvl-rust", rev = "981e1c38c1e2dc91faf9965b0d784ca1c1c3e115", version = "0.11.1" }
 # ADR-0001: TLS and crypto from rustls with the ring provider, Mozilla roots compiled in.

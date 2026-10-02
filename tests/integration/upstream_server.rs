@@ -31,12 +31,16 @@ pub const PYPI_PAGE: &str = "/simple/iniconfig/";
 /// The iniconfig 2.3.0 wheel, at its path on the files host (which a
 /// non-default `pypi=` origin serves too).
 pub const PYPI_WHEEL: &str = "/packages/cb/b1/3846dd7f199d53cb17f49cba7e651e9ce294d8497c8c150530ed11865bb8/iniconfig-2.3.0-py3-none-any.whl";
+/// iniconfig 2.2.0's wheel and metadata file: the version uv falls back to
+/// when 2.3.0 is held.
+pub const PYPI_WHEEL_220: &str = "/packages/13/71/3970abe530a7a15e406874a30ed6cf1ead266444b4503ebb2f68b4d98f30/iniconfig-2.2.0-py3-none-any.whl";
+pub const PYPI_METADATA_220: &str = "/packages/13/71/3970abe530a7a15e406874a30ed6cf1ead266444b4503ebb2f68b4d98f30/iniconfig-2.2.0-py3-none-any.whl.metadata";
 /// The wheel's PEP 658 metadata file, next to it.
 pub const PYPI_METADATA: &str = "/packages/cb/b1/3846dd7f199d53cb17f49cba7e651e9ce294d8497c8c150530ed11865bb8/iniconfig-2.3.0-py3-none-any.whl.metadata";
 
 /// Each fixture: its path, content type and the real bytes, whose hashes are
 /// the ones in the committed index line and packument.
-const FIXTURES: [(&str, &str, &[u8]); 7] = [
+const FIXTURES: [(&str, &str, &[u8]); 9] = [
     (
         CARGO_INDEX,
         "text/plain",
@@ -71,6 +75,16 @@ const FIXTURES: [(&str, &str, &[u8]); 7] = [
         PYPI_METADATA,
         "application/octet-stream",
         include_bytes!("../fixtures/registry/pypi/iniconfig-2.3.0-py3-none-any.whl.metadata"),
+    ),
+    (
+        PYPI_WHEEL_220,
+        "application/octet-stream",
+        include_bytes!("../fixtures/registry/pypi/iniconfig-2.2.0-py3-none-any.whl"),
+    ),
+    (
+        PYPI_METADATA_220,
+        "application/octet-stream",
+        include_bytes!("../fixtures/registry/pypi/iniconfig-2.2.0-py3-none-any.whl.metadata"),
     ),
 ];
 

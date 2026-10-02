@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-10-02
+
+### Added
+
+- **Python, wave B (E5, #127): the gate decides for PyPI.**
+  - Delay, yanked and project status: a version younger than the delay
+    leaves the page (uv resolves the one before); a version whose files are
+    all yanked is recorded as yanked, with the reason (`sluis:yanked`); a
+    project PyPI quarantines (PEP 792) is refused, and its released files
+    are recalled, which the snapshot takes to every downstream (#119).
+  - OSV advisories for PyPI with PEP 440 versions: epochs, pre, post and
+    dev releases, local labels, ordered as `packaging` orders them; OSV's
+    PyPI ranges and the exclusion list's PEP 440 specifiers (`~=`, `==X.*`
+    and the rest) are read with them, and PyPI names in the advisory index
+    are normalised. A new advisory recalls a cached file (#120).
+  - Look-alikes of the 5000 most downloaded PyPI projects are held
+    (hugovk/top-pypi-packages, pinned by commit and hash); exclusions and
+    internal namespaces match every PEP 503 spelling, and an internal name
+    never reaches pypi.org (#121).
+  - Install-time code as a fact: an sdist builds on install, and a wheel's
+    top-level `.pth` files run at interpreter start; the record says which
+    (`sluis:install-code`), and the policy can refuse either
+    (`sdists = "refuse"`, which also serves wheels-only pages, and
+    `pth_files = "refuse"`) (#122).
+
+### Fixed
+
+- `logs::rotating_twice_for_one_day_never_overwrites` depended on the date
+  it ran on; it dates its file by the day it wrote it.
+
 ## [0.9.0] - 2026-10-01
 
 ### Added

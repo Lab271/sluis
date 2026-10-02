@@ -244,6 +244,18 @@ impl XdgSandbox {
         install_advisories(&self.root.join("xdg-cache"), cargo, npm);
     }
 
+    /// Install `zip` as this sandbox's PyPI advisory data, in place of the
+    /// fixture [`install_advisories`] puts there.
+    pub(crate) fn install_pypi_advisories(&self, zip: &[u8]) {
+        let root = self.root.join("xdg-cache/sluis/osv");
+        ok(sluis_core::osv::db::install(
+            &root,
+            sluis_core::registry::Registry::Pypi,
+            zip,
+            "",
+        ));
+    }
+
     /// Env vars for `sluis dev`: `HOME` and every XDG variable inside the sandbox.
     pub(crate) fn env(&self) -> Vec<(&'static str, PathBuf)> {
         let mut env = vec![("HOME", self.root.join("home"))];

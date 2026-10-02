@@ -87,6 +87,8 @@ pub fn run(
             origin: None,
             advisories: Advisories::Checked(found),
             lookalike: None,
+            // Only the advisory rules recall.
+            install_code: crate::model::InstallCode::default(),
         };
         // Only the advisory rules recall: the delay and the rest decide at
         // release, not afterwards.
@@ -118,6 +120,8 @@ pub fn run(
             upstream_url: record.upstream_url.clone(),
             published_at: record.published_at,
             licence: record.licence.clone(),
+            yanked: record.yanked.clone(),
+            install_code: record.install_code.clone(),
             advisories: ids,
             state,
             reason: reason.clone(),

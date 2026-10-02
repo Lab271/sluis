@@ -104,6 +104,38 @@ pub enum IfcLabel {
     Released,
 }
 
+/// Code an artifact runs when it is installed or loaded, as far as sluis can
+/// tell from its name and its archive's directory (E5-S6; spec 002 Req 12).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct InstallCode {
+    /// It builds from source on install, running its build backend (a
+    /// Python sdist).
+    pub build: bool,
+    /// Files that run at interpreter start once installed (a wheel's
+    /// top-level `.pth` files: the LiteLLM case).
+    pub startup: Vec<String>,
+}
+
+impl InstallCode {
+    /// The fact as the record states it; none if there is no such code.
+    #[mvl::total]
+    pub fn describe(&self) -> Option<String> {
+        let mut parts = Vec::new();
+        if self.build {
+            parts.push(
+                "builds from source on install (an sdist runs its build backend)".to_string(),
+            );
+        }
+        if !self.startup.is_empty() {
+            parts.push(format!(
+                "runs at interpreter start: {}",
+                self.startup.join(", ")
+            ));
+        }
+        (!parts.is_empty()).then(|| parts.join("; "))
+    }
+}
+
 /// What a registry says about one published version: the facts the audit
 /// checks a lockfile against.
 #[derive(Debug, Clone, PartialEq, Eq)]

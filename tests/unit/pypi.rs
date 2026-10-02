@@ -237,3 +237,234 @@ fn a_held_version_leaves_the_page_with_all_its_files() {
     assert!(!listed.contains(&"2.3.0".to_string()) && listed.contains(&"2.2.0".to_string()));
     assert_eq!(files(&ok(filter_page(PAGE, &[]))).len(), files(PAGE).len());
 }
+
+#[test]
+fn a_version_is_yanked_when_every_file_of_it_is_and_says_why() {
+    let page = br#"{"meta":{"api-version":"1.4"},"name":"a","versions":["1.0","2.0"],"files":[
+        {"filename":"a-1.0.tar.gz","url":"u","hashes":{},"yanked":true},
+        {"filename":"a-1.0-py3-none-any.whl","url":"u","hashes":{},"yanked":"broken build"},
+        {"filename":"a-2.0.tar.gz","url":"u","hashes":{},"yanked":"broken"},
+        {"filename":"a-2.0-py3-none-any.whl","url":"u","hashes":{},"yanked":false}
+    ]}"#;
+    let facts = page_facts(page);
+    let yanked = |v: &str| {
+        facts
+            .iter()
+            .find(|(version, _)| version == v)
+            .and_then(|(_, f)| f.yanked.clone())
+    };
+    assert_eq!(yanked("1.0").as_deref(), Some("broken build"));
+    // A release is yanked whole; one file of it is not a yanked version.
+    assert_eq!(yanked("2.0"), None);
+    // The real page yanks nothing.
+    assert!(page_facts(PAGE).iter().all(|(_, f)| f.yanked.is_none()));
+}
+
+#[test]
+fn a_page_says_its_projects_status() {
+    assert_eq!(
+        pypi::project_status(
+            br#"{"name":"a","project-status":{"status":"quarantined"},"files":[]}"#
+        )
+        .as_deref(),
+        Some("quarantined")
+    );
+    assert_eq!(pypi::project_status(PAGE).as_deref(), Some("active"));
+    assert_eq!(pypi::project_status(b"{}"), None);
+}
+
+#[test]
+fn a_page_the_size_of_numpys_is_filtered_and_rewritten_quickly() {
+    // numpy lists 4,232 files (spike 004, finding 11).
+    let file = |i: usize| {
+        format!(
+            r#"{{"filename":"big-1.{i}-cp312-cp312-manylinux_2_17_x86_64.whl","url":"https://files.pythonhosted.org/packages/aa/bb/{:060x}/big-1.{i}-cp312-cp312-manylinux_2_17_x86_64.whl","hashes":{{"sha256":"{:064x}"}},"upload-time":"2025-01-01T00:00:00.000000Z","yanked":false,"core-metadata":{{"sha256":"{:064x}"}}}}"#,
+            i, i, i
+        )
+    };
+    let files: Vec<String> = (0..4232).map(file).collect();
+    let page = format!(
+        r#"{{"meta":{{"api-version":"1.4"}},"name":"big","versions":[],"files":[{}]}}"#,
+        files.join(",")
+    );
+    let held: Vec<String> = (0..100).map(|i| format!("1.{i}")).collect();
+    let started = std::time::Instant::now();
+    let served = ok(rewrite_page(&ok(filter_page(page.as_bytes(), &held))));
+    let hashes = ok(page_hashes(&ok(json::parse(page.as_bytes()))));
+    let facts = page_facts(page.as_bytes());
+    let took = started.elapsed();
+    assert_eq!(files.len(), 4232);
+    assert_eq!(hashes.len(), 2 * 4232, "each file and its metadata file");
+    assert_eq!(facts.len(), 4232);
+    assert!(!String::from_utf8_lossy(&served).contains("big-1.0-"));
+    // Generous for a debug build on a slow runner; it takes a few tens of
+    // milliseconds in release.
+    assert!(took < std::time::Duration::from_secs(5), "took {took:?}");
+}
+
+// == PEP 440 versions and specifiers (E5-S4, #120)
+
+use sluis_core::registry::pypi::version::{
+    Version as Pep440, specifier_matches, specifier_readable,
+};
+
+fn v(text: &str) -> Pep440 {
+    some(Pep440::parse(text))
+}
+
+#[test]
+fn pep_440s_own_example_list_is_in_order() {
+    // PEP 440, "Summary of permitted suffixes and relative ordering".
+    let ordered = [
+        "1.0.dev456",
+        "1.0a1",
+        "1.0a2.dev456",
+        "1.0a12.dev456",
+        "1.0a12",
+        "1.0b1.dev456",
+        "1.0b2",
+        "1.0b2.post345.dev456",
+        "1.0b2.post345",
+        "1.0rc1.dev456",
+        "1.0rc1",
+        "1.0",
+        "1.0+abc.5",
+        "1.0+abc.7",
+        "1.0+5",
+        "1.0.post456.dev34",
+        "1.0.post456",
+        "1.0.15",
+        "1.1.dev1",
+    ];
+    for pair in ordered.windows(2) {
+        let [lower, higher] = pair else { continue };
+        assert!(v(lower) < v(higher), "{lower} < {higher}");
+        assert!(v(higher) > v(lower), "{higher} > {lower}");
+    }
+}
+
+#[test]
+fn spellings_pep_440_normalises_are_one_version() {
+    for (a, b) in [
+        ("1.0", "1.0.0"),
+        ("1", "1.0.0.0"),
+        ("v1.0", "1.0"),
+        ("1.0alpha1", "1.0a1"),
+        ("1.0-a.1", "1.0a1"),
+        ("1.0.0-rc.1", "1.0rc1"),
+        ("1.0c1", "1.0rc1"),
+        ("1.0-1", "1.0.post1"),
+        ("1.0rev2", "1.0.post2"),
+        ("1.0.dev", "1.0.dev0"),
+        ("1.0A1", "1.0a1"),
+        ("0!1.0", "1.0"),
+    ] {
+        assert_eq!(v(a), v(b), "{a} == {b}");
+    }
+    // An epoch outranks every release.
+    assert!(v("1!0.1") > v("2.0"));
+    assert!(v("2.0") > v("1.9.99"));
+    for bad in ["", "abc", "1.0.x", "1..0", "1.0+", "1.0+a..b", "-1.0"] {
+        assert!(Pep440::parse(bad).is_none(), "{bad:?}");
+    }
+    assert!(v("1.0rc1").is_prerelease() && v("1.0.dev1").is_prerelease());
+    assert!(!v("1.0.post1").is_prerelease());
+}
+
+#[test]
+fn specifiers_match_as_pep_440_says() {
+    let cases: [(&str, &str, bool); 20] = [
+        (">=1.0, <2.0", "1.5", true),
+        (">=1.0, <2.0", "2.0", false),
+        (">=1.0, <2.0", "0.9", false),
+        ("==1.0", "1.0.0", true),
+        ("==1.0", "1.0+local", true),
+        ("==1.0+local", "1.0", false),
+        ("!=1.3", "1.3.0", false),
+        ("!=1.3", "1.4", true),
+        ("==1.4.*", "1.4.2", true),
+        ("==1.4.*", "1.5", false),
+        ("!=1.4.*", "1.5", true),
+        ("~=1.4.2", "1.4.5", true),
+        ("~=1.4.2", "1.5.0", false),
+        ("~=1.4.2", "1.4.1", false),
+        ("~=2.2", "2.9", true),
+        ("~=2.2", "3.0", false),
+        ("<=2.0", "2.0", true),
+        (">2.0", "2.0.post1", true),
+        ("===1.0", "1.0", true),
+        ("===1.0", "1.0.0", false),
+    ];
+    for (spec, version, expected) in cases {
+        assert_eq!(
+            specifier_matches(spec, version),
+            Some(expected),
+            "{spec} vs {version}"
+        );
+    }
+    for unreadable in ["", "1.0", "~=1", ">=1.0, <", "=>1.0", ">=1.0.*"] {
+        assert!(!specifier_readable(unreadable), "{unreadable:?}");
+    }
+    assert!(specifier_readable(">=1.0, !=1.3.*, <2"));
+}
+
+#[test]
+fn exclusions_and_look_alikes_compare_pypi_names_as_pep_503_does() {
+    use sluis_core::registry::Registry;
+    use sluis_core::typosquat::lookalike;
+    for spelling in ["requests", "Requests", "REQUESTS"] {
+        assert!(
+            Registry::Pypi.same_package("requests", spelling),
+            "{spelling}"
+        );
+    }
+    assert!(Registry::Pypi.same_package("zope.interface", "Zope_Interface"));
+    // Not one name, so not one exclusion: but a look-alike.
+    assert!(!Registry::Pypi.same_package("requests", "re-quests"));
+    // (Names differing only in digits don't count, as for cargo and npm.)
+    assert_eq!(lookalike(Registry::Pypi, "beautifulsoup5"), None);
+    for squat in ["reqeusts", "requestss", "pandsa"] {
+        assert!(lookalike(Registry::Pypi, squat).is_some(), "{squat}");
+    }
+    // A popular name, however spelled, is not a look-alike of itself.
+    assert_eq!(lookalike(Registry::Pypi, "Requests"), None);
+    assert_eq!(lookalike(Registry::Pypi, "typing_extensions"), None);
+}
+
+// == install-time code (E5-S6, #122)
+
+const PTH_WHEEL: &[u8] = include_bytes!("../fixtures/registry/pypi/pthpkg-1.0-py3-none-any.whl");
+const INICONFIG_WHEEL: &[u8] =
+    include_bytes!("../fixtures/registry/pypi/iniconfig-2.3.0-py3-none-any.whl");
+
+#[test]
+fn install_time_code_is_read_from_a_files_name_and_its_zip_directory() {
+    use sluis_core::registry::pypi::install_code;
+    // An sdist builds on install, whatever its bytes.
+    let sdist = install_code("iniconfig-2.3.0.tar.gz", b"");
+    assert!(sdist.build && sdist.startup.is_empty());
+    assert!(some(sdist.describe()).contains("builds from source"));
+    // A plain wheel runs nothing.
+    assert_eq!(install_code(WHEEL, INICONFIG_WHEEL).describe(), None);
+    // Only a top-level .pth runs at interpreter start.
+    let pth = install_code("pthpkg-1.0-py3-none-any.whl", PTH_WHEEL);
+    assert_eq!(pth.startup, ["evil.pth"]);
+    assert!(!pth.build);
+    assert!(some(pth.describe()).contains("evil.pth"));
+    // A metadata file is not installed.
+    assert_eq!(
+        install_code(&format!("{WHEEL}.metadata"), PTH_WHEEL).describe(),
+        None
+    );
+    // A wheel whose directory can't be read is never taken for harmless.
+    assert!(!install_code(WHEEL, b"not a zip").startup.is_empty());
+}
+
+#[test]
+fn a_wheels_only_page_keeps_the_wheels_and_their_metadata_hashes() {
+    let page = ok(pypi::wheels_only(PAGE));
+    let names: Vec<String> = files(&page).into_iter().map(|(f, _)| f).collect();
+    assert!(!names.is_empty());
+    assert!(names.iter().all(|f| f.ends_with(".whl")), "{names:?}");
+    assert!(String::from_utf8_lossy(&page).contains("core-metadata"));
+}

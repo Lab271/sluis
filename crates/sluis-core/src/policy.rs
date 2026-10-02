@@ -158,6 +158,13 @@ pub struct AllowedSource {
     pub reason: String,
 }
 
+/// Whether a kind of artifact is served.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Permit {
+    Allow,
+    Refuse,
+}
+
 /// What an audit enforces. `Policy::default()` is what applies with no file:
 /// a 3-day delay, no exclusions, no allowlist, and CVEs and withdrawn versions warn only. An OSV
 /// `MAL-` advisory always fails, whatever the policy says.
@@ -175,6 +182,11 @@ pub struct Policy {
     pub cuts: Vec<Cut>,
     /// How many edits from a popular name make a look-alike (0: none).
     pub typosquat_distance: u32,
+    /// Whether an sdist, which builds from source on install, is served.
+    pub sdists: Permit,
+    /// Whether a wheel with `.pth` files, which run at interpreter start,
+    /// is served.
+    pub pth_files: Permit,
     /// Look-alikes that are what was meant.
     pub allowed_names: Vec<AllowedName>,
 }
@@ -232,6 +244,8 @@ impl Default for Policy {
             internal: Vec::new(),
             cuts: Vec::new(),
             typosquat_distance: 1,
+            sdists: Permit::Allow,
+            pth_files: Permit::Allow,
             allowed_names: Vec::new(),
         }
     }
@@ -271,6 +285,16 @@ fn err(line: usize, what: impl Into<String>) -> PolicyError {
     }
 }
 
+/// `allow` or `refuse`, for `key`.
+#[mvl::total]
+fn permit(line: usize, key: &str, value: &str) -> Result<Permit, PolicyError> {
+    match value {
+        "allow" => Ok(Permit::Allow),
+        "refuse" => Ok(Permit::Refuse),
+        _ => Err(err(line, format!("{key} must be allow or refuse"))),
+    }
+}
+
 #[mvl::total]
 fn top(table: &Table, policy: &mut Policy) -> Result<(), PolicyError> {
     for field in &table.fields {
@@ -301,6 +325,10 @@ fn top(table: &Table, policy: &mut Policy) -> Result<(), PolicyError> {
                     .filter(|d| *d <= crate::typosquat::MAX_DISTANCE)
                     .ok_or_else(|| err(field.line, "typosquat_distance must be 0, 1 or 2"))?;
             }
+            ("sdists", Value::Str(s)) => policy.sdists = permit(field.line, "sdists", s)?,
+            ("pth_files", Value::Str(s)) => {
+                policy.pth_files = permit(field.line, "pth_files", s)?;
+            }
             ("on_yanked", Value::Str(s)) => {
                 policy.on_yanked = match s.as_str() {
                     "warn" => OnYanked::Warn,
@@ -308,7 +336,11 @@ fn top(table: &Table, policy: &mut Policy) -> Result<(), PolicyError> {
                     _ => return Err(err(field.line, "on_yanked must be warn or fail")),
                 };
             }
-            ("delay_days" | "cve_threshold" | "on_yanked" | "typosquat_distance", _) => {
+            (
+                "delay_days" | "cve_threshold" | "on_yanked" | "typosquat_distance" | "sdists"
+                | "pth_files",
+                _,
+            ) => {
                 return Err(err(field.line, format!("wrong type for `{}`", field.key)));
             }
             (key, _) => return Err(err(field.line, format!("unknown key `{key}`"))),

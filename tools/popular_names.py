@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
 """Refresh the popular-names lists the typosquat score compares against
 (E4-S6): the most downloaded names of each registry, most downloaded first,
-written to crates/sluis-core/src/typosquat/{cargo,npm}.rs as a `NAMES` array (the
+written to crates/sluis-core/src/typosquat/{cargo,npm,pypi}.rs as a `NAMES` array (the
 build gates allow no `include_str!`) and committed after review.
 
 - cargo: crates.io's API, crates sorted by all-time downloads.
 - npm: the `npm-high-impact` package's download ranking
   (lib/top-download.js), its tarball checked against the integrity the
   registry publishes and read in memory, never unpacked or run.
+- pypi: hugovk's top-pypi-packages (30-day downloads from PyPI's BigQuery
+  data), at a pinned commit and checked against its SHA-256: PyPI itself
+  publishes no ranking. Move the pin to refresh it.
 
-Usage: tools/popular_names.py [COUNT]   (default 5000)
+Usage: tools/popular_names.py [COUNT] [REGISTRY...]   (default 5000, all)
 """
 
 import base64
@@ -24,6 +27,10 @@ import time
 import urllib.request
 
 AGENT = "sluis-popular-names (https://github.com/iheitlager/sluis)"
+# hugovk/top-pypi-packages at this commit, and the SHA-256 of its
+# top-pypi-packages.min.json there.
+PYPI_COMMIT = "08c860407d0ff380abec1c24e27655bfaab92302"
+PYPI_SHA256 = "55fee05ed02b628f05350a51780ec436efae39ea0810df5d5419e15b850c7041"
 OUT = "crates/sluis-core/src/typosquat"
 
 
@@ -66,6 +73,18 @@ def npm(count):
     return names[:count], f"npm-high-impact {version} (lib/top-download.js), {dist['integrity']}"
 
 
+def pypi(count):
+    url = f"https://raw.githubusercontent.com/hugovk/top-pypi-packages/{PYPI_COMMIT}/top-pypi-packages.min.json"
+    data = get(url)
+    if hashlib.sha256(data).hexdigest() != PYPI_SHA256:
+        sys.exit(f"top-pypi-packages at {PYPI_COMMIT}: not the pinned SHA-256")
+    doc = json.loads(data)
+    names = [row["project"] for row in doc["rows"]]
+    if len(names) < count:
+        sys.exit(f"top-pypi-packages: only {len(names)} names")
+    return names[:count], f"hugovk/top-pypi-packages {PYPI_COMMIT} (top-pypi-packages.min.json, {doc['last_update']}), sha256 {PYPI_SHA256}"
+
+
 def write(registry, names, source):
     today = datetime.date.today().isoformat()
     valid = re.compile(r"^[@a-zA-Z0-9][a-zA-Z0-9._/-]*$")
@@ -87,7 +106,10 @@ def write(registry, names, source):
 
 def main():
     count = int(sys.argv[1]) if len(sys.argv) > 1 else 5000
-    for registry, fetch in [("cargo", cargo), ("npm", npm)]:
+    wanted = set(sys.argv[2:])
+    for registry, fetch in [("cargo", cargo), ("npm", npm), ("pypi", pypi)]:
+        if wanted and registry not in wanted:
+            continue
         names, source = fetch(count)
         write(registry, names, source)
 

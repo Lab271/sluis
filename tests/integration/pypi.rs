@@ -277,6 +277,48 @@ fn a_version_younger_than_the_delay_leaves_the_page_with_its_files() {
     // Asked for anyway, the file is held, not served.
     let wheel = get(dev.port, &wheel_path());
     assert_eq!(wheel.status, 403, "{}", body(&wheel));
+
+    // uv picks "latest" itself, from the page: it resolves the version
+    // before (E5-S3, #119).
+    let py = Python::new("e5-young-uv");
+    py.write("requirements.in", "iniconfig\n");
+    let compiled = py.run(
+        "uv",
+        &["pip", "compile", "requirements.in", "--no-header"],
+        &[("UV_DEFAULT_INDEX", Python::index(dev.port))],
+    );
+    assert_ok("uv pip compile", &compiled);
+    let resolved = String::from_utf8_lossy(&compiled.stdout);
+    assert!(resolved.contains("iniconfig==2.2.0"), "{resolved}");
+}
+
+// == PEP 792 project status (E5-S3, #119)
+
+#[test]
+fn a_project_pypi_quarantines_is_refused_and_what_was_released_is_recalled() {
+    let stack = Stack::start("e5-quarantined");
+    let proxy = stack.proxy(0);
+    assert_eq!(get(proxy.port, &wheel_path()).status, 200);
+    assert_eq!(record_of(&stack.xdg, WHEEL_PURL).state, State::Released);
+
+    // PyPI quarantines it: the page lists no files and says why.
+    stack.upstream.set_body(
+        PYPI_PAGE,
+        PAGE_TYPE,
+        br#"{"meta":{"api-version":"1.4"},"name":"iniconfig","project-status":{"status":"quarantined"},"versions":[],"files":[]}"#.to_vec(),
+    );
+    let page = get(proxy.port, "/pypi/simple/iniconfig/");
+    assert_eq!(page.status, 403, "{}", body(&page));
+    assert!(
+        body(&page).contains("quarantined by PyPI"),
+        "{}",
+        body(&page)
+    );
+    let record = record_of(&stack.xdg, WHEEL_PURL);
+    assert_eq!(record.state, State::Recalled);
+    assert!(record.reason.contains("PEP 792"), "{}", record.reason);
+    // Recalled, it is refused even where it is cached.
+    assert_ne!(get(stack.proxy(1).port, &wheel_path()).status, 200);
 }
 
 // == PEP 658 metadata files (E5-S2, #118)
@@ -418,4 +460,115 @@ fn uv_and_pip_configured_by_sluis_setup_go_through_sluis() {
         &py.run_configured(&pip, &["install", DEPENDENCY]),
     );
     assert_through_sluis("pip install", &drain(&log));
+}
+
+// == OSV advisories for PyPI (E5-S4, #120)
+
+/// A malware advisory for iniconfig 2.3.0rc1 through 2.3.0, under the name
+/// as PyPI spells it (`IniConfig`).
+const MALWARE: &[u8] = include_bytes!("../fixtures/osv/gate/PyPI/all.zip");
+
+#[test]
+fn a_pypi_malware_advisory_refuses_the_version_at_fetch_time() {
+    let stack = Stack::start("e5-osv-fetch");
+    stack.xdg.install_pypi_advisories(MALWARE);
+    let proxy = stack.proxy(0);
+    let wheel = get(proxy.port, &wheel_path());
+    assert_eq!(wheel.status, 403, "{}", body(&wheel));
+    assert!(body(&wheel).contains("MAL-2026-0102"), "{}", body(&wheel));
+    // The page leaves the version out, so a resolver picks 2.2.0.
+    let page = body(&get(proxy.port, "/pypi/simple/iniconfig/"));
+    assert!(!page.contains("iniconfig-2.3.0"), "{page}");
+    assert!(page.contains("iniconfig-2.2.0"), "{page}");
+}
+
+#[test]
+fn a_new_pypi_advisory_recalls_a_cached_file() {
+    let stack = Stack::start("e5-osv-recall");
+    let proxy = stack.proxy(0);
+    assert_eq!(get(proxy.port, &wheel_path()).status, 200);
+    assert_eq!(record_of(&stack.xdg, WHEEL_PURL).state, State::Released);
+
+    stack.xdg.install_pypi_advisories(MALWARE);
+    let out = sluis(&stack.xdg, &["server", "rescan"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    assert!(
+        text(&out).contains(&format!("RECALLED: {WHEEL_PURL}")),
+        "{}",
+        text(&out)
+    );
+    assert_eq!(record_of(&stack.xdg, WHEEL_PURL).state, State::Recalled);
+    assert_ne!(get(stack.proxy(1).port, &wheel_path()).status, 200);
+}
+
+// == exclusions, dependency confusion, look-alikes (E5-S5, #121)
+
+/// A PEP 691 page for `name` with no files: enough to see where it came from.
+fn bare_page(name: &str) -> Vec<u8> {
+    format!(r#"{{"meta":{{"api-version":"1.4"}},"name":"{name}","versions":[],"files":[]}}"#)
+        .into_bytes()
+}
+
+#[test]
+fn an_internal_pypi_name_resolves_from_its_index_and_never_from_pypi() {
+    let public = UpstreamServer::start();
+    let internal = UpstreamServer::start();
+    internal.set_body("/simple/acme-tools/", PAGE_TYPE, bare_page("acme-tools"));
+    let xdg = XdgSandbox::new("e5-internal-server");
+    let policy = xdg.root.join("sluis-policy.toml");
+    ok(fs::write(
+        &policy,
+        format!(
+            "delay_days = 0\n\n[[internal]]\nregistry = \"pypi\"\nnamespace = \"acme\"\norigin = \"{}\"\n",
+            internal.origin()
+        ),
+    ));
+    let mut args = crate::split::upstream_args(&public);
+    args.extend(["--policy".to_string(), path(&policy)]);
+    let server = crate::dev::spawn_server(&xdg, &args);
+    let proxy = crate::dev::spawn_proxy(&XdgSandbox::new("e5-internal-proxy"), server.port, &[]);
+
+    // Any spelling: PEP 503 names, so `ACME.Tools` is in the namespace too.
+    let page = get(proxy.port, "/pypi/simple/ACME.Tools/");
+    assert_eq!(page.status, 200, "{}", body(&page));
+    assert!(internal.requests("/simple/acme-tools/") >= 1);
+    // Missing internally, it is missing: never looked up publicly.
+    assert_ne!(get(proxy.port, "/pypi/simple/acme-other/").status, 200);
+    assert_eq!(
+        public.total_requests(),
+        0,
+        "a namespaced name reached the public index"
+    );
+    // A public name still resolves publicly.
+    assert_eq!(get(proxy.port, "/pypi/simple/iniconfig/").status, 200);
+}
+
+#[test]
+fn a_lookalike_of_a_popular_pypi_name_is_held() {
+    let stack = Stack::start("e5-typosquat");
+    // `reqeusts`, one swap from the popular `requests`, with iniconfig's
+    // wheel bytes and their real hash: only the name is wrong.
+    let hex = "f631c04d2c48c52b84d0d0549c99ff3859c98df65b3101406327ecc7d53fbf12";
+    let file = "/packages/aa/bb/cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc/reqeusts-1.0-py3-none-any.whl";
+    stack.upstream.set_body(
+        "/simple/reqeusts/",
+        PAGE_TYPE,
+        format!(
+            r#"{{"meta":{{"api-version":"1.4"}},"name":"reqeusts","versions":["1.0"],"files":[{{"filename":"reqeusts-1.0-py3-none-any.whl","url":"https://files.pythonhosted.org{file}","hashes":{{"sha256":"{hex}"}},"upload-time":"2025-01-01T00:00:00Z","yanked":false}}]}}"#
+        )
+        .into_bytes(),
+    );
+    stack.upstream.set_body(
+        file,
+        "application/octet-stream",
+        fixture(PYPI_WHEEL).to_vec(),
+    );
+    let proxy = stack.proxy(0);
+    let wheel = get(proxy.port, &format!("/pypi/files{file}"));
+    assert_eq!(wheel.status, 403, "{}", body(&wheel));
+    assert!(
+        body(&wheel).contains("reqeusts looks like the popular requests"),
+        "{}",
+        body(&wheel)
+    );
 }

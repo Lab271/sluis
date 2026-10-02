@@ -13,6 +13,7 @@ mod cache;
 mod cargo;
 mod cli;
 mod dev;
+mod facts;
 mod gate;
 mod gates;
 mod guard;

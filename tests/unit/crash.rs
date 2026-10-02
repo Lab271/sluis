@@ -54,6 +54,8 @@ fn crash_child_writer() {
             upstream_url: base.upstream_url.clone(),
             published_at: base.published_at,
             licence: base.licence.clone(),
+            yanked: base.yanked.clone(),
+            install_code: base.install_code.clone(),
             advisories: Vec::new(),
             state,
             reason: "x".repeat(usize::try_from(round % 4096).unwrap_or(0)),

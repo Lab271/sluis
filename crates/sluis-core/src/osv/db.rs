@@ -24,6 +24,7 @@ use crate::json::{self, Value};
 use crate::model::{LockSource, LockfileEntry};
 use crate::policy::Severity;
 use crate::registry::Registry;
+use crate::registry::pypi;
 use crate::toml;
 use crate::zip::Archive;
 use std::time::Duration;
@@ -231,7 +232,7 @@ impl Advisories {
             .lock()
             .map_err(|_| OsvError::Database("the advisory data's lock is poisoned".to_string()))?;
         let docs: Vec<Value> = db
-            .candidates(name)
+            .candidates(&index_key(registry, name))
             .iter()
             .map(|id| db.document(id))
             .collect::<Result<_, _>>()?;
@@ -300,11 +301,26 @@ pub fn build_index(dir: &Path, registry: Registry) -> Result<usize, OsvError> {
         let advisory = advisory_from(&doc)?;
         advisories = advisories.saturating_add(1);
         for name in package_names(&doc, ecosystem(registry)) {
-            lines.push_str(&format!("{name}\t{}\n", advisory.id));
+            lines.push_str(&format!(
+                "{}\t{}\n",
+                index_key(registry, &name),
+                advisory.id
+            ));
         }
     }
     fs::write(dir.join("index"), lines).map_err(|e| db_error("write index", e))?;
     Ok(advisories)
+}
+
+/// A package's name as the index keys it: as written, except PyPI's,
+/// normalised (PEP 503), since OSV keeps the spelling a project published
+/// (`Zope.Interface`) and sluis asks with the normalised one.
+#[mvl::total]
+fn index_key(registry: Registry, name: &str) -> String {
+    match registry {
+        Registry::Pypi => pypi::normalize(name).unwrap_or_else(|| name.to_string()),
+        Registry::Cargo | Registry::Npm => name.to_string(),
+    }
 }
 
 /// The packages of `ecosystem` an OSV document lists as affected; names that

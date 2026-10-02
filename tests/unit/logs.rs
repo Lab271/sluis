@@ -173,14 +173,27 @@ fn a_new_file_belongs_to_the_day_of_its_first_entry_not_the_clock() {
 fn rotating_twice_for_one_day_never_overwrites() {
     let dir = TempDir::new("logs-rotate-twice");
     let day = |n: i64| START + n * DAY + 10;
+    // An existing file is dated by its modification time: make it the day
+    // each run wrote it, not the day this test runs.
+    let written_on = |n: i64| {
+        let file = ok(fs::OpenOptions::new()
+            .write(true)
+            .open(dir.path().join("served.jsonl")));
+        let at = std::time::UNIX_EPOCH
+            + std::time::Duration::from_secs(u64::try_from(day(n)).unwrap_or(0));
+        ok(file.set_modified(at));
+    };
     {
         let log = ok(JsonlLog::open(dir.path(), "served", SyncPolicy::Every));
         ok(log.append_at(day(0), entry(1)));
     }
+    written_on(0);
     // A restart on the next day, then another restart the same day.
     for n in 1..=2 {
         let log = ok(JsonlLog::open(dir.path(), "served", SyncPolicy::Every));
         ok(log.append_at(day(n), entry(10 + n as usize)));
+        drop(log);
+        written_on(n);
     }
     let names: Vec<String> = ok(fs::read_dir(dir.path()))
         .flatten()

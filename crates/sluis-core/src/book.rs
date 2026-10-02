@@ -61,6 +61,10 @@ pub struct Draft {
     pub upstream_url: String,
     pub published_at: Option<i64>,
     pub licence: Option<String>,
+    /// Why the registry withdrew it, if it did (see [`Record::yanked`]).
+    pub yanked: Option<String>,
+    /// The code it runs on install (see [`Record::install_code`]).
+    pub install_code: Option<String>,
     /// The OSV advisories that affect it, by ID.
     pub advisories: Vec<String>,
     pub state: State,
@@ -653,6 +657,8 @@ impl Book {
             first_seen: previous.as_ref().map_or(now, |p| p.first_seen),
             published_at: draft.published_at,
             licence: draft.licence,
+            yanked: draft.yanked,
+            install_code: draft.install_code,
             advisories: draft.advisories,
             state: draft.state,
             reason: draft.reason,
@@ -715,6 +721,8 @@ impl Book {
                 upstream_url: record.upstream_url,
                 published_at: record.published_at,
                 licence: record.licence,
+                yanked: record.yanked,
+                install_code: record.install_code,
                 advisories: record.advisories,
                 state,
                 reason: reason.to_string(),

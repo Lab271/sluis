@@ -52,13 +52,7 @@ fn a_popular_name_is_never_a_lookalike() {
             .filter(|(_, l)| l.is_some())
             .collect();
         assert!(flagged.is_empty(), "{registry:?}: {flagged:?}");
-        match registry {
-            // PyPI's list arrives with E5-S5 (#121).
-            Registry::Pypi => assert!(popular(registry).is_empty()),
-            Registry::Cargo | Registry::Npm => {
-                assert!(popular(registry).len() >= 5000, "{registry:?}")
-            }
-        }
+        assert!(popular(registry).len() >= 5000, "{registry:?}");
     }
     // cargo takes `_` and `-` as one crate.
     assert_eq!(lookalike(Registry::Cargo, "rust-decimal"), None);

@@ -341,6 +341,7 @@ pub fn index_facts(body: &[u8]) -> Vec<(String, Facts)> {
                 Facts {
                     published_at,
                     licence: None,
+                    yanked: None,
                 },
             ))
         })

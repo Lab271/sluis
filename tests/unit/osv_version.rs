@@ -119,3 +119,30 @@ fn a_version_that_does_not_parse_is_affected_by_any_range() {
             "ranges":[{"type":"GIT","events":[{"introduced":"0"}]}]}]}"#);
     assert!(!affects(&git_only, "npm", "x", "not-a-version"));
 }
+
+#[test]
+fn pypi_ranges_are_placed_by_pep_440() {
+    // From 2.3.0rc1 up to and including 2.3.0: a semver reading would put
+    // `2.3.0rc1` nowhere, and miss `2.3.0.post0` coming after 2.3.0.
+    let advisory = doc(
+        r#"{"id":"MAL-2026-0102","affected":[{"package":{"ecosystem":"PyPI","name":"IniConfig"},
+            "ranges":[{"type":"ECOSYSTEM","events":[{"introduced":"2.3.0rc1"},{"last_affected":"2.3.0"}]}]}]}"#,
+    );
+    let hit = |name: &str, version: &str| affects(&advisory, "PyPI", name, version);
+    for affected in ["2.3.0rc1", "2.3.0rc2", "2.3", "2.3.0", "2.3.0+local"] {
+        assert!(hit("iniconfig", affected), "{affected}");
+    }
+    for clean in ["2.2.0", "2.3.0b9", "2.3.0.post1", "2.3.1", "1!0.1"] {
+        assert!(!hit("iniconfig", clean), "{clean}");
+    }
+    // OSV keeps the published spelling; sluis asks with the normalised one.
+    assert!(hit("iniconfig", "2.3.0") && hit("IniConfig", "2.3.0"));
+    assert!(!hit("pytest", "2.3.0"));
+    // A listed version matches however it is spelled.
+    let listed = doc(
+        r#"{"id":"MAL-2026-0103","affected":[{"package":{"ecosystem":"PyPI","name":"evil"},"versions":["1.0.0"]}]}"#,
+    );
+    assert!(affects(&listed, "PyPI", "evil", "1.0"));
+    // A version that isn't PEP 440 can't be placed: fail closed.
+    assert!(hit("iniconfig", "not-a-version"));
+}

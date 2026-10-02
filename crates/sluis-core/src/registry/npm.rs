@@ -302,6 +302,7 @@ pub fn packument_facts(body: &[u8]) -> Vec<(String, Facts)> {
                 Facts {
                     published_at,
                     licence,
+                    yanked: None,
                 },
             )
         })

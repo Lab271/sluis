@@ -112,6 +112,12 @@ fn an_exclusion_needs_its_fields_and_a_valid_range() {
         ("npm", ">>>1.0", false),
         ("npm", "latest", false),
         ("npm", "1.0; drop", false),
+        ("pypi", ">=1.0, <2.0", true),
+        ("pypi", "~=1.4.2", true),
+        ("pypi", "==1.0.*", true),
+        ("pypi", "!=1.3, >=1.0rc1", true),
+        ("pypi", "^1.2", false),
+        ("pypi", "1.0", false),
     ] {
         let body = format!("registry = \"{registry}\"\nversions = \"{range}\"\n");
         let text = exclude(&body)
