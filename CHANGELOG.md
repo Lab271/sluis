@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-10-02
+
+### Added
+
+- **Python, wave C (E5, #127): audit, prefetch and the exit drill.**
+  - `sluis audit` reads `uv.lock`, `pylock.toml` and a `requirements.txt` that
+    pins by hash, and judges them by name, version and file hash, never by
+    URL: a lock written through sluis, a canonical one and a hash-pinned
+    export read the same. Standalone, each version's upload time, yanked
+    state and every locked file hash are checked against PyPI's page. In
+    server mode the gate answers per file and the audit judges the files the
+    lock pins: recalled, blocked, held, never resolved through the server, or
+    a lock pinning other bytes than it released. Git, URL, path and the
+    project itself (`virtual+.`) are non-registry sources, flagged unless
+    allowed, as cargo's path members are (#124).
+  - `sluis prefetch` reads the lockfiles the audit reads, including pnpm and
+    yarn, which it did not before. A Python lock pins files by hash, so a
+    locked version is fetched through its project page: the wheels for this
+    machine's operating system and CPU (any Python version), or the sdist,
+    with their metadata files, each checked against the pinned hash. `uv pip
+    install` and `pip install` with `--require-hashes` then work from empty
+    caches against `sluis dev --offline` (#125).
+  - The PyPI exit drill: with the index cut by the kill switch, what was
+    used installs from a fresh proxy and an empty cache. Onboarding and CI
+    docs cover uv and pip, and spec 001 Req 1 states what is true: JSON only,
+    file URLs relative to the page (#126).
+
 ## [0.10.0] - 2026-10-02
 
 ### Added
