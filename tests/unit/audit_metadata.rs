@@ -30,6 +30,7 @@ fn entry(locked: Option<NativeHash>) -> LockfileEntry {
         name: "x".to_string(),
         version: "1.0.0".to_string(),
         native_hash: locked,
+        hashes: Vec::new(),
         source: LockSource::Registry { url: String::new() },
         checksum_note: None,
     }
@@ -39,6 +40,7 @@ fn facts(published_at: Option<i64>, registry: Option<NativeHash>, yanked: bool) 
     RegistryFacts {
         published_at,
         native_hash: registry,
+        hashes: Vec::new(),
         yanked,
     }
 }

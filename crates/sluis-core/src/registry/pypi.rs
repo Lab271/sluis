@@ -6,13 +6,14 @@
 //! `/pypi/simple/<name>/` and fetches through sluis, and no layer needs to
 //! know its own address.
 
+pub mod lock;
 pub mod version;
 
 use crate::facts::Facts;
 use crate::filter::FilterError;
 use crate::hash::{HashError, Sha256};
 use crate::json::{self, Value};
-use crate::model::{InstallCode, NativeHash};
+use crate::model::{InstallCode, NativeHash, RegistryFacts};
 use crate::time::parse_rfc3339;
 
 /// The registry's short name.
@@ -289,6 +290,153 @@ pub fn page_facts(body: &[u8]) -> Vec<(String, Facts)> {
             (version, facts)
         })
         .collect()
+}
+
+/// Whether the file name `file` of `package` is version `version`, however
+/// either spells it (`2.3` and `2.3.0`).
+#[mvl::total]
+fn is_version(package: &str, file: &str, version: &str) -> bool {
+    let Some(listed) = file_version(package, file) else {
+        return false;
+    };
+    match (
+        version::Version::parse(&listed),
+        version::Version::parse(version),
+    ) {
+        (Some(a), Some(b)) => a == b,
+        _ => listed == version,
+    }
+}
+
+/// What the index says about `version`, from a project page: when its first
+/// file was uploaded, whether every file is yanked, and the SHA-256 of each
+/// of its files (a lock pins one per wheel and sdist). `Ok(None)` if the
+/// page lists no file of it.
+#[mvl::total]
+pub fn version_facts(page: &Value, version: &str) -> Result<Option<RegistryFacts>, HashError> {
+    let package = page.get("name").and_then(Value::as_str).unwrap_or("");
+    let mut hashes = Vec::new();
+    let mut published_at: Option<i64> = None;
+    let mut yanked = true;
+    let mut listed = false;
+    for (file, entry) in files(page) {
+        if !is_version(package, file, version) {
+            continue;
+        }
+        listed = true;
+        let uploaded = entry
+            .get("upload-time")
+            .and_then(Value::as_str)
+            .and_then(parse_rfc3339);
+        published_at = match (published_at, uploaded) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        yanked = yanked
+            && matches!(
+                entry.get("yanked"),
+                Some(Value::String(_) | Value::Bool(true))
+            );
+        if let Some(hex) = entry
+            .get("hashes")
+            .and_then(|h| h.get("sha256"))
+            .and_then(Value::as_str)
+        {
+            hashes.push(NativeHash::Pypi(Sha256::from_hex(hex)?));
+        }
+    }
+    Ok(listed.then_some(RegistryFacts {
+        published_at,
+        native_hash: None,
+        yanked,
+        hashes,
+    }))
+}
+
+/// One file of a project page as sluis serves it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PageFile {
+    pub file: String,
+    /// Where to ask for it (after `/pypi`): `/files/packages/…`.
+    pub path: String,
+    pub sha256: NativeHash,
+    /// Its PEP 658 metadata file's hash, if the page names one.
+    pub metadata: Option<NativeHash>,
+}
+
+/// The files of `version` on a page as sluis serves it (relative file URLs,
+/// `../../files/…`): what a prefetch asks for.
+#[mvl::total]
+pub fn page_files(body: &[u8], package: &str, version: &str) -> Vec<PageFile> {
+    let Ok(page) = json::parse(body) else {
+        return Vec::new();
+    };
+    files(&page)
+        .into_iter()
+        .filter(|(file, _)| is_version(package, file, version))
+        .filter_map(|(file, entry)| {
+            let url = entry.get("url").and_then(Value::as_str)?;
+            let path = url.strip_prefix("../..")?.to_string();
+            let hash = |hashes: &Value| {
+                hashes
+                    .get("sha256")
+                    .and_then(Value::as_str)
+                    .and_then(|hex| Sha256::from_hex(hex).ok())
+                    .map(NativeHash::Pypi)
+            };
+            let sha256 = hash(entry.get("hashes")?)?;
+            let metadata = ["core-metadata", "data-dist-info-metadata"]
+                .iter()
+                .find_map(|key| entry.get(key).and_then(hash));
+            Some(PageFile {
+                file: file.to_string(),
+                path,
+                sha256,
+                metadata,
+            })
+        })
+        .collect()
+}
+
+/// Whether a wheel is for a machine with operating system `os` and CPU
+/// `arch` (Rust's `std::env::consts` names), whatever Python version it
+/// is: a pure wheel (`any`), or one whose platform tag names them. An
+/// operating system or CPU it doesn't know fits everything, so a prefetch
+/// fetches too much, never too little.
+#[mvl::total]
+pub fn wheel_fits_host(file: &str, os: &str, arch: &str) -> bool {
+    let platforms = file
+        .strip_suffix(".whl")
+        .and_then(|stem| stem.rsplit('-').next())
+        .unwrap_or("");
+    if platforms == "any" {
+        return true;
+    }
+    platforms.split('.').any(|tag| platform_fits(tag, os, arch))
+}
+
+#[mvl::total]
+fn platform_fits(tag: &str, os: &str, arch: &str) -> bool {
+    let ends = |suffixes: &[&str]| suffixes.iter().any(|suffix| tag.ends_with(suffix));
+    match (os, arch) {
+        ("macos", "aarch64") => {
+            ![tag.starts_with("macosx"), ends(&["arm64", "universal2"])].contains(&false)
+        }
+        ("macos", "x86_64") => ![
+            tag.starts_with("macosx"),
+            ends(&["x86_64", "universal2", "intel"]),
+        ]
+        .contains(&false),
+        ("linux", "aarch64" | "x86_64") => {
+            let linux = ["manylinux", "musllinux", "linux"]
+                .iter()
+                .any(|prefix| tag.starts_with(prefix));
+            ![linux, tag.ends_with(arch)].contains(&false)
+        }
+        ("windows", "x86_64") => tag == "win_amd64",
+        ("windows", "aarch64") => tag == "win_arm64",
+        _ => true,
+    }
 }
 
 /// The project's PEP 792 status (`active`, `archived`, `quarantined`,

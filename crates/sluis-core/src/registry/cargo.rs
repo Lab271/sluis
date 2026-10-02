@@ -61,6 +61,7 @@ pub fn version_facts(
                 .and_then(Value::as_str)
                 .and_then(parse_rfc3339),
             native_hash,
+            hashes: Vec::new(),
             yanked: matches!(entry.get("yanked"), Some(Value::Bool(true))),
         }));
     }
@@ -305,6 +306,7 @@ fn cargo_entry(fields: &[(String, String)], line: usize) -> Result<LockfileEntry
             name: name.to_string(),
             version: version.to_string(),
             native_hash,
+            hashes: Vec::new(),
             source: LockSource::Registry {
                 url: source.to_string(),
             },
@@ -315,6 +317,7 @@ fn cargo_entry(fields: &[(String, String)], line: usize) -> Result<LockfileEntry
         name: name.to_string(),
         version: version.to_string(),
         native_hash: None,
+        hashes: Vec::new(),
         // A package with no source is a path or workspace member.
         source: LockSource::NonRegistry {
             source: if source.is_empty() { "path" } else { source }.to_string(),

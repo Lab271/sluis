@@ -44,7 +44,7 @@ standard error).
 | Field | Meaning |
 |---|---|
 | `rule` | Which check: see below. |
-| `registry` | `"cargo"` or `"npm"`. |
+| `registry` | `"cargo"`, `"npm"` or `"pypi"`. |
 | `package`, `version` | What was locked. |
 | `fails` | Whether it fails the audit under the policy. |
 | `detail` | What was found, in one sentence. |
@@ -54,7 +54,7 @@ Rules:
 
 | `rule` | Fails when |
 |---|---|
-| `source` | A package comes from outside the registry (cargo `git+` or path, npm git or `file:`) and the policy has no `[[allow_source]]` for it. |
+| `source` | A package comes from outside the registry (cargo `git+` or path, npm git or `file:`, PyPI git, URL, path or the project itself, such as `uv.lock`'s `virtual+.`) and the policy has no `[[allow_source]]` for it. |
 | `excluded` | The package and version are on the policy's `[[exclude]]` list. |
 | `dependency-confusion` | A name in an internal namespace (`[[internal]]`) is locked against another registry than its internal one. |
 | `typosquat` | The name is within `typosquat_distance` of one of the most downloaded names of its registry, and not allowed by `[[allow_name]]`. |

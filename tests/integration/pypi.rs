@@ -3,7 +3,7 @@
 //! real index, with a temporary `HOME` and `XDG_*` directories.
 
 use crate::dev::{Spawned, TEST_TOKEN, XdgSandbox, ok, sluis_dev, spawn_dev};
-use crate::harness::{body, dev_against, get};
+use crate::harness::{body, dev_against, dev_with, get};
 use crate::record::{Stack, record_of, sluis, text};
 use crate::upstream_server::{
     PYPI_METADATA, PYPI_PAGE, PYPI_WHEEL, Scenario, UpstreamServer, fixture,
@@ -570,5 +570,161 @@ fn a_lookalike_of_a_popular_pypi_name_is_held() {
         body(&wheel).contains("reqeusts looks like the popular requests"),
         "{}",
         body(&wheel)
+    );
+}
+
+// == prefetch and offline (E5-S9, #125)
+
+#[test]
+fn a_prefetched_python_project_installs_offline() {
+    // Online: lock the project through sluis, export it hash-pinned, prefetch.
+    let server = UpstreamServer::start();
+    let dev = dev_against(&server, XdgSandbox::new("e5-offline"));
+    let py = Python {
+        xdg: dev.xdg.clone(),
+        project: dev.xdg.root.join("project"),
+    };
+    ok(fs::create_dir_all(&py.project));
+    py.write(
+        "pyproject.toml",
+        &format!(
+            "[project]\nname = \"e5-demo\"\nversion = \"0.1.0\"\nrequires-python = \">=3.10\"\ndependencies = [\"{DEPENDENCY}\"]\n"
+        ),
+    );
+    let online = [("UV_DEFAULT_INDEX", Python::index(dev.port))];
+    assert_ok("uv lock", &py.run("uv", &["lock"], &online));
+    let exported = py.run(
+        "uv",
+        &[
+            "export",
+            "--format",
+            "requirements-txt",
+            "--no-emit-project",
+            "--no-header",
+        ],
+        &online,
+    );
+    assert_ok("uv export", &exported);
+    py.write(
+        "requirements.txt",
+        &String::from_utf8_lossy(&exported.stdout),
+    );
+
+    let prefetch = ok(Command::new(env!("CARGO_BIN_EXE_sluis"))
+        .args(["prefetch", "--port", &dev.port.to_string()])
+        .arg(&py.project)
+        .envs(dev.xdg.env())
+        .output());
+    assert_ok("sluis prefetch", &prefetch);
+    let said = String::from_utf8_lossy(&prefetch.stdout);
+    // uv.lock and requirements.txt each pin iniconfig.
+    assert!(said.contains("2 of 2 locked artifacts cached"), "{said}");
+
+    // Offline: the index is gone, sluis restarts in offline mode, and a
+    // fresh test server stands where it was, to catch any connection.
+    let xdg = dev.stop();
+    drop(server);
+    let upstream = UpstreamServer::start();
+    let offline = dev_with(&upstream, xdg, &["--offline"]);
+    let offline_index = [("UV_DEFAULT_INDEX", Python::index(offline.port))];
+
+    // Empty caches: everything has to come from sluis.
+    ok(fs::remove_dir_all(py.xdg.root.join("uv-cache")));
+    assert_ok("uv venv", &py.run("uv", &["venv"], &offline_index));
+    let installed = py.run(
+        "uv",
+        &[
+            "pip",
+            "install",
+            "--require-hashes",
+            "-r",
+            "requirements.txt",
+        ],
+        &offline_index,
+    );
+    assert_ok("uv pip install (offline)", &installed);
+    let venv = py.xdg.root.join("venv");
+    assert_ok(
+        "python3 -m venv",
+        &py.run("python3", &["-m", "venv", &path(&venv)], &[]),
+    );
+    let pip = path(&venv.join("bin/pip"));
+    let pip_index = [("PIP_INDEX_URL", Python::index(offline.port))];
+    assert_ok(
+        "pip install (offline)",
+        &py.run(
+            &pip,
+            &["install", "--require-hashes", "-r", "requirements.txt"],
+            &pip_index,
+        ),
+    );
+
+    assert_eq!(
+        upstream.total_requests(),
+        0,
+        "offline, layer 1 made no connection"
+    );
+    let log = offline.log();
+    assert!(
+        log.iter()
+            .any(|l| l.contains("iniconfig-2.3.0-py3-none-any.whl")
+                && l.ends_with("from cache (offline)")),
+        "the wheel should be served offline from the cache:\n{}",
+        log.join("\n")
+    );
+}
+
+// == the exit drill (E5-S10, #126; spec 002, Req 8)
+
+#[test]
+fn the_exit_drill_installs_with_the_index_cut() {
+    let holder = XdgSandbox::new("e5-drill-policy");
+    let policy = holder.root.join("sluis-policy.toml");
+    ok(fs::write(&policy, ""));
+    let stack = Stack::start_with("e5-drill", &["--policy".to_string(), path(&policy)]);
+    let py = Python::new("e5-drill-client");
+
+    // Used once, through a proxy: the server keeps what it served.
+    let first = stack.proxy(0);
+    assert_ok("uv venv", &py.run("uv", &["venv"], &[]));
+    let used = py.run(
+        "uv",
+        &["pip", "install", DEPENDENCY],
+        &[("UV_DEFAULT_INDEX", Python::index(first.port))],
+    );
+    assert_ok("uv pip install", &used);
+
+    // The security team cuts PyPI.
+    ok(fs::write(
+        &policy,
+        "[[cut]]\nregistry = \"pypi\"\nreason = \"exit drill\"\n",
+    ));
+    let asked = stack.upstream.total_requests();
+
+    // A fresh proxy, an empty uv cache and a new environment: everything
+    // already used still installs, from the server alone.
+    let second = stack.proxy(1);
+    ok(fs::remove_dir_all(py.xdg.root.join("uv-cache")));
+    ok(fs::remove_dir_all(py.project.join(".venv")));
+    assert_ok("uv venv", &py.run("uv", &["venv"], &[]));
+    let again = py.run(
+        "uv",
+        &["pip", "install", DEPENDENCY],
+        &[("UV_DEFAULT_INDEX", Python::index(second.port))],
+    );
+    assert_ok("uv pip install (PyPI cut)", &again);
+
+    // What isn't kept is refused, naming the kill switch.
+    let new = get(second.port, "/pypi/simple/requests/");
+    assert_eq!(new.status, 502, "{}", body(&new));
+    assert!(
+        body(&new).contains("cut off by the kill switch (exit drill)"),
+        "{}",
+        body(&new)
+    );
+    assert_eq!(
+        stack.upstream.total_requests(),
+        asked,
+        "a cut index was asked"
     );
 }

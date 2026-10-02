@@ -198,6 +198,7 @@ pub fn version_facts(packument: &Value, version: &str) -> Result<Option<Registry
             .as_deref()
             .and_then(parse_rfc3339),
         native_hash: version_integrity(packument, version)?,
+        hashes: Vec::new(),
         yanked: false,
     }))
 }
@@ -235,6 +236,7 @@ pub fn package_lock(bytes: &[u8]) -> Result<Vec<LockfileEntry>, LockError> {
                 name: name.to_string(),
                 version: version.to_string(),
                 native_hash: None,
+                hashes: Vec::new(),
                 source: LockSource::NonRegistry {
                     source: "unresolved".to_string(),
                 },
@@ -248,6 +250,7 @@ pub fn package_lock(bytes: &[u8]) -> Result<Vec<LockfileEntry>, LockError> {
                 name: name.to_string(),
                 version: version.to_string(),
                 native_hash: None,
+                hashes: Vec::new(),
                 source: LockSource::NonRegistry {
                     source: resolved.to_string(),
                 },
@@ -265,6 +268,7 @@ pub fn package_lock(bytes: &[u8]) -> Result<Vec<LockfileEntry>, LockError> {
             name: name.to_string(),
             version: version.to_string(),
             native_hash,
+            hashes: Vec::new(),
             source: LockSource::Registry {
                 url: resolved.to_string(),
             },

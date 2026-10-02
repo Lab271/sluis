@@ -468,3 +468,229 @@ fn a_wheels_only_page_keeps_the_wheels_and_their_metadata_hashes() {
     assert!(names.iter().all(|f| f.ends_with(".whl")), "{names:?}");
     assert!(String::from_utf8_lossy(&page).contains("core-metadata"));
 }
+
+// == lockfiles (E5-S8, #124)
+
+mod lockfiles {
+    use super::*;
+    use sluis_core::lockfile::{pylock_toml, requirements_txt, uv_lock};
+    use sluis_core::model::{LockSource, LockfileEntry};
+
+    const UV_LOCK: &str = include_str!("../fixtures/registry/pypi/uv.lock");
+    const REQUIREMENTS: &str = include_str!("../fixtures/registry/pypi/requirements.txt");
+    const PYLOCK: &str = include_str!("../fixtures/registry/pypi/pylock.toml");
+    const SDIST: &str = "c76315c77db068650d49c5b56314774a7804df16fee4402c1f19d6d15d8c4730";
+    const WHEEL_HASH: &str = "f631c04d2c48c52b84d0d0549c99ff3859c98df65b3101406327ecc7d53fbf12";
+
+    fn hash(hex: &str) -> NativeHash {
+        NativeHash::Pypi(ok(Sha256::from_hex(hex)))
+    }
+
+    /// The iniconfig entry of a lock, by name.
+    fn iniconfig(entries: &[LockfileEntry]) -> LockfileEntry {
+        some(entries.iter().find(|e| e.name == "iniconfig").cloned())
+    }
+
+    #[test]
+    fn the_three_forms_of_one_lock_read_the_same_by_name_version_and_hash() {
+        for (what, entries) in [
+            ("uv.lock", ok(uv_lock(UV_LOCK))),
+            ("pylock.toml", ok(pylock_toml(PYLOCK))),
+            ("requirements.txt", ok(requirements_txt(REQUIREMENTS))),
+        ] {
+            let entry = iniconfig(&entries);
+            assert_eq!(entry.version, "2.3.0", "{what}");
+            assert_eq!(entry.native_hash, None, "{what}");
+            assert_eq!(
+                entry.hashes,
+                [hash(SDIST), hash(WHEEL_HASH)].to_vec(),
+                "{what}: every file's hash, sdist first"
+            );
+            assert!(
+                matches!(&entry.source, LockSource::Registry { url } if url == "https://pypi.org/simple"),
+                "{what}: {:?}",
+                entry.source
+            );
+        }
+    }
+
+    #[test]
+    fn a_uv_lock_flags_the_project_itself_and_other_sources_never_skips_them() {
+        let entries = ok(uv_lock(UV_LOCK));
+        assert_eq!(entries.len(), 2);
+        let root = some(entries.iter().find(|e| e.name == "demo").cloned());
+        assert_eq!(
+            root.source,
+            LockSource::NonRegistry {
+                source: "virtual+.".to_string()
+            }
+        );
+        assert!(root.hashes.is_empty());
+        let lock = UV_LOCK.replace(
+            "source = { registry = \"https://pypi.org/simple\" }",
+            "source = { git = \"https://github.com/a/b?rev=1#abc\" }",
+        );
+        let git = iniconfig(&ok(uv_lock(&lock)));
+        assert!(
+            matches!(&git.source, LockSource::NonRegistry { source } if source.starts_with("git+")),
+            "{:?}",
+            git.source
+        );
+    }
+
+    #[test]
+    fn a_lock_written_through_sluis_reads_like_a_canonical_one() {
+        let through = UV_LOCK
+            .replace(
+                "https://pypi.org/simple",
+                "http://127.0.0.1:7271/pypi/simple",
+            )
+            .replace(
+                "https://files.pythonhosted.org/packages",
+                "http://127.0.0.1:7271/pypi/files/packages",
+            );
+        let entry = iniconfig(&ok(uv_lock(&through)));
+        assert_eq!(entry.hashes, iniconfig(&ok(uv_lock(UV_LOCK))).hashes);
+        let LockSource::Registry { url } = &entry.source else {
+            unreachable!("a registry source");
+        };
+        assert!(pypi::lock::is_public_index(url), "{url}");
+        for index in [
+            "https://pypi.org/simple",
+            "https://pypi.org/simple/",
+            "http://127.0.0.1:7300/pypi/simple",
+            "http://localhost:7271/pypi/simple",
+        ] {
+            assert!(pypi::lock::is_public_index(index), "{index}");
+        }
+        for other in [
+            "https://pypi.example.com/simple",
+            "http://127.0.0.1/pypi/simple",
+            "http://127.0.0.1:7271/npm/",
+            "http://evil.example:7271/pypi/simple",
+        ] {
+            assert!(!pypi::lock::is_public_index(other), "{other}");
+        }
+    }
+
+    #[test]
+    fn requirements_without_hashes_or_pins_are_read_as_what_they_are() {
+        let text = "# a comment\n-r other.txt\n--index-url https://x\nrequests==2.32.3\nflask>=2\ngit+https://github.com/a/b#egg=b\nname[extra]==1.0 ; python_version < '3.11' \\\n    --hash=sha256:f631c04d2c48c52b84d0d0549c99ff3859c98df65b3101406327ecc7d53fbf12\n";
+        let entries = ok(requirements_txt(text));
+        let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "requests",
+                "flask>=2",
+                "git+https://github.com/a/b#egg=b",
+                "name"
+            ]
+        );
+        assert!(entries.first().is_some_and(|e| e.hashes.is_empty()));
+        assert!(matches!(
+            entries.get(1).map(|e| &e.source),
+            Some(LockSource::NonRegistry { .. })
+        ));
+        assert_eq!(entries.last().map(|e| e.hashes.len()), Some(1));
+        assert_eq!(entries.last().map(|e| e.version.as_str()), Some("1.0"));
+        // A hash in another algorithm is not one sluis can check.
+        assert!(requirements_txt("a==1 --hash=sha512:abcd\n").is_err());
+        assert!(
+            uv_lock(
+                "[[package]]\nname = \"a\"\nversion = \"1\"\nsdist = { hash = \"sha256:xyz\" }\n"
+            )
+            .is_err()
+        );
+    }
+}
+
+// == prefetch (E5-S9, #125)
+
+#[test]
+fn a_prefetch_fetches_the_wheels_for_this_machine_whatever_the_python_version() {
+    use sluis_core::registry::pypi::wheel_fits_host;
+    let wheel = |tags: &str| format!("pkg-1.0-{tags}.whl");
+    for (file, os, arch, fits) in [
+        (wheel("py3-none-any"), "linux", "x86_64", true),
+        (
+            wheel("cp312-cp312-macosx_11_0_arm64"),
+            "macos",
+            "aarch64",
+            true,
+        ),
+        (
+            wheel("cp312-cp312-macosx_10_9_universal2"),
+            "macos",
+            "aarch64",
+            true,
+        ),
+        (
+            wheel("cp312-cp312-macosx_10_9_x86_64"),
+            "macos",
+            "aarch64",
+            false,
+        ),
+        (
+            wheel("cp310-cp310-macosx_10_9_x86_64"),
+            "macos",
+            "x86_64",
+            true,
+        ),
+        (
+            wheel("cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64"),
+            "linux",
+            "x86_64",
+            true,
+        ),
+        (
+            wheel("cp312-cp312-manylinux2014_aarch64"),
+            "linux",
+            "x86_64",
+            false,
+        ),
+        (
+            wheel("cp312-cp312-musllinux_1_2_aarch64"),
+            "linux",
+            "aarch64",
+            true,
+        ),
+        (wheel("cp312-cp312-win_amd64"), "linux", "x86_64", false),
+        (wheel("cp312-cp312-win_amd64"), "windows", "x86_64", true),
+        (wheel("cp312-cp312-win32"), "windows", "x86_64", false),
+        // An operating system it doesn't know: everything, never too little.
+        (
+            wheel("cp312-cp312-macosx_11_0_arm64"),
+            "freebsd",
+            "x86_64",
+            true,
+        ),
+    ] {
+        assert_eq!(
+            wheel_fits_host(&file, os, arch),
+            fits,
+            "{file} on {os}/{arch}"
+        );
+    }
+}
+
+#[test]
+fn a_served_page_lists_the_files_of_a_version_with_where_to_ask_for_them() {
+    let served = ok(rewrite_page(PAGE));
+    let files = pypi::page_files(&served, "iniconfig", "2.3");
+    let names: Vec<&str> = files.iter().map(|f| f.file.as_str()).collect();
+    assert_eq!(
+        names,
+        ["iniconfig-2.3.0-py3-none-any.whl", "iniconfig-2.3.0.tar.gz"]
+    );
+    let wheel = some(files.iter().find(|f| f.file == WHEEL).cloned());
+    assert_eq!(wheel.path, WHEEL_PATH.to_string());
+    assert!(
+        wheel.metadata.is_some(),
+        "the wheel names its metadata file"
+    );
+    let sdist = some(files.iter().find(|f| f.file.ends_with(".tar.gz")).cloned());
+    assert_eq!(sdist.metadata, None);
+    // The page as PyPI sends it has absolute URLs: not a served page.
+    assert!(pypi::page_files(PAGE, "iniconfig", "2.3.0").is_empty());
+}

@@ -118,6 +118,37 @@ In CI, install from the lockfile, never re-resolve: `npm ci` and
 `cargo fetch --locked` (or `cargo build --locked`) fetch exactly what the
 lockfile records, which is what the audit checked, and send fewer requests.
 
+### Python
+
+The same job for a uv project resolves the lock through sluis, then audits
+it. A `uv.lock` names the index it was written through (ADR-0014), and sluis
+in the job listens on the default port 7271, so one lockfile installs on a
+laptop and in CI:
+
+```yaml
+      - run: |
+          ./sluis setup
+          uv sync --frozen
+      - run: ./sluis audit --server http://127.0.0.1:7272 uv.lock
+```
+
+`sluis audit` reads `uv.lock`, `pylock.toml` and a `requirements.txt` that
+pins by hash, and judges them by name, version and file hash, never by URL:
+a dependency bot that rewrites a lock's URLs back to pypi.org changes nothing
+the audit sees. Standalone, it checks each version's upload time and every
+locked file hash against PyPI's page. A uv project's own root package is a
+non-registry source like a cargo workspace member; allow it once:
+
+```toml
+[[allow_source]]
+name = "my-project"
+source = "virtual+."
+reason = "the project itself"
+```
+
+For a container build that runs without sluis, install from the portable
+form (`uv export --format requirements-txt`, pinned by hash) and audit that.
+
 The same job in Forgejo Actions differs only in `runs-on` and the checkout
 action's mirror, pinned by SHA, as above.
 
