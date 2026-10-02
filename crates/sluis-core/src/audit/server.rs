@@ -131,6 +131,10 @@ pub fn check(
             entry.version.clone(),
         );
         let state = states.get(&key);
+        if *registry == Registry::Pypi {
+            findings.extend(pypi_findings(entry, state, &snapshot));
+            continue;
+        }
         let field = |name: &str| {
             state
                 .and_then(|s| s.get(name))
@@ -195,4 +199,116 @@ pub fn check(
         }
     }
     Ok(findings)
+}
+
+/// The findings for one locked PyPI version. The server has a record per
+/// file it fetched; the lock pins files by hash, so the files that count are
+/// the ones whose hash it pins (all, if it pins none). `.metadata` files
+/// show the version was resolved through the server but are never pinned.
+#[mvl::total]
+fn pypi_findings(
+    entry: &LockfileEntry,
+    state: Option<&Value>,
+    snapshot: &Snapshot,
+) -> Vec<Finding> {
+    let finding = |rule: &'static str, detail: String, advice: &str| Finding {
+        rule,
+        registry: Registry::Pypi,
+        name: entry.name.clone(),
+        version: entry.version.clone(),
+        fails: true,
+        detail,
+        advice: advice.to_string(),
+    };
+    let text = |file: &Value, key: &str| {
+        file.get(key)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string()
+    };
+    let files: Vec<&Value> = match state.and_then(|s| s.get("files")) {
+        Some(Value::Array(files)) => files.iter().collect(),
+        _ => Vec::new(),
+    };
+    if files.is_empty() {
+        return vec![finding(
+            "unknown",
+            "not known to the sluis server: it was never resolved through it".to_string(),
+            "resolve it through sluis (`sluis setup`, then `uv sync` or `pip install`), so the gate checks it before it is locked",
+        )];
+    }
+    let (metadata, dists): (Vec<&Value>, Vec<&Value>) = files
+        .into_iter()
+        .partition(|f| text(f, "purl").ends_with(".metadata"));
+    let pinned: Vec<&Value> = if entry.hashes.is_empty() {
+        dists.clone()
+    } else {
+        dists
+            .iter()
+            .copied()
+            .filter(|f| {
+                let native = text(f, "native");
+                entry.hashes.iter().any(|h| h.describe() == native)
+            })
+            .collect()
+    };
+    if ![pinned.is_empty(), !dists.is_empty()].contains(&false) {
+        let released: Vec<String> = dists.iter().map(|f| text(f, "native")).collect();
+        return vec![finding(
+            "hash",
+            format!(
+                "the lockfile pins {} file{}, but the server released {}",
+                entry.hashes.len(),
+                if entry.hashes.len() == 1 { "" } else { "s" },
+                released.join(", ")
+            ),
+            "the lockfile doesn't describe the bytes sluis serves: resolve it again through sluis",
+        )];
+    }
+    // No distribution fetched yet (a bare `uv lock`): the metadata files
+    // stand for the version.
+    let judged = if pinned.is_empty() { metadata } else { pinned };
+    let mut found = Vec::new();
+    for file in judged {
+        let purl = text(file, "purl");
+        if let Some(withdrawn) = snapshot.withdrawn(&purl) {
+            found.push(finding(
+                if withdrawn.state.name() == "blocked" {
+                    "blocked"
+                } else {
+                    "recalled"
+                },
+                format!(
+                    "{} by the sluis server (snapshot {}): {}",
+                    withdrawn.state.name(),
+                    snapshot.sequence,
+                    withdrawn.reason
+                ),
+                "move to a version the server releases, or remove the package",
+            ));
+            continue;
+        }
+        match text(file, "state").as_str() {
+            "recalled" | "blocked" => found.push(finding(
+                if text(file, "state") == "blocked" {
+                    "blocked"
+                } else {
+                    "recalled"
+                },
+                format!(
+                    "{} by the sluis server: {}",
+                    text(file, "state"),
+                    text(file, "reason")
+                ),
+                "move to a version the server releases, or remove the package",
+            )),
+            "quarantined" => found.push(finding(
+                "held",
+                format!("held by the sluis server: {}", text(file, "reason")),
+                "wait until the server releases it, or move to a version it releases",
+            )),
+            _ => {}
+        }
+    }
+    found
 }

@@ -1,12 +1,14 @@
 //! Finding and reading the lockfiles an audit covers (E2b-S5, E4-S11):
-//! `Cargo.lock`, `package-lock.json`, `pnpm-lock.yaml` and `yarn.lock`
-//! under the given paths.
+//! `Cargo.lock`, `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`,
+//! `uv.lock`, `pylock.toml` and a hash-pinned `requirements.txt` under the
+//! given paths.
 
-use crate::lockfile::LockError;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::lockfile::{cargo_lock, package_lock, pnpm_lock, yarn_lock};
+use crate::lockfile::{
+    cargo_lock, package_lock, pnpm_lock, pylock_toml, requirements_txt, uv_lock, yarn_lock,
+};
 use crate::model::LockfileEntry;
 use crate::registry::Registry;
 
@@ -14,7 +16,7 @@ use crate::registry::Registry;
 const MAX_DEPTH: usize = 8;
 
 /// Directories that hold other people's lockfiles, or none of ours.
-const SKIPPED: [&str; 3] = ["node_modules", "target", ".git"];
+const SKIPPED: [&str; 4] = ["node_modules", "target", ".git", ".venv"];
 
 /// A lockfile and the registry it locks packages from.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,8 +30,28 @@ fn registry_of(file_name: &str) -> Option<Registry> {
     match file_name {
         "Cargo.lock" => Some(Registry::Cargo),
         "package-lock.json" | "pnpm-lock.yaml" | "yarn.lock" => Some(Registry::Npm),
+        "uv.lock" | "pylock.toml" | "requirements.txt" => Some(Registry::Pypi),
+        name if ![name.starts_with("pylock."), name.ends_with(".toml")].contains(&false) => {
+            Some(Registry::Pypi)
+        }
         _ => None,
     }
+}
+
+/// Whether `path` is a requirements file that pins nothing by hash, so is
+/// no lockfile: only a `requirements.txt` is asked (and read).
+#[mvl::partial]
+fn not_hash_pinned(name: &str, path: &Path) -> bool {
+    match name {
+        "requirements.txt" => !has_hashes(path),
+        _ => false,
+    }
+}
+
+/// Whether a requirements file pins by hash (`--hash=`).
+#[mvl::partial]
+fn has_hashes(path: &Path) -> bool {
+    fs::read_to_string(path).is_ok_and(|text| text.contains("--hash="))
 }
 
 /// Every lockfile at or under `roots`, sorted. A root that is a file must be a
@@ -43,7 +65,7 @@ pub fn discover(roots: &[PathBuf]) -> Result<Vec<Found>, String> {
             let name = root.file_name().and_then(|n| n.to_str()).unwrap_or("");
             let registry = registry_of(name).ok_or_else(|| {
                 format!(
-                    "{}: not a lockfile (expected Cargo.lock, package-lock.json, pnpm-lock.yaml or yarn.lock)",
+                    "{}: not a lockfile (expected Cargo.lock, package-lock.json, pnpm-lock.yaml, yarn.lock, uv.lock, pylock.toml or requirements.txt)",
                     root.display()
                 )
             })?;
@@ -67,6 +89,12 @@ pub fn discover(roots: &[PathBuf]) -> Result<Vec<Found>, String> {
                             next.push(path);
                         }
                     } else if let Some(registry) = registry_of(&name) {
+                        // A requirements.txt without hashes pins nothing the
+                        // audit can check: found only when hash-pinned (a
+                        // file named on the command line is always read).
+                        if not_hash_pinned(&name, &path) {
+                            continue;
+                        }
                         found.push(Found { path, registry });
                     }
                 }
@@ -97,11 +125,9 @@ pub fn read(found: &[Found]) -> Result<Vec<(Registry, LockfileEntry)>, String> {
             (Registry::Npm, "pnpm-lock.yaml") => pnpm_lock(&text),
             (Registry::Npm, "yarn.lock") => yarn_lock(&text),
             (Registry::Npm, _) => package_lock(&bytes),
-            // Discovery finds no Python lockfile yet: E5-S8 (#124).
-            (Registry::Pypi, _) => Err(LockError::Syntax {
-                line: 0,
-                what: "Python lockfiles aren't audited yet",
-            }),
+            (Registry::Pypi, "uv.lock") => uv_lock(&text),
+            (Registry::Pypi, "requirements.txt") => requirements_txt(&text),
+            (Registry::Pypi, _) => pylock_toml(&text),
         }
         .map_err(|e| describe(&lockfile.path, format!("{e:?}")))?;
         locked.extend(entries.into_iter().map(|e| (lockfile.registry, e)));

@@ -15,6 +15,7 @@ pub use crate::registry::cargo::cargo_lock;
 pub use crate::registry::npm::package_lock;
 pub use crate::registry::npm::pnpm::pnpm_lock;
 pub use crate::registry::npm::yarn::yarn_lock;
+pub use crate::registry::pypi::lock::{pylock_toml, requirements_txt, uv_lock};
 
 /// Why a lockfile couldn't be read.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -124,6 +124,7 @@ fn entry((line, spec, fields): Pending, berry: bool) -> Result<Option<LockfileEn
             name,
             version,
             native_hash: None,
+            hashes: Vec::new(),
             checksum_note: matches!(source, LockSource::Registry { .. })
                 .then(|| BERRY_NOTE.to_string()),
             source,
@@ -146,6 +147,7 @@ fn entry((line, spec, fields): Pending, berry: bool) -> Result<Option<LockfileEn
             name,
             version,
             native_hash: None,
+            hashes: Vec::new(),
             source: LockSource::NonRegistry {
                 source: if resolved.is_empty() {
                     "unresolved".to_string()
@@ -166,6 +168,7 @@ fn entry((line, spec, fields): Pending, berry: bool) -> Result<Option<LockfileEn
         name,
         version,
         native_hash,
+        hashes: Vec::new(),
         source: LockSource::Registry { url },
         checksum_note: None,
     }))

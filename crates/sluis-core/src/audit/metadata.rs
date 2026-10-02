@@ -21,7 +21,7 @@ use crate::json::{self, Value};
 use crate::model::{LockSource, LockfileEntry, RegistryFacts};
 use crate::osv::Endpoint;
 use crate::policy::{OnYanked, Policy};
-use crate::registry::{Registry, cargo, npm};
+use crate::registry::{Registry, cargo, npm, pypi};
 
 /// The seconds in a day, for the delay rule.
 const DAY: i64 = 86_400;
@@ -30,7 +30,11 @@ const DAY: i64 = 86_400;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Origin {
     /// The registries themselves (`--standalone`).
-    Direct { cargo: Endpoint, npm: Endpoint },
+    Direct {
+        cargo: Endpoint,
+        npm: Endpoint,
+        pypi: Endpoint,
+    },
     /// Through a running `sluis dev` or `sluis proxy`, which serves both
     /// registries under `/cargo` and `/npm` and wants the sluis token.
     Via { endpoint: Endpoint, token: String },
@@ -48,6 +52,7 @@ impl Origin {
         Origin::Direct {
             cargo: tls("index.crates.io"),
             npm: tls("registry.npmjs.org"),
+            pypi: tls("pypi.org"),
         }
     }
 }
@@ -143,6 +148,27 @@ pub fn evaluate(
         None => issues.push((Issue::NoPublishTime, false)),
     }
     match &entry.native_hash {
+        None if !entry.hashes.is_empty() => {
+            // One hash per file the lock pins: each must be one the index
+            // publishes for the version.
+            if facts.hashes.is_empty() {
+                issues.push((Issue::NoRegistryHash, false));
+            }
+            for locked in &entry.hashes {
+                if ![!facts.hashes.is_empty(), !facts.hashes.contains(locked)].contains(&false) {
+                    issues.push((
+                        Issue::HashMismatch {
+                            locked: locked.describe(),
+                            registry: format!(
+                                "no file with that hash among the {} it publishes for this version",
+                                facts.hashes.len()
+                            ),
+                        },
+                        true,
+                    ));
+                }
+            }
+        }
         None => match &entry.checksum_note {
             Some(note) => issues.push((Issue::UnhashedFormat(note.clone()), false)),
             None => issues.push((Issue::NoLockHash, true)),
@@ -174,8 +200,7 @@ fn asks_public_registry(registry: Registry, url: &str) -> bool {
         // The npm reader only makes a `resolved` on the public registry a
         // registry source.
         Registry::Npm => true,
-        // Not audited yet: E5-S8 (#124).
-        Registry::Pypi => false,
+        Registry::Pypi => crate::registry::pypi::lock::is_public_index(url),
     }
 }
 
@@ -198,6 +223,8 @@ enum Metadata {
     Index(Vec<u8>),
     /// An npm full packument.
     Packument(Value),
+    /// A PyPI project page (PEP 691 JSON).
+    Page(Value),
 }
 
 /// Check every registry entry in `locked` against the registries' metadata:
@@ -248,6 +275,8 @@ pub fn check(
                 .map_err(|e| MetaError::Malformed(format!("{}: {e:?}", entry.name)))?,
             Some(Metadata::Packument(doc)) => npm::version_facts(doc, &entry.version)
                 .map_err(|e| MetaError::Malformed(format!("{}: {e:?}", entry.name)))?,
+            Some(Metadata::Page(doc)) => pypi::version_facts(doc, &entry.version)
+                .map_err(|e| MetaError::Malformed(format!("{}: {e:?}", entry.name)))?,
             _ => None,
         };
         for (issue, fails) in evaluate(entry, facts.as_ref(), policy, now) {
@@ -268,7 +297,7 @@ impl Fetcher {
     #[mvl::partial]
     fn new(origin: &Origin) -> Result<Fetcher, MetaError> {
         let needs_tls = match origin {
-            Origin::Direct { cargo, npm } => cargo.tls || npm.tls,
+            Origin::Direct { cargo, npm, pypi } => cargo.tls || npm.tls || pypi.tls,
             Origin::Via { endpoint, .. } => endpoint.tls,
         };
         let tls = if needs_tls {
@@ -292,12 +321,19 @@ impl Fetcher {
             )));
         }
         let (endpoint, path, headers) = match (&self.origin, registry) {
-            // Not audited yet: E5-S8 (#124).
-            (_, Registry::Pypi) => {
-                return Err(MetaError::Malformed(format!(
-                    "{name}: PyPI metadata isn't audited yet"
-                )));
-            }
+            (Origin::Direct { pypi, .. }, Registry::Pypi) => (
+                pypi,
+                pypi::page_path(name),
+                vec![("Accept".to_string(), pypi::PAGE_TYPE.to_string())],
+            ),
+            (Origin::Via { endpoint, token }, Registry::Pypi) => (
+                endpoint,
+                format!("/pypi{}", pypi::page_path(name)),
+                vec![
+                    ("Authorization".to_string(), token.clone()),
+                    ("Accept".to_string(), pypi::PAGE_TYPE.to_string()),
+                ],
+            ),
             (Origin::Direct { cargo, .. }, Registry::Cargo) => {
                 (cargo, cargo::index_path(name), Vec::new())
             }
@@ -334,9 +370,9 @@ impl Fetcher {
         let response = response.map_err(|e: FetchError| MetaError::Network(format!("{e:?}")))?;
         match response.status {
             200 => match registry {
-                Registry::Pypi => Err(MetaError::Malformed(format!(
-                    "{name}: PyPI metadata isn't audited yet"
-                ))),
+                Registry::Pypi => json::parse(&response.body)
+                    .map(Metadata::Page)
+                    .map_err(|e| MetaError::Malformed(format!("{name}: {e:?}"))),
                 Registry::Cargo => Ok(Metadata::Index(response.body)),
                 Registry::Npm => json::parse(&response.body)
                     .map(Metadata::Packument)

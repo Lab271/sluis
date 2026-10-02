@@ -22,10 +22,11 @@ use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const HELP: &str = "usage: sluis audit [options] [PATH…]
-       sluis audit update-db [cargo|npm]
+       sluis audit update-db [cargo|npm|pypi]
 
 Checks the lockfiles (Cargo.lock, package-lock.json, pnpm-lock.yaml,
-yarn.lock) at or under each PATH
+yarn.lock, uv.lock, pylock.toml and a hash-pinned requirements.txt) at or
+under each PATH
 (default: .) against the policy, OSV advisories and the registries. Prints
 nothing per package when all is well, and one summary line. Exit code 0 when
 the audit passes, 1 when a finding fails the policy, 2 when it couldn't run.
@@ -45,7 +46,7 @@ options:
   -q, --quiet        print only failures, and nothing at all when the audit passes
   --port N           the port of sluis dev to ask (default 7271), when it runs
   --osv URL          use another OSV API, scheme://host[:port]
-  --upstream R=URL   use another origin for a registry (cargo=… or npm=…)
+  --upstream R=URL   use another origin for a registry (cargo=…, npm=… or pypi=…)
   -h, --help         show this help
 
 update-db downloads OSV's advisory data for `--offline` into the cache.
@@ -70,6 +71,7 @@ struct Options {
     osv: Option<Endpoint>,
     cargo: Option<Endpoint>,
     npm: Option<Endpoint>,
+    pypi: Option<Endpoint>,
     server: Option<Endpoint>,
     server_key: Option<String>,
     paths: Vec<PathBuf>,
@@ -140,10 +142,7 @@ fn take_value(options: &mut Options, flag: &str, value: &str) -> Result<(), Stri
             match Registry::from_name(name) {
                 Some(Registry::Cargo) => options.cargo = Some(endpoint(url)?),
                 Some(Registry::Npm) => options.npm = Some(endpoint(url)?),
-                // Python lockfiles are audited from E5-S8 (#124).
-                Some(Registry::Pypi) => {
-                    return Err("the audit doesn't read Python lockfiles yet".to_string());
-                }
+                Some(Registry::Pypi) => options.pypi = Some(endpoint(url)?),
                 None => {
                     return Err(format!(
                         "unknown registry `{name}`; expected {}",
@@ -169,6 +168,7 @@ fn parse(args: &[String]) -> Result<Parsed, String> {
         osv: None,
         cargo: None,
         npm: None,
+        pypi: None,
         server: None,
         server_key: None,
         paths: Vec::new(),
@@ -242,7 +242,7 @@ fn run(options: &Options) -> Result<i32, String> {
     let found = discover(&paths)?;
     if found.is_empty() {
         return Err(format!(
-            "no Cargo.lock, package-lock.json, pnpm-lock.yaml or yarn.lock under {}",
+            "no Cargo.lock, package-lock.json, pnpm-lock.yaml, yarn.lock, uv.lock, pylock.toml or hash-pinned requirements.txt under {}",
             paths
                 .iter()
                 .map(|p| p.display().to_string())
@@ -355,6 +355,7 @@ fn origin(options: &Options) -> Origin {
             .npm
             .clone()
             .unwrap_or_else(|| tls("registry.npmjs.org")),
+        pypi: options.pypi.clone().unwrap_or_else(|| tls("pypi.org")),
     }
 }
 
@@ -426,7 +427,7 @@ fn registries(args: &[String]) -> Result<Vec<Registry>, String> {
         [] => Ok(Registry::ALL.to_vec()),
         [name] => Registry::from_name(name)
             .map(|r| vec![r])
-            .ok_or_else(|| format!("unknown registry `{name}`; expected cargo or npm")),
+            .ok_or_else(|| format!("unknown registry `{name}`; expected {}", Registry::names())),
         _ => Err("update-db takes at most one registry".to_string()),
     }
 }

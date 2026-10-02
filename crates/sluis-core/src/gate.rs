@@ -255,6 +255,9 @@ impl Gate {
             .into_iter()
             .map(|version| {
                 let id = (registry, package.clone(), version.clone(), None);
+                if registry == Registry::Pypi {
+                    return (version.clone(), self.pypi_state(&package, &version));
+                }
                 self.book.refresh(std::slice::from_ref(&id));
                 let fields = match self.book.standing(&id) {
                     Some(Standing::Trusted(record)) => vec![
@@ -279,6 +282,65 @@ impl Gate {
             crate::json::Value::Object(answers),
         )]);
         json_response(200, "OK", body.to_json().into_bytes(), "application/json")
+    }
+
+    /// What the server knows of a PyPI version, per file: a version has a
+    /// record for each wheel and sdist (and `.metadata` file) fetched, so the
+    /// answer lists them, `{"state":…,"files":[{"purl","native","state",
+    /// "reason"}]}`, and the version's own state is the worst of them.
+    #[mvl::partial]
+    fn pypi_state(&self, package: &str, version: &str) -> crate::json::Value {
+        use crate::json::Value;
+        let text = |s: &str| Value::String(s.to_string());
+        self.book.refresh_package(Registry::Pypi, package);
+        let ids = self.book.artifacts_of(&(
+            Registry::Pypi,
+            package.to_string(),
+            version.to_string(),
+            None,
+        ));
+        let mut files = Vec::new();
+        let mut worst: Option<(u8, String, String)> = None;
+        for id in &ids {
+            let (state, reason, native, purl) = match self.book.standing(id) {
+                Some(Standing::Trusted(record)) => (
+                    record.state.name().to_string(),
+                    record.reason.clone(),
+                    record.native.describe(),
+                    record.purl(),
+                ),
+                Some(Standing::Untrusted(why)) => (
+                    "quarantined".to_string(),
+                    format!("its record can't be trusted: {why}"),
+                    String::new(),
+                    crate::record::artifact_url(id.0, &id.1, &id.2, id.3.as_deref()),
+                ),
+                None => continue,
+            };
+            let rank = match state.as_str() {
+                "blocked" => 4,
+                "recalled" => 3,
+                "quarantined" => 2,
+                _ => 1,
+            };
+            if worst.as_ref().is_none_or(|(r, _, _)| rank > *r) {
+                worst = Some((rank, state.clone(), reason.clone()));
+            }
+            files.push(Value::Object(vec![
+                ("purl".to_string(), text(&purl)),
+                ("native".to_string(), text(&native)),
+                ("state".to_string(), text(&state)),
+                ("reason".to_string(), text(&reason)),
+            ]));
+        }
+        match worst {
+            Some((_, state, reason)) => Value::Object(vec![
+                ("state".to_string(), text(&state)),
+                ("reason".to_string(), text(&reason)),
+                ("files".to_string(), Value::Array(files)),
+            ]),
+            None => Value::Object(vec![("state".to_string(), text("unknown"))]),
+        }
     }
 
     /// The current snapshot, or a `304` for a downstream that holds it.

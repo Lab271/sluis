@@ -132,6 +132,7 @@ fn entry((line, name, version, resolution): Pending) -> Result<LockfileEntry, Lo
             name,
             version,
             native_hash: None,
+            hashes: Vec::new(),
             source: LockSource::NonRegistry { source },
             checksum_note: None,
         });
@@ -146,6 +147,7 @@ fn entry((line, name, version, resolution): Pending) -> Result<LockfileEntry, Lo
         name,
         version,
         native_hash,
+        hashes: Vec::new(),
         source: LockSource::Registry {
             url: tarball.unwrap_or_else(|| REGISTRY_PREFIX.to_string()),
         },

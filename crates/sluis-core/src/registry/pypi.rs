@@ -6,13 +6,14 @@
 //! `/pypi/simple/<name>/` and fetches through sluis, and no layer needs to
 //! know its own address.
 
+pub mod lock;
 pub mod version;
 
 use crate::facts::Facts;
 use crate::filter::FilterError;
 use crate::hash::{HashError, Sha256};
 use crate::json::{self, Value};
-use crate::model::{InstallCode, NativeHash};
+use crate::model::{InstallCode, NativeHash, RegistryFacts};
 use crate::time::parse_rfc3339;
 
 /// The registry's short name.
@@ -289,6 +290,67 @@ pub fn page_facts(body: &[u8]) -> Vec<(String, Facts)> {
             (version, facts)
         })
         .collect()
+}
+
+/// Whether the file name `file` of `package` is version `version`, however
+/// either spells it (`2.3` and `2.3.0`).
+#[mvl::total]
+fn is_version(package: &str, file: &str, version: &str) -> bool {
+    let Some(listed) = file_version(package, file) else {
+        return false;
+    };
+    match (
+        version::Version::parse(&listed),
+        version::Version::parse(version),
+    ) {
+        (Some(a), Some(b)) => a == b,
+        _ => listed == version,
+    }
+}
+
+/// What the index says about `version`, from a project page: when its first
+/// file was uploaded, whether every file is yanked, and the SHA-256 of each
+/// of its files (a lock pins one per wheel and sdist). `Ok(None)` if the
+/// page lists no file of it.
+#[mvl::total]
+pub fn version_facts(page: &Value, version: &str) -> Result<Option<RegistryFacts>, HashError> {
+    let package = page.get("name").and_then(Value::as_str).unwrap_or("");
+    let mut hashes = Vec::new();
+    let mut published_at: Option<i64> = None;
+    let mut yanked = true;
+    let mut listed = false;
+    for (file, entry) in files(page) {
+        if !is_version(package, file, version) {
+            continue;
+        }
+        listed = true;
+        let uploaded = entry
+            .get("upload-time")
+            .and_then(Value::as_str)
+            .and_then(parse_rfc3339);
+        published_at = match (published_at, uploaded) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        yanked = yanked
+            && matches!(
+                entry.get("yanked"),
+                Some(Value::String(_) | Value::Bool(true))
+            );
+        if let Some(hex) = entry
+            .get("hashes")
+            .and_then(|h| h.get("sha256"))
+            .and_then(Value::as_str)
+        {
+            hashes.push(NativeHash::Pypi(Sha256::from_hex(hex)?));
+        }
+    }
+    Ok(listed.then_some(RegistryFacts {
+        published_at,
+        native_hash: None,
+        yanked,
+        hashes,
+    }))
 }
 
 /// The project's PEP 792 status (`active`, `archived`, `quarantined`,

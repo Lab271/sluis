@@ -125,3 +125,87 @@ fn a_snapshot_signed_by_another_key_stops_the_audit() {
         text(&out)
     );
 }
+
+// == Python (E5-S8, #124): a record per file, judged by the files a lock pins
+
+const PYLOCK: &str = include_str!("../fixtures/registry/pypi/pylock.toml");
+const WHEEL: &str = "/pypi/files/packages/cb/b1/3846dd7f199d53cb17f49cba7e651e9ce294d8497c8c150530ed11865bb8/iniconfig-2.3.0-py3-none-any.whl";
+
+fn python_project(xdg: &XdgSandbox, lock: &str) -> PathBuf {
+    let dir = xdg.root.join("py-project");
+    ok(fs::create_dir_all(&dir));
+    ok(fs::write(dir.join("pylock.toml"), lock));
+    dir
+}
+
+/// A server with the iniconfig wheel (and so its record) fetched through it.
+fn warm_python(tag: &str) -> Stack {
+    let stack = Stack::start(tag);
+    let proxy = stack.proxy(0);
+    assert_eq!(get(proxy.port, WHEEL).status, 200);
+    stack
+}
+
+#[test]
+fn a_python_wheel_the_server_released_passes_and_a_recall_of_its_version_fails() {
+    let stack = warm_python("audit-server-py");
+    let xdg = XdgSandbox::new("audit-server-py-ci");
+    let project = python_project(&xdg, PYLOCK);
+    let out = audit(&stack, &xdg, &project, &[]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+
+    // The version's purl, no file name: every file of it.
+    let recall = sluis(
+        &stack.xdg,
+        &[
+            "server",
+            "recall",
+            "pkg:pypi/iniconfig@2.3.0",
+            "--reason",
+            "MAL-2026-0102",
+        ],
+    );
+    assert_eq!(recall.status.code(), Some(0), "{}", text(&recall));
+    let out = audit(&stack, &xdg, &project, &[]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    let said = text(&out);
+    assert!(
+        said.contains("recalled") && said.contains("iniconfig"),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_python_version_the_gate_never_saw_fails_and_one_lock_pinning_other_bytes_fails() {
+    let stack = warm_python("audit-server-py-other");
+    let xdg = XdgSandbox::new("audit-server-py-other-ci");
+
+    let unseen = PYLOCK.replace("2.3.0", "2.2.0");
+    let out = audit(&stack, &xdg, &python_project(&xdg, &unseen), &[]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    assert!(
+        text(&out).contains("never resolved through it"),
+        "{}",
+        text(&out)
+    );
+
+    // Pins neither file the server released: not the bytes sluis serves.
+    let other = PYLOCK
+        .replace("f631c04d2c48", "0000c04d2c48")
+        .replace("c76315c77db0", "0000000000b0");
+    let out = audit(&stack, &xdg, &python_project(&xdg, &other), &[]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    assert!(text(&out).contains("the server released"), "{}", text(&out));
+}
+
+#[test]
+fn a_bare_uv_lock_leaves_metadata_records_that_stand_for_the_version() {
+    let stack = Stack::start("audit-server-py-meta");
+    let proxy = stack.proxy(0);
+    // `uv lock` reads the PEP 658 metadata file and fetches no wheel.
+    let metadata = format!("{WHEEL}.metadata");
+    assert_eq!(get(proxy.port, &metadata).status, 200);
+    let xdg = XdgSandbox::new("audit-server-py-meta-ci");
+    let out = audit(&stack, &xdg, &python_project(&xdg, PYLOCK), &[]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+}

@@ -146,6 +146,9 @@ pub struct RegistryFacts {
     pub native_hash: Option<NativeHash>,
     /// The registry has withdrawn the version (cargo: yanked).
     pub yanked: bool,
+    /// Every artifact hash the registry publishes for the version, when it
+    /// publishes several (PyPI); empty for cargo and npm.
+    pub hashes: Vec<NativeHash>,
 }
 
 /// Where a locked package comes from. Anything that isn't the registry
@@ -169,6 +172,10 @@ pub struct LockfileEntry {
     pub name: String,
     pub version: String,
     pub native_hash: Option<NativeHash>,
+    /// Every artifact hash the lockfile pins for this version, when it pins
+    /// several (PyPI: one per wheel and sdist); then `native_hash` is none.
+    /// Empty for cargo and npm, which pin one.
+    pub hashes: Vec<NativeHash>,
     pub source: LockSource,
     /// Why there is no registry hash when that is how the format works (yarn
     /// berry records a checksum of its own): the entry is then checked by

@@ -198,6 +198,7 @@ fn locked(registry: Registry, name: &str, version: &str) -> (Registry, LockfileE
             name: name.to_string(),
             version: version.to_string(),
             native_hash: None,
+            hashes: Vec::new(),
             source: LockSource::Registry {
                 url: "https://example.invalid/".to_string(),
             },
@@ -494,6 +495,7 @@ fn direct(server: &UpstreamServer) -> Origin {
     Origin::Direct {
         cargo: Endpoint::plain("127.0.0.1", server.port()),
         npm: Endpoint::plain("127.0.0.1", server.port()),
+        pypi: Endpoint::plain("127.0.0.1", server.port()),
     }
 }
 
@@ -683,6 +685,7 @@ fn each_package_is_fetched_once_and_a_failure_fails_the_audit() {
     let down = Origin::Direct {
         cargo: Endpoint::plain("127.0.0.1", port),
         npm: Endpoint::plain("127.0.0.1", port),
+        pypi: Endpoint::plain("127.0.0.1", port),
     };
     let unreachable = metadata::check(&down, &locked, &Policy::default(), now());
     assert!(
@@ -785,6 +788,8 @@ impl Stand {
                 &format!("cargo={registries}"),
                 "--upstream",
                 &format!("npm={registries}"),
+                "--upstream",
+                &format!("pypi={registries}"),
             ])
             .args(args)
             .output()
@@ -964,7 +969,7 @@ fn an_audit_that_could_not_run_is_exit_code_two() {
     assert_eq!(none.status.code(), Some(2));
     assert!(
         stderr(&none)
-            .contains("no Cargo.lock, package-lock.json, pnpm-lock.yaml or yarn.lock under"),
+            .contains("no Cargo.lock, package-lock.json, pnpm-lock.yaml, yarn.lock, uv.lock, pylock.toml or hash-pinned requirements.txt under"),
         "{}",
         stderr(&none)
     );
@@ -1071,6 +1076,7 @@ fn an_internal_name_locked_from_the_public_registry_fails_the_audit() {
                 name: "@acme/utils".to_string(),
                 version: "1.0.0".to_string(),
                 native_hash: None,
+                hashes: Vec::new(),
                 source: LockSource::Registry {
                     url: url.to_string(),
                 },
@@ -1198,4 +1204,170 @@ fn pnpm_and_yarn_lockfiles_are_audited() {
         );
         assert!(text.contains("1 lockfiles"), "{name}: {text}");
     }
+}
+
+// == Python lockfiles (E5-S8, #124) ===========================================
+
+const UV_LOCK: &str = include_str!("../fixtures/registry/pypi/uv.lock");
+const PYLOCK: &str = include_str!("../fixtures/registry/pypi/pylock.toml");
+const REQUIREMENTS: &str = include_str!("../fixtures/registry/pypi/requirements.txt");
+
+fn python(tag: &str, files: &[(&str, &str)]) -> PathBuf {
+    let owned: Vec<(&str, String)> = files.iter().map(|(n, t)| (*n, (*t).to_string())).collect();
+    project(tag, &owned)
+}
+
+#[test]
+fn the_three_python_lock_forms_pass_the_same_audit() {
+    let stand = Stand::new();
+    // The project itself is a non-registry source, as a cargo workspace
+    // member is: allowed once, by name.
+    let policy = python(
+        "py-policy",
+        &[(
+            "sluis-policy.toml",
+            "[[allow_source]]\nname = \"demo\"\nsource = \"virtual+.\"\nreason = \"the project itself\"\n",
+        )],
+    );
+    let policy = policy.join("sluis-policy.toml");
+    for (what, name, text) in [
+        ("uv.lock", "uv.lock", UV_LOCK),
+        ("pylock.toml", "pylock.toml", PYLOCK),
+        ("requirements.txt", "requirements.txt", REQUIREMENTS),
+    ] {
+        let project = python(&format!("py-pass-{what}"), &[(name, text)]);
+        let out = stand.audit(&["--policy", dir(&policy), dir(&project)]);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{what}: {}{}",
+            stdout(&out),
+            stderr(&out)
+        );
+    }
+}
+
+#[test]
+fn a_python_hash_the_index_does_not_publish_fails() {
+    let stand = Stand::new();
+    // One character of the wheel's hash changed: the lock describes bytes
+    // PyPI never published.
+    let tampered = UV_LOCK.replace("f631c04d2c48", "f631c04d2c49");
+    let project = python("py-tampered", &[("uv.lock", &tampered)]);
+    let out = stand.audit(&["--format", "json", dir(&project)]);
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "{}{}",
+        stdout(&out),
+        stderr(&out)
+    );
+    let text = stdout(&out);
+    assert!(
+        text.contains("\"rule\": \"hash\"") || text.contains("\"hash\""),
+        "{text}"
+    );
+    assert!(text.contains("f631c04d2c49"), "{text}");
+    assert!(text.contains("iniconfig"), "{text}");
+}
+
+#[test]
+fn a_python_version_younger_than_the_delay_fails() {
+    let stand = Stand::new();
+    // The audit runs on the real clock, not this file's fixed `now()`.
+    let real_now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| i64::try_from(d.as_secs()).unwrap_or(0))
+        .unwrap_or(0);
+    let young = sluis_core::time::format_rfc3339(real_now.saturating_sub(3600));
+    let page = String::from_utf8_lossy(upstream_server::fixture(upstream_server::PYPI_PAGE))
+        .replace("2025-10-18T21:55:41.639305Z", &young)
+        .replace("2025-10-18T21:55:43.219048Z", &young);
+    stand.registries.set_body(
+        upstream_server::PYPI_PAGE,
+        "application/vnd.pypi.simple.v1+json",
+        page.into_bytes(),
+    );
+    let project = python("py-young", &[("pylock.toml", PYLOCK)]);
+    let out = stand.audit(&["--format", "json", dir(&project)]);
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "{}{}",
+        stdout(&out),
+        stderr(&out)
+    );
+    assert!(stdout(&out).contains("delay"), "{}", stdout(&out));
+}
+
+#[test]
+fn a_lock_written_through_sluis_audits_like_a_canonical_one() {
+    let stand = Stand::new();
+    let through = UV_LOCK
+        .replace(
+            "https://pypi.org/simple",
+            "http://127.0.0.1:7271/pypi/simple",
+        )
+        .replace(
+            "https://files.pythonhosted.org/packages",
+            "http://127.0.0.1:7271/pypi/files/packages",
+        );
+    let policy = python(
+        "py-through-policy",
+        &[(
+            "sluis-policy.toml",
+            "[[allow_source]]\nname = \"demo\"\nsource = \"virtual+.\"\nreason = \"the project itself\"\n",
+        )],
+    );
+    let project = python("py-through", &[("uv.lock", &through)]);
+    let out = stand.audit(&[
+        "--policy",
+        dir(&policy.join("sluis-policy.toml")),
+        dir(&project),
+    ]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}{}",
+        stdout(&out),
+        stderr(&out)
+    );
+}
+
+#[test]
+fn requirements_are_audited_only_when_they_pin_by_hash_and_a_foreign_source_is_flagged() {
+    let stand = Stand::new();
+    // Not hash-pinned: not a lockfile, so there is nothing to audit.
+    let plain = python("py-plain", &[("requirements.txt", "requests>=2\n")]);
+    let out = stand.audit(&[dir(&plain)]);
+    assert_eq!(out.status.code(), Some(2), "{}", stderr(&out));
+    assert!(
+        stderr(&out).contains("hash-pinned requirements.txt"),
+        "{}",
+        stderr(&out)
+    );
+    // Named on the command line it is read, and what it doesn't pin fails.
+    let named = stand.audit(&[dir(&plain.join("requirements.txt"))]);
+    assert_eq!(
+        named.status.code(),
+        Some(1),
+        "{}{}",
+        stdout(&named),
+        stderr(&named)
+    );
+    // A git source is flagged, never skipped.
+    let git = UV_LOCK.replace(
+        "source = { registry = \"https://pypi.org/simple\" }",
+        "source = { git = \"https://github.com/a/iniconfig?rev=1#abc\" }",
+    );
+    let project = python("py-git", &[("uv.lock", &git)]);
+    let out = stand.audit(&[dir(&project)]);
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "{}{}",
+        stdout(&out),
+        stderr(&out)
+    );
+    assert!(stdout(&out).contains("git+"), "{}", stdout(&out));
 }
