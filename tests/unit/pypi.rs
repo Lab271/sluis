@@ -407,3 +407,26 @@ fn specifiers_match_as_pep_440_says() {
     }
     assert!(specifier_readable(">=1.0, !=1.3.*, <2"));
 }
+
+#[test]
+fn exclusions_and_look_alikes_compare_pypi_names_as_pep_503_does() {
+    use sluis_core::registry::Registry;
+    use sluis_core::typosquat::lookalike;
+    for spelling in ["requests", "Requests", "REQUESTS"] {
+        assert!(
+            Registry::Pypi.same_package("requests", spelling),
+            "{spelling}"
+        );
+    }
+    assert!(Registry::Pypi.same_package("zope.interface", "Zope_Interface"));
+    // Not one name, so not one exclusion: but a look-alike.
+    assert!(!Registry::Pypi.same_package("requests", "re-quests"));
+    // (Names differing only in digits don't count, as for cargo and npm.)
+    assert_eq!(lookalike(Registry::Pypi, "beautifulsoup5"), None);
+    for squat in ["reqeusts", "requestss", "pandsa"] {
+        assert!(lookalike(Registry::Pypi, squat).is_some(), "{squat}");
+    }
+    // A popular name, however spelled, is not a look-alike of itself.
+    assert_eq!(lookalike(Registry::Pypi, "Requests"), None);
+    assert_eq!(lookalike(Registry::Pypi, "typing_extensions"), None);
+}

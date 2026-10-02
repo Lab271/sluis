@@ -26,6 +26,7 @@ pub const MAX_DISTANCE: u32 = 2;
 
 mod cargo;
 mod npm;
+mod pypi;
 
 /// The popular name a package's name is close to.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,8 +42,7 @@ pub fn popular(registry: Registry) -> &'static [&'static str] {
     match registry {
         Registry::Cargo => &cargo::NAMES,
         Registry::Npm => &npm::NAMES,
-        // No list yet: E5-S5 (#121) adds the most downloaded PyPI names.
-        Registry::Pypi => &[],
+        Registry::Pypi => &pypi::NAMES,
     }
 }
 

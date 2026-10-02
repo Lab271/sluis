@@ -8150,10 +8150,10 @@
     "wildcard_risk": false
   },
   {
-    "id": "typosquat_popular_b82bf37e",
+    "id": "typosquat_popular_5fc5d641",
     "file": "crates/sluis-core/src/typosquat.rs",
-    "line": 41,
-    "decision": "match registry {\n        Registry::Cargo => &cargo::NAMES,\n        Registry::Npm => &npm::NAMES,\n        // No list yet: E5-S5 (#121) adds the most downloaded PyPI names.\n        Registry::Pypi => &[],\n    }",
+    "line": 42,
+    "decision": "match registry {\n        Registry::Cargo => &cargo::NAMES,\n        Registry::Npm => &npm::NAMES,\n        Registry::Pypi => &pypi::NAMES,\n    }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
