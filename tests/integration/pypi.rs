@@ -673,3 +673,58 @@ fn a_prefetched_python_project_installs_offline() {
         log.join("\n")
     );
 }
+
+// == the exit drill (E5-S10, #126; spec 002, Req 8)
+
+#[test]
+fn the_exit_drill_installs_with_the_index_cut() {
+    let holder = XdgSandbox::new("e5-drill-policy");
+    let policy = holder.root.join("sluis-policy.toml");
+    ok(fs::write(&policy, ""));
+    let stack = Stack::start_with("e5-drill", &["--policy".to_string(), path(&policy)]);
+    let py = Python::new("e5-drill-client");
+
+    // Used once, through a proxy: the server keeps what it served.
+    let first = stack.proxy(0);
+    assert_ok("uv venv", &py.run("uv", &["venv"], &[]));
+    let used = py.run(
+        "uv",
+        &["pip", "install", DEPENDENCY],
+        &[("UV_DEFAULT_INDEX", Python::index(first.port))],
+    );
+    assert_ok("uv pip install", &used);
+
+    // The security team cuts PyPI.
+    ok(fs::write(
+        &policy,
+        "[[cut]]\nregistry = \"pypi\"\nreason = \"exit drill\"\n",
+    ));
+    let asked = stack.upstream.total_requests();
+
+    // A fresh proxy, an empty uv cache and a new environment: everything
+    // already used still installs, from the server alone.
+    let second = stack.proxy(1);
+    ok(fs::remove_dir_all(py.xdg.root.join("uv-cache")));
+    ok(fs::remove_dir_all(py.project.join(".venv")));
+    assert_ok("uv venv", &py.run("uv", &["venv"], &[]));
+    let again = py.run(
+        "uv",
+        &["pip", "install", DEPENDENCY],
+        &[("UV_DEFAULT_INDEX", Python::index(second.port))],
+    );
+    assert_ok("uv pip install (PyPI cut)", &again);
+
+    // What isn't kept is refused, naming the kill switch.
+    let new = get(second.port, "/pypi/simple/requests/");
+    assert_eq!(new.status, 502, "{}", body(&new));
+    assert!(
+        body(&new).contains("cut off by the kill switch (exit drill)"),
+        "{}",
+        body(&new)
+    );
+    assert_eq!(
+        stack.upstream.total_requests(),
+        asked,
+        "a cut index was asked"
+    );
+}

@@ -27,6 +27,9 @@ use std::time::Duration;
 
 use crate::upstream_server::{self, CARGO_INDEX, NPM_PACKUMENT, Scenario, UpstreamServer};
 
+/// A PyPI malware advisory, as OSV serves it (E5-S8).
+const PYPI_MAL: &str = r#"{"schema_version":"1.6.0","id":"MAL-2026-0101","modified":"2026-09-01T00:00:00Z","summary":"Malicious code in evil-pkg (PyPI)","affected":[{"package":{"ecosystem":"PyPI","name":"evil-pkg"},"versions":["0.1.0"]}]}"#;
+
 const MAL: &str = include_str!("../fixtures/osv/vulns/MAL-2026-0001.json");
 const MS_HIGH: &str = include_str!("../fixtures/osv/vulns/GHSA-ms00-high0-0001.json");
 const MS_WITHDRAWN: &str = include_str!("../fixtures/osv/vulns/GHSA-ms00-wthd0-0002.json");
@@ -155,6 +158,7 @@ fn route(path: &str, body: &[u8], batches: &Mutex<Vec<usize>>) -> (u16, Vec<u8>)
         ("GHSA-ms00-wthd0-0002", MS_WITHDRAWN),
         ("GHSA-page-0000-0001", PAGE_1),
         ("GHSA-page-0000-0002", PAGE_2),
+        ("MAL-2026-0101", PYPI_MAL),
     ]
     .into_iter()
     .find(|(known, _)| *known == id);
@@ -176,6 +180,7 @@ fn answer_query(query: &Value) -> String {
     let vuln = |id: &str| format!("{{\"id\":\"{id}\",\"modified\":\"2026-09-01T00:00:00Z\"}}");
     match (name, token) {
         ("evil-crate", _) => format!("{{\"vulns\":[{}]}}", vuln("MAL-2026-0001")),
+        ("evil-pkg", _) => format!("{{\"vulns\":[{}]}}", vuln("MAL-2026-0101")),
         // OSV matches versions: ms 2.1.4 is past the fix.
         ("ms", _) if version == "2.1.3" => format!(
             "{{\"vulns\":[{},{}]}}",
@@ -1370,4 +1375,25 @@ fn requirements_are_audited_only_when_they_pin_by_hash_and_a_foreign_source_is_f
         stderr(&out)
     );
     assert!(stdout(&out).contains("git+"), "{}", stdout(&out));
+}
+
+#[test]
+fn a_python_lock_pinning_a_package_with_a_malware_advisory_fails() {
+    let stand = Stand::new();
+    let sha = "f631c04d2c48c52b84d0d0549c99ff3859c98df65b3101406327ecc7d53fbf12";
+    let lock = format!(
+        "version = 1\n\n[[package]]\nname = \"evil-pkg\"\nversion = \"0.1.0\"\nsource = {{ registry = \"https://pypi.org/simple\" }}\nwheels = [\n    {{ url = \"https://files.pythonhosted.org/packages/aa/bb/cc/evil_pkg-0.1.0-py3-none-any.whl\", hash = \"sha256:{sha}\", size = 1 }},\n]\n"
+    );
+    let project = python("py-malware", &[("uv.lock", &lock)]);
+    let out = stand.audit(&["--format", "json", dir(&project)]);
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "{}{}",
+        stdout(&out),
+        stderr(&out)
+    );
+    let text = stdout(&out);
+    assert!(text.contains("MAL-2026-0101"), "{text}");
+    assert!(text.contains("malware"), "{text}");
 }

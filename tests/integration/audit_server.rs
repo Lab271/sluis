@@ -132,9 +132,13 @@ const PYLOCK: &str = include_str!("../fixtures/registry/pypi/pylock.toml");
 const WHEEL: &str = "/pypi/files/packages/cb/b1/3846dd7f199d53cb17f49cba7e651e9ce294d8497c8c150530ed11865bb8/iniconfig-2.3.0-py3-none-any.whl";
 
 fn python_project(xdg: &XdgSandbox, lock: &str) -> PathBuf {
+    python_project_file(xdg, "pylock.toml", lock)
+}
+
+fn python_project_file(xdg: &XdgSandbox, name: &str, lock: &str) -> PathBuf {
     let dir = xdg.root.join("py-project");
     ok(fs::create_dir_all(&dir));
-    ok(fs::write(dir.join("pylock.toml"), lock));
+    ok(fs::write(dir.join(name), lock));
     dir
 }
 
@@ -155,6 +159,43 @@ fn a_python_wheel_the_server_released_passes_and_a_recall_of_its_version_fails()
     assert_eq!(out.status.code(), Some(0), "{}", text(&out));
 
     // The version's purl, no file name: every file of it.
+    let recall = sluis(
+        &stack.xdg,
+        &[
+            "server",
+            "recall",
+            "pkg:pypi/iniconfig@2.3.0",
+            "--reason",
+            "MAL-2026-0102",
+        ],
+    );
+    assert_eq!(recall.status.code(), Some(0), "{}", text(&recall));
+    let out = audit(&stack, &xdg, &project, &[]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    let said = text(&out);
+    assert!(
+        said.contains("recalled") && said.contains("iniconfig"),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_uv_lock_pinning_a_recalled_version_fails_the_audit() {
+    let stack = warm_python("audit-server-uv");
+    let xdg = XdgSandbox::new("audit-server-uv-ci");
+    let project = python_project_file(
+        &xdg,
+        "uv.lock",
+        include_str!("../fixtures/registry/pypi/uv.lock"),
+    );
+    // The lock's own root package is a non-registry source, which fails on
+    // its own; what matters here is that the released version does not.
+    let before = text(&audit(&stack, &xdg, &project, &[]));
+    assert!(
+        !before.contains("recalled") && !before.contains("never resolved"),
+        "{before}"
+    );
+
     let recall = sluis(
         &stack.xdg,
         &[

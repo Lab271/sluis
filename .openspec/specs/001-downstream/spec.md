@@ -11,9 +11,9 @@ The downstream is what native package managers talk to: on a developer laptop, i
 
 ### Requirement 1: Native registry protocols [MUST]
 
-The downstream SHALL serve the cargo sparse index, the PyPI simple API (PEP 503 HTML, PEP 691 JSON, and PEP 658/714 metadata files), the npm registry API (including scoped packages and abbreviated metadata) and the GOPROXY protocol (including `/sumdb/` proxying) on one loopback port, under `/cargo`, `/pypi`, `/npm` and `/go`. Metadata SHALL keep package managers going through the downstream without writing the downstream's address into lockfiles: cargo gets a local `config.json` whose `dl` points back at the downstream; npm metadata is served **unchanged** for `registry.npmjs.org` tarball URLs, because npm's default `replace-registry-host` routes them to the configured registry and the lockfile stays canonical and portable (spike 002, finding 3). URLs on other hosts SHALL be rewritten only where the client has no such mechanism. PyPI is that case: its file URLs are absolute and on `files.pythonhosted.org`, so they SHALL be rewritten to the downstream, and `uv.lock` records the fixed loopback index URL (ADR-0014). Cargo's `config.json` SHALL NOT carry an `api` URL (publishing is out of scope).
+The downstream SHALL serve the cargo sparse index, the PyPI simple API (PEP 691 JSON and PEP 658/714 metadata files; not PEP 503 HTML, since uv and pip ask for JSON and the downstream always asks the index for it), the npm registry API (including scoped packages and abbreviated metadata) and the GOPROXY protocol (including `/sumdb/` proxying) on one loopback port, under `/cargo`, `/pypi`, `/npm` and `/go`. Metadata SHALL keep package managers going through the downstream without writing the downstream's address into lockfiles: cargo gets a local `config.json` whose `dl` points back at the downstream; npm metadata is served **unchanged** for `registry.npmjs.org` tarball URLs, because npm's default `replace-registry-host` routes them to the configured registry and the lockfile stays canonical and portable (spike 002, finding 3). URLs on other hosts SHALL be rewritten only where the client has no such mechanism. PyPI is that case: its file URLs are absolute and on `files.pythonhosted.org`, so they SHALL be rewritten to the downstream (as URLs relative to the project page, so no layer needs its own address), and `uv.lock` records the fixed loopback index URL (ADR-0014). Cargo's `config.json` SHALL NOT carry an `api` URL (publishing is out of scope).
 
-**Implementation:** `crates/sluis-core/src/protocol/cargo.rs`, `…/pypi.rs`, `…/npm.rs`, `…/go.rs`
+**Implementation:** `crates/sluis-core/src/registry/cargo.rs`, `…/pypi.rs`, `…/npm.rs` (ADR-0010; `…/go.rs` with E6)
 
 #### Scenario: cargo fetches a crate through sluis
 
@@ -28,8 +28,9 @@ The downstream SHALL serve the cargo sparse index, the PyPI simple API (PEP 503 
 - GIVEN `sluis setup` has configured uv and pip
 - WHEN `uv sync` and `pip install` run for a real project
 - THEN both succeed, and every file URL they fetched pointed at the downstream
+- AND `uv.lock` names the downstream's fixed index URL, never the file host and never the token, and `uv sync --frozen` from it goes through the gate
 
-**Tests:** `tests/integration/pypi.rs::uv_sync_through_sluis`, `tests/integration/pypi.rs::pip_install_through_sluis`
+**Tests:** `tests/integration/pypi.rs::uv_sync_through_sluis`, `tests/integration/pypi.rs::pip_install_through_sluis`, `tests/integration/pypi.rs::uv_and_pip_configured_by_sluis_setup_go_through_sluis`
 
 #### Scenario: npm installs a scoped package
 
