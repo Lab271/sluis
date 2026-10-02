@@ -29,10 +29,11 @@ use crate::policy::watch::Watched;
 use crate::protocol::{
     PROTOCOL_HEADER, PROTOCOL_VERSION, check_version_as, pass_back, registry_headers, require_get,
 };
-use crate::refusal::Refusal;
+use crate::refusal::{Reason, Refusal};
 use crate::registry::Registry;
 use crate::registry::cargo;
 use crate::registry::go;
+use crate::registry::go::sumdb::{self, Verifier};
 use crate::registry::npm;
 use crate::registry::pypi;
 use std::collections::HashMap;
@@ -198,6 +199,8 @@ pub struct Upstream {
     /// Metadata paths a public registry answered 404 for, and when: answered
     /// 404 again for [`NOT_FOUND_TTL`] without asking (spike 005, P15).
     not_found: Arc<Mutex<HashMap<String, Instant>>>,
+    /// Checks Go's checksum database lookups (ADR-0015, decision 3).
+    sumdb: Verifier,
 }
 
 /// How long a public registry's "no such package" is believed.
@@ -226,7 +229,17 @@ impl Upstream {
             inflight: Arc::new(Mutex::new(HashMap::new())),
             policy: None,
             not_found: Arc::default(),
+            sumdb: Verifier::go(),
         }
+    }
+
+    /// The same layer, trusting the checksum database that signs with `key`
+    /// (in Go's verifier-key syntax) in place of Go's: for a test server.
+    #[mvl::total]
+    pub fn with_sumdb_key(self, key: &str) -> Result<Upstream, String> {
+        let sumdb =
+            Verifier::new(key).ok_or_else(|| format!("not a checksum database key: {key}"))?;
+        Ok(Upstream { sumdb, ..self })
     }
 
     /// The same layer, routing the internal namespaces of `policy` to their
@@ -452,15 +465,17 @@ impl Upstream {
                     .into_response_for(Some(registry)),
             },
             Registry::Go => match go::route(rest) {
+                Some(go::Route::Sumdb(route)) => self.sumdb(&request, &route),
                 Some(route) => {
                     // The `.mod` and `.zip` are the verified artifacts; the
                     // rest is metadata. The upstream path is rebuilt in its
                     // canonical form from the parsed parts.
                     let kind = match route {
                         go::Route::Mod(_, _) | go::Route::Zip(_, _) => Kind::Artifact,
-                        go::Route::List(_) | go::Route::Latest(_) | go::Route::Info(_, _) => {
-                            Kind::Metadata
-                        }
+                        go::Route::List(_)
+                        | go::Route::Latest(_)
+                        | go::Route::Info(_, _)
+                        | go::Route::Sumdb(_) => Kind::Metadata,
                     };
                     self.fetch_from(
                         registry,
@@ -473,6 +488,79 @@ impl Upstream {
                 None => Refusal::not_found("sluis upstream: not a Go path\n".to_string())
                     .into_response_for(Some(registry)),
             },
+        }
+    }
+
+    /// Where Go's checksum database is fetched from: sum.golang.org, unless
+    /// go was pointed at another origin, which then serves the database as
+    /// well as the modules (a test server).
+    #[mvl::total]
+    fn sumdb_origin(&self) -> Origin {
+        let origin = self.origin(Registry::Go);
+        if origin == Origin::default_for(Registry::Go) {
+            Origin {
+                tls: true,
+                host: sumdb::HOST.to_string(),
+                port: 443,
+            }
+        } else {
+            origin
+        }
+    }
+
+    /// The checksum database through layer 1. A lookup is answered only once
+    /// it is proven (signature, inclusion in the signed tree, consistency
+    /// with the latest tree); tiles are immutable, so the mirror keeps them.
+    #[mvl::partial]
+    fn sumdb(&self, request: &RequestHead, route: &sumdb::Route) -> Response {
+        let registry = Registry::Go;
+        let origin = self.sumdb_origin();
+        let path = sumdb::origin_path(route);
+        match route {
+            // The downstream layer answers this itself.
+            sumdb::Route::Supported => Refusal::not_found(
+                "sluis upstream: the downstream layer answers `supported`\n".to_string(),
+            )
+            .into_response_for(Some(registry)),
+            sumdb::Route::Tile(_) => {
+                self.fetch_from(registry, Kind::Artifact, &origin, &path, request)
+            }
+            sumdb::Route::Lookup(module, version) => {
+                let response = self.fetch_from(registry, Kind::Metadata, &origin, &path, request);
+                if response.status != 200 {
+                    return response;
+                }
+                let tile_path = |tile: &sumdb::Tile| {
+                    format!("/{}{}", Registry::Go.name(), sumdb::tile_request_path(tile))
+                };
+                let fetch = |tile: &sumdb::Tile| {
+                    let asked = RequestHead {
+                        path: tile_path(tile),
+                        ..request.clone()
+                    };
+                    let upstream = format!("/{}", tile.path());
+                    let tile =
+                        self.fetch_from(registry, Kind::Artifact, &origin, &upstream, &asked);
+                    match tile.status {
+                        200 => Ok(tile.body),
+                        status => Err(format!("status {status}")),
+                    }
+                };
+                match self
+                    .sumdb
+                    .verify_lookup(module, version, &response.body, fetch)
+                {
+                    Ok(_) => response,
+                    Err(why) => Refusal::new(
+                        Reason::Integrity,
+                        format!(
+                            "sluis upstream: {module} {version}: {}; refused, nothing stored\n",
+                            why.describe()
+                        ),
+                    )
+                    .into_response_for(Some(registry)),
+                }
+            }
         }
     }
 

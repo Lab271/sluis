@@ -316,7 +316,7 @@ The downstream SHALL keep its files where the XDG Base Directory specification s
 
 The downstream SHALL identify every artifact by its own SHA-256 of the artifact's bytes, and SHALL record every native hash alongside: cargo's SHA-256 `cksum`, npm's SHA-512 `integrity`, PyPI's SHA-256 file hash, and Go's `h1:` hash, which sluis computes over the contents of the module zip. Store keys use the sluis hash; verification and the lockfile audit use each ecosystem's native hash.
 
-**Implementation:** `crates/sluis-core/src/hash.rs`
+**Implementation:** `crates/sluis-core/src/hash.rs`, `crates/sluis-core/src/registry/go/h1.rs` (Go's `h1:`)
 
 #### Scenario: one identity, native checks
 
@@ -332,5 +332,5 @@ The downstream SHALL identify every artifact by its own SHA-256 of the artifact'
 - WHEN sluis computes `h1:` over the zip's contents
 - THEN it equals the `go.sum` value, while the SHA-256 of the zip bytes differs
 
-**Tests:** `tests/unit/hash.rs::go_h1_over_contents`
+**Tests:** `tests/unit/sumdb.rs::the_h1_of_a_zip_is_computed_over_its_contents_not_its_bytes`, `tests/unit/sumdb.rs::go_hashes_verify_the_document_they_are_for`
 

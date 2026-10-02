@@ -23,6 +23,17 @@ On the first request for an artifact on the data plane, layer 1 SHALL fetch it f
 
 **Tests:** `tests/integration/gate.rs::hash_mismatch_refused`, `tests/integration/quarantine.rs::hash_mismatch_refused`
 
+#### Scenario: a Go module is verified against a proven checksum database record
+
+- GIVEN the test server serves a module, and a checksum database that signs its tree heads with a key of its own
+- WHEN a Go client requests the module's zip and `go.mod`
+- THEN both are served only because their computed `h1:` hashes equal the record, which layer 1 proved: the head is signed with the database's key, the record is in the head's tree, and the head extends the latest one accepted
+- AND a tampered zip, a head signed with another key, and a record not in the tree are each refused, and nothing is stored
+
+**Implementation:** `crates/sluis-core/src/registry/go/sumdb.rs` (the proof), `crates/sluis-core/src/registry/go/h1.rs` (the hash), `crates/sluis-core/src/upstream.rs` (the lookup is answered only once proven)
+
+**Tests:** `tests/integration/go.rs::a_zip_and_a_go_mod_come_through_once_their_hashes_match_the_database`, `tests/integration/go.rs::a_tampered_zip_is_refused_and_not_stored`, `tests/integration/go.rs::a_forged_lookup_is_refused_and_its_module_is_not_served`, `tests/unit/sumdb.rs::a_record_that_is_not_in_the_signed_tree_is_refused`, `tests/unit/sumdb.rs::a_rewritten_log_is_caught_whatever_the_size_of_its_new_head`
+
 #### Scenario: a held version is missing from the metadata
 
 - GIVEN one version of a package is held in quarantine, forced by the test server

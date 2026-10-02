@@ -7,10 +7,11 @@
 use crate::book::Id;
 use crate::fsutil::{read_string_if_present, write_atomic};
 use crate::json;
-use crate::model::NativeHash;
+use crate::model::{GoDocument, GoSum, NativeHash};
 use crate::registry::Registry;
 use crate::registry::cargo;
 use crate::registry::go;
+use crate::registry::go::sumdb;
 use crate::registry::npm;
 use crate::registry::pypi;
 use std::collections::HashMap;
@@ -259,10 +260,23 @@ impl References {
                         .and_then(|page| pypi::page_hashes(&page).ok()),
                 )
             }
-            // The checksum database gives a version's hashes (E6-S2); until
-            // then nothing is known, and a Go artifact is refused as
-            // unverifiable.
-            Registry::Go => None,
+            // The checksum database's record for one version (a lookup layer
+            // 1 has proven): the hashes of its zip and its `go.mod`.
+            Registry::Go => match go::route(rest) {
+                Some(go::Route::Sumdb(sumdb::Route::Lookup(module, version))) => {
+                    sumdb::parse_lookup(body, &module, &version).map(|record| {
+                        let sum = |document, digest| NativeHash::Go(GoSum { document, digest });
+                        (
+                            module,
+                            vec![
+                                (format!("{version}.zip"), sum(GoDocument::Zip, record.zip)),
+                                (format!("{version}.mod"), sum(GoDocument::Mod, record.gomod)),
+                            ],
+                        )
+                    })
+                }
+                _ => None,
+            },
         };
         let Some((package, entries)) = entries else {
             return;
@@ -271,7 +285,11 @@ impl References {
             // Metadata is the authority for its own package: a version it no
             // longer lists (held, recalled, unpublished) is no longer a
             // reference, so nothing cached for it is served.
-            map.retain(|k, _| !(k.registry == registry && k.package == package));
+            // A Go lookup is about one version of a module, not all of them:
+            // it adds, and replaces nothing.
+            if registry != Registry::Go {
+                map.retain(|k, _| !(k.registry == registry && k.package == package));
+            }
             for (artifact, native) in entries {
                 map.insert(
                     ArtifactKey {

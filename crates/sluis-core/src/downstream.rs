@@ -30,6 +30,7 @@ use crate::references::{ArtifactKey, References, artifact_id, artifact_key, desc
 use crate::refusal::Refusal;
 use crate::registry::Registry;
 use crate::registry::cargo;
+use crate::registry::go;
 use crate::registry::pypi;
 use crate::servedlog::ServedLog;
 use crate::store::{PutError, Store};
@@ -370,6 +371,20 @@ impl Downstream {
                 body: cargo::config_json(&self.public, self.guard.is_some()).into_bytes(),
             };
         }
+        // Go asks first whether this proxy serves the checksum database; if
+        // it didn't say so, Go would go to sum.golang.org itself (ADR-0015).
+        let supported = match registry {
+            Registry::Go => go::route(rest) == Some(go::Route::Sumdb(go::sumdb::Route::Supported)),
+            _ => false,
+        };
+        if supported {
+            return Response {
+                status: 200,
+                reason: "OK".to_string(),
+                headers: vec![("Content-Type".to_string(), "text/plain".to_string())],
+                body: Vec::new(),
+            };
+        }
         if let Some(refusal) =
             artifact_key(registry, rest).and_then(|key| self.withdrawn(registry, &key))
         {
@@ -454,14 +469,7 @@ impl Downstream {
                     Registry::Npm => "application/json",
                     Registry::Cargo => "text/plain",
                     Registry::Pypi => pypi::PAGE_TYPE,
-                    // `.info` and `@latest` are JSON; `list` and `.mod` text.
-                    Registry::Go
-                        if [path.ends_with(".info"), path.ends_with("/@latest")]
-                            .contains(&true) =>
-                    {
-                        "application/json"
-                    }
-                    Registry::Go => "text/plain",
+                    Registry::Go => go_content_type(path),
                 };
                 Response {
                     status: 200,
@@ -675,5 +683,22 @@ fn artifact_response(bytes: VerifiedBytes, cache: &str) -> Response {
             (CACHE_HEADER.to_string(), cache.to_string()),
         ],
         body: into_served(bytes),
+    }
+}
+
+/// The content type of a Go metadata document at `path`: `.info` and
+/// `@latest` are JSON, a tile is bytes, `list`, `.mod` and a lookup are text.
+#[mvl::total]
+fn go_content_type(path: &str) -> &'static str {
+    let tile = matches!(
+        Registry::from_path(path).and_then(|(_, rest)| go::route(rest)),
+        Some(go::Route::Sumdb(go::sumdb::Route::Tile(_)))
+    );
+    if tile {
+        "application/octet-stream"
+    } else if [path.ends_with(".info"), path.ends_with("/@latest")].contains(&true) {
+        "application/json"
+    } else {
+        "text/plain"
     }
 }

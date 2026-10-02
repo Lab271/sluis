@@ -290,6 +290,7 @@ name = "sluis"
 version = "0.12.1"
 dependencies = [
  "mvl",
+ "ring",
  "sluis-core",
 ]
 

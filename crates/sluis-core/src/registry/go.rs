@@ -6,6 +6,9 @@
 //! lowercase letter. `go.sum` records hashes of contents and no URL, so
 //! nothing is rewritten.
 
+pub mod h1;
+pub mod sumdb;
+
 /// The registry's short name.
 pub const NAME: &str = "go";
 
@@ -26,6 +29,9 @@ pub enum Route {
     Mod(String, String),
     /// `/<module>/@v/<version>.zip`.
     Zip(String, String),
+    /// `/sumdb/sum.golang.org/…`: the checksum database, served through the
+    /// proxy so Go never goes around it.
+    Sumdb(sumdb::Route),
 }
 
 /// A path or version as it appears in a URL: an uppercase letter becomes
@@ -108,6 +114,9 @@ pub fn valid_version(version: &str) -> bool {
 /// None.
 #[mvl::total]
 pub fn route(rest: &str) -> Option<Route> {
+    if let Some(sumdb) = sumdb::parse_path(rest) {
+        return Some(Route::Sumdb(sumdb));
+    }
     let path = rest.strip_prefix('/')?;
     if let Some(escaped) = path.strip_suffix("/@latest") {
         let module = unescape(escaped).filter(|m| valid_module(m))?;
@@ -140,6 +149,7 @@ pub fn upstream_path(route: &Route) -> String {
         }
         Route::Mod(module, version) => format!("/{}/@v/{}.mod", escape(module), escape(version)),
         Route::Zip(module, version) => format!("/{}/@v/{}.zip", escape(module), escape(version)),
+        Route::Sumdb(route) => sumdb::origin_path(route),
     }
 }
 
@@ -152,6 +162,7 @@ pub fn module_name(rest: &str) -> Option<String> {
         | Route::Info(module, _)
         | Route::Mod(module, _)
         | Route::Zip(module, _) => Some(module),
+        Route::Sumdb(_) => None,
     }
 }
 
@@ -163,7 +174,7 @@ pub fn artifact_target(rest: &str) -> Option<(String, String)> {
     match route(rest)? {
         Route::Mod(module, version) => Some((module, format!("{version}.mod"))),
         Route::Zip(module, version) => Some((module, format!("{version}.zip"))),
-        Route::List(_) | Route::Latest(_) | Route::Info(_, _) => None,
+        Route::List(_) | Route::Latest(_) | Route::Info(_, _) | Route::Sumdb(_) => None,
     }
 }
 

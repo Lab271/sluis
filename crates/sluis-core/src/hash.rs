@@ -174,6 +174,12 @@ fn base64_standard(bytes: &[u8]) -> String {
     out
 }
 
+/// Standard, padded base64 of `bytes`: how Go writes an `h1:` hash.
+#[mvl::total]
+pub fn to_base64(bytes: &[u8]) -> String {
+    base64_standard(bytes)
+}
+
 /// The bytes a standard, padded base64 string spells (what HTTP `Basic`
 /// credentials are), or `None` if it isn't one.
 #[mvl::total]

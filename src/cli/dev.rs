@@ -33,6 +33,9 @@ pub struct Options {
     pub offline: bool,
     /// The policy file (`--policy`); `None` is the default place.
     pub policy: Option<std::path::PathBuf>,
+    /// The checksum database's key in place of Go's (`--sumdb-key`), for a
+    /// test server that signs its own tree heads.
+    pub sumdb_key: Option<String>,
     /// How often layer 3 polls the gate's snapshot (ADR-0013).
     pub snapshot_interval: std::time::Duration,
     /// How old the snapshot may get before only cached artifacts are served.
@@ -47,6 +50,7 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
         origins: Vec::new(),
         offline: false,
         policy: None,
+        sumdb_key: None,
         snapshot_interval: std::time::Duration::from_secs(30),
         snapshot_max_age: sluis_core::snapshot::MAX_AGE_SECS,
     };
@@ -59,6 +63,7 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
                 options.port = arg.parse().map_err(|_| format!("invalid port: {arg}"))?;
             }
             Some("--policy") => options.policy = Some(std::path::PathBuf::from(arg)),
+            Some("--sumdb-key") => options.sumdb_key = Some(arg.clone()),
             Some("--snapshot-interval-ms") => {
                 let millis: u64 = arg
                     .parse()
@@ -82,6 +87,7 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
                 flag @ ("--port"
                 | "--upstream"
                 | "--policy"
+                | "--sumdb-key"
                 | "--snapshot-interval-ms"
                 | "--snapshot-max-age-secs") => awaiting = Some(flag),
                 "--offline" => options.offline = true,
@@ -129,6 +135,10 @@ fn start(options: &Options) -> Result<(), String> {
         .fold(Upstream::public(tls, limits), |u, (r, o)| {
             u.with_origin(*r, o.clone())
         });
+    let upstream = match &options.sumdb_key {
+        Some(key) => upstream.with_sumdb_key(key)?,
+        None => upstream,
+    };
     let config = load_config()?;
     let upstream = upstream
         .with_metadata_ttl(Duration::from_secs(config.metadata_ttl_secs))

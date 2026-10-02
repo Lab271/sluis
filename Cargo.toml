@@ -60,3 +60,7 @@ mvl = { workspace = true }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+# Signs the tree heads of the test checksum database (E6-S2).
+ring = { workspace = true }
