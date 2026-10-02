@@ -728,3 +728,96 @@ fn the_exit_drill_installs_with_the_index_cut() {
         "a cut index was asked"
     );
 }
+
+// == an index that serves its own files (#135) =================================
+
+const ACME_WHEEL: &[u8] =
+    include_bytes!("../fixtures/registry/pypi/acme_tools-1.0-py3-none-any.whl");
+
+/// `acme-tools` 1.0 on an internal index, its wheel at `file_url`.
+fn publish_internal(internal: &UpstreamServer, file_url: &str) {
+    internal.set_body(
+        "/simple/acme-tools/",
+        PAGE_TYPE,
+        format!(
+            r#"{{"meta":{{"api-version":"1.4"}},"name":"acme-tools","versions":["1.0"],"files":[{{"filename":"acme_tools-1.0-py3-none-any.whl","url":"{file_url}","hashes":{{"sha256":"{}"}},"upload-time":"2025-01-01T00:00:00Z","yanked":false}}]}}"#,
+            sluis_core::hash::Sha256::of(ACME_WHEEL).hex()
+        )
+        .into_bytes(),
+    );
+    internal.set_body(
+        "/packages/acme_tools-1.0-py3-none-any.whl",
+        "application/octet-stream",
+        ACME_WHEEL.to_vec(),
+    );
+}
+
+#[test]
+fn an_internal_index_serves_its_own_files_through_sluis_to_uv_and_pip() {
+    let public = UpstreamServer::start();
+    let internal = UpstreamServer::start();
+    let xdg = XdgSandbox::new("e5-own-files-server");
+    let policy = xdg.root.join("sluis-policy.toml");
+    ok(fs::write(
+        &policy,
+        format!(
+            "delay_days = 0\n\n[[internal]]\nregistry = \"pypi\"\nnamespace = \"acme\"\norigin = \"{}\"\n",
+            internal.origin()
+        ),
+    ));
+    let mut args = crate::split::upstream_args(&public);
+    args.extend(["--policy".to_string(), path(&policy)]);
+    let server = crate::dev::spawn_server(&xdg, &args);
+    let proxy = crate::dev::spawn_proxy(&XdgSandbox::new("e5-own-files-proxy"), server.port, &[]);
+    let py = Python::new("e5-own-files-client");
+
+    // Absolute on the index, as devpi writes it, with a fragment.
+    publish_internal(
+        &internal,
+        &format!(
+            "{}/packages/acme_tools-1.0-py3-none-any.whl#sha256=00",
+            internal.origin()
+        ),
+    );
+    let page = get(proxy.port, "/pypi/simple/acme-tools/");
+    assert_eq!(page.status, 200, "{}", body(&page));
+    assert!(
+        body(&page).contains("../../files/~/packages/acme_tools-1.0-py3-none-any.whl"),
+        "{}",
+        body(&page)
+    );
+    assert_ok("uv venv", &py.run("uv", &["venv"], &[]));
+    let installed = py.run(
+        "uv",
+        &["pip", "install", "acme-tools"],
+        &[("UV_DEFAULT_INDEX", Python::index(proxy.port))],
+    );
+    assert_ok("uv pip install acme-tools", &installed);
+
+    // Relative to the page, as a plain directory index writes it; a second
+    // proxy, so nothing comes from a cache of the first.
+    publish_internal(&internal, "../../packages/acme_tools-1.0-py3-none-any.whl");
+    let second = crate::dev::spawn_proxy(&XdgSandbox::new("e5-own-files-proxy2"), server.port, &[]);
+    let venv = py.xdg.root.join("venv");
+    assert_ok(
+        "python3 -m venv",
+        &py.run("python3", &["-m", "venv", &path(&venv)], &[]),
+    );
+    let pip = path(&venv.join("bin/pip"));
+    let installed = py.run(
+        &pip,
+        &["install", "acme-tools"],
+        &[("PIP_INDEX_URL", Python::index(second.port))],
+    );
+    assert_ok("pip install acme-tools", &installed);
+
+    assert!(internal.requests("/packages/acme_tools-1.0-py3-none-any.whl") >= 1);
+    assert_eq!(
+        public.total_requests(),
+        0,
+        "an internal name reached the public index"
+    );
+    // (That a path of its own is no way to reach pypi.org is a unit test of
+    // layer 1: here the "public" index is a test origin, which may serve its
+    // own paths.)
+}

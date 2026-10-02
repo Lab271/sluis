@@ -1146,7 +1146,13 @@ impl Gate {
         held.extend(refused);
         held.sort();
         held.dedup();
-        let body = match served(registry, &response.body, &held, &self.policy()) {
+        let body = match served(
+            registry,
+            &response.body,
+            &held,
+            &self.policy(),
+            origin.as_deref(),
+        ) {
             Ok(body) => body,
             Err(e) => {
                 return Refusal::unreachable(

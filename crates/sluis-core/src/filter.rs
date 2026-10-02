@@ -49,6 +49,7 @@ pub fn served(
     body: &[u8],
     held: &[String],
     policy: &Policy,
+    page_url: Option<&str>,
 ) -> Result<Vec<u8>, FilterError> {
     match registry {
         Registry::Pypi => {
@@ -57,7 +58,7 @@ pub fn served(
                 Permit::Refuse => pypi::wheels_only(&page)?,
                 Permit::Allow => page,
             };
-            pypi::rewrite_page(&page)
+            pypi::rewrite_page(&page, page_url)
         }
         Registry::Cargo | Registry::Npm => {
             if held.is_empty() {

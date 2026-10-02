@@ -188,7 +188,7 @@ fn a_page_gives_every_files_hash_and_every_versions_upload_time() {
 
 #[test]
 fn a_served_page_sends_every_file_back_through_sluis() {
-    let served = ok(rewrite_page(PAGE));
+    let served = ok(rewrite_page(PAGE, None));
     let text = String::from_utf8_lossy(&served);
     assert!(!text.contains("files.pythonhosted.org"), "{text}");
     assert!(!text.contains("pypi.org/integrity"), "{text}");
@@ -202,7 +202,7 @@ fn a_served_page_sends_every_file_back_through_sluis() {
     // routes.
     assert_eq!(some(url.strip_prefix("../..")), WHEEL_PATH);
     assert!(wheel.get("hashes").is_some() && wheel.get("upload-time").is_some());
-    assert!(rewrite_page(b"<html>").is_err());
+    assert!(rewrite_page(b"<html>", None).is_err());
 }
 
 #[test]
@@ -213,7 +213,7 @@ fn a_file_sluis_cant_route_is_left_out_of_the_page() {
         {"filename":"b-1.0.tar.gz","url":"https://files.pythonhosted.org/packages/aa/bb/cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc/b-1.0.tar.gz","hashes":{}},
         {"filename":"a-1.0.tar.gz","url":"https://files.pythonhosted.org/packages/aa/bb/cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc/a-1.0.tar.gz","hashes":{}}
     ]}"#;
-    let kept: Vec<String> = files(&ok(rewrite_page(page)))
+    let kept: Vec<String> = files(&ok(rewrite_page(page, None)))
         .into_iter()
         .map(|(f, _)| f)
         .collect();
@@ -289,7 +289,7 @@ fn a_page_the_size_of_numpys_is_filtered_and_rewritten_quickly() {
     );
     let held: Vec<String> = (0..100).map(|i| format!("1.{i}")).collect();
     let started = std::time::Instant::now();
-    let served = ok(rewrite_page(&ok(filter_page(page.as_bytes(), &held))));
+    let served = ok(rewrite_page(&ok(filter_page(page.as_bytes(), &held)), None));
     let hashes = ok(page_hashes(&ok(json::parse(page.as_bytes()))));
     let facts = page_facts(page.as_bytes());
     let took = started.elapsed();
@@ -676,7 +676,7 @@ fn a_prefetch_fetches_the_wheels_for_this_machine_whatever_the_python_version() 
 
 #[test]
 fn a_served_page_lists_the_files_of_a_version_with_where_to_ask_for_them() {
-    let served = ok(rewrite_page(PAGE));
+    let served = ok(rewrite_page(PAGE, None));
     let files = pypi::page_files(&served, "iniconfig", "2.3");
     let names: Vec<&str> = files.iter().map(|f| f.file.as_str()).collect();
     assert_eq!(
@@ -693,4 +693,101 @@ fn a_served_page_lists_the_files_of_a_version_with_where_to_ask_for_them() {
     assert_eq!(sdist.metadata, None);
     // The page as PyPI sends it has absolute URLs: not a served page.
     assert!(pypi::page_files(PAGE, "iniconfig", "2.3.0").is_empty());
+}
+
+// == an index that serves its own files (#135)
+
+const INTERNAL_PAGE: &str = "http://internal.example:3141/simple/acme-tools/";
+
+fn internal_page(urls: &[&str]) -> Vec<u8> {
+    let files: Vec<String> = urls
+        .iter()
+        .enumerate()
+        .map(|(i, url)| {
+            format!(
+                r#"{{"filename":"acme_tools-1.{i}-py3-none-any.whl","url":"{url}","hashes":{{"sha256":"{:064x}"}}}}"#,
+                i
+            )
+        })
+        .collect();
+    format!(
+        r#"{{"meta":{{"api-version":"1.4"}},"name":"acme-tools","versions":[],"files":[{}]}}"#,
+        files.join(",")
+    )
+    .into_bytes()
+}
+
+#[test]
+fn an_indexs_own_file_urls_are_served_through_sluis_and_nothing_else_is() {
+    let served = ok(rewrite_page(
+        &internal_page(&[
+            // Absolute on the index, with the fragment HTML pages carry.
+            "http://internal.example:3141/root/pypi/+f/ab/cd/acme_tools-1.0-py3-none-any.whl#sha256=00",
+            // Relative to the page, and an absolute path.
+            "../../packages/acme_tools-1.1-py3-none-any.whl",
+            "/root/pypi/+f/ef/acme_tools-1.2-py3-none-any.whl",
+            // Another host, a query, a climb out of the root, an escape,
+            // a host that merely starts like the index's.
+            "https://elsewhere.example/acme_tools-1.3-py3-none-any.whl",
+            "http://internal.example:3141/f/acme_tools-1.4-py3-none-any.whl?token=1",
+            "../../../../acme_tools-1.5-py3-none-any.whl",
+            "http://internal.example:3141/a%2fb/acme_tools-1.6-py3-none-any.whl",
+            "http://internal.example:31419/acme_tools-1.7-py3-none-any.whl",
+        ]),
+        Some(INTERNAL_PAGE),
+    ));
+    let urls: Vec<String> = files(&served)
+        .into_iter()
+        .filter_map(|(_, f)| f.get("url").and_then(Value::as_str).map(str::to_string))
+        .collect();
+    assert_eq!(
+        urls,
+        [
+            "../../files/~/root/pypi/+f/ab/cd/acme_tools-1.0-py3-none-any.whl",
+            "../../files/~/packages/acme_tools-1.1-py3-none-any.whl",
+            "../../files/~/root/pypi/+f/ef/acme_tools-1.2-py3-none-any.whl",
+        ]
+    );
+    // Without the page's own address there is nothing to compare with.
+    let none = ok(rewrite_page(
+        &internal_page(&["http://internal.example:3141/f/acme_tools-1.0-py3-none-any.whl"]),
+        None,
+    ));
+    assert!(files(&none).is_empty());
+}
+
+#[test]
+fn an_indexs_own_layout_routes_with_the_same_strictness() {
+    let path = "/files/~/root/pypi/+f/ab/acme_tools-1.0-py3-none-any.whl";
+    assert_eq!(
+        route(path),
+        Some(Route::OriginFile(
+            "/root/pypi/+f/ab/acme_tools-1.0-py3-none-any.whl".to_string()
+        ))
+    );
+    assert_eq!(
+        file_target(path),
+        Some((
+            "acme-tools".to_string(),
+            "acme_tools-1.0-py3-none-any.whl".to_string()
+        ))
+    );
+    assert!(matches!(
+        route(&format!("{path}.metadata")),
+        Some(Route::OriginFile(_))
+    ));
+    for bad in [
+        "/files/~/",
+        "/files/~/acme_tools-1.0-py3-none-any.whl/",
+        "/files/~/../acme_tools-1.0-py3-none-any.whl",
+        "/files/~/a/./acme_tools-1.0-py3-none-any.whl",
+        "/files/~/a//acme_tools-1.0-py3-none-any.whl",
+        "/files/~/a%2fb/acme_tools-1.0-py3-none-any.whl",
+        "/files/~/a/acme_tools-1.0-py3-none-any.whl?x=1",
+        "/files/~/a b/acme_tools-1.0-py3-none-any.whl",
+        "/files/~/a/acme_tools-1.0.egg",
+        "/files/~/a/not-a-distribution.txt",
+    ] {
+        assert_eq!(route(bad), None, "{bad:?}");
+    }
 }

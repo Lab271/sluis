@@ -310,3 +310,43 @@ fn every_fetch_is_logged() {
     assert!(lines.contains("\"sha256\""), "{lines}");
     assert!(lines.contains("\"error\""), "{lines}");
 }
+
+#[test]
+fn pypi_org_is_never_asked_for_a_path_a_page_chose() {
+    // The default origin, no internal index: a `/files/~/` path would send
+    // pypi.org (or files.pythonhosted.org) a path of the page's choosing.
+    let up = Upstream::public(ok(TlsClient::with_mozilla_roots()), Limits::standard());
+    let r = up.handle(get(
+        "/pypi/files/~/root/pypi/+f/ab/iniconfig-2.3.0-py3-none-any.whl",
+        &[],
+    ));
+    assert_eq!(r.status, 404, "{}", text(&r));
+    assert!(
+        text(&r).contains("not served from a path of its own"),
+        "{}",
+        text(&r)
+    );
+    // Nothing of that shape is a PyPI path at all when it isn't a distribution.
+    assert_eq!(
+        up.handle(get("/pypi/files/~/../x-1.0-py3-none-any.whl", &[]))
+            .status,
+        404
+    );
+}
+
+#[test]
+fn an_index_that_is_not_pypi_org_serves_its_own_file_paths() {
+    let (origin, seen) = registry(|req, _| {
+        assert_eq!(req.path, "/root/pypi/+f/ab/acme_tools-1.0-py3-none-any.whl");
+        reply(200, &[], b"wheel")
+    });
+    let dir = TempDir::new("up-own-files");
+    let up = layer(Registry::Pypi, origin, &dir);
+    let r = up.handle(get(
+        "/pypi/files/~/root/pypi/+f/ab/acme_tools-1.0-py3-none-any.whl",
+        &[],
+    ));
+    assert_eq!(r.status, 200, "{}", text(&r));
+    assert_eq!(r.body, b"wheel");
+    assert_eq!(seen.load(Ordering::SeqCst), 1);
+}
