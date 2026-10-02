@@ -5,17 +5,21 @@
 //! its index file, which cargo reads even with a lockfile) is requested
 //! through layer 3, so it takes the same verify-and-store path as a real
 //! build. Each lockfile hash is then recorded as a reference in the state
-//! directory, which is what `sluis dev --offline` serves from.
+//! directory, which is what `sluis dev --offline` serves from. Python
+//! lockfiles pin files by hash, not by name, so a locked version is fetched
+//! by its project page: the wheels this machine installs, with their
+//! metadata files.
 
 use super::layers::{references_path, token_path};
-use sluis_core::fsutil::read_if_present;
+use sluis_core::audit::lockfiles::{discover, not_hash_pinned, read};
 use sluis_core::guard;
 use sluis_core::http::Limits;
 use sluis_core::http::client::fetch_plain;
-use sluis_core::lockfile::{self, LockError};
+use sluis_core::lockfile;
 use sluis_core::model::LockfileEntry;
-use sluis_core::references::{References, artifact_key, metadata_path};
+use sluis_core::references::{ArtifactKey, References, artifact_key, metadata_path};
 use sluis_core::registry::Registry;
+use sluis_core::registry::pypi::{self, PageFile};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -110,13 +114,17 @@ fn run(options: &Options) -> Result<Vec<String>, String> {
     let mut failures = Vec::new();
     let mut cached = 0usize;
     for (registry, entry) in &locked {
-        match prefetch_one(options.port, &token, *registry, entry) {
-            Ok(()) => {
-                if let Some((key, native)) = lockfile::reference(*registry, entry) {
-                    references.insert(key, native);
-                }
-                cached = cached.saturating_add(1);
-            }
+        let fetched = match registry {
+            Registry::Pypi => prefetch_python(options.port, &token, entry, &references),
+            Registry::Cargo | Registry::Npm => prefetch_one(options.port, &token, *registry, entry)
+                .map(|()| {
+                    if let Some((key, native)) = lockfile::reference(*registry, entry) {
+                        references.insert(key, native);
+                    }
+                }),
+        };
+        match fetched {
+            Ok(()) => cached = cached.saturating_add(1),
             Err(e) => failures.push(format!(
                 "{} {} ({}): {e}",
                 entry.name,
@@ -136,35 +144,43 @@ fn run(options: &Options) -> Result<Vec<String>, String> {
     Ok(failures)
 }
 
-/// Every registry package with a recorded hash in `dir`'s `Cargo.lock` and
-/// `package-lock.json`: the ones there is something to prefetch and verify.
+/// The lockfiles prefetch reads in a project directory, as the audit reads
+/// them (E2-S5, E5-S9): `Cargo.lock`, `package-lock.json`, `pnpm-lock.yaml`,
+/// `yarn.lock`, `uv.lock`, `pylock.toml` and a hash-pinned `requirements.txt`.
+const LOCKFILES: [&str; 7] = [
+    "Cargo.lock",
+    "package-lock.json",
+    "pnpm-lock.yaml",
+    "yarn.lock",
+    "uv.lock",
+    "pylock.toml",
+    "requirements.txt",
+];
+
+/// Every registry package with a recorded hash in `dir`'s lockfiles: the ones
+/// there is something to prefetch and verify.
 #[mvl::partial]
 #[mvl::effect(Fs)]
 fn read_lockfiles(dir: &Path) -> Result<Vec<(Registry, LockfileEntry)>, String> {
-    let mut locked = Vec::new();
-    let describe = |file: &str, e: LockError| format!("{file}: {e:?}");
-    if let Some(text) = read_lockfile(&dir.join("Cargo.lock"))? {
-        let entries = lockfile::cargo_lock(&String::from_utf8_lossy(&text))
-            .map_err(|e| describe("Cargo.lock", e))?;
-        locked.extend(prefetchable(entries).map(|e| (Registry::Cargo, e)));
-    }
-    if let Some(bytes) = read_lockfile(&dir.join("package-lock.json"))? {
-        let entries =
-            lockfile::package_lock(&bytes).map_err(|e| describe("package-lock.json", e))?;
-        locked.extend(prefetchable(entries).map(|e| (Registry::Npm, e)));
-    }
-    Ok(locked)
+    let roots: Vec<PathBuf> = LOCKFILES
+        .iter()
+        .map(|name| (*name, dir.join(name)))
+        .filter(|(name, path)| path.is_file() && !not_hash_pinned(name, path))
+        .map(|(_, path)| path)
+        .collect();
+    let found = discover(&roots)?;
+    let locked = read(&found)?;
+    Ok(locked
+        .into_iter()
+        .filter(|(_, entry)| prefetchable(entry))
+        .collect())
 }
 
-#[mvl::partial]
-#[mvl::effect(Fs)]
-fn read_lockfile(path: &Path) -> Result<Option<Vec<u8>>, String> {
-    read_if_present(path).map_err(|e| format!("cannot read {}: {e}", path.display()))
-}
-
+/// Whether there is a hash to fetch and verify against: one, or for PyPI
+/// one per file.
 #[mvl::total]
-fn prefetchable(entries: Vec<LockfileEntry>) -> impl Iterator<Item = LockfileEntry> {
-    entries.into_iter().filter(|e| e.native_hash.is_some())
+fn prefetchable(entry: &LockfileEntry) -> bool {
+    [entry.native_hash.is_some(), !entry.hashes.is_empty()].contains(&true)
 }
 
 /// Fetch one locked artifact through `sluis dev` (and, for cargo, the index
@@ -195,8 +211,8 @@ fn prefetch_one(
                 &format!("/{}{}", registry.name(), metadata_path(&key)),
             )?;
         }
-        // npm ci reads nothing but the lockfile and the tarballs; no Python
-        // lockfile is prefetched yet (E5-S9, #125).
+        // npm ci reads nothing but the lockfile and the tarballs; Python is
+        // fetched by its page (`prefetch_python`).
         Registry::Npm | Registry::Pypi => {}
     }
     let artifact_path = format!("/{}{rest}", registry.name());
@@ -205,6 +221,75 @@ fn prefetch_one(
         Some(native) if native.verify(&body) => Ok(()),
         _ => Err("sluis served bytes that don't match the lockfile's hash".to_string()),
     }
+}
+
+/// Fetch the files of one locked Python version that this machine installs,
+/// through `sluis dev`: its project page (which `uv` and `pip` read offline
+/// too), each wheel for this operating system and CPU (any Python version),
+/// or the sdist if there is none, and their PEP 658 metadata files. A
+/// lockfile pins files by hash (a `requirements.txt` has no file names), so
+/// the page says which file each hash is; each is checked against it, and
+/// recorded as the reference offline mode serves it from.
+#[mvl::partial]
+#[mvl::effect(Net)]
+fn prefetch_python(
+    port: u16,
+    token: &str,
+    entry: &LockfileEntry,
+    references: &References,
+) -> Result<(), String> {
+    let package = pypi::normalize(&entry.name)
+        .ok_or_else(|| format!("{} is not a PyPI project name", entry.name))?;
+    let page = get(port, token, &format!("/pypi{}", pypi::page_path(&package)))?;
+    let pinned: Vec<PageFile> = pypi::page_files(&page, &package, &entry.version)
+        .into_iter()
+        .filter(|f| entry.hashes.is_empty() || entry.hashes.contains(&f.sha256))
+        .collect();
+    if pinned.is_empty() {
+        return Err("the index lists no file of it with a hash the lockfile pins".to_string());
+    }
+    let (os, arch) = (std::env::consts::OS, std::env::consts::ARCH);
+    let wheels: Vec<&PageFile> = pinned
+        .iter()
+        .filter(|f| f.file.ends_with(".whl") && pypi::wheel_fits_host(&f.file, os, arch))
+        .collect();
+    let wanted: Vec<&PageFile> = if wheels.is_empty() {
+        pinned
+            .iter()
+            .filter(|f| !f.file.ends_with(".whl"))
+            .collect()
+    } else {
+        wheels
+    };
+    if wanted.is_empty() {
+        return Err(format!("it has no wheel for {os}/{arch} and no sdist"));
+    }
+    for file in wanted {
+        let key = |artifact: String| ArtifactKey {
+            registry: Registry::Pypi,
+            package: package.clone(),
+            artifact,
+        };
+        let body = get(port, token, &format!("/pypi{}", file.path))?;
+        if !file.sha256.verify(&body) {
+            return Err(format!(
+                "sluis served {} with other bytes than the lockfile pins",
+                file.file
+            ));
+        }
+        references.insert(key(file.file.clone()), file.sha256.clone());
+        if let Some(metadata) = &file.metadata {
+            let body = get(port, token, &format!("/pypi{}.metadata", file.path))?;
+            if !metadata.verify(&body) {
+                return Err(format!(
+                    "sluis served {}.metadata with other bytes than its page names",
+                    file.file
+                ));
+            }
+            references.insert(key(format!("{}.metadata", file.file)), metadata.clone());
+        }
+    }
+    Ok(())
 }
 
 /// GET `path` from `sluis dev`, as a package manager would: patient, and

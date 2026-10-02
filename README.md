@@ -138,14 +138,14 @@ npm's `resolved` URLs in `package-lock.json` keep pointing at `registry.npmjs.or
 sluis dev --upstream npm=http://127.0.0.1:4873
 ```
 
-**Offline:** while online and with `sluis dev` running, cache everything a project's lockfiles (`Cargo.lock`, `package-lock.json`) pin; then restart sluis offline:
+**Offline:** while online and with `sluis dev` running, cache everything a project's lockfiles pin (`Cargo.lock`, `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, `uv.lock`, `pylock.toml` and a hash-pinned `requirements.txt`); then restart sluis offline:
 
 ```sh
 sluis prefetch path/to/project
 sluis dev --offline
 ```
 
-Offline, sluis serves only what's cached and verified, and refuses anything else with a hint to prefetch.
+Offline, sluis serves only what's cached and verified, and refuses anything else with a hint to prefetch. For Python, prefetch takes each locked version's wheels for this machine's operating system and CPU (any Python version), or its sdist if there is no wheel, with their metadata files; run it on each platform you build on.
 
 `sluis help` lists the commands; `sluis version` prints the version.
 
@@ -217,7 +217,7 @@ crates/sluis-core/src/
   logs.rs servedlog.rs   the append-only JSON-lines logs
   reverify.rs serverconfig.rs   periodic re-hashing, and server.toml
   references.rs          which hash current metadata or a lockfile gives an artifact
-  lockfile.rs            Cargo.lock and package-lock.json, for sluis prefetch
+  lockfile.rs            the lockfile readers, for sluis prefetch and sluis audit
   guard.rs               the per-user token and the loopback Host check
   refusal.rs dirs.rs json.rs setup.rs
 tests/unit/              offline unit tests      (make test-unit)

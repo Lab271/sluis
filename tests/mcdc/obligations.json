@@ -7330,9 +7330,29 @@
     "wildcard_risk": false
   },
   {
+    "id": "registry_pypi_wheel_fits_host_9de9918e",
+    "file": "crates/sluis-core/src/registry/pypi.rs",
+    "line": 412,
+    "decision": "platforms == \"any\"",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "registry_pypi_platform_fits_edf9df5e",
+    "file": "crates/sluis-core/src/registry/pypi.rs",
+    "line": 421,
+    "decision": "match (os, arch) {\n        (\"macos\", \"aarch64\") => {\n            ![tag.starts_with(\"macosx\"), ends(&[\"arm64\", \"universal2\"])].contains(&false)\n        }\n        (\"macos\", \"x86_64\") => ![\n            tag.starts_with(\"macosx\"),\n            ends(&[\"x86_64\", \"universal2\", \"intel\"]),\n        ]\n        .contains(&false),\n        (\"linux\", \"aarch64\" | \"x86_64\") => {\n            let linux = [\"manylinux\", \"musllinux\", \"linux\"]\n                .iter()\n                .any(|prefix| tag.starts_with(prefix));\n            ![linux, tag.ends_with(arch)].contains(&false)\n        }\n        (\"windows\", \"x86_64\") => tag == \"win_amd64\",\n        (\"windows\", \"aarch64\") => tag == \"win_arm64\",\n        _ => true,\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": true
+  },
+  {
     "id": "registry_pypi_wheels_only_d9908f24",
     "file": "crates/sluis-core/src/registry/pypi.rs",
-    "line": 386,
+    "line": 472,
     "decision": "match (key.as_str(), value) {\n            (\"files\", Value::Array(entries)) => (\n                key,\n                Value::Array(entries.into_iter().filter(wheel).collect()),\n            ),\n            (_, value) => (key, value),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -7342,7 +7362,7 @@
   {
     "id": "registry_pypi_rewrite_page_ad6cc6cc",
     "file": "crates/sluis-core/src/registry/pypi.rs",
-    "line": 420,
+    "line": 506,
     "decision": "match (key.as_str(), value) {\n            (\"files\", Value::Array(entries)) => (\n                key,\n                Value::Array(\n                    entries\n                        .into_iter()\n                        .filter_map(|entry| served_file(entry, &package, &prefix))\n                        .collect(),\n                ),\n            ),\n            (_, value) => (key, value),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -7352,7 +7372,7 @@
   {
     "id": "registry_pypi_served_file_73583101",
     "file": "crates/sluis-core/src/registry/pypi.rs",
-    "line": 455,
+    "line": 541,
     "decision": "!ok",
     "conditions": 1,
     "vectors_required": 2,
@@ -7362,7 +7382,7 @@
   {
     "id": "registry_pypi_served_file_4e20f94c",
     "file": "crates/sluis-core/src/registry/pypi.rs",
-    "line": 463,
+    "line": 549,
     "decision": "match k.as_str() {\n                \"url\" => (k, Value::String(relative.clone())),\n                _ => (k, v),\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -7372,7 +7392,7 @@
   {
     "id": "registry_pypi_filter_page_48417416",
     "file": "crates/sluis-core/src/registry/pypi.rs",
-    "line": 490,
+    "line": 576,
     "decision": "match (key.as_str(), value) {\n            (\"files\", Value::Array(entries)) => (\n                key,\n                Value::Array(\n                    entries\n                        .into_iter()\n                        .filter(|entry| {\n                            // A file whose version can't be read is dropped,\n                            // never guessed to be released.\n                            entry\n                                .get(\"filename\")\n                                .and_then(Value::as_str)\n                                .and_then(|f| file_version(&package, f))\n                                .is_some_and(|v| !is_held(&v))\n                        })\n                        .collect(),\n                ),\n            ),\n            (\"versions\", Value::Array(versions)) => (\n                key,\n                Value::Array(\n                    versions\n                        .into_iter()\n                        .filter(|v| v.as_str().is_none_or(|v| !is_held(v)))\n                        .collect(),\n                ),\n            ),\n            (_, value) => (key, value),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -7382,7 +7402,7 @@
   {
     "id": "registry_pypi_install_code_718b188e",
     "file": "crates/sluis-core/src/registry/pypi.rs",
-    "line": 531,
+    "line": 617,
     "decision": "file.ends_with(\".metadata\")",
     "conditions": 1,
     "vectors_required": 2,
@@ -7392,7 +7412,7 @@
   {
     "id": "registry_pypi_install_code_1c75e6c8",
     "file": "crates/sluis-core/src/registry/pypi.rs",
-    "line": 534,
+    "line": 620,
     "decision": "!file.ends_with(\".whl\")",
     "conditions": 1,
     "vectors_required": 2,
@@ -7402,7 +7422,7 @@
   {
     "id": "registry_pypi_install_code_0ed052b6",
     "file": "crates/sluis-core/src/registry/pypi.rs",
-    "line": 540,
+    "line": 626,
     "decision": "match crate::zip::Archive::open(std::io::Cursor::new(bytes)) {\n        Ok(archive) => archive\n            .entries()\n            .iter()\n            .map(|e| e.name.clone())\n            .filter(|name| ![name.contains('/'), !name.ends_with(\".pth\")].contains(&true))\n            .collect(),\n        Err(_) => vec![\"(the wheel's zip directory can't be read)\".to_string()],\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -10712,7 +10732,7 @@
   {
     "id": "cli_prefetch_parse_options_51ec676d",
     "file": "src/cli/prefetch.rs",
-    "line": 41,
+    "line": 45,
     "decision": "awaiting_port",
     "conditions": 1,
     "vectors_required": 2,
@@ -10722,7 +10742,7 @@
   {
     "id": "cli_prefetch_parse_options_2c9eba4f",
     "file": "src/cli/prefetch.rs",
-    "line": 44,
+    "line": 48,
     "decision": "arg == \"--port\"",
     "conditions": 1,
     "vectors_required": 2,
@@ -10732,7 +10752,7 @@
   {
     "id": "cli_prefetch_parse_options_51b3f686",
     "file": "src/cli/prefetch.rs",
-    "line": 46,
+    "line": 50,
     "decision": "arg.starts_with('-')",
     "conditions": 1,
     "vectors_required": 2,
@@ -10742,7 +10762,7 @@
   {
     "id": "cli_prefetch_parse_options_ff1d0cf4",
     "file": "src/cli/prefetch.rs",
-    "line": 48,
+    "line": 52,
     "decision": "dir_given",
     "conditions": 1,
     "vectors_required": 2,
@@ -10752,7 +10772,7 @@
   {
     "id": "cli_prefetch_parse_options_51ec676d_2",
     "file": "src/cli/prefetch.rs",
-    "line": 57,
+    "line": 61,
     "decision": "awaiting_port",
     "conditions": 1,
     "vectors_required": 2,
@@ -10762,7 +10782,7 @@
   {
     "id": "cli_prefetch_command_46887497",
     "file": "src/cli/prefetch.rs",
-    "line": 69,
+    "line": 73,
     "decision": "match parse_options(args) {\n        Ok(o) => o,\n        Err(e) => return fail(&mut stderr, &e, 2),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -10772,7 +10792,7 @@
   {
     "id": "cli_prefetch_command_c4bf210e",
     "file": "src/cli/prefetch.rs",
-    "line": 73,
+    "line": 77,
     "decision": "match run(&options) {\n        Ok(failures) if failures.is_empty() => 0,\n        Ok(failures) => {\n            for failure in &failures {\n                match writeln!(stderr, \"sluis prefetch: {failure}\") {\n                    Ok(()) | Err(_) => {}\n                }\n            }\n            1\n        }\n        Err(e) => fail(&mut stderr, &e, 1),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -10782,7 +10802,7 @@
   {
     "id": "cli_prefetch_command_862c2695",
     "file": "src/cli/prefetch.rs",
-    "line": 74,
+    "line": 78,
     "decision": "failures.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -10792,7 +10812,7 @@
   {
     "id": "cli_prefetch_command_a0b449d3",
     "file": "src/cli/prefetch.rs",
-    "line": 77,
+    "line": 81,
     "decision": "match writeln!(stderr, \"sluis prefetch: {failure}\") {\n                    Ok(()) | Err(_) => {}\n                }",
     "conditions": 0,
     "vectors_required": 0,
@@ -10802,7 +10822,7 @@
   {
     "id": "cli_prefetch_run_74d50b0c",
     "file": "src/cli/prefetch.rs",
-    "line": 92,
+    "line": 96,
     "decision": "locked.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -10810,10 +10830,10 @@
     "wildcard_risk": false
   },
   {
-    "id": "cli_prefetch_run_6cdeb95e",
+    "id": "cli_prefetch_run_b5cb9dfb",
     "file": "src/cli/prefetch.rs",
-    "line": 113,
-    "decision": "match prefetch_one(options.port, &token, *registry, entry) {\n            Ok(()) => {\n                if let Some((key, native)) = lockfile::reference(*registry, entry) {\n                    references.insert(key, native);\n                }\n                cached = cached.saturating_add(1);\n            }\n            Err(e) => failures.push(format!(\n                \"{} {} ({}): {e}\",\n                entry.name,\n                entry.version,\n                registry.name()\n            )),\n        }",
+    "line": 117,
+    "decision": "match registry {\n            Registry::Pypi => prefetch_python(options.port, &token, entry, &references),\n            Registry::Cargo | Registry::Npm => prefetch_one(options.port, &token, *registry, entry)\n                .map(|()| {\n                    if let Some((key, native)) = lockfile::reference(*registry, entry) {\n                        references.insert(key, native);\n                    }\n                }),\n        }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
@@ -10822,7 +10842,7 @@
   {
     "id": "cli_prefetch_run_e42174a8",
     "file": "src/cli/prefetch.rs",
-    "line": 115,
+    "line": 121,
     "decision": "let Some((key, native)) = lockfile::reference(*registry, entry)",
     "conditions": 1,
     "vectors_required": 2,
@@ -10830,30 +10850,20 @@
     "wildcard_risk": false
   },
   {
-    "id": "cli_prefetch_read_lockfiles_de707986",
+    "id": "cli_prefetch_run_ad5f99a8",
     "file": "src/cli/prefetch.rs",
-    "line": 146,
-    "decision": "let Some(text) = read_lockfile(&dir.join(\"Cargo.lock\"))?",
-    "conditions": 1,
-    "vectors_required": 2,
-    "compiler_void": false,
+    "line": 126,
+    "decision": "match fetched {\n            Ok(()) => cached = cached.saturating_add(1),\n            Err(e) => failures.push(format!(\n                \"{} {} ({}): {e}\",\n                entry.name,\n                entry.version,\n                registry.name()\n            )),\n        }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
     "wildcard_risk": false
   },
   {
-    "id": "cli_prefetch_read_lockfiles_c3fe34ff",
+    "id": "cli_prefetch_prefetch_one_b6a3250f",
     "file": "src/cli/prefetch.rs",
-    "line": 151,
-    "decision": "let Some(bytes) = read_lockfile(&dir.join(\"package-lock.json\"))?",
-    "conditions": 1,
-    "vectors_required": 2,
-    "compiler_void": false,
-    "wildcard_risk": false
-  },
-  {
-    "id": "cli_prefetch_prefetch_one_c97ec1fd",
-    "file": "src/cli/prefetch.rs",
-    "line": 186,
-    "decision": "match registry {\n        Registry::Cargo => {\n            // The index file cargo will ask for offline.\n            let key = artifact_key(registry, &rest).ok_or_else(|| {\n                format!(\"{} {} is not a cargo artifact\", entry.name, entry.version)\n            })?;\n            get(\n                port,\n                token,\n                &format!(\"/{}{}\", registry.name(), metadata_path(&key)),\n            )?;\n        }\n        // npm ci reads nothing but the lockfile and the tarballs; no Python\n        // lockfile is prefetched yet (E5-S9, #125).\n        Registry::Npm | Registry::Pypi => {}\n    }",
+    "line": 202,
+    "decision": "match registry {\n        Registry::Cargo => {\n            // The index file cargo will ask for offline.\n            let key = artifact_key(registry, &rest).ok_or_else(|| {\n                format!(\"{} {} is not a cargo artifact\", entry.name, entry.version)\n            })?;\n            get(\n                port,\n                token,\n                &format!(\"/{}{}\", registry.name(), metadata_path(&key)),\n            )?;\n        }\n        // npm ci reads nothing but the lockfile and the tarballs; Python is\n        // fetched by its page (`prefetch_python`).\n        Registry::Npm | Registry::Pypi => {}\n    }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
@@ -10862,7 +10872,7 @@
   {
     "id": "cli_prefetch_prefetch_one_a87810a3",
     "file": "src/cli/prefetch.rs",
-    "line": 204,
+    "line": 220,
     "decision": "match &entry.native_hash {\n        Some(native) if native.verify(&body) => Ok(()),\n        _ => Err(\"sluis served bytes that don't match the lockfile's hash\".to_string()),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -10872,8 +10882,68 @@
   {
     "id": "cli_prefetch_prefetch_one_56598c35",
     "file": "src/cli/prefetch.rs",
-    "line": 205,
+    "line": 221,
     "decision": "native.verify(&body)",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_prefetch_prefetch_python_cfcd9f26",
+    "file": "src/cli/prefetch.rs",
+    "line": 248,
+    "decision": "pinned.is_empty()",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_prefetch_prefetch_python_132c7f45",
+    "file": "src/cli/prefetch.rs",
+    "line": 256,
+    "decision": "wheels.is_empty()",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_prefetch_prefetch_python_27aa8212",
+    "file": "src/cli/prefetch.rs",
+    "line": 264,
+    "decision": "wanted.is_empty()",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_prefetch_prefetch_python_88f6f21e",
+    "file": "src/cli/prefetch.rs",
+    "line": 274,
+    "decision": "!file.sha256.verify(&body)",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_prefetch_prefetch_python_bd0f1f4f",
+    "file": "src/cli/prefetch.rs",
+    "line": 281,
+    "decision": "let Some(metadata) = &file.metadata",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_prefetch_prefetch_python_798e440f",
+    "file": "src/cli/prefetch.rs",
+    "line": 283,
+    "decision": "!metadata.verify(&body)",
     "conditions": 1,
     "vectors_required": 2,
     "compiler_void": false,
@@ -10882,7 +10952,7 @@
   {
     "id": "cli_prefetch_get_ca509812",
     "file": "src/cli/prefetch.rs",
-    "line": 220,
+    "line": 305,
     "decision": "response.status == 200",
     "conditions": 1,
     "vectors_required": 2,
@@ -10892,7 +10962,7 @@
   {
     "id": "cli_prefetch_fail_f7c5f816",
     "file": "src/cli/prefetch.rs",
-    "line": 234,
+    "line": 319,
     "decision": "match writeln!(stderr, \"sluis prefetch: {message}\") {\n        Ok(()) | Err(_) => {}\n    }",
     "conditions": 0,
     "vectors_required": 0,

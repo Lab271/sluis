@@ -41,7 +41,7 @@ fn registry_of(file_name: &str) -> Option<Registry> {
 /// Whether `path` is a requirements file that pins nothing by hash, so is
 /// no lockfile: only a `requirements.txt` is asked (and read).
 #[mvl::partial]
-fn not_hash_pinned(name: &str, path: &Path) -> bool {
+pub fn not_hash_pinned(name: &str, path: &Path) -> bool {
     match name {
         "requirements.txt" => !has_hashes(path),
         _ => false,

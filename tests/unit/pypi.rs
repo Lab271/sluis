@@ -604,3 +604,93 @@ mod lockfiles {
         );
     }
 }
+
+// == prefetch (E5-S9, #125)
+
+#[test]
+fn a_prefetch_fetches_the_wheels_for_this_machine_whatever_the_python_version() {
+    use sluis_core::registry::pypi::wheel_fits_host;
+    let wheel = |tags: &str| format!("pkg-1.0-{tags}.whl");
+    for (file, os, arch, fits) in [
+        (wheel("py3-none-any"), "linux", "x86_64", true),
+        (
+            wheel("cp312-cp312-macosx_11_0_arm64"),
+            "macos",
+            "aarch64",
+            true,
+        ),
+        (
+            wheel("cp312-cp312-macosx_10_9_universal2"),
+            "macos",
+            "aarch64",
+            true,
+        ),
+        (
+            wheel("cp312-cp312-macosx_10_9_x86_64"),
+            "macos",
+            "aarch64",
+            false,
+        ),
+        (
+            wheel("cp310-cp310-macosx_10_9_x86_64"),
+            "macos",
+            "x86_64",
+            true,
+        ),
+        (
+            wheel("cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64"),
+            "linux",
+            "x86_64",
+            true,
+        ),
+        (
+            wheel("cp312-cp312-manylinux2014_aarch64"),
+            "linux",
+            "x86_64",
+            false,
+        ),
+        (
+            wheel("cp312-cp312-musllinux_1_2_aarch64"),
+            "linux",
+            "aarch64",
+            true,
+        ),
+        (wheel("cp312-cp312-win_amd64"), "linux", "x86_64", false),
+        (wheel("cp312-cp312-win_amd64"), "windows", "x86_64", true),
+        (wheel("cp312-cp312-win32"), "windows", "x86_64", false),
+        // An operating system it doesn't know: everything, never too little.
+        (
+            wheel("cp312-cp312-macosx_11_0_arm64"),
+            "freebsd",
+            "x86_64",
+            true,
+        ),
+    ] {
+        assert_eq!(
+            wheel_fits_host(&file, os, arch),
+            fits,
+            "{file} on {os}/{arch}"
+        );
+    }
+}
+
+#[test]
+fn a_served_page_lists_the_files_of_a_version_with_where_to_ask_for_them() {
+    let served = ok(rewrite_page(PAGE));
+    let files = pypi::page_files(&served, "iniconfig", "2.3");
+    let names: Vec<&str> = files.iter().map(|f| f.file.as_str()).collect();
+    assert_eq!(
+        names,
+        ["iniconfig-2.3.0-py3-none-any.whl", "iniconfig-2.3.0.tar.gz"]
+    );
+    let wheel = some(files.iter().find(|f| f.file == WHEEL).cloned());
+    assert_eq!(wheel.path, WHEEL_PATH.to_string());
+    assert!(
+        wheel.metadata.is_some(),
+        "the wheel names its metadata file"
+    );
+    let sdist = some(files.iter().find(|f| f.file.ends_with(".tar.gz")).cloned());
+    assert_eq!(sdist.metadata, None);
+    // The page as PyPI sends it has absolute URLs: not a served page.
+    assert!(pypi::page_files(PAGE, "iniconfig", "2.3.0").is_empty());
+}
