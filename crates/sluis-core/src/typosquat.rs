@@ -43,6 +43,8 @@ pub fn popular(registry: Registry) -> &'static [&'static str] {
         Registry::Cargo => &cargo::NAMES,
         Registry::Npm => &npm::NAMES,
         Registry::Pypi => &pypi::NAMES,
+        // Module paths are URLs; whether a list helps is decided in E6-S5.
+        Registry::Go => &[],
     }
 }
 

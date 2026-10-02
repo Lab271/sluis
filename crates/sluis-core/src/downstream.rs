@@ -286,11 +286,24 @@ impl Downstream {
             .collect())
     }
 
+    /// The request with Go's path token moved to `Authorization` (see
+    /// [`Guard::admit_path_token`]). The listener calls this before it logs
+    /// the path, so the token is never written; [`Downstream::handle`]
+    /// repeats it, which changes nothing once done.
+    #[mvl::total]
+    pub fn admit(&self, request: RequestHead) -> RequestHead {
+        match &self.guard {
+            Some(guard) => guard.admit_path_token(request),
+            None => request,
+        }
+    }
+
     /// Answer a package manager: `config.json` locally for cargo, artifacts
     /// verified (from the store when current metadata references them),
     /// everything else through the gate.
     #[mvl::partial]
     pub fn handle(&self, request: RequestHead) -> Response {
+        let request = self.admit(request);
         let path = request.path.clone();
         let is_head = request.method == "HEAD";
         let response = harden_data_plane(self.respond(request));
@@ -441,6 +454,14 @@ impl Downstream {
                     Registry::Npm => "application/json",
                     Registry::Cargo => "text/plain",
                     Registry::Pypi => pypi::PAGE_TYPE,
+                    // `.info` and `@latest` are JSON; `list` and `.mod` text.
+                    Registry::Go
+                        if [path.ends_with(".info"), path.ends_with("/@latest")]
+                            .contains(&true) =>
+                    {
+                        "application/json"
+                    }
+                    Registry::Go => "text/plain",
                 };
                 Response {
                     status: 200,

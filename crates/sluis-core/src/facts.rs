@@ -7,6 +7,7 @@
 use crate::book::Id;
 use crate::registry::Registry;
 use crate::registry::cargo;
+use crate::registry::go;
 use crate::registry::npm;
 use crate::registry::pypi;
 use std::collections::HashMap;
@@ -61,6 +62,7 @@ impl FactsMap {
             },
             Registry::Npm => npm::packument_name(rest),
             Registry::Pypi => pypi::page_name(rest),
+            Registry::Go => go::module_name(rest),
         };
         let Some(package) = package else {
             return;
@@ -82,5 +84,7 @@ pub fn versions(registry: Registry, body: &[u8]) -> Vec<(String, Facts)> {
         Registry::Cargo => cargo::index_facts(body),
         Registry::Npm => npm::packument_facts(body),
         Registry::Pypi => pypi::page_facts(body),
+        // Times come from each version's `.info` (E6-S4).
+        Registry::Go => Vec::new(),
     }
 }

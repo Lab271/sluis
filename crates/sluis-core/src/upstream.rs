@@ -32,6 +32,7 @@ use crate::protocol::{
 use crate::refusal::Refusal;
 use crate::registry::Registry;
 use crate::registry::cargo;
+use crate::registry::go;
 use crate::registry::npm;
 use crate::registry::pypi;
 use std::collections::HashMap;
@@ -144,6 +145,7 @@ impl Origin {
             Registry::Cargo => "index.crates.io",
             Registry::Npm => "registry.npmjs.org",
             Registry::Pypi => pypi::INDEX_HOST,
+            Registry::Go => go::PROXY_HOST,
         };
         Origin {
             tls: true,
@@ -447,6 +449,28 @@ impl Upstream {
                     }
                 }
                 None => Refusal::not_found("sluis upstream: not a PyPI path\n".to_string())
+                    .into_response_for(Some(registry)),
+            },
+            Registry::Go => match go::route(rest) {
+                Some(route) => {
+                    // The `.mod` and `.zip` are the verified artifacts; the
+                    // rest is metadata. The upstream path is rebuilt in its
+                    // canonical form from the parsed parts.
+                    let kind = match route {
+                        go::Route::Mod(_, _) | go::Route::Zip(_, _) => Kind::Artifact,
+                        go::Route::List(_) | go::Route::Latest(_) | go::Route::Info(_, _) => {
+                            Kind::Metadata
+                        }
+                    };
+                    self.fetch_from(
+                        registry,
+                        kind,
+                        &metadata_origin,
+                        &go::upstream_path(&route),
+                        &request,
+                    )
+                }
+                None => Refusal::not_found("sluis upstream: not a Go path\n".to_string())
                     .into_response_for(Some(registry)),
             },
         }
@@ -923,6 +947,7 @@ impl Upstream {
                 Registry::Cargo => self.cargo_download_origin(),
                 Registry::Npm => self.origin(registry),
                 Registry::Pypi => self.pypi_files_origin(),
+                Registry::Go => self.origin(registry),
             },
         ]
         .iter()

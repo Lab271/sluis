@@ -16,6 +16,7 @@ mod dev;
 mod facts;
 mod gate;
 mod gates;
+mod go;
 mod guard;
 mod harness;
 mod internal_upstream;

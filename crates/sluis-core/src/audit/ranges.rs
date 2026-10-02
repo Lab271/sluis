@@ -252,6 +252,8 @@ pub fn readable(registry: Registry, range: &str) -> bool {
         Registry::Cargo => cargo_bounds(range).is_some(),
         Registry::Npm => range.split("||").all(|a| npm_alternative(a).is_some()),
         Registry::Pypi => pep440::specifier_readable(range),
+        // `go.mod` requires exact versions: there is no range to read.
+        Registry::Go => true,
     }
 }
 
@@ -284,5 +286,6 @@ pub fn matches(registry: Registry, range: &str, version: &str) -> bool {
         }
         // Read above, as PEP 440.
         Registry::Pypi => true,
+        Registry::Go => true,
     }
 }

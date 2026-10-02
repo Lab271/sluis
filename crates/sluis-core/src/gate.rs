@@ -37,7 +37,7 @@ use crate::protocol::{
 use crate::record::{BY_POLICY, State};
 use crate::references::{ArtifactKey, References, artifact_id, artifact_key, describe};
 use crate::refusal::{Reason, Refusal};
-use crate::registry::{Registry, cargo, npm, pypi};
+use crate::registry::{Registry, cargo, go, npm, pypi};
 use crate::upstream::UPSTREAM_URL_HEADER;
 use crate::verified::{VerifiedBytes, into_response_body, release, verify_artifact};
 use std::collections::HashMap;
@@ -239,6 +239,8 @@ impl Gate {
                 Registry::Cargo => cargo::crate_name(name),
                 Registry::Npm => npm::packument_name(&format!("/{name}")),
                 Registry::Pypi => pypi::normalize(name),
+                // Asked per module version by the audit (E6-S6).
+                Registry::Go => None,
             }?;
             Some((registry, package))
         });
@@ -665,7 +667,7 @@ impl Gate {
         let install = match registry {
             Registry::Pypi => pypi::install_code(&key.artifact, &body),
             // npm's lifecycle scripts and cargo's build.rs arrive with E10.
-            Registry::Cargo | Registry::Npm => InstallCode::default(),
+            Registry::Cargo | Registry::Npm | Registry::Go => InstallCode::default(),
         };
         match verify_artifact("sluis gate", key, Some(&native), body) {
             Ok(bytes) => {
@@ -1130,7 +1132,7 @@ impl Gate {
         }
         let (Some(package), Some(inputs)) = (package, inputs) else {
             return match registry {
-                Registry::Cargo | Registry::Npm => response,
+                Registry::Cargo | Registry::Npm | Registry::Go => response,
                 // A PyPI page names its project; anything else is never
                 // passed on with its file URLs unrewritten.
                 Registry::Pypi => {
@@ -1241,6 +1243,7 @@ fn package_of(registry: Registry, rest: &str) -> Option<String> {
         },
         Registry::Npm => npm::packument_name(rest),
         Registry::Pypi => pypi::page_name(rest),
+        Registry::Go => go::module_name(rest),
     }
 }
 

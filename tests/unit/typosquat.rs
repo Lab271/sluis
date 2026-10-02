@@ -52,7 +52,10 @@ fn a_popular_name_is_never_a_lookalike() {
             .filter(|(_, l)| l.is_some())
             .collect();
         assert!(flagged.is_empty(), "{registry:?}: {flagged:?}");
-        assert!(popular(registry).len() >= 5000, "{registry:?}");
+        // Go has no popular-name list (E6-S5 decides whether it needs one).
+        if registry != Registry::Go {
+            assert!(popular(registry).len() >= 5000, "{registry:?}");
+        }
     }
     // cargo takes `_` and `-` as one crate.
     assert_eq!(lookalike(Registry::Cargo, "rust-decimal"), None);

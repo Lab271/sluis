@@ -319,7 +319,7 @@ pub fn build_index(dir: &Path, registry: Registry) -> Result<usize, OsvError> {
 fn index_key(registry: Registry, name: &str) -> String {
     match registry {
         Registry::Pypi => pypi::normalize(name).unwrap_or_else(|| name.to_string()),
-        Registry::Cargo | Registry::Npm => name.to_string(),
+        Registry::Cargo | Registry::Npm | Registry::Go => name.to_string(),
     }
 }
 

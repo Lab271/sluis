@@ -201,6 +201,8 @@ fn asks_public_registry(registry: Registry, url: &str) -> bool {
         // registry source.
         Registry::Npm => true,
         Registry::Pypi => crate::registry::pypi::lock::is_public_index(url),
+        // Not audited yet: E6-S6.
+        Registry::Go => false,
     }
 }
 
@@ -321,6 +323,13 @@ impl Fetcher {
             )));
         }
         let (endpoint, path, headers) = match (&self.origin, registry) {
+            // A Go module's versions come from `go.sum`, not a metadata page
+            // (E6-S6).
+            (_, Registry::Go) => {
+                return Err(MetaError::Malformed(
+                    "Go modules aren't audited by metadata yet".to_string(),
+                ));
+            }
             (Origin::Direct { pypi, .. }, Registry::Pypi) => (
                 pypi,
                 pypi::page_path(name),
@@ -377,6 +386,7 @@ impl Fetcher {
                 Registry::Npm => json::parse(&response.body)
                     .map(Metadata::Packument)
                     .map_err(|e| MetaError::Malformed(format!("{name}: {e:?}"))),
+                Registry::Go => Err(MetaError::Malformed(format!("{name}: not a Go page"))),
             },
             // crates.io answers 404 for an unknown crate, and 410 for a purged one.
             404 | 410 => Ok(Metadata::Missing),

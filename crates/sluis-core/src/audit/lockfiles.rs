@@ -128,6 +128,11 @@ pub fn read(found: &[Found]) -> Result<Vec<(Registry, LockfileEntry)>, String> {
             (Registry::Pypi, "uv.lock") => uv_lock(&text),
             (Registry::Pypi, "requirements.txt") => requirements_txt(&text),
             (Registry::Pypi, _) => pylock_toml(&text),
+            // Discovery finds no `go.sum` yet: E6-S6.
+            (Registry::Go, _) => Err(crate::lockfile::LockError::Syntax {
+                line: 0,
+                what: "go.sum isn't audited yet",
+            }),
         }
         .map_err(|e| describe(&lockfile.path, format!("{e:?}")))?;
         locked.extend(entries.into_iter().map(|e| (lockfile.registry, e)));

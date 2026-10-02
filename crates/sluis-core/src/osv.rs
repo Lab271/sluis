@@ -138,6 +138,7 @@ pub fn ecosystem(registry: Registry) -> &'static str {
         Registry::Cargo => "crates.io",
         Registry::Npm => "npm",
         Registry::Pypi => "PyPI",
+        Registry::Go => "Go",
     }
 }
 
