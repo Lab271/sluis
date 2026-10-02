@@ -39,6 +39,10 @@ pub enum Route {
     /// A distribution file, at this path on [`FILES_HOST`]
     /// (`/packages/<aa>/<bb>/<rest of the hash>/<file>`).
     File(String),
+    /// A distribution file of an index that serves its own files, at this
+    /// path on that index's origin (`/files/~/<path>`): an internal index,
+    /// or any index that is not pypi.org.
+    OriginFile(String),
 }
 
 /// A project name as PEP 503 compares it: lower case, every run of `-`, `_`
@@ -111,8 +115,32 @@ pub fn route(rest: &str) -> Option<Route> {
     }
     let (package, file) = file_target(rest)?;
     file_version(&package, &file)?;
-    rest.strip_prefix("/files")
-        .map(|p| Route::File(p.to_string()))
+    match origin_file_path(rest) {
+        Some(path) => Some(Route::OriginFile(path)),
+        None => rest
+            .strip_prefix("/files")
+            .map(|p| Route::File(p.to_string())),
+    }
+}
+
+/// The path on an index's own origin that `/files/~/<path>` names: strict
+/// segments only (letters, digits and `._+~@=!-`), no empty one and no `.`
+/// or `..`, so nothing like a query, an escape or a climb reaches an
+/// upstream URL.
+#[mvl::total]
+fn origin_file_path(rest: &str) -> Option<String> {
+    let tail = rest.strip_prefix("/files/~/")?;
+    let segment_ok = |s: &str| {
+        ![
+            !s.is_empty(),
+            s != ".",
+            s != "..",
+            s.chars()
+                .all(|c| c.is_ascii_alphanumeric() || "._+~@=!-".contains(c)),
+        ]
+        .contains(&false)
+    };
+    tail.split('/').all(segment_ok).then(|| format!("/{tail}"))
 }
 
 /// The page path (after `/pypi`) for a project: `/simple/<normalised>/`.
@@ -129,7 +157,7 @@ pub fn page_name(rest: &str) -> Option<String> {
             .strip_prefix("/simple/")
             .and_then(|p| p.strip_suffix('/'))
             .map(str::to_string),
-        Route::File(_) => None,
+        Route::File(_) | Route::OriginFile(_) => None,
     }
 }
 
@@ -138,6 +166,12 @@ pub fn page_name(rest: &str) -> Option<String> {
 /// files.pythonhosted.org.
 #[mvl::total]
 pub fn file_target(rest: &str) -> Option<(String, String)> {
+    if let Some(path) = origin_file_path(rest) {
+        // An index's own layout: the file is the last segment.
+        let file = path.rsplit('/').next()?;
+        let (name, _) = split_file_name(file)?;
+        return Some((normalize(name)?, file.to_string()));
+    }
     let segments: Vec<&str> = rest.strip_prefix("/files/packages/")?.split('/').collect();
     let [a, b, c, file] = segments.as_slice() else {
         return None;
@@ -487,7 +521,7 @@ pub fn wheels_only(body: &[u8]) -> Result<Vec<u8>, FilterError> {
 /// metadata file next to the distribution, through sluis. A page that doesn't parse
 /// is refused.
 #[mvl::total]
-pub fn rewrite_page(body: &[u8]) -> Result<Vec<u8>, FilterError> {
+pub fn rewrite_page(body: &[u8], page_url: Option<&str>) -> Result<Vec<u8>, FilterError> {
     let page = json::parse(body)?;
     let Value::Object(fields) = page else {
         return Err(FilterError::Unparsable(
@@ -509,7 +543,7 @@ pub fn rewrite_page(body: &[u8]) -> Result<Vec<u8>, FilterError> {
                 Value::Array(
                     entries
                         .into_iter()
-                        .filter_map(|entry| served_file(entry, &package, &prefix))
+                        .filter_map(|entry| served_file(entry, &package, &prefix, page_url))
                         .collect(),
                 ),
             ),
@@ -519,9 +553,53 @@ pub fn rewrite_page(body: &[u8]) -> Result<Vec<u8>, FilterError> {
     Ok(Value::Object(fixed).to_json().into_bytes())
 }
 
+/// The path on the page's own origin that a file `url` names: absolute on
+/// that origin, an absolute path, or relative to the page, without a
+/// fragment (`#sha256=…`). None for another host, a query, or a path that
+/// climbs out of the root.
+#[mvl::total]
+fn same_origin_path(url: &str, page_url: &str) -> Option<String> {
+    let scheme_end = page_url.find("://")?.checked_add(3)?;
+    let path_start = page_url
+        .get(scheme_end..)?
+        .find('/')?
+        .checked_add(scheme_end)?;
+    let origin = page_url.get(..path_start)?;
+    let page_path = page_url.get(path_start..)?;
+    let reference = url.split('#').next()?;
+    if reference.contains('?') {
+        return None;
+    }
+    let joined = if let Some(rest) = reference.strip_prefix(origin) {
+        // `http://host` is not `http://host.evil`.
+        if !rest.starts_with('/') {
+            return None;
+        }
+        rest.to_string()
+    } else if [reference.contains("://"), reference.starts_with("//")].contains(&true) {
+        return None;
+    } else if reference.starts_with('/') {
+        reference.to_string()
+    } else {
+        let dir = page_path.rsplit_once('/').map_or("", |(dir, _)| dir);
+        format!("{dir}/{reference}")
+    };
+    let mut path: Vec<&str> = Vec::new();
+    for segment in joined.split('/') {
+        match segment {
+            "" | "." => {}
+            ".." => {
+                path.pop()?;
+            }
+            other => path.push(other),
+        }
+    }
+    Some(format!("/{}", path.join("/")))
+}
+
 /// One file entry as served, or none if sluis can't serve the file.
 #[mvl::total]
-fn served_file(entry: Value, package: &str, prefix: &str) -> Option<Value> {
+fn served_file(entry: Value, package: &str, prefix: &str, page_url: Option<&str>) -> Option<Value> {
     let Value::Object(fields) = entry else {
         return None;
     };
@@ -534,9 +612,14 @@ fn served_file(entry: Value, package: &str, prefix: &str) -> Option<Value> {
         .iter()
         .find(|(k, _)| k == "url")
         .and_then(|(_, v)| v.as_str())?;
-    let path = url.strip_prefix(prefix)?;
-    let relative = format!("../../files/{path}");
-    let (_, named) = file_target(&format!("/files/{path}"))?;
+    // On pypi.org's files host, or on the page's own origin (absolute, or
+    // relative to the page): an index that serves its own files.
+    let tail = match url.strip_prefix(prefix) {
+        Some(path) => format!("/{path}"),
+        None => format!("/~{}", same_origin_path(url, page_url?)?),
+    };
+    let relative = format!("../../files{tail}");
+    let (_, named) = file_target(&format!("/files{tail}"))?;
     let ok = ![named == file, file_version(package, &file).is_some()].contains(&false);
     if !ok {
         return None;

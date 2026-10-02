@@ -427,6 +427,25 @@ impl Upstream {
                     &path,
                     &request,
                 ),
+                // An index that serves its own files: an internal one, or a
+                // pypi origin that is not pypi.org. pypi.org's files are on
+                // files.pythonhosted.org, never at a path a page chose.
+                Some(pypi::Route::OriginFile(path)) => {
+                    let own = internal.or_else(|| {
+                        let origin = self.origin(Registry::Pypi);
+                        (origin != Origin::default_for(Registry::Pypi)).then_some(origin)
+                    });
+                    match own {
+                        Some(origin) => {
+                            self.fetch_from(registry, Kind::Artifact, &origin, &path, &request)
+                        }
+                        None => Refusal::not_found(
+                            "sluis upstream: pypi.org's files are not served from a path of its own\n"
+                                .to_string(),
+                        )
+                        .into_response_for(Some(registry)),
+                    }
+                }
                 None => Refusal::not_found("sluis upstream: not a PyPI path\n".to_string())
                     .into_response_for(Some(registry)),
             },
