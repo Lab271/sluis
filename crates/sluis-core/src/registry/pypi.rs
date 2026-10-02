@@ -6,6 +6,8 @@
 //! `/pypi/simple/<name>/` and fetches through sluis, and no layer needs to
 //! know its own address.
 
+pub mod version;
+
 use crate::facts::Facts;
 use crate::filter::FilterError;
 use crate::hash::{HashError, Sha256};

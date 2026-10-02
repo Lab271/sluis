@@ -461,3 +461,42 @@ fn uv_and_pip_configured_by_sluis_setup_go_through_sluis() {
     );
     assert_through_sluis("pip install", &drain(&log));
 }
+
+// == OSV advisories for PyPI (E5-S4, #120)
+
+/// A malware advisory for iniconfig 2.3.0rc1 through 2.3.0, under the name
+/// as PyPI spells it (`IniConfig`).
+const MALWARE: &[u8] = include_bytes!("../fixtures/osv/gate/PyPI/all.zip");
+
+#[test]
+fn a_pypi_malware_advisory_refuses_the_version_at_fetch_time() {
+    let stack = Stack::start("e5-osv-fetch");
+    stack.xdg.install_pypi_advisories(MALWARE);
+    let proxy = stack.proxy(0);
+    let wheel = get(proxy.port, &wheel_path());
+    assert_eq!(wheel.status, 403, "{}", body(&wheel));
+    assert!(body(&wheel).contains("MAL-2026-0102"), "{}", body(&wheel));
+    // The page leaves the version out, so a resolver picks 2.2.0.
+    let page = body(&get(proxy.port, "/pypi/simple/iniconfig/"));
+    assert!(!page.contains("iniconfig-2.3.0"), "{page}");
+    assert!(page.contains("iniconfig-2.2.0"), "{page}");
+}
+
+#[test]
+fn a_new_pypi_advisory_recalls_a_cached_file() {
+    let stack = Stack::start("e5-osv-recall");
+    let proxy = stack.proxy(0);
+    assert_eq!(get(proxy.port, &wheel_path()).status, 200);
+    assert_eq!(record_of(&stack.xdg, WHEEL_PURL).state, State::Released);
+
+    stack.xdg.install_pypi_advisories(MALWARE);
+    let out = sluis(&stack.xdg, &["server", "rescan"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    assert!(
+        text(&out).contains(&format!("RECALLED: {WHEEL_PURL}")),
+        "{}",
+        text(&out)
+    );
+    assert_eq!(record_of(&stack.xdg, WHEEL_PURL).state, State::Recalled);
+    assert_ne!(get(stack.proxy(1).port, &wheel_path()).status, 200);
+}

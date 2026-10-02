@@ -522,7 +522,7 @@
   {
     "id": "audit_ranges_partial_40bc140f",
     "file": "crates/sluis-core/src/audit/ranges.rs",
-    "line": 61,
+    "line": 64,
     "decision": "matches!(text, \"\" | \"*\" | \"x\" | \"X\")",
     "conditions": 1,
     "vectors_required": 2,
@@ -532,7 +532,7 @@
   {
     "id": "audit_ranges_partial_561a6cae",
     "file": "crates/sluis-core/src/audit/ranges.rs",
-    "line": 66,
+    "line": 69,
     "decision": "match p {\n        \"x\" | \"X\" | \"*\" => Some(None),\n        n => n.parse::<u64>().ok().map(Some),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -542,7 +542,7 @@
   {
     "id": "audit_ranges_partial_8ba0f2aa",
     "file": "crates/sluis-core/src/audit/ranges.rs",
-    "line": 74,
+    "line": 77,
     "decision": "[parts.next().is_some(), gap].contains(&true)",
     "conditions": 1,
     "vectors_required": 2,
@@ -552,7 +552,7 @@
   {
     "id": "audit_ranges_partial_7d80aea4",
     "file": "crates/sluis-core/src/audit/ranges.rs",
-    "line": 77,
+    "line": 80,
     "decision": "match (minor, patch) {\n        (Some(_), Some(_)) => Some(Version::parse(text)?),\n        _ => None,\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -562,7 +562,7 @@
   {
     "id": "audit_ranges_lowest_47a555f4",
     "file": "crates/sluis-core/src/audit/ranges.rs",
-    "line": 97,
+    "line": 100,
     "decision": "match &p.full {\n        Some(full) => Some(full.clone()),\n        None => ver(p.major, p.minor.unwrap_or(0), p.patch.unwrap_or(0)),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -572,7 +572,7 @@
   {
     "id": "audit_ranges_past_38e94ece",
     "file": "crates/sluis-core/src/audit/ranges.rs",
-    "line": 106,
+    "line": 109,
     "decision": "match p.minor {\n        None => ver(p.major.saturating_add(1), 0, 0),\n        Some(minor) => ver(p.major, minor.saturating_add(1), 0),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -582,7 +582,7 @@
   {
     "id": "audit_ranges_caret_upper_4f3c4225",
     "file": "crates/sluis-core/src/audit/ranges.rs",
-    "line": 115,
+    "line": 118,
     "decision": "match (p.major, p.minor, p.patch) {\n        (major, _, _) if major > 0 => ver(major.saturating_add(1), 0, 0),\n        (_, None, _) => ver(1, 0, 0),\n        (_, Some(minor), _) if minor > 0 => ver(0, minor.saturating_add(1), 0),\n        (_, Some(_), None) => ver(0, 1, 0),\n        (_, Some(_), Some(patch)) => ver(0, 0, patch.saturating_add(1)),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -592,7 +592,7 @@
   {
     "id": "audit_ranges_caret_upper_2c089819",
     "file": "crates/sluis-core/src/audit/ranges.rs",
-    "line": 116,
+    "line": 119,
     "decision": "major > 0",
     "conditions": 1,
     "vectors_required": 2,
@@ -602,7 +602,7 @@
   {
     "id": "audit_ranges_caret_upper_e54988fe",
     "file": "crates/sluis-core/src/audit/ranges.rs",
-    "line": 118,
+    "line": 121,
     "decision": "minor > 0",
     "conditions": 1,
     "vectors_required": 2,
@@ -612,7 +612,7 @@
   {
     "id": "audit_ranges_lower_da9a7b58",
     "file": "crates/sluis-core/src/audit/ranges.rs",
-    "line": 135,
+    "line": 138,
     "decision": "match (op, registry) {\n        // `1.2.*` is `~1.2` in cargo, not a caret.\n        (Op::Bare, Registry::Cargo) if term.contains('*') => Op::Tilde,\n        (Op::Bare, Registry::Cargo) => Op::Caret,\n        (Op::Bare, Registry::Npm) => Op::Eq,\n        (other, _) => other,\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -622,7 +622,7 @@
   {
     "id": "audit_ranges_lower_8253da84",
     "file": "crates/sluis-core/src/audit/ranges.rs",
-    "line": 137,
+    "line": 140,
     "decision": "term.contains('*')",
     "conditions": 1,
     "vectors_required": 2,
@@ -632,7 +632,7 @@
   {
     "id": "audit_ranges_lower_80fede79",
     "file": "crates/sluis-core/src/audit/ranges.rs",
-    "line": 142,
+    "line": 145,
     "decision": "match op {\n        Op::Eq | Op::Bare => match &p.full {\n            Some(full) => Some(vec![bound(Cmp::Eq, Some(full.clone()))?]),\n            None => Some(vec![bound(Cmp::Ge, lowest(&p))?, bound(Cmp::Lt, past(&p))?]),\n        },\n        Op::Ge => Some(vec![bound(Cmp::Ge, lowest(&p))?]),\n        Op::Gt => match &p.full {\n            Some(full) => Some(vec![bound(Cmp::Gt, Some(full.clone()))?]),\n            None => Some(vec![bound(Cmp::Ge, past(&p))?]),\n        },\n        Op::Lt => Some(vec![bound(Cmp::Lt, lowest(&p))?]),\n        Op::Le => match &p.full {\n            Some(full) => Some(vec![bound(Cmp::Le, Some(full.clone()))?]),\n            None => Some(vec![bound(Cmp::Lt, past(&p))?]),\n        },\n        Op::Tilde => Some(vec![bound(Cmp::Ge, lowest(&p))?, bound(Cmp::Lt, past(&p))?]),\n        Op::Caret => Some(vec![\n            bound(Cmp::Ge, lowest(&p))?,\n            bound(Cmp::Lt, caret_upper(&p))?,\n        ]),\n        // `Bare` was resolved above.\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -642,7 +642,7 @@
   {
     "id": "audit_ranges_lower_fa5c8968",
     "file": "crates/sluis-core/src/audit/ranges.rs",
-    "line": 143,
+    "line": 146,
     "decision": "match &p.full {\n            Some(full) => Some(vec![bound(Cmp::Eq, Some(full.clone()))?]),\n            None => Some(vec![bound(Cmp::Ge, lowest(&p))?, bound(Cmp::Lt, past(&p))?]),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -652,7 +652,7 @@
   {
     "id": "audit_ranges_lower_acd3dfce",
     "file": "crates/sluis-core/src/audit/ranges.rs",
-    "line": 148,
+    "line": 151,
     "decision": "match &p.full {\n            Some(full) => Some(vec![bound(Cmp::Gt, Some(full.clone()))?]),\n            None => Some(vec![bound(Cmp::Ge, past(&p))?]),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -662,7 +662,7 @@
   {
     "id": "audit_ranges_lower_1da81dda",
     "file": "crates/sluis-core/src/audit/ranges.rs",
-    "line": 153,
+    "line": 156,
     "decision": "match &p.full {\n            Some(full) => Some(vec![bound(Cmp::Le, Some(full.clone()))?]),\n            None => Some(vec![bound(Cmp::Lt, past(&p))?]),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -672,7 +672,7 @@
   {
     "id": "audit_ranges_split_op_05623aef",
     "file": "crates/sluis-core/src/audit/ranges.rs",
-    "line": 178,
+    "line": 181,
     "decision": "let Some(rest) = text.strip_prefix(prefix)",
     "conditions": 1,
     "vectors_required": 2,
@@ -682,7 +682,7 @@
   {
     "id": "audit_ranges_holds_f9a9c4ff",
     "file": "crates/sluis-core/src/audit/ranges.rs",
-    "line": 187,
+    "line": 190,
     "decision": "match b.cmp {\n        Cmp::Ge => *version >= b.version,\n        Cmp::Gt => *version > b.version,\n        Cmp::Lt => *version < b.version,\n        Cmp::Le => *version <= b.version,\n        Cmp::Eq => *version == b.version,\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -692,7 +692,7 @@
   {
     "id": "audit_ranges_cargo_bounds_2af97394",
     "file": "crates/sluis-core/src/audit/ranges.rs",
-    "line": 202,
+    "line": 205,
     "decision": "comparator.trim().is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -702,7 +702,7 @@
   {
     "id": "audit_ranges_npm_alternative_bb813159",
     "file": "crates/sluis-core/src/audit/ranges.rs",
-    "line": 216,
+    "line": 219,
     "decision": "token\n            .chars()\n            .all(|c| matches!(c, '<' | '>' | '=' | '~' | '^'))",
     "conditions": 1,
     "vectors_required": 2,
@@ -712,7 +712,7 @@
   {
     "id": "audit_ranges_npm_alternative_e86b88e4",
     "file": "crates/sluis-core/src/audit/ranges.rs",
-    "line": 226,
+    "line": 229,
     "decision": "!pending.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -722,7 +722,7 @@
   {
     "id": "audit_ranges_npm_alternative_dbb860b2",
     "file": "crates/sluis-core/src/audit/ranges.rs",
-    "line": 229,
+    "line": 232,
     "decision": "let [from, dash, to] = tokens.as_slice()",
     "conditions": 1,
     "vectors_required": 2,
@@ -732,7 +732,7 @@
   {
     "id": "audit_ranges_npm_alternative_a2fba5b7",
     "file": "crates/sluis-core/src/audit/ranges.rs",
-    "line": 230,
+    "line": 233,
     "decision": "dash == \"-\"",
     "conditions": 1,
     "vectors_required": 2,
@@ -740,20 +740,30 @@
     "wildcard_risk": false
   },
   {
-    "id": "audit_ranges_readable_b27e56b2",
+    "id": "audit_ranges_readable_400e04cb",
     "file": "crates/sluis-core/src/audit/ranges.rs",
-    "line": 248,
-    "decision": "match registry {\n        Registry::Cargo => cargo_bounds(range).is_some(),\n        Registry::Npm => range.split(\"||\").all(|a| npm_alternative(a).is_some()),\n        // PEP 440 specifiers arrive with E5-S4 (#120); until then a PyPI\n        // range is refused where the policy is read.\n        Registry::Pypi => false,\n    }",
+    "line": 251,
+    "decision": "match registry {\n        Registry::Cargo => cargo_bounds(range).is_some(),\n        Registry::Npm => range.split(\"||\").all(|a| npm_alternative(a).is_some()),\n        Registry::Pypi => pep440::specifier_readable(range),\n    }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
     "wildcard_risk": false
   },
   {
-    "id": "audit_ranges_matches_ecc283de",
+    "id": "audit_ranges_matches_861c7430",
     "file": "crates/sluis-core/src/audit/ranges.rs",
-    "line": 264,
-    "decision": "match registry {\n        Registry::Cargo => match cargo_bounds(range) {\n            Some(bounds) => holds(&bounds, &version),\n            None => true,\n        },\n        Registry::Npm => {\n            let mut readable = false;\n            for alternative in range.split(\"||\") {\n                match npm_alternative(alternative) {\n                    Some(bounds) if holds(&bounds, &version) => return true,\n                    Some(_) => readable = true,\n                    None => return true,\n                }\n            }\n            !readable\n        }\n        // Unreadable, so it matches (see the module doc).\n        Registry::Pypi => true,\n    }",
+    "line": 263,
+    "decision": "registry == Registry::Pypi",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "audit_ranges_matches_47bf8fd2",
+    "file": "crates/sluis-core/src/audit/ranges.rs",
+    "line": 269,
+    "decision": "match registry {\n        Registry::Cargo => match cargo_bounds(range) {\n            Some(bounds) => holds(&bounds, &version),\n            None => true,\n        },\n        Registry::Npm => {\n            let mut readable = false;\n            for alternative in range.split(\"||\") {\n                match npm_alternative(alternative) {\n                    Some(bounds) if holds(&bounds, &version) => return true,\n                    Some(_) => readable = true,\n                    None => return true,\n                }\n            }\n            !readable\n        }\n        // Read above, as PEP 440.\n        Registry::Pypi => true,\n    }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
@@ -762,7 +772,7 @@
   {
     "id": "audit_ranges_matches_ee506477",
     "file": "crates/sluis-core/src/audit/ranges.rs",
-    "line": 265,
+    "line": 270,
     "decision": "match cargo_bounds(range) {\n            Some(bounds) => holds(&bounds, &version),\n            None => true,\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -772,7 +782,7 @@
   {
     "id": "audit_ranges_matches_eedc4f10",
     "file": "crates/sluis-core/src/audit/ranges.rs",
-    "line": 272,
+    "line": 277,
     "decision": "match npm_alternative(alternative) {\n                    Some(bounds) if holds(&bounds, &version) => return true,\n                    Some(_) => readable = true,\n                    None => return true,\n                }",
     "conditions": 0,
     "vectors_required": 0,
@@ -782,7 +792,7 @@
   {
     "id": "audit_ranges_matches_ae331997",
     "file": "crates/sluis-core/src/audit/ranges.rs",
-    "line": 273,
+    "line": 278,
     "decision": "holds(&bounds, &version)",
     "conditions": 1,
     "vectors_required": 2,
@@ -4862,7 +4872,7 @@
   {
     "id": "osv_db_install_bade272b",
     "file": "crates/sluis-core/src/osv/db.rs",
-    "line": 121,
+    "line": 122,
     "decision": "let Err(e) = fs::rename(&staging, &dir)",
     "conditions": 1,
     "vectors_required": 2,
@@ -4872,7 +4882,7 @@
   {
     "id": "osv_db_install_29eba95e",
     "file": "crates/sluis-core/src/osv/db.rs",
-    "line": 122,
+    "line": 123,
     "decision": "had_old",
     "conditions": 1,
     "vectors_required": 2,
@@ -4882,7 +4892,7 @@
   {
     "id": "osv_db_changed_packages_995db0b8",
     "file": "crates/sluis-core/src/osv/db.rs",
-    "line": 142,
+    "line": 143,
     "decision": "let Some((name, id)) = line.split_once('\\t')",
     "conditions": 1,
     "vectors_required": 2,
@@ -4892,7 +4902,7 @@
   {
     "id": "osv_db_affecting_753ab5be",
     "file": "crates/sluis-core/src/osv/db.rs",
-    "line": 242,
+    "line": 243,
     "decision": "affects(doc, ecosystem(registry), name, version)",
     "conditions": 1,
     "vectors_required": 2,
@@ -4902,7 +4912,7 @@
   {
     "id": "osv_db_affecting_728274a7",
     "file": "crates/sluis-core/src/osv/db.rs",
-    "line": 244,
+    "line": 245,
     "decision": "!advisory.withdrawn",
     "conditions": 1,
     "vectors_required": 2,
@@ -4912,7 +4922,7 @@
   {
     "id": "osv_db_db_088202ca",
     "file": "crates/sluis-core/src/osv/db.rs",
-    "line": 266,
+    "line": 267,
     "decision": "stamp.elapsed().is_ok_and(|age| age > MAX_AGE)",
     "conditions": 1,
     "vectors_required": 2,
@@ -4922,7 +4932,7 @@
   {
     "id": "osv_db_db_3bd0daf1",
     "file": "crates/sluis-core/src/osv/db.rs",
-    "line": 277,
+    "line": 278,
     "decision": "let Some((_, _, db)) = open.iter().find(|(r, s, _)| *r == registry && *s == stamp)",
     "conditions": 1,
     "vectors_required": 2,
@@ -4930,9 +4940,19 @@
     "wildcard_risk": false
   },
   {
+    "id": "osv_db_index_key_51f25ecb",
+    "file": "crates/sluis-core/src/osv/db.rs",
+    "line": 320,
+    "decision": "match registry {\n        Registry::Pypi => pypi::normalize(name).unwrap_or_else(|| name.to_string()),\n        Registry::Cargo | Registry::Npm => name.to_string(),\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
     "id": "osv_db_audit_6508c192",
     "file": "crates/sluis-core/src/osv/db.rs",
-    "line": 350,
+    "line": 366,
     "decision": "asked.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -4942,7 +4962,7 @@
   {
     "id": "osv_db_audit_fd494c75",
     "file": "crates/sluis-core/src/osv/db.rs",
-    "line": 360,
+    "line": 376,
     "decision": "affects(&doc, ecosystem(registry), &entry.name, &entry.version)",
     "conditions": 1,
     "vectors_required": 2,
@@ -4952,7 +4972,7 @@
   {
     "id": "osv_db_open_66ef2bca",
     "file": "crates/sluis-core/src/osv/db.rs",
-    "line": 395,
+    "line": 411,
     "decision": "match (f.key.as_str() == name, f.value) {\n                            (true, toml::Value::Str(hex)) => Some(hex),\n                            _ => None,\n                        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -4962,7 +4982,7 @@
   {
     "id": "osv_db_open_21b3b186",
     "file": "crates/sluis-core/src/osv/db.rs",
-    "line": 410,
+    "line": 426,
     "decision": "age.is_some_and(|a| a > MAX_AGE)",
     "conditions": 1,
     "vectors_required": 2,
@@ -4972,7 +4992,7 @@
   {
     "id": "osv_db_open_41f596d6",
     "file": "crates/sluis-core/src/osv/db.rs",
-    "line": 420,
+    "line": 436,
     "decision": "actual.hex() != expected",
     "conditions": 1,
     "vectors_required": 2,
@@ -4982,7 +5002,7 @@
   {
     "id": "osv_db_open_940c0b81",
     "file": "crates/sluis-core/src/osv/db.rs",
-    "line": 434,
+    "line": 450,
     "decision": "Sha256::of(text.as_bytes()).hex() != expected_index",
     "conditions": 1,
     "vectors_required": 2,
@@ -4992,7 +5012,7 @@
   {
     "id": "osv_db_open_995db0b8",
     "file": "crates/sluis-core/src/osv/db.rs",
-    "line": 441,
+    "line": 457,
     "decision": "let Some((name, id)) = line.split_once('\\t')",
     "conditions": 1,
     "vectors_required": 2,
@@ -5002,7 +5022,7 @@
   {
     "id": "osv_version_parse_6ae5c60b",
     "file": "crates/sluis-core/src/osv/version.rs",
-    "line": 27,
+    "line": 30,
     "decision": "match text.split_once('-') {\n            Some((core, pre)) => (core, pre.split('.').map(str::to_string).collect()),\n            None => (text, Vec::new()),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -5012,7 +5032,7 @@
   {
     "id": "osv_version_parse_09d3a813",
     "file": "crates/sluis-core/src/osv/version.rs",
-    "line": 35,
+    "line": 38,
     "decision": "[numbers.next().is_some(), pre.iter().any(String::is_empty)].contains(&true)",
     "conditions": 1,
     "vectors_required": 2,
@@ -5022,7 +5042,7 @@
   {
     "id": "osv_version_cmp_ba12bbf7",
     "file": "crates/sluis-core/src/osv/version.rs",
-    "line": 52,
+    "line": 55,
     "decision": "match (self.pre.is_empty(), other.pre.is_empty()) {\n                (true, true) => Ordering::Equal,\n                // A release is newer than its own pre-releases.\n                (true, false) => Ordering::Greater,\n                (false, true) => Ordering::Less,\n                (false, false) => compare_pre(&self.pre, &other.pre),\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -5032,7 +5052,7 @@
   {
     "id": "osv_version_compare_pre_8c9b6f08",
     "file": "crates/sluis-core/src/osv/version.rs",
-    "line": 74,
+    "line": 77,
     "decision": "match (x.parse::<u64>(), y.parse::<u64>()) {\n            (Ok(x), Ok(y)) => x.cmp(&y),\n            (Ok(_), Err(_)) => Ordering::Less,\n            (Err(_), Ok(_)) => Ordering::Greater,\n            (Err(_), Err(_)) => x.cmp(y),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -5042,7 +5062,7 @@
   {
     "id": "osv_version_compare_pre_3ee0d2ad",
     "file": "crates/sluis-core/src/osv/version.rs",
-    "line": 80,
+    "line": 83,
     "decision": "order != Ordering::Equal",
     "conditions": 1,
     "vectors_required": 2,
@@ -5050,10 +5070,20 @@
     "wildcard_risk": false
   },
   {
-    "id": "osv_version_lists_b8f1d339",
+    "id": "osv_version_affects_8f4bb0b9",
     "file": "crates/sluis-core/src/osv/version.rs",
-    "line": 115,
-    "decision": "match entry.get(\"versions\") {\n        Some(Value::Array(versions)) => versions.iter().any(|v| v.as_str() == Some(version)),\n        _ => false,\n    }",
+    "line": 96,
+    "decision": "match ecosystem {\n        // PEP 440 versions, ordered as pip orders them.\n        \"PyPI\" => affects_by(\n            advisory,\n            ecosystem,\n            name,\n            version,\n            pep440_public,\n            pypi::same_name,\n        ),\n        _ => affects_by(\n            advisory,\n            ecosystem,\n            name,\n            version,\n            Version::parse,\n            |a, b| a == b,\n        ),\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": true
+  },
+  {
+    "id": "osv_version_lists_e2b70fbe",
+    "file": "crates/sluis-core/src/osv/version.rs",
+    "line": 166,
+    "decision": "match entry.get(\"versions\") {\n        Some(Value::Array(versions)) => versions.iter().filter_map(Value::as_str).any(|v| {\n            let same = target.is_some_and(|t| parse(v).is_some_and(|listed| listed == *t));\n            [v == version, same].contains(&true)\n        }),\n        _ => false,\n    }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
@@ -5062,7 +5092,7 @@
   {
     "id": "osv_version_in_events_36bbdec2",
     "file": "crates/sluis-core/src/osv/version.rs",
-    "line": 170,
+    "line": 224,
     "decision": "match found {\n            Some(Some(pair)) => parsed.push(pair),\n            // An event this reader can't place makes the range unreadable:\n            // treat the version as affected rather than pass it silently.\n            Some(None) => return true,\n            None => {}\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -5072,7 +5102,7 @@
   {
     "id": "osv_version_in_events_9a257d2e",
     "file": "crates/sluis-core/src/osv/version.rs",
-    "line": 181,
+    "line": 235,
     "decision": "match kind {\n            Event::Introduced if target >= version => affected = true,\n            Event::Fixed if target >= version => affected = false,\n            Event::LastAffected if target > version => affected = false,\n            _ => {}\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -5082,7 +5112,7 @@
   {
     "id": "osv_version_in_events_5a65e09f",
     "file": "crates/sluis-core/src/osv/version.rs",
-    "line": 182,
+    "line": 236,
     "decision": "target >= version",
     "conditions": 1,
     "vectors_required": 2,
@@ -5092,7 +5122,7 @@
   {
     "id": "osv_version_in_events_5a65e09f_2",
     "file": "crates/sluis-core/src/osv/version.rs",
-    "line": 183,
+    "line": 237,
     "decision": "target >= version",
     "conditions": 1,
     "vectors_required": 2,
@@ -5102,7 +5132,7 @@
   {
     "id": "osv_version_in_events_ddc919b9",
     "file": "crates/sluis-core/src/osv/version.rs",
-    "line": 184,
+    "line": 238,
     "decision": "target > version",
     "conditions": 1,
     "vectors_required": 2,
@@ -6782,7 +6812,7 @@
   {
     "id": "registry_pypi_normalize_0eaf6758",
     "file": "crates/sluis-core/src/registry/pypi.rs",
-    "line": 54,
+    "line": 56,
     "decision": "!valid",
     "conditions": 1,
     "vectors_required": 2,
@@ -6792,7 +6822,7 @@
   {
     "id": "registry_pypi_normalize_80e2c4a2",
     "file": "crates/sluis-core/src/registry/pypi.rs",
-    "line": 59,
+    "line": 61,
     "decision": "matches!(c, '-' | '_' | '.')",
     "conditions": 1,
     "vectors_required": 2,
@@ -6802,7 +6832,7 @@
   {
     "id": "registry_pypi_normalize_d1b2d13b",
     "file": "crates/sluis-core/src/registry/pypi.rs",
-    "line": 60,
+    "line": 62,
     "decision": "!out.ends_with('-')",
     "conditions": 1,
     "vectors_required": 2,
@@ -6812,7 +6842,7 @@
   {
     "id": "registry_pypi_same_name_eb7c4665",
     "file": "crates/sluis-core/src/registry/pypi.rs",
-    "line": 73,
+    "line": 75,
     "decision": "match (normalize(a), normalize(b)) {\n        (Some(a), Some(b)) => a == b,\n        _ => a == b,\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -6822,7 +6852,7 @@
   {
     "id": "registry_pypi_in_namespace_013f4c94",
     "file": "crates/sluis-core/src/registry/pypi.rs",
-    "line": 83,
+    "line": 85,
     "decision": "match (normalize(namespace), normalize(name)) {\n        (Some(namespace), Some(name)) => name.starts_with(&namespace),\n        _ => false,\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -6832,7 +6862,7 @@
   {
     "id": "registry_pypi_route_1300e5ad",
     "file": "crates/sluis-core/src/registry/pypi.rs",
-    "line": 100,
+    "line": 102,
     "decision": "[rest.contains('?'), rest.contains('%'), rest.contains(\"..\")].contains(&true)",
     "conditions": 1,
     "vectors_required": 2,
@@ -6842,7 +6872,7 @@
   {
     "id": "registry_pypi_route_07c8fd9a",
     "file": "crates/sluis-core/src/registry/pypi.rs",
-    "line": 103,
+    "line": 105,
     "decision": "let Some(name) = rest\n        .strip_prefix(\"/simple/\")\n        .and_then(|r| r.strip_suffix('/'))",
     "conditions": 1,
     "vectors_required": 2,
@@ -6852,7 +6882,7 @@
   {
     "id": "registry_pypi_page_name_796725a2",
     "file": "crates/sluis-core/src/registry/pypi.rs",
-    "line": 124,
+    "line": 126,
     "decision": "match route(rest)? {\n        Route::Page(path) => path\n            .strip_prefix(\"/simple/\")\n            .and_then(|p| p.strip_suffix('/'))\n            .map(str::to_string),\n        Route::File(_) => None,\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -6862,7 +6892,7 @@
   {
     "id": "registry_pypi_file_target_824cbd5f",
     "file": "crates/sluis-core/src/registry/pypi.rs",
-    "line": 147,
+    "line": 149,
     "decision": "![hex(a, 2), hex(b, 2), hex(c, 60), file_ok].contains(&false)",
     "conditions": 1,
     "vectors_required": 2,
@@ -6872,7 +6902,7 @@
   {
     "id": "registry_pypi_split_distribution_55b9a378",
     "file": "crates/sluis-core/src/registry/pypi.rs",
-    "line": 168,
+    "line": 170,
     "decision": "let Some(stem) = file.strip_suffix(\".whl\")",
     "conditions": 1,
     "vectors_required": 2,
@@ -6882,7 +6912,7 @@
   {
     "id": "registry_pypi_split_distribution_eb34bdc6",
     "file": "crates/sluis-core/src/registry/pypi.rs",
-    "line": 170,
+    "line": 172,
     "decision": "match parts.as_slice() {\n            [name, version, _, _, _] | [name, version, _, _, _, _] => Some((name, version)),\n            _ => None,\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -6892,7 +6922,7 @@
   {
     "id": "registry_pypi_files_7fd572c0",
     "file": "crates/sluis-core/src/registry/pypi.rs",
-    "line": 196,
+    "line": 198,
     "decision": "match page.get(\"files\") {\n        Some(Value::Array(files)) => files\n            .iter()\n            .filter_map(|f| Some((f.get(\"filename\").and_then(Value::as_str)?, f)))\n            .collect(),\n        _ => Vec::new(),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -6902,7 +6932,7 @@
   {
     "id": "registry_pypi_page_hashes_5a852806",
     "file": "crates/sluis-core/src/registry/pypi.rs",
-    "line": 218,
+    "line": 220,
     "decision": "let Some(hex) = sha256",
     "conditions": 1,
     "vectors_required": 2,
@@ -6912,7 +6942,7 @@
   {
     "id": "registry_pypi_page_hashes_46574106",
     "file": "crates/sluis-core/src/registry/pypi.rs",
-    "line": 224,
+    "line": 226,
     "decision": "let Some(hex) = metadata",
     "conditions": 1,
     "vectors_required": 2,
@@ -6922,7 +6952,7 @@
   {
     "id": "registry_pypi_page_facts_01655d00",
     "file": "crates/sluis-core/src/registry/pypi.rs",
-    "line": 254,
+    "line": 256,
     "decision": "match entry.get(\"yanked\") {\n            Some(Value::String(why)) => Some(why.clone()),\n            Some(Value::Bool(true)) => Some(String::new()),\n            _ => None,\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -6932,7 +6962,7 @@
   {
     "id": "registry_pypi_page_facts_d1afc973",
     "file": "crates/sluis-core/src/registry/pypi.rs",
-    "line": 259,
+    "line": 261,
     "decision": "match out.iter_mut().find(|(v, _, _)| *v == version) {\n            Some((_, facts, all_yanked)) => {\n                facts.published_at = match (facts.published_at, uploaded) {\n                    (Some(a), Some(b)) => Some(a.min(b)),\n                    (a, b) => a.or(b),\n                };\n                *all_yanked = *all_yanked && yanked.is_some();\n                // Keep the first reason given; a bare `true` gives none.\n                if facts.yanked.as_deref().is_none_or(str::is_empty) {\n                    facts.yanked = yanked.or(facts.yanked.take());\n                }\n            }\n            None => out.push((\n                version,\n                Facts {\n                    published_at: uploaded,\n                    licence: None,\n                    yanked: yanked.clone(),\n                },\n                yanked.is_some(),\n            )),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -6942,7 +6972,7 @@
   {
     "id": "registry_pypi_page_facts_01e69f2b",
     "file": "crates/sluis-core/src/registry/pypi.rs",
-    "line": 261,
+    "line": 263,
     "decision": "match (facts.published_at, uploaded) {\n                    (Some(a), Some(b)) => Some(a.min(b)),\n                    (a, b) => a.or(b),\n                }",
     "conditions": 0,
     "vectors_required": 0,
@@ -6952,7 +6982,7 @@
   {
     "id": "registry_pypi_page_facts_98a94adb",
     "file": "crates/sluis-core/src/registry/pypi.rs",
-    "line": 267,
+    "line": 269,
     "decision": "facts.yanked.as_deref().is_none_or(str::is_empty)",
     "conditions": 1,
     "vectors_required": 2,
@@ -6962,7 +6992,7 @@
   {
     "id": "registry_pypi_page_facts_dccebfd4",
     "file": "crates/sluis-core/src/registry/pypi.rs",
-    "line": 284,
+    "line": 286,
     "decision": "!all_yanked",
     "conditions": 1,
     "vectors_required": 2,
@@ -6972,7 +7002,7 @@
   {
     "id": "registry_pypi_rewrite_page_ad6cc6cc",
     "file": "crates/sluis-core/src/registry/pypi.rs",
-    "line": 327,
+    "line": 329,
     "decision": "match (key.as_str(), value) {\n            (\"files\", Value::Array(entries)) => (\n                key,\n                Value::Array(\n                    entries\n                        .into_iter()\n                        .filter_map(|entry| served_file(entry, &package, &prefix))\n                        .collect(),\n                ),\n            ),\n            (_, value) => (key, value),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -6982,7 +7012,7 @@
   {
     "id": "registry_pypi_served_file_73583101",
     "file": "crates/sluis-core/src/registry/pypi.rs",
-    "line": 362,
+    "line": 364,
     "decision": "!ok",
     "conditions": 1,
     "vectors_required": 2,
@@ -6992,7 +7022,7 @@
   {
     "id": "registry_pypi_served_file_4e20f94c",
     "file": "crates/sluis-core/src/registry/pypi.rs",
-    "line": 370,
+    "line": 372,
     "decision": "match k.as_str() {\n                \"url\" => (k, Value::String(relative.clone())),\n                _ => (k, v),\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -7002,12 +7032,122 @@
   {
     "id": "registry_pypi_filter_page_48417416",
     "file": "crates/sluis-core/src/registry/pypi.rs",
-    "line": 397,
+    "line": 399,
     "decision": "match (key.as_str(), value) {\n            (\"files\", Value::Array(entries)) => (\n                key,\n                Value::Array(\n                    entries\n                        .into_iter()\n                        .filter(|entry| {\n                            // A file whose version can't be read is dropped,\n                            // never guessed to be released.\n                            entry\n                                .get(\"filename\")\n                                .and_then(Value::as_str)\n                                .and_then(|f| file_version(&package, f))\n                                .is_some_and(|v| !is_held(&v))\n                        })\n                        .collect(),\n                ),\n            ),\n            (\"versions\", Value::Array(versions)) => (\n                key,\n                Value::Array(\n                    versions\n                        .into_iter()\n                        .filter(|v| v.as_str().is_none_or(|v| !is_held(v)))\n                        .collect(),\n                ),\n            ),\n            (_, value) => (key, value),\n        }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
     "wildcard_risk": false
+  },
+  {
+    "id": "registry_pypi_version_parse_ce570bdf",
+    "file": "crates/sluis-core/src/registry/pypi/version.rs",
+    "line": 46,
+    "decision": "match text.split_once('+') {\n            Some((public, local)) => (public, Some(parse_local(local)?)),\n            None => (text, None),\n        }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "registry_pypi_version_parse_1f44af1c",
+    "file": "crates/sluis-core/src/registry/pypi/version.rs",
+    "line": 50,
+    "decision": "match public.split_once('!') {\n            Some((epoch, rest)) => (epoch.parse().ok()?, rest),\n            None => (0, public),\n        }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "registry_pypi_version_key_56ea7ea0",
+    "file": "crates/sluis-core/src/registry/pypi/version.rs",
+    "line": 104,
+    "decision": "match (self.pre, self.post, self.dev) {\n            (None, None, Some(_)) => Bound::Below,\n            (None, _, _) => Bound::Above,\n            (Some(pre), _, _) => Bound::At(pre),\n        }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "registry_pypi_version_take_post_32ad4173",
+    "file": "crates/sluis-core/src/registry/pypi/version.rs",
+    "line": 187,
+    "decision": "let Some(implicit) = tail.strip_prefix('-')",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "registry_pypi_version_take_post_cf91a438",
+    "file": "crates/sluis-core/src/registry/pypi/version.rs",
+    "line": 188,
+    "decision": "implicit.starts_with(|c: char| c.is_ascii_digit())",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "registry_pypi_version_parse_local_85fbf8c7",
+    "file": "crates/sluis-core/src/registry/pypi/version.rs",
+    "line": 227,
+    "decision": "match s.parse() {\n            Ok(n) => Local::Number(n),\n            Err(_) => Local::Text(s.to_string()),\n        }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "registry_pypi_version_clause_matches_69f29289",
+    "file": "crates/sluis-core/src/registry/pypi/version.rs",
+    "line": 266,
+    "decision": "*op == \"===\"",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "registry_pypi_version_clause_matches_e3782d60",
+    "file": "crates/sluis-core/src/registry/pypi/version.rs",
+    "line": 269,
+    "decision": "let Some(prefix) = operand.strip_suffix(\".*\")",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "registry_pypi_version_clause_matches_a651e569",
+    "file": "crates/sluis-core/src/registry/pypi/version.rs",
+    "line": 272,
+    "decision": "match *op {\n            \"==\" => Some(matched),\n            \"!=\" => Some(!matched),\n            _ => None,\n        }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": true
+  },
+  {
+    "id": "registry_pypi_version_clause_matches_e91c0ca2",
+    "file": "crates/sluis-core/src/registry/pypi/version.rs",
+    "line": 281,
+    "decision": "match bound.local {\n        Some(_) => version.clone(),\n        None => version.public(),\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "registry_pypi_version_clause_matches_d8e69106",
+    "file": "crates/sluis-core/src/registry/pypi/version.rs",
+    "line": 285,
+    "decision": "match *op {\n        \"==\" => version == bound,\n        \"!=\" => version != bound,\n        \"<=\" => version <= bound,\n        \">=\" => version >= bound,\n        \"<\" => version < bound,\n        \">\" => version > bound,\n        \"~=\" => compatible(&version, &bound)?,\n        _ => return None,\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": true
   },
   {
     "id": "rescan_run_aa03bb38",

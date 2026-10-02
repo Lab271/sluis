@@ -301,3 +301,109 @@ fn a_page_the_size_of_numpys_is_filtered_and_rewritten_quickly() {
     // milliseconds in release.
     assert!(took < std::time::Duration::from_secs(5), "took {took:?}");
 }
+
+// == PEP 440 versions and specifiers (E5-S4, #120)
+
+use sluis_core::registry::pypi::version::{
+    Version as Pep440, specifier_matches, specifier_readable,
+};
+
+fn v(text: &str) -> Pep440 {
+    some(Pep440::parse(text))
+}
+
+#[test]
+fn pep_440s_own_example_list_is_in_order() {
+    // PEP 440, "Summary of permitted suffixes and relative ordering".
+    let ordered = [
+        "1.0.dev456",
+        "1.0a1",
+        "1.0a2.dev456",
+        "1.0a12.dev456",
+        "1.0a12",
+        "1.0b1.dev456",
+        "1.0b2",
+        "1.0b2.post345.dev456",
+        "1.0b2.post345",
+        "1.0rc1.dev456",
+        "1.0rc1",
+        "1.0",
+        "1.0+abc.5",
+        "1.0+abc.7",
+        "1.0+5",
+        "1.0.post456.dev34",
+        "1.0.post456",
+        "1.0.15",
+        "1.1.dev1",
+    ];
+    for pair in ordered.windows(2) {
+        let [lower, higher] = pair else { continue };
+        assert!(v(lower) < v(higher), "{lower} < {higher}");
+        assert!(v(higher) > v(lower), "{higher} > {lower}");
+    }
+}
+
+#[test]
+fn spellings_pep_440_normalises_are_one_version() {
+    for (a, b) in [
+        ("1.0", "1.0.0"),
+        ("1", "1.0.0.0"),
+        ("v1.0", "1.0"),
+        ("1.0alpha1", "1.0a1"),
+        ("1.0-a.1", "1.0a1"),
+        ("1.0.0-rc.1", "1.0rc1"),
+        ("1.0c1", "1.0rc1"),
+        ("1.0-1", "1.0.post1"),
+        ("1.0rev2", "1.0.post2"),
+        ("1.0.dev", "1.0.dev0"),
+        ("1.0A1", "1.0a1"),
+        ("0!1.0", "1.0"),
+    ] {
+        assert_eq!(v(a), v(b), "{a} == {b}");
+    }
+    // An epoch outranks every release.
+    assert!(v("1!0.1") > v("2.0"));
+    assert!(v("2.0") > v("1.9.99"));
+    for bad in ["", "abc", "1.0.x", "1..0", "1.0+", "1.0+a..b", "-1.0"] {
+        assert!(Pep440::parse(bad).is_none(), "{bad:?}");
+    }
+    assert!(v("1.0rc1").is_prerelease() && v("1.0.dev1").is_prerelease());
+    assert!(!v("1.0.post1").is_prerelease());
+}
+
+#[test]
+fn specifiers_match_as_pep_440_says() {
+    let cases: [(&str, &str, bool); 20] = [
+        (">=1.0, <2.0", "1.5", true),
+        (">=1.0, <2.0", "2.0", false),
+        (">=1.0, <2.0", "0.9", false),
+        ("==1.0", "1.0.0", true),
+        ("==1.0", "1.0+local", true),
+        ("==1.0+local", "1.0", false),
+        ("!=1.3", "1.3.0", false),
+        ("!=1.3", "1.4", true),
+        ("==1.4.*", "1.4.2", true),
+        ("==1.4.*", "1.5", false),
+        ("!=1.4.*", "1.5", true),
+        ("~=1.4.2", "1.4.5", true),
+        ("~=1.4.2", "1.5.0", false),
+        ("~=1.4.2", "1.4.1", false),
+        ("~=2.2", "2.9", true),
+        ("~=2.2", "3.0", false),
+        ("<=2.0", "2.0", true),
+        (">2.0", "2.0.post1", true),
+        ("===1.0", "1.0", true),
+        ("===1.0", "1.0.0", false),
+    ];
+    for (spec, version, expected) in cases {
+        assert_eq!(
+            specifier_matches(spec, version),
+            Some(expected),
+            "{spec} vs {version}"
+        );
+    }
+    for unreadable in ["", "1.0", "~=1", ">=1.0, <", "=>1.0", ">=1.0.*"] {
+        assert!(!specifier_readable(unreadable), "{unreadable:?}");
+    }
+    assert!(specifier_readable(">=1.0, !=1.3.*, <2"));
+}

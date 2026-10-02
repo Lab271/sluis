@@ -1,11 +1,14 @@
 //! Semantic versions and OSV `affected` ranges, for matching a locked
 //! version against an advisory without asking OSV (E2b-S3, offline mode).
 //! Cargo and npm both use semver, so OSV's `SEMVER` and `ECOSYSTEM` ranges
-//! are read the same way for both.
+//! are read the same way for both; PyPI's `ECOSYSTEM` ranges are PEP 440
+//! (E5-S4).
 
 use std::cmp::Ordering;
 
 use crate::json::Value;
+use crate::registry::pypi;
+use crate::registry::pypi::version::Version as Pep440;
 
 /// A semantic version: `major.minor.patch` and pre-release identifiers.
 /// Build metadata (`+…`) doesn't take part in ordering and is dropped.
@@ -90,30 +93,81 @@ fn compare_pre(a: &[String], b: &[String]) -> Ordering {
 /// and are ignored.
 #[mvl::total]
 pub fn affects(advisory: &Value, ecosystem: &str, name: &str, version: &str) -> bool {
+    match ecosystem {
+        // PEP 440 versions, ordered as pip orders them.
+        "PyPI" => affects_by(
+            advisory,
+            ecosystem,
+            name,
+            version,
+            pep440_public,
+            pypi::same_name,
+        ),
+        _ => affects_by(
+            advisory,
+            ecosystem,
+            name,
+            version,
+            Version::parse,
+            |a, b| a == b,
+        ),
+    }
+}
+
+/// A PEP 440 version without its local label: a local build (`2.3.0+ubuntu1`)
+/// is the release's code, so an advisory for the release affects it too.
+#[mvl::total]
+fn pep440_public(text: &str) -> Option<Pep440> {
+    Pep440::parse(text.split('+').next()?)
+}
+
+/// [`affects`], with versions read and ordered by `parse`'s type.
+#[mvl::total]
+fn affects_by<V: Ord>(
+    advisory: &Value,
+    ecosystem: &str,
+    name: &str,
+    version: &str,
+    parse: fn(&str) -> Option<V>,
+    same_name: fn(&str, &str) -> bool,
+) -> bool {
     let Some(Value::Array(affected)) = advisory.get("affected") else {
         return false;
     };
-    let target = Version::parse(version);
+    let target = parse(version);
     affected.iter().any(|entry| {
         let package = entry.get("package");
         let is_it = package
             .and_then(|p| p.get("ecosystem"))
             .and_then(Value::as_str)
             == Some(ecosystem)
-            && package.and_then(|p| p.get("name")).and_then(Value::as_str) == Some(name);
+            && package
+                .and_then(|p| p.get("name"))
+                .and_then(Value::as_str)
+                .is_some_and(|listed| same_name(listed, name));
         // A version that doesn't parse can't be placed in a range: fail closed.
         is_it
-            && (lists(entry, version)
+            && (lists(entry, version, target.as_ref(), parse)
                 || target
                     .as_ref()
-                    .map_or_else(|| has_ranges(entry), |t| in_ranges(entry, t)))
+                    .map_or_else(|| has_ranges(entry), |t| in_ranges(entry, t, parse)))
     })
 }
 
+/// Whether `affected[].versions` names the version: as written, or as the
+/// same version spelled another way (PyPI's `1.0` is `1.0.0`).
 #[mvl::total]
-fn lists(entry: &Value, version: &str) -> bool {
+fn lists<V: Ord>(
+    entry: &Value,
+    version: &str,
+    target: Option<&V>,
+    parse: fn(&str) -> Option<V>,
+) -> bool {
     match entry.get("versions") {
-        Some(Value::Array(versions)) => versions.iter().any(|v| v.as_str() == Some(version)),
+        Some(Value::Array(versions)) => versions.iter().filter_map(Value::as_str).any(|v| {
+            let same = target.is_some_and(|t| parse(v).is_some_and(|listed| listed == *t));
+            [v == version, same].contains(&true)
+        }),
         _ => false,
     }
 }
@@ -129,13 +183,13 @@ fn has_ranges(entry: &Value) -> bool {
 }
 
 #[mvl::total]
-fn in_ranges(entry: &Value, target: &Version) -> bool {
+fn in_ranges<V: Ord>(entry: &Value, target: &V, parse: fn(&str) -> Option<V>) -> bool {
     let Some(Value::Array(ranges)) = entry.get("ranges") else {
         return false;
     };
     ranges.iter().any(|range| {
         let kind = range.get("type").and_then(Value::as_str);
-        matches!(kind, Some("SEMVER" | "ECOSYSTEM")) && in_events(range, target)
+        matches!(kind, Some("SEMVER" | "ECOSYSTEM")) && in_events(range, target, parse)
     })
 }
 
@@ -151,11 +205,11 @@ enum Event {
 /// affected at that version, `fixed` stops at it, `last_affected` stops after
 /// it.
 #[mvl::total]
-fn in_events(range: &Value, target: &Version) -> bool {
+fn in_events<V: Ord>(range: &Value, target: &V, parse: fn(&str) -> Option<V>) -> bool {
     let Some(Value::Array(events)) = range.get("events") else {
         return false;
     };
-    let mut parsed: Vec<(Version, Event)> = Vec::new();
+    let mut parsed: Vec<(V, Event)> = Vec::new();
     for event in events {
         let found = [
             ("introduced", Event::Introduced),
@@ -165,7 +219,7 @@ fn in_events(range: &Value, target: &Version) -> bool {
         .into_iter()
         .find_map(|(key, kind)| {
             let text = event.get(key).and_then(Value::as_str)?;
-            Some(Version::parse(text).map(|v| (v, kind)))
+            Some(parse(text).map(|v| (v, kind)))
         });
         match found {
             Some(Some(pair)) => parsed.push(pair),
