@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-10-02
+
+### Added
+
+- An internal PyPI index can serve its own files through sluis (#135). A file
+  URL on the page's own origin, absolute or relative to the page (devpi,
+  Artifactory, a plain directory), is rewritten to `../../files/~/<path on
+  that index>`, where before only files on files.pythonhosted.org were kept
+  and an internal package resolved but could not be installed. Another
+  host, a query, an escape or a path out of the root is still dropped. The
+  gate serves that form only from an origin that serves its own files, an
+  internal index or a PyPI origin other than pypi.org, and never reaches
+  pypi.org with a path a page chose.
+
 ## [0.11.0] - 2026-10-02
 
 ### Added
