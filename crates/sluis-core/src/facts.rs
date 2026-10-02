@@ -18,6 +18,9 @@ pub struct Facts {
     /// Unix seconds.
     pub published_at: Option<i64>,
     pub licence: Option<String>,
+    /// The registry withdrew it, and why if it says (PyPI's yanked files:
+    /// still served, skipped by installers unless pinned, PEP 592).
+    pub yanked: Option<String>,
 }
 
 /// The facts seen so far, by registry, package and version (a version's

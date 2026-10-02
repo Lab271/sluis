@@ -26,6 +26,7 @@ fn released(package: &str) -> Draft {
         upstream_url: format!("https://static.crates.io/crates/{package}"),
         published_at: Some(1_600_000_000),
         licence: None,
+        yanked: None,
         advisories: Vec::new(),
         state: State::Released,
         reason: "integrity checked".to_string(),

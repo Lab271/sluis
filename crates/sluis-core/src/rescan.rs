@@ -118,6 +118,7 @@ pub fn run(
             upstream_url: record.upstream_url.clone(),
             published_at: record.published_at,
             licence: record.licence.clone(),
+            yanked: record.yanked.clone(),
             advisories: ids,
             state,
             reason: reason.clone(),

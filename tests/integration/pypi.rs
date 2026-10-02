@@ -277,6 +277,48 @@ fn a_version_younger_than_the_delay_leaves_the_page_with_its_files() {
     // Asked for anyway, the file is held, not served.
     let wheel = get(dev.port, &wheel_path());
     assert_eq!(wheel.status, 403, "{}", body(&wheel));
+
+    // uv picks "latest" itself, from the page: it resolves the version
+    // before (E5-S3, #119).
+    let py = Python::new("e5-young-uv");
+    py.write("requirements.in", "iniconfig\n");
+    let compiled = py.run(
+        "uv",
+        &["pip", "compile", "requirements.in", "--no-header"],
+        &[("UV_DEFAULT_INDEX", Python::index(dev.port))],
+    );
+    assert_ok("uv pip compile", &compiled);
+    let resolved = String::from_utf8_lossy(&compiled.stdout);
+    assert!(resolved.contains("iniconfig==2.2.0"), "{resolved}");
+}
+
+// == PEP 792 project status (E5-S3, #119)
+
+#[test]
+fn a_project_pypi_quarantines_is_refused_and_what_was_released_is_recalled() {
+    let stack = Stack::start("e5-quarantined");
+    let proxy = stack.proxy(0);
+    assert_eq!(get(proxy.port, &wheel_path()).status, 200);
+    assert_eq!(record_of(&stack.xdg, WHEEL_PURL).state, State::Released);
+
+    // PyPI quarantines it: the page lists no files and says why.
+    stack.upstream.set_body(
+        PYPI_PAGE,
+        PAGE_TYPE,
+        br#"{"meta":{"api-version":"1.4"},"name":"iniconfig","project-status":{"status":"quarantined"},"versions":[],"files":[]}"#.to_vec(),
+    );
+    let page = get(proxy.port, "/pypi/simple/iniconfig/");
+    assert_eq!(page.status, 403, "{}", body(&page));
+    assert!(
+        body(&page).contains("quarantined by PyPI"),
+        "{}",
+        body(&page)
+    );
+    let record = record_of(&stack.xdg, WHEEL_PURL);
+    assert_eq!(record.state, State::Recalled);
+    assert!(record.reason.contains("PEP 792"), "{}", record.reason);
+    // Recalled, it is refused even where it is cached.
+    assert_ne!(get(stack.proxy(1).port, &wheel_path()).status, 200);
 }
 
 // == PEP 658 metadata files (E5-S2, #118)

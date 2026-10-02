@@ -233,14 +233,16 @@ pub fn page_hashes(page: &Value) -> Result<Vec<(String, NativeHash)>, HashError>
 
 /// `(version, facts)` for every version a page lists, published at the
 /// earliest `upload-time` among its files (always present: spike 004,
-/// finding 5).
+/// finding 5), and yanked if every one of its files is, with the first
+/// reason given (finding 9; PEP 592 yanks a release, not a file).
 #[mvl::total]
 pub fn page_facts(body: &[u8]) -> Vec<(String, Facts)> {
     let Ok(page) = json::parse(body) else {
         return Vec::new();
     };
     let package = page.get("name").and_then(Value::as_str).unwrap_or("");
-    let mut out: Vec<(String, Facts)> = Vec::new();
+    // Per version: its facts, and whether every file so far is yanked.
+    let mut out: Vec<(String, Facts, bool)> = Vec::new();
     for (file, entry) in files(&page) {
         let Some(version) = file_version(package, file) else {
             continue;
@@ -249,23 +251,54 @@ pub fn page_facts(body: &[u8]) -> Vec<(String, Facts)> {
             .get("upload-time")
             .and_then(Value::as_str)
             .and_then(parse_rfc3339);
-        match out.iter_mut().find(|(v, _)| *v == version) {
-            Some((_, facts)) => {
+        let yanked = match entry.get("yanked") {
+            Some(Value::String(why)) => Some(why.clone()),
+            Some(Value::Bool(true)) => Some(String::new()),
+            _ => None,
+        };
+        match out.iter_mut().find(|(v, _, _)| *v == version) {
+            Some((_, facts, all_yanked)) => {
                 facts.published_at = match (facts.published_at, uploaded) {
                     (Some(a), Some(b)) => Some(a.min(b)),
                     (a, b) => a.or(b),
                 };
+                *all_yanked = *all_yanked && yanked.is_some();
+                // Keep the first reason given; a bare `true` gives none.
+                if facts.yanked.as_deref().is_none_or(str::is_empty) {
+                    facts.yanked = yanked.or(facts.yanked.take());
+                }
             }
             None => out.push((
                 version,
                 Facts {
                     published_at: uploaded,
                     licence: None,
+                    yanked: yanked.clone(),
                 },
+                yanked.is_some(),
             )),
         }
     }
-    out
+    out.into_iter()
+        .map(|(version, mut facts, all_yanked)| {
+            if !all_yanked {
+                facts.yanked = None;
+            }
+            (version, facts)
+        })
+        .collect()
+}
+
+/// The project's PEP 792 status (`active`, `archived`, `quarantined`,
+/// `deprecated`), if the page gives one.
+#[mvl::total]
+pub fn project_status(body: &[u8]) -> Option<String> {
+    json::parse(body)
+        .ok()?
+        .get("project-status")?
+        .get("status")?
+        .as_str()
+        .map(str::to_string)
 }
 
 /// A page as sluis serves it: every file URL relative to the page, files

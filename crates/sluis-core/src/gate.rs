@@ -36,7 +36,7 @@ use crate::protocol::{
 };
 use crate::record::{BY_POLICY, State};
 use crate::references::{ArtifactKey, References, artifact_id, artifact_key, describe};
-use crate::refusal::Refusal;
+use crate::refusal::{Reason, Refusal};
 use crate::registry::{Registry, cargo, npm, pypi};
 use crate::upstream::UPSTREAM_URL_HEADER;
 use crate::verified::{VerifiedBytes, into_response_body, release, verify_artifact};
@@ -682,6 +682,7 @@ impl Gate {
                 upstream_url: url.to_string(),
                 published_at: facts.published_at,
                 licence: facts.licence,
+                yanked: facts.yanked,
                 advisories,
                 state: State::Released,
                 reason: "integrity checked against the hash the registry publishes".to_string(),
@@ -756,6 +757,7 @@ impl Gate {
             upstream_url: url.to_string(),
             published_at: facts.published_at,
             licence: facts.licence,
+            yanked: facts.yanked,
             advisories: ids,
             state,
             reason: format!("{BY_POLICY}{}", held.reason),
@@ -870,6 +872,7 @@ impl Gate {
             upstream_url: url.to_string(),
             published_at: facts.published_at,
             licence: facts.licence,
+            yanked: facts.yanked,
             advisories: Vec::new(),
             state: State::Quarantined,
             reason: reason.clone(),
@@ -880,6 +883,35 @@ impl Gate {
         };
         self.book
             .note_incident(&format!("{} {}: {reason}", id.1, id.2), action);
+    }
+
+    /// Recall every released artifact of a project its registry quarantined,
+    /// so the signed snapshot takes the recall to every downstream, which
+    /// then refuses what it cached too. Not by policy: a rescan leaves it,
+    /// and an administrator releases it once the registry lifts the
+    /// quarantine.
+    #[mvl::partial]
+    fn recall_quarantined(&self, registry: Registry, package: &str) {
+        self.book.refresh_package(registry, package);
+        for id in self.book.ids() {
+            let mine = [id.0 == registry, id.1 == package];
+            if mine.contains(&false) {
+                continue;
+            }
+            if self.book.record(&id).map(|r| r.state) != Some(State::Released) {
+                continue;
+            }
+            let reason = "quarantined by its registry (PyPI project status, PEP 792)";
+            match self.book.set_state(&id, State::Recalled, reason) {
+                Ok(record) => self
+                    .book
+                    .note_incident(&format!("{}: {reason}", record.purl()), "recalled"),
+                Err(_) => self.book.note_incident(
+                    &format!("{} {}: {reason}", id.1, id.2),
+                    "could not be recalled",
+                ),
+            }
+        }
     }
 
     /// What a view of `package`'s metadata is checked against now. The book
@@ -991,6 +1023,22 @@ impl Gate {
         let versions = facts::versions(registry, &response.body);
         self.references.observe(registry, rest, &response.body);
         self.facts.observe_versions(registry, rest, &versions);
+        // PyPI quarantines a project it suspects (PEP 792, spike 004,
+        // finding 8): the page lists no files, so what was cached of it lost
+        // its references just above, and the page itself is refused.
+        if let (Registry::Pypi, Some("quarantined")) =
+            (registry, pypi::project_status(&response.body).as_deref())
+        {
+            let name = package.as_deref().unwrap_or(rest);
+            self.recall_quarantined(registry, name);
+            return Refusal::new(
+                Reason::Withheld,
+                format!(
+                    "sluis gate: {name} is quarantined by PyPI (its project status), so nothing of it is served\n"
+                ),
+            )
+            .into_response_for(Some(registry));
+        }
         let (Some(package), Some(inputs)) = (package, inputs) else {
             return match registry {
                 Registry::Cargo | Registry::Npm => response,

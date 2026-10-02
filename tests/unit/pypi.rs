@@ -237,3 +237,67 @@ fn a_held_version_leaves_the_page_with_all_its_files() {
     assert!(!listed.contains(&"2.3.0".to_string()) && listed.contains(&"2.2.0".to_string()));
     assert_eq!(files(&ok(filter_page(PAGE, &[]))).len(), files(PAGE).len());
 }
+
+#[test]
+fn a_version_is_yanked_when_every_file_of_it_is_and_says_why() {
+    let page = br#"{"meta":{"api-version":"1.4"},"name":"a","versions":["1.0","2.0"],"files":[
+        {"filename":"a-1.0.tar.gz","url":"u","hashes":{},"yanked":true},
+        {"filename":"a-1.0-py3-none-any.whl","url":"u","hashes":{},"yanked":"broken build"},
+        {"filename":"a-2.0.tar.gz","url":"u","hashes":{},"yanked":"broken"},
+        {"filename":"a-2.0-py3-none-any.whl","url":"u","hashes":{},"yanked":false}
+    ]}"#;
+    let facts = page_facts(page);
+    let yanked = |v: &str| {
+        facts
+            .iter()
+            .find(|(version, _)| version == v)
+            .and_then(|(_, f)| f.yanked.clone())
+    };
+    assert_eq!(yanked("1.0").as_deref(), Some("broken build"));
+    // A release is yanked whole; one file of it is not a yanked version.
+    assert_eq!(yanked("2.0"), None);
+    // The real page yanks nothing.
+    assert!(page_facts(PAGE).iter().all(|(_, f)| f.yanked.is_none()));
+}
+
+#[test]
+fn a_page_says_its_projects_status() {
+    assert_eq!(
+        pypi::project_status(
+            br#"{"name":"a","project-status":{"status":"quarantined"},"files":[]}"#
+        )
+        .as_deref(),
+        Some("quarantined")
+    );
+    assert_eq!(pypi::project_status(PAGE).as_deref(), Some("active"));
+    assert_eq!(pypi::project_status(b"{}"), None);
+}
+
+#[test]
+fn a_page_the_size_of_numpys_is_filtered_and_rewritten_quickly() {
+    // numpy lists 4,232 files (spike 004, finding 11).
+    let file = |i: usize| {
+        format!(
+            r#"{{"filename":"big-1.{i}-cp312-cp312-manylinux_2_17_x86_64.whl","url":"https://files.pythonhosted.org/packages/aa/bb/{:060x}/big-1.{i}-cp312-cp312-manylinux_2_17_x86_64.whl","hashes":{{"sha256":"{:064x}"}},"upload-time":"2025-01-01T00:00:00.000000Z","yanked":false,"core-metadata":{{"sha256":"{:064x}"}}}}"#,
+            i, i, i
+        )
+    };
+    let files: Vec<String> = (0..4232).map(file).collect();
+    let page = format!(
+        r#"{{"meta":{{"api-version":"1.4"}},"name":"big","versions":[],"files":[{}]}}"#,
+        files.join(",")
+    );
+    let held: Vec<String> = (0..100).map(|i| format!("1.{i}")).collect();
+    let started = std::time::Instant::now();
+    let served = ok(rewrite_page(&ok(filter_page(page.as_bytes(), &held))));
+    let hashes = ok(page_hashes(&ok(json::parse(page.as_bytes()))));
+    let facts = page_facts(page.as_bytes());
+    let took = started.elapsed();
+    assert_eq!(files.len(), 4232);
+    assert_eq!(hashes.len(), 2 * 4232, "each file and its metadata file");
+    assert_eq!(facts.len(), 4232);
+    assert!(!String::from_utf8_lossy(&served).contains("big-1.0-"));
+    // Generous for a debug build on a slow runner; it takes a few tens of
+    // milliseconds in release.
+    assert!(took < std::time::Duration::from_secs(5), "took {took:?}");
+}

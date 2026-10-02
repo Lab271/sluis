@@ -32,6 +32,7 @@ pub fn sample() -> Record {
         first_seen: 1_700_000_000,
         published_at: Some(1_600_000_000),
         licence: Some("MIT OR Apache-2.0".to_string()),
+        yanked: None,
         advisories: Vec::new(),
         state: State::Released,
         reason: "integrity checked".to_string(),
@@ -217,6 +218,7 @@ fn a_record_without_bytes_or_facts_round_trips() {
         native: NativeHash::Npm(sluis_core::hash::Sha512::of(b"x")),
         published_at: None,
         licence: None,
+        yanked: None,
         advisories: Vec::new(),
         state: State::Quarantined,
         ..sample()
@@ -353,4 +355,21 @@ fn a_file_name_qualifier_survives_a_purl_round_trip() {
     ] {
         assert_eq!(parse_package_url(bad), None, "{bad}");
     }
+}
+
+#[test]
+fn a_yanked_reason_is_a_sidecar_property_and_reads_back() {
+    let dir = TempDir::new("record-yanked");
+    let key = key(&dir);
+    let record = Record {
+        yanked: Some("broken build".to_string()),
+        ..sample()
+    };
+    let text = record.to_signed_json(&key);
+    assert!(text.contains("\"sluis:yanked\""), "{text}");
+    assert_eq!(
+        Record::from_signed_json(&text, key.public_hex()),
+        Ok(record)
+    );
+    assert!(!sample().to_signed_json(&key).contains("sluis:yanked"));
 }

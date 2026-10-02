@@ -134,6 +134,7 @@ fn draft(state: State) -> Draft {
         upstream_url: "https://static.crates.io/crates/cfg-if".to_string(),
         published_at: Some(1_600_000_000),
         licence: None,
+        yanked: None,
         advisories: Vec::new(),
         state,
         reason: format!("test: {}", state.name()),

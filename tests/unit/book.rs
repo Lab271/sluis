@@ -39,6 +39,7 @@ fn draft(version: &str, state: State, blob: Option<&[u8]>) -> Draft {
         upstream_url: format!("https://static.crates.io/crates/cfg-if/cfg-if-{version}.crate"),
         published_at: Some(1_600_000_000),
         licence: None,
+        yanked: None,
         advisories: Vec::new(),
         state,
         reason: format!("test: {}", state.name()),

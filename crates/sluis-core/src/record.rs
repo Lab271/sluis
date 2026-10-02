@@ -89,6 +89,9 @@ pub struct Record {
     pub first_seen: i64,
     pub published_at: Option<i64>,
     pub licence: Option<String>,
+    /// The registry withdrew it, and why if it said: a fact, not a state
+    /// (PyPI yanks, PEP 592). `sluis:yanked` in the sidecar when set.
+    pub yanked: Option<String>,
     /// The OSV advisories that affect it, by ID, as last checked.
     pub advisories: Vec<String>,
     pub state: State,
@@ -256,6 +259,9 @@ impl Record {
         }
         if let Some(file) = &self.file {
             properties.push(property("file", file.clone()));
+        }
+        if let Some(why) = &self.yanked {
+            properties.push(property("yanked", why.clone()));
         }
         let purl = self.purl();
         let vulnerabilities: Vec<Value> = self
@@ -450,6 +456,7 @@ impl Record {
             first_seen: seconds("first-seen").ok_or_else(|| bad("no sluis:first-seen"))?,
             published_at: seconds("published"),
             licence,
+            yanked: property("yanked").map(str::to_string),
             advisories,
             state: property("state")
                 .and_then(State::from_name)
