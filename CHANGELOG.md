@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-10-04
+
 ### Added
 
 - `sluis server check [--policy FILE] [--config FILE]` validates the policy
