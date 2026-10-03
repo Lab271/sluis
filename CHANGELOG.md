@@ -16,6 +16,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   is the commit time, which an author can backdate, so the delay rule needs
   index.golang.org's first-seen time; that choice goes to an ADR before E6.
 
+## [0.13.0] - 2026-10-03
+
+### Added
+
+- Go modules go through the gate (E6 wave A, #159, #160, #161; ADR-0015). Go
+  is a fourth registry: the module proxy's documents (`list`, `@latest`,
+  `.info`, `.mod`, `.zip`) route through all three layers, with the per-user
+  token as the first path segment (`GOPROXY=http://127.0.0.1:7271/go/<token>`,
+  because go sends no credentials to plain HTTP), moved to `Authorization`
+  before the request is logged. Module paths are escaped as go sends them,
+  including the percent-encoded `!`.
+- `h1:` hashes, computed over a zip's contents (and a `go.mod`'s), and the
+  checksum database proven by layer 1 before a lookup is answered: the tree
+  head's signature, the record's inclusion in the signed tree (RFC 6962,
+  height-8 tiles) and the head's consistency with the latest one accepted. A
+  zip or `go.mod` is served only when its `h1:` equals the proven record, and
+  a mismatch is never stored. Layer 3 serves `/sumdb/sum.golang.org/` (`supported`,
+  `lookup`, `tile`), so go never goes around sluis to the database.
+- `sluis setup` and `--undo` for go: `GOPROXY` without `,direct` in the go env
+  file, user-only and restored byte for byte, with warnings for `GOPRIVATE`,
+  `GONOPROXY`, `GONOSUMDB`, another `GOSUMDB`, a `GOPROXY` in the environment
+  and `GOENV=off`.
+- Real `go` (`mod tidy`, `build`, a build from a `go.sum`, a module with
+  capitals) runs through sluis against the real proxy and checksum database;
+  `go.sum` holds no token and no address.
+
+### Not yet
+
+- The delay rule, OSV data and internal modules for Go (wave B), `go.sum`
+  audit, prefetch and offline (wave C). Until the delay rule, a Go version's
+  age is the time sluis first saw it.
+
 ## [0.12.1] - 2026-10-03
 
 ### Fixed
