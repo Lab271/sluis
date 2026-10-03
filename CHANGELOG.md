@@ -16,6 +16,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   is the commit time, which an author can backdate, so the delay rule needs
   index.golang.org's first-seen time; that choice goes to an ADR before E6.
 
+## [0.14.0] - 2026-10-03
+
+### Added
+
+- Go's delay rule, from index.golang.org (E6 wave B, #162; ADR-0016).
+  `.info`'s `Time` is the commit time, which an author can set, so the delay
+  is judged on when the index first listed a version. Layer 1 follows the
+  feed (started by the first Go request, kept on disk at 16 bytes a version,
+  nothing read when the delay is 0) and gives the gate the time of each
+  version. Versions younger than the delay are left out of `list`, a held
+  `@latest` becomes the highest version that is not held, and a held
+  version's `.info`, `.mod` and `.zip` are refused naming the delay. Until
+  the table is complete a version's age is unknown, and unknown is held.
+- Advisories, exclusions and internal modules for Go (#163; ADR-0017). OSV's
+  `Go` ecosystem is matched as semver (`v` prefix, pseudo-versions,
+  `+incompatible`) and a new advisory recalls a cached module version.
+  Exclusion ranges are written as npm writes them, with or without the `v`.
+  A module in an internal namespace (a module path prefix) is fetched from
+  its internal registry only, and the public checksum database is never
+  asked about it. There is no typosquat list for Go.
+
+### Changed
+
+- Record package URLs for Go use purl's `golang` type
+  (`pkg:golang/example.com/m@v1.0.0?file_name=v1.0.0.zip`).
+
+### Known gap
+
+- An internal Go module is refused rather than served: nothing publishes a
+  hash to check it against (#173).
+
 ## [0.13.0] - 2026-10-03
 
 ### Added
