@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Spike 006 (#168): a Go module proxy pass-through for the go command, with
+  the checksum database proxied from sum.golang.org and `h1:` computed with
+  sluis-core's zip reader; all 18 `go.sum` lines of the demo match. `go.sum`
+  is byte-identical with and without the proxy. Main finding: `.info` `Time`
+  is the commit time, which an author can backdate, so the delay rule needs
+  index.golang.org's first-seen time; that choice goes to an ADR before E6.
+
+## [0.18.0] - 2026-10-03
+
+### Added
+
 - `sluis server reload` (#138, E7-S2): the running server reads its policy
   file (baseline, exclusions, kill switch) again at once, through a new
   control-plane call (`POST /control/v1/reload`), and prints the diff. A file
@@ -19,13 +30,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   ADR-0008 and spec 002 (Req 15) are amended: reload is this control-plane
   call, not `SIGHUP`, since signal handling needs `unsafe` or a new
   dependency.
-
-- Spike 006 (#168): a Go module proxy pass-through for the go command, with
-  the checksum database proxied from sum.golang.org and `h1:` computed with
-  sluis-core's zip reader; all 18 `go.sum` lines of the demo match. `go.sum`
-  is byte-identical with and without the proxy. Main finding: `.info` `Time`
-  is the commit time, which an author can backdate, so the delay rule needs
-  index.golang.org's first-seen time; that choice goes to an ADR before E6.
 
 ## [0.17.0] - 2026-10-03
 
