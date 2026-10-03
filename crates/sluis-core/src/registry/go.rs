@@ -8,6 +8,7 @@
 
 pub mod h1;
 pub mod index;
+pub mod lock;
 pub mod sumdb;
 
 /// The registry's short name.

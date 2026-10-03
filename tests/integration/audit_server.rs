@@ -250,3 +250,102 @@ fn a_bare_uv_lock_leaves_metadata_records_that_stand_for_the_version() {
     let out = audit(&stack, &xdg, &python_project(&xdg, PYLOCK), &[]);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out));
 }
+
+// ---- go.sum against the server (E6-S6, #164) ----
+
+const GO_SUM: &str = "example.com/m v1.0.0 h1:CqRWpUltbk8bA0u7M+XpfUEq7qKY0sqUZ84/3nrp0Ag=\nexample.com/m v1.0.0/go.mod h1:1PQX3PQCTSLmC0Te0lhrf6lEdhjhPdh+cAdXyv/CpD0=\n";
+const GO_ZIP_PURL: &str = "pkg:golang/example.com/m@v1.0.0?file_name=v1.0.0.zip";
+
+fn go_project(xdg: &XdgSandbox, go_sum: &str) -> PathBuf {
+    let dir = xdg.root.join("go-project");
+    ok(fs::create_dir_all(&dir));
+    ok(fs::write(dir.join("go.sum"), go_sum));
+    dir
+}
+
+/// A warm server: `example.com/m` v1.0.0, its zip and `go.mod`, fetched
+/// through it by go.
+fn go_warm(tag: &str) -> Stack {
+    let log = crate::go::module_log("example.com/m", "v1.0.0");
+    let dir = std::env::temp_dir().join(crate::dev::unique(tag));
+    ok(fs::create_dir_all(&dir));
+    let policy = dir.join("policy.toml");
+    ok(fs::write(&policy, "delay_days = 0\n"));
+    let stack = Stack::start_with(
+        tag,
+        &[
+            "--sumdb-key".to_string(),
+            log.vkey(),
+            "--policy".to_string(),
+            policy.to_string_lossy().into_owned(),
+        ],
+    );
+    crate::go::serve_module(&stack.upstream, &log, "example.com/m", "v1.0.0");
+    let proxy = stack.proxy(0);
+    for document in ["zip", "mod"] {
+        let path = crate::go::tokened(&format!("/example.com/m/@v/v1.0.0.{document}"));
+        assert_eq!(
+            crate::go::go_get(proxy.port, &path).status,
+            200,
+            "{document}"
+        );
+    }
+    fs::remove_dir_all(&dir).ok();
+    stack
+}
+
+#[test]
+fn a_go_sum_the_server_released_passes() {
+    let stack = go_warm("audit-server-go-pass");
+    let xdg = XdgSandbox::new("audit-server-go-pass-ci");
+    let out = audit(&stack, &xdg, &go_project(&xdg, GO_SUM), &[]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+}
+
+#[test]
+fn a_go_sum_pinning_a_recalled_module_version_fails() {
+    let stack = go_warm("audit-server-go-recalled");
+    let out = sluis(
+        &stack.xdg,
+        &["server", "recall", GO_ZIP_PURL, "--reason", "MAL-2026-0202"],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    let xdg = XdgSandbox::new("audit-server-go-recalled-ci");
+    let out = audit(&stack, &xdg, &go_project(&xdg, GO_SUM), &[]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    let said = text(&out);
+    assert!(said.contains("example.com/m"), "{said}");
+    assert!(said.contains("recalled"), "{said}");
+    assert!(said.contains("MAL-2026-0202"), "{said}");
+}
+
+#[test]
+fn a_go_sum_version_the_gate_never_saw_fails() {
+    let stack = go_warm("audit-server-go-unknown");
+    let xdg = XdgSandbox::new("audit-server-go-unknown-ci");
+    let unseen = GO_SUM.replace("v1.0.0", "v1.0.1");
+    let out = audit(&stack, &xdg, &go_project(&xdg, &unseen), &[]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    assert!(
+        text(&out).contains("not known to the sluis server"),
+        "{}",
+        text(&out)
+    );
+}
+
+#[test]
+fn a_go_sum_hash_that_differs_from_the_released_one_fails() {
+    let stack = go_warm("audit-server-go-hash");
+    let xdg = XdgSandbox::new("audit-server-go-hash-ci");
+    let other = GO_SUM.replace(
+        "CqRWpUltbk8bA0u7M+XpfUEq7qKY0sqUZ84/3nrp0Ag=",
+        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+    );
+    let out = audit(&stack, &xdg, &go_project(&xdg, &other), &[]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    assert!(
+        text(&out).contains("but the server released"),
+        "{}",
+        text(&out)
+    );
+}

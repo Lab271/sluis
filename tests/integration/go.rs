@@ -35,7 +35,7 @@ const SIZE: usize = 6;
 
 /// A request the way `go` sends it: the token is in the URL's path and
 /// nothing else is presented.
-fn go_get(port: u16, path: &str) -> Response {
+pub(crate) fn go_get(port: u16, path: &str) -> Response {
     let client = Limits::standard();
     match fetch_plain("127.0.0.1", port, path, &[], &client) {
         Ok(r) => r,
@@ -44,7 +44,7 @@ fn go_get(port: u16, path: &str) -> Response {
 }
 
 /// `path` below `/go/<token>`.
-fn tokened(path: &str) -> String {
+pub(crate) fn tokened(path: &str) -> String {
     format!("/go/{TEST_TOKEN}{path}")
 }
 
@@ -652,7 +652,7 @@ fn listing_a_module_with_hundreds_of_versions_is_one_fast_request() {
 
 /// A log holding one record, for `module` at `version`, with the fixture's
 /// hashes, at position `ID` among fillers.
-fn module_log(module: &str, version: &str) -> Log {
+pub(crate) fn module_log(module: &str, version: &str) -> Log {
     let zip = h1::of_zip(ZIP).unwrap_or_else(|| unreachable!("fixture zip"));
     let mut records: Vec<Vec<u8>> = (0..SIZE)
         .map(|i| {
@@ -672,7 +672,7 @@ fn module_log(module: &str, version: &str) -> Log {
 
 /// `module` at `version` on the test server: its zip, `go.mod` and `.info`,
 /// and its record and tile in the database `log`.
-fn serve_module(server: &UpstreamServer, log: &Log, module: &str, version: &str) {
+pub(crate) fn serve_module(server: &UpstreamServer, log: &Log, module: &str, version: &str) {
     let escaped = sluis_core::registry::go::escape(module);
     server.set_body(
         &format!("/{escaped}/@v/{version}.zip"),

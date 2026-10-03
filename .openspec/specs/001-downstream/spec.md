@@ -234,7 +234,7 @@ The downstream SHALL apply its team's rules on top of what the gate released, as
 
 ### Requirement 10: Lockfile audit [MUST]
 
-`sluis audit` SHALL check every locked name, version and hash (`Cargo.lock`, `package-lock.json`, pnpm and yarn lockfiles, `uv.lock`, `pylock.toml` and hash-pinned `requirements.txt`, later `go.sum`) and SHALL fail on any entry that is recalled, excluded, blocked, younger than the delay, or not known to the gate, even when every artifact is already cached. It SHALL flag cargo git dependencies, which bypass every registry, and container image references without a digest in Dockerfiles, compose files and Kubernetes manifests. It SHALL work in two modes: against the latest snapshot from the server, and **standalone**, without a server, against OSV advisories, publish age and the exclusion list from the policy repository. It SHALL download no package: it reads lockfiles and asks only for metadata, so it can run as a CI step with no cache and no proxy (ADR-0007). Standalone advisories come from OSV.dev either online (`querybatch`, which sends the dependency list to api.osv.dev) or offline from bulk data that `sluis audit update-db` fetched earlier into the cache, which sends nothing; the audit itself never downloads the bulk data, and an ecosystem with no verified data fails the audit rather than pass it.
+`sluis audit` SHALL check every locked name, version and hash (`Cargo.lock`, `package-lock.json`, pnpm and yarn lockfiles, `uv.lock`, `pylock.toml`, hash-pinned `requirements.txt` and `go.sum`, with the `replace` directives of `go.mod`) and SHALL fail on any entry that is recalled, excluded, blocked, younger than the delay, or not known to the gate, even when every artifact is already cached. It SHALL flag cargo git dependencies and Go `replace` directives to a local path or another module, which bypass every registry (a vendored Go project is noted, not audited), and container image references without a digest in Dockerfiles, compose files and Kubernetes manifests. It SHALL work in two modes: against the latest snapshot from the server, and **standalone**, without a server, against OSV advisories, publish age and the exclusion list from the policy repository. It SHALL download no package: it reads lockfiles and asks only for metadata, so it can run as a CI step with no cache and no proxy (ADR-0007). Standalone advisories come from OSV.dev either online (`querybatch`, which sends the dependency list to api.osv.dev) or offline from bulk data that `sluis audit update-db` fetched earlier into the cache, which sends nothing; the audit itself never downloads the bulk data, and an ecosystem with no verified data fails the audit rather than pass it.
 
 **Implementation:** `src/cli/audit.rs`, `crates/sluis-core/src/audit/server.rs`
 
@@ -245,6 +245,14 @@ The downstream SHALL apply its team's rules on top of what the gate released, as
 - THEN it fails, naming the crate, the version and the advisory
 
 **Tests:** `tests/integration/audit_server.rs::recalled_crate_fails_audit`
+
+#### Scenario: a go.sum is judged by the checksum database and the server
+
+- GIVEN a `go.sum` pinning a module version the server recalled, another whose zip hash differs from the checksum database's record, and a `go.mod` that replaces a module with a local path
+- WHEN `sluis audit --server` and `sluis audit --standalone` run
+- THEN the first fails naming the recalled version, the second fails on the hash (the record proven first: signature, inclusion, consistency) and on the replace unless the policy allows that source
+
+**Tests:** `tests/integration/audit_server.rs::a_go_sum_pinning_a_recalled_module_version_fails`, `tests/integration/audit.rs::a_go_sum_hash_that_differs_from_the_checksum_database_fails`, `tests/integration/audit.rs::a_replace_to_a_local_path_or_another_module_is_flagged_unless_allowed`
 
 #### Scenario: a dependency bot's lockfile change
 

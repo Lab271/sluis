@@ -1,13 +1,14 @@
 //! Finding and reading the lockfiles an audit covers (E2b-S5, E4-S11):
 //! `Cargo.lock`, `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`,
-//! `uv.lock`, `pylock.toml` and a hash-pinned `requirements.txt` under the
-//! given paths.
+//! `uv.lock`, `pylock.toml`, a hash-pinned `requirements.txt`, and `go.sum`
+//! with the `replace` directives of its `go.mod`, under the given paths.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::lockfile::{
-    cargo_lock, package_lock, pnpm_lock, pylock_toml, requirements_txt, uv_lock, yarn_lock,
+    cargo_lock, go_mod, go_sum, package_lock, pnpm_lock, pylock_toml, requirements_txt, uv_lock,
+    yarn_lock,
 };
 use crate::model::LockfileEntry;
 use crate::registry::Registry;
@@ -16,7 +17,7 @@ use crate::registry::Registry;
 const MAX_DEPTH: usize = 8;
 
 /// Directories that hold other people's lockfiles, or none of ours.
-const SKIPPED: [&str; 4] = ["node_modules", "target", ".git", ".venv"];
+const SKIPPED: [&str; 5] = ["node_modules", "target", ".git", ".venv", "vendor"];
 
 /// A lockfile and the registry it locks packages from.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,6 +32,7 @@ fn registry_of(file_name: &str) -> Option<Registry> {
         "Cargo.lock" => Some(Registry::Cargo),
         "package-lock.json" | "pnpm-lock.yaml" | "yarn.lock" => Some(Registry::Npm),
         "uv.lock" | "pylock.toml" | "requirements.txt" => Some(Registry::Pypi),
+        "go.sum" | "go.mod" => Some(Registry::Go),
         name if ![name.starts_with("pylock."), name.ends_with(".toml")].contains(&false) => {
             Some(Registry::Pypi)
         }
@@ -65,7 +67,7 @@ pub fn discover(roots: &[PathBuf]) -> Result<Vec<Found>, String> {
             let name = root.file_name().and_then(|n| n.to_str()).unwrap_or("");
             let registry = registry_of(name).ok_or_else(|| {
                 format!(
-                    "{}: not a lockfile (expected Cargo.lock, package-lock.json, pnpm-lock.yaml, yarn.lock, uv.lock, pylock.toml or requirements.txt)",
+                    "{}: not a lockfile (expected Cargo.lock, package-lock.json, pnpm-lock.yaml, yarn.lock, uv.lock, pylock.toml, requirements.txt, go.sum or go.mod)",
                     root.display()
                 )
             })?;
@@ -107,6 +109,38 @@ pub fn discover(roots: &[PathBuf]) -> Result<Vec<Found>, String> {
     Ok(found)
 }
 
+/// What the lockfiles found leave out of the audit, as findings that don't
+/// fail: a Go project with a `vendor/modules.txt` builds from the sources
+/// in that directory, which sluis doesn't read.
+#[mvl::partial]
+pub fn notes(found: &[Found]) -> Vec<super::Finding> {
+    let mut out = Vec::new();
+    for lockfile in found.iter().filter(|f| f.registry == Registry::Go) {
+        let vendored = lockfile
+            .path
+            .parent()
+            .is_some_and(|dir| dir.join("vendor").join("modules.txt").is_file());
+        if vendored {
+            out.push(super::Finding {
+                rule: "not-checked",
+                registry: Registry::Go,
+                name: "vendor/".to_string(),
+                version: "*".to_string(),
+                fails: false,
+                detail: format!(
+                    "{} builds from vendor/, whose sources this audit doesn't read",
+                    lockfile
+                        .path
+                        .parent()
+                        .map_or_else(|| ".".to_string(), |d| d.display().to_string())
+                ),
+                advice: "the modules in go.sum are audited as locked; check what is vendored when it changes".to_string(),
+            });
+        }
+    }
+    out
+}
+
 /// Every package the lockfiles lock, tagged with its registry. A lockfile
 /// that can't be read or parsed is an error naming it.
 #[mvl::partial]
@@ -128,11 +162,8 @@ pub fn read(found: &[Found]) -> Result<Vec<(Registry, LockfileEntry)>, String> {
             (Registry::Pypi, "uv.lock") => uv_lock(&text),
             (Registry::Pypi, "requirements.txt") => requirements_txt(&text),
             (Registry::Pypi, _) => pylock_toml(&text),
-            // Discovery finds no `go.sum` yet: E6-S6.
-            (Registry::Go, _) => Err(crate::lockfile::LockError::Syntax {
-                line: 0,
-                what: "go.sum isn't audited yet",
-            }),
+            (Registry::Go, "go.mod") => go_mod(&text),
+            (Registry::Go, _) => go_sum(&text),
         }
         .map_err(|e| describe(&lockfile.path, format!("{e:?}")))?;
         locked.extend(entries.into_iter().map(|e| (lockfile.registry, e)));

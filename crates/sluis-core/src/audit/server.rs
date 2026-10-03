@@ -102,7 +102,12 @@ pub fn check(
     for ((registry, name), mut versions) in asked {
         versions.sort();
         versions.dedup();
-        let encoded = name.replacen('/', "%2f", 1);
+        // npm's scope has one slash; a Go module path has several.
+        let encoded = if registry == Registry::Go.name() {
+            name.replace('/', "%2f")
+        } else {
+            name.replacen('/', "%2f", 1)
+        };
         let path = format!(
             "{STATE_PATH}{registry}/{encoded}?versions={}",
             versions.join(",")
@@ -131,8 +136,8 @@ pub fn check(
             entry.version.clone(),
         );
         let state = states.get(&key);
-        if *registry == Registry::Pypi {
-            findings.extend(pypi_findings(entry, state, &snapshot));
+        if [Registry::Pypi, Registry::Go].contains(registry) {
+            findings.extend(file_findings(*registry, entry, state, &snapshot));
             continue;
         }
         let field = |name: &str| {
@@ -201,19 +206,22 @@ pub fn check(
     Ok(findings)
 }
 
-/// The findings for one locked PyPI version. The server has a record per
+/// The findings for one locked version that has several files: a PyPI
+/// version, or a Go module's zip and `go.mod`. The server has a record per
 /// file it fetched; the lock pins files by hash, so the files that count are
-/// the ones whose hash it pins (all, if it pins none). `.metadata` files
-/// show the version was resolved through the server but are never pinned.
+/// the ones whose hash it pins (all, if it pins none). PyPI's `.metadata`
+/// files show the version was resolved through the server but are never
+/// pinned.
 #[mvl::total]
-fn pypi_findings(
+fn file_findings(
+    registry: Registry,
     entry: &LockfileEntry,
     state: Option<&Value>,
     snapshot: &Snapshot,
 ) -> Vec<Finding> {
     let finding = |rule: &'static str, detail: String, advice: &str| Finding {
         rule,
-        registry: Registry::Pypi,
+        registry,
         name: entry.name.clone(),
         version: entry.version.clone(),
         fails: true,
@@ -234,12 +242,40 @@ fn pypi_findings(
         return vec![finding(
             "unknown",
             "not known to the sluis server: it was never resolved through it".to_string(),
-            "resolve it through sluis (`sluis setup`, then `uv sync` or `pip install`), so the gate checks it before it is locked",
+            if registry == Registry::Go {
+                "resolve it through sluis (`sluis setup`, then `go mod download` or `go build`), so the gate checks it before it is locked"
+            } else {
+                "resolve it through sluis (`sluis setup`, then `uv sync` or `pip install`), so the gate checks it before it is locked"
+            },
         )];
     }
     let (metadata, dists): (Vec<&Value>, Vec<&Value>) = files
         .into_iter()
         .partition(|f| text(f, "purl").ends_with(".metadata"));
+    // A Go module's two files each have their own hash: the one the lock
+    // pins for the zip must be the zip's, and the one for the `go.mod` the
+    // `go.mod`'s, whatever the other says.
+    if registry == Registry::Go {
+        for locked in &entry.hashes {
+            let described = locked.describe();
+            let suffix = if described.ends_with(" go.mod") {
+                ".mod"
+            } else {
+                ".zip"
+            };
+            let released = dists.iter().find(|f| text(f, "purl").ends_with(suffix));
+            if let Some(file) = released.filter(|f| text(f, "native") != described) {
+                return vec![finding(
+                    "hash",
+                    format!(
+                        "locked as {described}, but the server released {}",
+                        text(file, "native")
+                    ),
+                    "the lockfile doesn't describe the bytes sluis serves: resolve it again through sluis",
+                )];
+            }
+        }
+    }
     let pinned: Vec<&Value> = if entry.hashes.is_empty() {
         dists.clone()
     } else {

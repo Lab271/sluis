@@ -12,6 +12,7 @@ use crate::references::{ArtifactKey, artifact_key};
 use crate::registry::{Registry, npm};
 
 pub use crate::registry::cargo::cargo_lock;
+pub use crate::registry::go::lock::{go_mod, go_sum};
 pub use crate::registry::npm::package_lock;
 pub use crate::registry::npm::pnpm::pnpm_lock;
 pub use crate::registry::npm::yarn::yarn_lock;

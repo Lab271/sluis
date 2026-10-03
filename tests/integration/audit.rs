@@ -502,6 +502,8 @@ fn direct(server: &UpstreamServer) -> Origin {
         cargo: Endpoint::plain("127.0.0.1", server.port()),
         npm: Endpoint::plain("127.0.0.1", server.port()),
         pypi: Endpoint::plain("127.0.0.1", server.port()),
+        go: Endpoint::plain("127.0.0.1", server.port()),
+        sumdb_key: None,
     }
 }
 
@@ -692,6 +694,8 @@ fn each_package_is_fetched_once_and_a_failure_fails_the_audit() {
         cargo: Endpoint::plain("127.0.0.1", port),
         npm: Endpoint::plain("127.0.0.1", port),
         pypi: Endpoint::plain("127.0.0.1", port),
+        go: Endpoint::plain("127.0.0.1", port),
+        sumdb_key: None,
     };
     let unreachable = metadata::check(&down, &locked, &Policy::default(), now());
     assert!(
@@ -796,6 +800,8 @@ impl Stand {
                 &format!("npm={registries}"),
                 "--upstream",
                 &format!("pypi={registries}"),
+                "--upstream",
+                &format!("go={registries}"),
             ])
             .args(args)
             .output()
@@ -975,7 +981,7 @@ fn an_audit_that_could_not_run_is_exit_code_two() {
     assert_eq!(none.status.code(), Some(2));
     assert!(
         stderr(&none)
-            .contains("no Cargo.lock, package-lock.json, pnpm-lock.yaml, yarn.lock, uv.lock, pylock.toml or hash-pinned requirements.txt under"),
+            .contains("no Cargo.lock, package-lock.json, pnpm-lock.yaml, yarn.lock, uv.lock, pylock.toml, go.sum or hash-pinned requirements.txt under"),
         "{}",
         stderr(&none)
     );
@@ -1397,4 +1403,178 @@ fn a_python_lock_pinning_a_package_with_a_malware_advisory_fails() {
     let text = stdout(&out);
     assert!(text.contains("MAL-2026-0101"), "{text}");
     assert!(text.contains("malware"), "{text}");
+}
+
+// ---- go.sum and go.mod (E6-S6, #164) ----
+
+const GO_ZIP_H1: &str = "h1:CqRWpUltbk8bA0u7M+XpfUEq7qKY0sqUZ84/3nrp0Ag=";
+const GO_MOD_H1: &str = "h1:1PQX3PQCTSLmC0Te0lhrf6lEdhjhPdh+cAdXyv/CpD0=";
+
+fn go_sum(zip: &str, gomod: &str) -> String {
+    format!("example.com/m v1.0.0 {zip}\nexample.com/m v1.0.0/go.mod {gomod}\n")
+}
+
+/// `sluis audit --standalone` on a project with this `go.sum` (and `go.mod`),
+/// against a test checksum database that holds `example.com/m` v1.0.0.
+fn go_audit(tag: &str, files: &[(&str, String)], extra: &[&str]) -> (Output, Stand) {
+    let stand = Stand::new();
+    let log = crate::go::module_log("example.com/m", "v1.0.0");
+    crate::go::serve_module(&stand.registries, &log, "example.com/m", "v1.0.0");
+    let project = project(tag, files);
+    let mut args = vec!["--sumdb-key".to_string(), log.vkey()];
+    args.extend(extra.iter().map(|a| a.to_string()));
+    args.push(dir(&project).to_string());
+    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    let out = stand.audit(&refs);
+    (out, stand)
+}
+
+#[test]
+fn a_go_sum_that_matches_the_checksum_database_passes() {
+    let (out, _stand) = go_audit("go-ok", &[("go.sum", go_sum(GO_ZIP_H1, GO_MOD_H1))], &[]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}{}",
+        stdout(&out),
+        stderr(&out)
+    );
+    assert!(stdout(&out).contains("1 packages"), "{}", stdout(&out));
+}
+
+#[test]
+fn a_go_sum_hash_that_differs_from_the_checksum_database_fails() {
+    let other = "h1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+    for (tag, zip, gomod) in [("go-zip", other, GO_MOD_H1), ("go-mod", GO_ZIP_H1, other)] {
+        let (out, _stand) = go_audit(tag, &[("go.sum", go_sum(zip, gomod))], &[]);
+        assert_eq!(
+            out.status.code(),
+            Some(1),
+            "{tag}: {}{}",
+            stdout(&out),
+            stderr(&out)
+        );
+        assert!(stdout(&out).contains("hash:"), "{tag}: {}", stdout(&out));
+        assert!(
+            stdout(&out).contains("example.com/m"),
+            "{tag}: {}",
+            stdout(&out)
+        );
+    }
+}
+
+#[test]
+fn a_go_sum_version_the_database_has_no_record_of_fails() {
+    let stand = Stand::new();
+    let log = crate::go::module_log("example.com/m", "v1.0.0");
+    crate::go::serve_module(&stand.registries, &log, "example.com/m", "v1.0.0");
+    let project = project(
+        "go-unknown",
+        &[(
+            "go.sum",
+            "example.com/m v9.9.9 h1:CqRWpUltbk8bA0u7M+XpfUEq7qKY0sqUZ84/3nrp0Ag=\n".to_string(),
+        )],
+    );
+    let out = stand.audit(&["--sumdb-key", &log.vkey(), dir(&project)]);
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "{}{}",
+        stdout(&out),
+        stderr(&out)
+    );
+    assert!(stdout(&out).contains("never seen"), "{}", stdout(&out));
+}
+
+#[test]
+fn a_forged_checksum_database_answer_stops_the_audit() {
+    let stand = Stand::new();
+    let log = crate::go::module_log("example.com/m", "v1.0.0");
+    crate::go::serve_module(&stand.registries, &log, "example.com/m", "v1.0.0");
+    let project = project("go-forged", &[("go.sum", go_sum(GO_ZIP_H1, GO_MOD_H1))]);
+    // The audit trusts another key than the one that signed.
+    let other = crate::sumdb_log::Log::signed_with(log.records.clone(), 9);
+    let out = stand.audit(&["--sumdb-key", &other.vkey(), dir(&project)]);
+    assert_eq!(
+        out.status.code(),
+        Some(2),
+        "{}{}",
+        stdout(&out),
+        stderr(&out)
+    );
+    assert!(stderr(&out).contains("isn't signed"), "{}", stderr(&out));
+}
+
+#[test]
+fn a_replace_to_a_local_path_or_another_module_is_flagged_unless_allowed() {
+    let gomod = "module example.test/app\n\ngo 1.20\n\nrequire example.com/m v1.0.0\n\nreplace example.com/m => ../m\n\nreplace (\n\texample.com/n v1.2.0 => github.com/fork/n v1.2.1 // a fork\n)\n";
+    let files = [
+        ("go.sum", go_sum(GO_ZIP_H1, GO_MOD_H1)),
+        ("go.mod", gomod.to_string()),
+    ];
+    let (out, _stand) = go_audit("go-replace", &files, &[]);
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "{}{}",
+        stdout(&out),
+        stderr(&out)
+    );
+    let said = stdout(&out);
+    assert!(said.contains("replaced by a local path, ../m"), "{said}");
+    assert!(
+        said.contains("replaced by another module, github.com/fork/n v1.2.1"),
+        "{said}"
+    );
+
+    let policy = project(
+        "go-replace-policy",
+        &[(
+            "policy.toml",
+            "delay_days = 0\n\n[[allow_source]]\nname = \"example.com/m\"\nsource = \"replaced by a local path, ../m\"\nreason = \"developed next door\"\n\n[[allow_source]]\nname = \"example.com/n\"\nsource = \"replaced by another module, github.com/fork/n v1.2.1\"\nreason = \"our fork\"\n".to_string(),
+        )],
+    );
+    let policy_file = policy.join("policy.toml");
+    let (out, _stand) = go_audit(
+        "go-replace-allowed",
+        &files,
+        &["--policy", policy_file.to_str().expect("utf-8")],
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}{}",
+        stdout(&out),
+        stderr(&out)
+    );
+}
+
+#[test]
+fn a_vendor_directory_is_noted_and_its_lockfiles_are_not_audited() {
+    let project = project("go-vendor", &[("go.sum", go_sum(GO_ZIP_H1, GO_MOD_H1))]);
+    let vendor = project.join("vendor/example.com/m");
+    std::fs::create_dir_all(&vendor).expect("vendor");
+    std::fs::write(
+        project.join("vendor/modules.txt"),
+        "# example.com/m v1.0.0\n",
+    )
+    .expect("modules.txt");
+    // A vendored dependency's own go.sum names a version nobody can know.
+    std::fs::write(
+        vendor.join("go.sum"),
+        "example.com/zzz v1.0.0 h1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\n",
+    )
+    .expect("go.sum");
+    let stand = Stand::new();
+    let log = crate::go::module_log("example.com/m", "v1.0.0");
+    crate::go::serve_module(&stand.registries, &log, "example.com/m", "v1.0.0");
+    let out = stand.audit(&["--sumdb-key", &log.vkey(), dir(&project)]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}{}",
+        stdout(&out),
+        stderr(&out)
+    );
+    assert!(stdout(&out).contains("vendor"), "noted: {}", stdout(&out));
 }
