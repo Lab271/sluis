@@ -3,8 +3,9 @@
 //! (spec 001, Req 6): it holds no TLS client and no registry address.
 
 use super::layers::{
-    exit_when_stdin_closes, fail, listen, load_config, local, local_user, open_follower, open_log,
-    open_token, references_path, serve_layer3, spawn_snapshot_follower, spawn_uplink,
+    describe_places, exit_when_stdin_closes, fail, listen, load_config, local, local_user,
+    open_follower, open_log, open_token, references_path, serve_layer3, spawn_snapshot_follower,
+    spawn_uplink,
 };
 use sluis_core::downstream::Downstream;
 use sluis_core::guard::Guard;
@@ -208,16 +209,25 @@ fn start(options: &Options) -> Result<(), String> {
         let path = references_path()?;
         let references =
             References::load(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        for line in describe_places() {
+            println!("{line}");
+        }
         println!(
-            "  layers: 3 on :{port} (offline: no server contacted, {} lockfile references from {})",
+            "  proxy:    http://127.0.0.1:{port} (layer 3, offline: no server contacted, {} lockfile references from {})",
             references.entries().len(),
             path.display()
         );
         downstream = downstream.offline(references);
     } else {
+        for line in describe_places() {
+            println!("{line}");
+        }
         println!(
-            "  layers: 3 on :{port}, server http://{}:{}, control http://{}:{}",
+            "  server:   http://{}:{} (its gate), control http://{}:{}",
             options.server.host, options.server.port, options.control.host, options.control.port
+        );
+        println!(
+            "  proxy:    http://127.0.0.1:{port} (layer 3: package managers, set up by sluis setup)"
         );
         spawn_snapshot_follower(
             follower,

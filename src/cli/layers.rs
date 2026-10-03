@@ -322,13 +322,45 @@ pub fn describe_policy(policy: &sluis_core::policy::watch::Watched) -> String {
     let (current, _) = policy.current();
     let source = match policy.path() {
         Some(path) if path.exists() => path.display().to_string(),
-        _ => "the defaults".to_string(),
+        Some(path) => format!("{} (absent: the defaults)", path.display()),
+        None => "the defaults".to_string(),
     };
     format!(
-        "  policy: {source} (delay {} days, {} exclusions)",
+        "  policy:   {source}, delay {} days, {} exclusions",
         current.delay_days,
         current.exclusions.len()
     )
+}
+
+/// The startup banner's lines for where this process keeps things: the
+/// configuration, and the XDG directories everything else lives in (there is
+/// no `--config`; only the policy has a flag, `--policy`).
+#[mvl::partial]
+#[mvl::effect(Fs, Env)]
+pub fn describe_places() -> Vec<String> {
+    let shown = |dir: Option<PathBuf>| {
+        dir.map_or_else(|| "(no $HOME)".to_string(), |d| d.display().to_string())
+    };
+    let config = dirs::config_dir().map(|d| d.join("server.toml"));
+    let config_note = match &config {
+        Some(path) if path.exists() => "",
+        _ => " (absent: the defaults)",
+    };
+    vec![
+        format!("  config:   {}{config_note}", shown(config)),
+        format!(
+            "  data:     {} (the server's mirror, records and keys; the token)",
+            shown(dirs::data_dir())
+        ),
+        format!(
+            "  cache:    {} (the proxy's verified store; OSV advisory data)",
+            shown(dirs::store_dir())
+        ),
+        format!(
+            "  state:    {} (logs in log/, lockfile references, the Go index)",
+            shown(dirs::state_dir())
+        ),
+    ]
 }
 
 /// The server's configuration (`server.toml`, every key optional).

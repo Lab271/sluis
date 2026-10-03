@@ -4,9 +4,9 @@
 //! over loopback until E8.
 
 use super::layers::{
-    describe_policy, exit_when_stdin_closes, fail, listen, load_config, load_policy, local,
-    open_advisories, open_log, open_token, spawn_control_plane, spawn_layers_1_and_2,
-    spawn_osv_refresh, spawn_reverify, warn_plaintext,
+    describe_places, describe_policy, exit_when_stdin_closes, fail, listen, load_config,
+    load_policy, local, open_advisories, open_log, open_token, spawn_control_plane,
+    spawn_layers_1_and_2, spawn_osv_refresh, spawn_reverify, warn_plaintext,
 };
 use sluis_core::control::ControlPlane;
 use sluis_core::dirs;
@@ -242,14 +242,21 @@ fn start(options: &Options) -> Result<(), String> {
         );
     }
     println!("{}", describe_policy(&policy));
-    // Before the server line: tests wait for that one, and read this one too.
+    for line in describe_places() {
+        println!("{line}");
+    }
+    // The gate's line comes last: tests wait for it, and read these too.
     println!(
-        "  control: on http://{}:{}",
+        "  control:  http://{}:{} (management: reload, uploads from proxies)",
         control_addr.host, control_addr.port
     );
     println!(
-        "  server: 2 on http://{}:{}, 1 on :{}",
-        layer2_addr.host, layer2_addr.port, layer1_addr.port
+        "  upstream: {}:{} (layer 1, internal: only the gate talks to it)",
+        layer1_addr.host, layer1_addr.port
+    );
+    println!(
+        "  gate:     http://{}:{} (layer 2: point sluis proxy and sluis audit --server here)",
+        layer2_addr.host, layer2_addr.port
     );
     let book = spawn_layers_1_and_2(
         upstream,

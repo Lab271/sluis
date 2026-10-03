@@ -12212,7 +12212,7 @@
   {
     "id": "cli_dev_start_c0f1b944_2",
     "file": "src/cli/dev.rs",
-    "line": 225,
+    "line": 240,
     "decision": "options.offline",
     "conditions": 1,
     "vectors_required": 2,
@@ -12222,7 +12222,7 @@
   {
     "id": "cli_dev_start_c0f1b944_3",
     "file": "src/cli/dev.rs",
-    "line": 236,
+    "line": 251,
     "decision": "options.offline",
     "conditions": 1,
     "vectors_required": 2,
@@ -12370,14 +12370,14 @@
     "wildcard_risk": false
   },
   {
-    "id": "cli_layers_describe_policy_361061b5",
+    "id": "cli_layers_describe_policy_18074b4f",
     "file": "src/cli/layers.rs",
     "line": 323,
-    "decision": "match policy.path() {\n        Some(path) if path.exists() => path.display().to_string(),\n        _ => \"the defaults\".to_string(),\n    }",
+    "decision": "match policy.path() {\n        Some(path) if path.exists() => path.display().to_string(),\n        Some(path) => format!(\"{} (absent: the defaults)\", path.display()),\n        None => \"the defaults\".to_string(),\n    }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
-    "wildcard_risk": true
+    "wildcard_risk": false
   },
   {
     "id": "cli_layers_describe_policy_5062c324",
@@ -12390,9 +12390,29 @@
     "wildcard_risk": false
   },
   {
+    "id": "cli_layers_describe_places_9b0cd4ba",
+    "file": "src/cli/layers.rs",
+    "line": 345,
+    "decision": "match &config {\n        Some(path) if path.exists() => \"\",\n        _ => \" (absent: the defaults)\",\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": true
+  },
+  {
+    "id": "cli_layers_describe_places_5062c324",
+    "file": "src/cli/layers.rs",
+    "line": 346,
+    "decision": "path.exists()",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
     "id": "cli_layers_spawn_osv_refresh_746a3ccd",
     "file": "src/cli/layers.rs",
-    "line": 369,
+    "line": 401,
     "decision": "config.osv_refresh_secs == 0",
     "conditions": 1,
     "vectors_required": 2,
@@ -12402,7 +12422,7 @@
   {
     "id": "cli_layers_spawn_osv_refresh_d6e652c0",
     "file": "src/cli/layers.rs",
-    "line": 379,
+    "line": 411,
     "decision": "current",
     "conditions": 1,
     "vectors_required": 2,
@@ -12412,7 +12432,7 @@
   {
     "id": "cli_layers_spawn_osv_refresh_14cff97d",
     "file": "src/cli/layers.rs",
-    "line": 382,
+    "line": 414,
     "decision": "match db::update(advisories.root(), registry, &bulk_endpoint()) {\n                    Ok(report) => {\n                        println!(\n                            \"ADVISORIES: {} updated, {} advisories\",\n                            registry.name(),\n                            report.advisories\n                        );\n                        let scope: Option<Vec<(Registry, String)>> = report\n                            .changed\n                            .map(|names| names.into_iter().map(|n| (registry, n)).collect());\n                        rescan(&book, &advisories, &policy.in_force(), scope.as_deref());\n                    }\n                    Err(e) => println!(\n                        \"ADVISORIES: {} could not be updated ({e:?}); the data in force stays\",\n                        registry.name()\n                    ),\n                }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12422,7 +12442,7 @@
   {
     "id": "cli_layers_rescan_d37ba642",
     "file": "src/cli/layers.rs",
-    "line": 415,
+    "line": 447,
     "decision": "match sluis_core::rescan::run(\n        book,\n        advisories,\n        policy,\n        scope,\n        sluis_core::clock::now_unix(),\n    ) {\n        Ok(report) => {\n            for (purl, reason) in &report.recalled {\n                println!(\"RECALLED: {purl}: {reason}\");\n            }\n            for purl in &report.lifted {\n                println!(\"RELEASED AGAIN: {purl}: its advisory no longer applies\");\n            }\n            for (purl, why) in &report.unchecked {\n                println!(\"RESCAN: {purl} couldn't be checked: {why}\");\n            }\n            println!(\n                \"RESCAN: {} artifacts checked, {} recalled, {} released again\",\n                report.checked,\n                report.recalled.len(),\n                report.lifted.len()\n            );\n            Some(report)\n        }\n        Err(e) => {\n            println!(\"RESCAN FAILED: {e}\");\n            None\n        }\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12432,7 +12452,7 @@
   {
     "id": "cli_layers_spawn_reverify_4bcf4b8f",
     "file": "src/cli/layers.rs",
-    "line": 456,
+    "line": 488,
     "decision": "config.verify_interval_secs == 0",
     "conditions": 1,
     "vectors_required": 2,
@@ -12442,7 +12462,7 @@
   {
     "id": "cli_layers_spawn_reverify_b1889eb5",
     "file": "src/cli/layers.rs",
-    "line": 462,
+    "line": 494,
     "decision": "match sluis_core::reverify::run(&book, config.verify_rate_bytes_per_sec) {\n                Ok(report) => {\n                    for (purl, reason) in &report.failed {\n                        println!(\"INTEGRITY INCIDENT: {purl}: {reason}\");\n                    }\n                    println!(\n                        \"RE-VERIFICATION: {} artifacts checked, {} failed\",\n                        report.checked,\n                        report.failed.len()\n                    );\n                }\n                Err(e) => println!(\"RE-VERIFICATION FAILED: {e}\"),\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12452,7 +12472,7 @@
   {
     "id": "cli_layers_spawn_snapshot_follower_7f53f744",
     "file": "src/cli/layers.rs",
-    "line": 536,
+    "line": 568,
     "decision": "match follow_once(&follower, &gate, &token) {\n                Ok(Some(snapshot)) => {\n                    println!(\n                        \"SNAPSHOT: sequence {} ({} withdrawn)\",\n                        snapshot.sequence,\n                        snapshot.withdrawn.len()\n                    );\n                    for line in retro_check(&snapshot) {\n                        if reported.insert(line.clone()) {\n                            println!(\"RETRO-CHECK: {line}\");\n                        }\n                    }\n                    complaint = None;\n                }\n                Ok(None) => complaint = None,\n                Err(why) => {\n                    if complaint.as_ref() != Some(&why) {\n                        println!(\"SNAPSHOT: {why}\");\n                        complaint = Some(why);\n                    }\n                }\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12462,7 +12482,7 @@
   {
     "id": "cli_layers_spawn_snapshot_follower_7864b518",
     "file": "src/cli/layers.rs",
-    "line": 544,
+    "line": 576,
     "decision": "reported.insert(line.clone())",
     "conditions": 1,
     "vectors_required": 2,
@@ -12472,7 +12492,7 @@
   {
     "id": "cli_layers_spawn_snapshot_follower_6297b501",
     "file": "src/cli/layers.rs",
-    "line": 552,
+    "line": 584,
     "decision": "complaint.as_ref() != Some(&why)",
     "conditions": 1,
     "vectors_required": 2,
@@ -12482,7 +12502,7 @@
   {
     "id": "cli_layers_follow_once_e97a87cd",
     "file": "src/cli/layers.rs",
-    "line": 590,
+    "line": 622,
     "decision": "follower.key().is_none()",
     "conditions": 1,
     "vectors_required": 2,
@@ -12492,7 +12512,7 @@
   {
     "id": "cli_layers_follow_once_bc1b4cfc",
     "file": "src/cli/layers.rs",
-    "line": 592,
+    "line": 624,
     "decision": "key.status != 200",
     "conditions": 1,
     "vectors_required": 2,
@@ -12502,7 +12522,7 @@
   {
     "id": "cli_layers_follow_once_5259d76e",
     "file": "src/cli/layers.rs",
-    "line": 607,
+    "line": 639,
     "decision": "match response.status {\n        304 => {\n            follower.confirm();\n            Ok(None)\n        }\n        200 => match follower.accept(&String::from_utf8_lossy(&response.body)) {\n            Ok(Accepted::Newer(snapshot)) => Ok(Some(snapshot)),\n            Ok(Accepted::Same) => Ok(None),\n            Err(e) => Err(format!(\"REJECTED, the snapshot held stays in force: {e:?}\")),\n        },\n        other => Err(format!(\"the server answered {other} for the snapshot\")),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12512,7 +12532,7 @@
   {
     "id": "cli_layers_follow_once_9aa87af0",
     "file": "src/cli/layers.rs",
-    "line": 612,
+    "line": 644,
     "decision": "match follower.accept(&String::from_utf8_lossy(&response.body)) {\n            Ok(Accepted::Newer(snapshot)) => Ok(Some(snapshot)),\n            Ok(Accepted::Same) => Ok(None),\n            Err(e) => Err(format!(\"REJECTED, the snapshot held stays in force: {e:?}\")),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12522,7 +12542,7 @@
   {
     "id": "cli_layers_spawn_uplink_db04bc95",
     "file": "src/cli/layers.rs",
-    "line": 674,
+    "line": 706,
     "decision": "match result {\n                Ok(_) => {\n                    wait = interval;\n                    complained = false;\n                }\n                Err(e) => {\n                    if !complained {\n                        println!(\"AUDIT LOG UPLOAD: {e:?}; will keep trying from where it stopped\");\n                        complained = true;\n                    }\n                    wait = wait\n                        .saturating_mul(2)\n                        .min(std::time::Duration::from_secs(5));\n                }\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12532,7 +12552,7 @@
   {
     "id": "cli_layers_spawn_uplink_f45ccc61",
     "file": "src/cli/layers.rs",
-    "line": 680,
+    "line": 712,
     "decision": "!complained",
     "conditions": 1,
     "vectors_required": 2,
@@ -12802,7 +12822,7 @@
   {
     "id": "cli_proxy_parse_server_c3dac83d",
     "file": "src/cli/proxy.rs",
-    "line": 47,
+    "line": 48,
     "decision": "origin.tls",
     "conditions": 1,
     "vectors_required": 2,
@@ -12812,7 +12832,7 @@
   {
     "id": "cli_proxy_parse_server_f31d43f2",
     "file": "src/cli/proxy.rs",
-    "line": 53,
+    "line": 54,
     "decision": "!matches!(origin.host.as_str(), \"127.0.0.1\" | \"localhost\" | \"::1\")",
     "conditions": 1,
     "vectors_required": 2,
@@ -12822,7 +12842,7 @@
   {
     "id": "cli_proxy_parse_options_32dc17f8",
     "file": "src/cli/proxy.rs",
-    "line": 77,
+    "line": 78,
     "decision": "match awaiting.take() {\n            Some(\"--port\") => port = arg.parse().map_err(|_| format!(\"invalid port: {arg}\"))?,\n            Some(\"--server\") => server = Some(parse_server(\"--server\", arg)?),\n            Some(\"--control\") => control = Some(parse_server(\"--control\", arg)?),\n            Some(\"--snapshot-interval-ms\") => {\n                let millis: u64 = arg\n                    .parse()\n                    .map_err(|_| format!(\"invalid --snapshot-interval-ms: {arg}\"))?;\n                snapshot_interval = Duration::from_millis(millis.max(10));\n            }\n            Some(\"--snapshot-max-age-secs\") => {\n                snapshot_max_age = arg\n                    .parse()\n                    .map_err(|_| format!(\"invalid --snapshot-max-age-secs: {arg}\"))?;\n            }\n            Some(\"--server-key\") => {\n                let valid = [arg.len() == 64, arg.chars().all(|c| c.is_ascii_hexdigit())];\n                if valid.contains(&false) {\n                    return Err(format!(\n                        \"--server-key takes the server's public key in hex: {arg}\"\n                    ));\n                }\n                server_key = Some(arg.to_ascii_lowercase());\n            }\n            Some(_) => {\n                let millis: u64 = arg\n                    .parse()\n                    .map_err(|_| format!(\"invalid --upload-interval-ms: {arg}\"))?;\n                upload_interval = Duration::from_millis(millis.max(10));\n            }\n            None => match arg.as_str() {\n                flag @ (\"--port\"\n                | \"--server\"\n                | \"--control\"\n                | \"--upload-interval-ms\"\n                | \"--snapshot-interval-ms\"\n                | \"--snapshot-max-age-secs\"\n                | \"--server-key\") => {\n                    awaiting = Some(flag);\n                }\n                \"--offline\" => offline = true,\n                other => return Err(format!(\"unknown argument for proxy: {other}\")),\n            },\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12832,7 +12852,7 @@
   {
     "id": "cli_proxy_parse_options_92da1f75",
     "file": "src/cli/proxy.rs",
-    "line": 94,
+    "line": 95,
     "decision": "valid.contains(&false)",
     "conditions": 1,
     "vectors_required": 2,
@@ -12842,7 +12862,7 @@
   {
     "id": "cli_proxy_parse_options_973e3298",
     "file": "src/cli/proxy.rs",
-    "line": 107,
+    "line": 108,
     "decision": "match arg.as_str() {\n                flag @ (\"--port\"\n                | \"--server\"\n                | \"--control\"\n                | \"--upload-interval-ms\"\n                | \"--snapshot-interval-ms\"\n                | \"--snapshot-max-age-secs\"\n                | \"--server-key\") => {\n                    awaiting = Some(flag);\n                }\n                \"--offline\" => offline = true,\n                other => return Err(format!(\"unknown argument for proxy: {other}\")),\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12852,7 +12872,7 @@
   {
     "id": "cli_proxy_parse_options_f2470780",
     "file": "src/cli/proxy.rs",
-    "line": 122,
+    "line": 123,
     "decision": "let Some(flag) = awaiting",
     "conditions": 1,
     "vectors_required": 2,
@@ -12862,7 +12882,7 @@
   {
     "id": "cli_proxy_parse_options_4d6d64c0",
     "file": "src/cli/proxy.rs",
-    "line": 125,
+    "line": 126,
     "decision": "match (server, offline) {\n        (Some(server), _) => server,\n        // Offline never contacts the server, so none is needed.\n        (None, true) => LayerAddr {\n            host: \"127.0.0.1\".to_string(),\n            port: 0,\n        },\n        (None, false) => return Err(\"--server URL is required (or --offline)\".to_string()),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12872,7 +12892,7 @@
   {
     "id": "cli_proxy_command_54dfe99d",
     "file": "src/cli/proxy.rs",
-    "line": 158,
+    "line": 159,
     "decision": "match parse_options(args) {\n        Ok(o) => o,\n        Err(e) => return fail(&mut stderr, \"sluis proxy\", &e, 2),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12882,7 +12902,7 @@
   {
     "id": "cli_proxy_command_f4d48e15",
     "file": "src/cli/proxy.rs",
-    "line": 162,
+    "line": 163,
     "decision": "match start(&options) {\n        Ok(()) => 0,\n        Err(e) => fail(&mut stderr, \"sluis proxy\", &e, 1),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12892,7 +12912,7 @@
   {
     "id": "cli_proxy_start_c0f1b944",
     "file": "src/cli/proxy.rs",
-    "line": 207,
+    "line": 208,
     "decision": "options.offline",
     "conditions": 1,
     "vectors_required": 2,
@@ -12902,7 +12922,7 @@
   {
     "id": "cli_proxy_start_c0f1b944_2",
     "file": "src/cli/proxy.rs",
-    "line": 230,
+    "line": 240,
     "decision": "options.offline",
     "conditions": 1,
     "vectors_required": 2,

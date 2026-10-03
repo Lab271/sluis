@@ -16,6 +16,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   is the commit time, which an author can backdate, so the delay rule needs
   index.golang.org's first-seen time; that choice goes to an ADR before E6.
 
+## [0.19.0] - 2026-10-03
+
+### Changed
+
+- The startup banners of `sluis server`, `sluis proxy` and `sluis dev` say
+  what each port is for (`gate`, `upstream`, `control`, `proxy`, with its layer
+  and who talks to it) and where the process keeps things: the configuration
+  file, the policy file (also when absent), and the XDG data, cache and state
+  directories. There is still no `--config`; only the policy has a flag.
+
 ## [0.18.0] - 2026-10-03
 
 ### Added
