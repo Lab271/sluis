@@ -337,19 +337,21 @@ impl Spawned {
     }
 }
 
-/// The port after `marker` in a startup line: `  layers: 3 on :P…` for
-/// layer 3, `  server: 2 on http://127.0.0.1:P…` for a server's gate.
-fn announced_port(line: &str, marker: &str) -> Option<u16> {
+/// The port in a startup line that starts with `label`: `  proxy:    http://127.0.0.1:P …`
+/// for layer 3, `  gate:     http://127.0.0.1:P …` for a server's gate.
+pub(crate) fn announced_port(line: &str, label: &str) -> Option<u16> {
     line.trim_start()
-        .strip_prefix(marker)?
+        .strip_prefix(label)?
+        .split_once("127.0.0.1:")?
+        .1
         .split(|c: char| !c.is_ascii_digit())
         .next()?
         .parse()
         .ok()
 }
 
-const LAYER3_MARKER: &str = "layers: 3 on :";
-const SERVER_MARKER: &str = "server: 2 on http://127.0.0.1:";
+const LAYER3_MARKER: &str = "proxy:";
+const SERVER_MARKER: &str = "gate:";
 
 /// One spawned process: its stdout goes to `log` (and the first line with
 /// `marker` sends its port), its stderr is kept for a failure message.
@@ -687,6 +689,6 @@ pub(crate) fn control_port(server: &Spawned) -> u16 {
     let lines = server.log.lock().map(|l| l.clone()).unwrap_or_default();
     lines
         .iter()
-        .find_map(|line| announced_port(line, "control: on http://127.0.0.1:"))
+        .find_map(|line| announced_port(line, "control:"))
         .unwrap_or_else(|| unreachable!("no control line in:\n{}", lines.join("\n")))
 }

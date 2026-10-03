@@ -129,7 +129,7 @@ class Stack:
         args = ["server", "--listen", "127.0.0.1:0", "--control", "127.0.0.1:0"]
         for u in upstream:
             args += ["--upstream", u]
-        self.server = Proc(binary, args, server_sb, "server: 2 on http://127.0.0.1:")
+        self.server = Proc(binary, args, server_sb, "gate:     http://127.0.0.1:")
         self.proxy = None
         self.new_proxy(proxy_sb)
 
@@ -139,7 +139,7 @@ class Stack:
         self.proxy_sb = sb
         self.proxy = Proc(self.binary, ["proxy", "--port", "0", "--server",
                                         f"http://127.0.0.1:{self.server.port}", "--control", "http://127.0.0.1:1"],
-                          sb, "layers: 3 on :")
+                          sb, "proxy:    http://127.0.0.1:")
 
     @property
     def port(self):

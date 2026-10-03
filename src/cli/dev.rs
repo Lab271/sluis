@@ -3,10 +3,10 @@
 //! they use across machines; layer 3 listens on `--port` for package managers.
 
 use super::layers::{
-    describe_policy, exit_when_stdin_closes, fail, listen, load_config, load_policy, local,
-    local_user, open_advisories, open_follower, open_log, open_token, references_path,
-    serve_layer3, spawn_layers_1_and_2, spawn_osv_refresh, spawn_reverify, spawn_snapshot_follower,
-    warn_plaintext,
+    describe_places, describe_policy, exit_when_stdin_closes, fail, listen, load_config,
+    load_policy, local, local_user, open_advisories, open_follower, open_log, open_token,
+    references_path, serve_layer3, spawn_layers_1_and_2, spawn_osv_refresh, spawn_reverify,
+    spawn_snapshot_follower, warn_plaintext,
 };
 use sluis_core::dirs;
 use sluis_core::downstream::Downstream;
@@ -181,7 +181,12 @@ fn start(options: &Options) -> Result<(), String> {
     let mut downstream = if options.offline {
         // Offline, layers 2 and 1 aren't started at all: layer 3 never
         // contacts them, so nothing listens that could reach a registry.
-        println!("  layers: 3 on :{} (offline: 2 and 1 not started)", port);
+        for line in describe_places() {
+            println!("{line}");
+        }
+        println!(
+            "  proxy:    http://127.0.0.1:{port} (layer 3, offline: layers 2 and 1 not started)"
+        );
         let unused = LayerAddr {
             host: "127.0.0.1".to_string(),
             port: 0,
@@ -192,13 +197,23 @@ fn start(options: &Options) -> Result<(), String> {
         let layer1_addr = local(&layer1)?;
         let layer2 = listen("127.0.0.1", 0)?;
         let layer2_addr = local(&layer2)?;
-        println!(
-            "  layers: 3 on :{}, 2 on :{}, 1 on :{}",
-            port, layer2_addr.port, layer1_addr.port
-        );
         let policy = load_policy(options.policy.as_deref())?;
         let advisories = open_advisories()?;
         println!("{}", describe_policy(&policy));
+        for line in describe_places() {
+            println!("{line}");
+        }
+        println!(
+            "  upstream: 127.0.0.1:{} (layer 1, internal)",
+            layer1_addr.port
+        );
+        println!(
+            "  gate:     127.0.0.1:{} (layer 2, internal)",
+            layer2_addr.port
+        );
+        println!(
+            "  proxy:    http://127.0.0.1:{port} (layer 3: package managers, set up by sluis setup)"
+        );
         let book = spawn_layers_1_and_2(
             upstream,
             token.clone(),
