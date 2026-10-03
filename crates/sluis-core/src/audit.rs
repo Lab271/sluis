@@ -75,6 +75,22 @@ pub struct Report {
 }
 
 impl Report {
+    /// The report with `notes` among its findings, in order.
+    #[mvl::total]
+    pub fn with_notes(mut self, notes: Vec<Finding>) -> Report {
+        self.findings.extend(notes);
+        self.findings.sort_by(|a, b| {
+            (&a.name, &a.version, a.registry.name(), a.rule).cmp(&(
+                &b.name,
+                &b.version,
+                b.registry.name(),
+                b.rule,
+            ))
+        });
+        self.findings.dedup();
+        self
+    }
+
     /// Whether any finding fails the audit.
     #[mvl::total]
     pub fn failed(&self) -> bool {
@@ -226,6 +242,10 @@ fn confusion(locked: &[(Registry, LockfileEntry)], policy: &Policy) -> Vec<Findi
         let Some(internal) = policy.internal_for(*registry, &entry.name) else {
             continue;
         };
+        // `go.sum` records no URL, so there is no registry to compare.
+        if *registry == Registry::Go {
+            continue;
+        }
         let LockSource::Registry { url } = &entry.source else {
             continue;
         };

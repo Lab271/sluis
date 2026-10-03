@@ -16,6 +16,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   is the commit time, which an author can backdate, so the delay rule needs
   index.golang.org's first-seen time; that choice goes to an ADR before E6.
 
+## [0.15.0] - 2026-10-03
+
+### Added
+
+- `sluis audit` for Go (E6 wave C, #164). `go.sum` is read for the zip and
+  `go.mod` hash of each version; the `replace` directives of `go.mod` are
+  sources that bypass every registry, flagged unless the policy allows them;
+  a vendored project is noted and `vendor/` is not searched. Standalone, the
+  checksum database's record is read and proven (signature, inclusion,
+  consistency) and each pinned hash must be its; a version it never saw
+  fails. Against a server, each file's release state and hash must hold, so a
+  recalled module version fails the audit. `--upstream go=URL` and
+  `--sumdb-key` point the audit at a test database.
+- Prefetch and offline for Go (#165): `sluis prefetch` fetches each `go.sum`
+  version's `.info`, zip and `go.mod` through sluis, checks them against the
+  pinned hashes and records the references, so `go build` works against
+  `sluis dev --offline` from an empty module cache.
+- The exit drill for Go and the Go docs (#166): the build survives the proxy
+  being cut by the kill switch; onboarding and CI guides cover the token in
+  `GOPROXY`, `GOPRIVATE` and `direct`, and `go.sum` in the audit.
+
+MVP 5 is reached: cargo, npm, Python and Go resolve through the gate, with
+quarantine, advisories, exclusions and the lockfile audit in force.
+
 ## [0.14.0] - 2026-10-03
 
 ### Added

@@ -25,8 +25,8 @@ const HELP: &str = "usage: sluis audit [options] [PATH…]
        sluis audit update-db [cargo|npm|pypi]
 
 Checks the lockfiles (Cargo.lock, package-lock.json, pnpm-lock.yaml,
-yarn.lock, uv.lock, pylock.toml and a hash-pinned requirements.txt) at or
-under each PATH
+yarn.lock, uv.lock, pylock.toml, a hash-pinned requirements.txt, and go.sum
+with the replace directives of go.mod) at or under each PATH
 (default: .) against the policy, OSV advisories and the registries. Prints
 nothing per package when all is well, and one summary line. Exit code 0 when
 the audit passes, 1 when a finding fails the policy, 2 when it couldn't run.
@@ -46,7 +46,9 @@ options:
   -q, --quiet        print only failures, and nothing at all when the audit passes
   --port N           the port of sluis dev to ask (default 7271), when it runs
   --osv URL          use another OSV API, scheme://host[:port]
-  --upstream R=URL   use another origin for a registry (cargo=…, npm=… or pypi=…)
+  --upstream R=URL   use another origin for a registry (cargo=…, npm=…, pypi=… or
+                     go=…, which is the checksum database)
+  --sumdb-key KEY    the checksum database's key, in place of Go's
   -h, --help         show this help
 
 update-db downloads OSV's advisory data for `--offline` into the cache.
@@ -72,6 +74,9 @@ struct Options {
     cargo: Option<Endpoint>,
     npm: Option<Endpoint>,
     pypi: Option<Endpoint>,
+    /// Go's checksum database, and its key in place of Go's (a test server).
+    go: Option<Endpoint>,
+    sumdb_key: Option<String>,
     server: Option<Endpoint>,
     server_key: Option<String>,
     paths: Vec<PathBuf>,
@@ -112,6 +117,7 @@ fn take_value(options: &mut Options, flag: &str, value: &str) -> Result<(), Stri
                 .map_err(|_| format!("invalid port: {value}"))?;
         }
         "--osv" => options.osv = Some(endpoint(value)?),
+        "--sumdb-key" => options.sumdb_key = Some(value.to_string()),
         "--server" => {
             let server = endpoint(value)?;
             // The per-user token travels in the clear until E8 brings mTLS.
@@ -143,9 +149,7 @@ fn take_value(options: &mut Options, flag: &str, value: &str) -> Result<(), Stri
                 Some(Registry::Cargo) => options.cargo = Some(endpoint(url)?),
                 Some(Registry::Npm) => options.npm = Some(endpoint(url)?),
                 Some(Registry::Pypi) => options.pypi = Some(endpoint(url)?),
-                Some(Registry::Go) => {
-                    return Err("`go` modules aren't audited yet (go.sum, E6-S6)".to_string());
-                }
+                Some(Registry::Go) => options.go = Some(endpoint(url)?),
                 None => {
                     return Err(format!(
                         "unknown registry `{name}`; expected {}",
@@ -172,6 +176,8 @@ fn parse(args: &[String]) -> Result<Parsed, String> {
         cargo: None,
         npm: None,
         pypi: None,
+        go: None,
+        sumdb_key: None,
         server: None,
         server_key: None,
         paths: Vec::new(),
@@ -192,6 +198,7 @@ fn parse(args: &[String]) -> Result<Parsed, String> {
             "--format" => pending = Some("--format"),
             "--port" => pending = Some("--port"),
             "--osv" => pending = Some("--osv"),
+            "--sumdb-key" => pending = Some("--sumdb-key"),
             "--upstream" => pending = Some("--upstream"),
             "--server" => pending = Some("--server"),
             "--server-key" => pending = Some("--server-key"),
@@ -245,7 +252,7 @@ fn run(options: &Options) -> Result<i32, String> {
     let found = discover(&paths)?;
     if found.is_empty() {
         return Err(format!(
-            "no Cargo.lock, package-lock.json, pnpm-lock.yaml, yarn.lock, uv.lock, pylock.toml or hash-pinned requirements.txt under {}",
+            "no Cargo.lock, package-lock.json, pnpm-lock.yaml, yarn.lock, uv.lock, pylock.toml, go.sum or hash-pinned requirements.txt under {}",
             paths
                 .iter()
                 .map(|p| p.display().to_string())
@@ -272,7 +279,8 @@ fn run(options: &Options) -> Result<i32, String> {
             sluis_core::clock::now_unix,
         );
         let mut report = audit::run_server(&locked, found.len(), &policy, &server, &follower)
-            .map_err(explain)?;
+            .map_err(explain)?
+            .with_notes(sluis_core::audit::lockfiles::notes(&found));
         report.images = sluis_core::audit::images::scan(&paths);
         let rendered = match options.format {
             Format::Text => report::text(&report, options.quiet),
@@ -295,7 +303,9 @@ fn run(options: &Options) -> Result<i32, String> {
         osv,
         now: now()?,
     };
-    let mut report = audit::run(&locked, found.len(), &audit_options).map_err(explain)?;
+    let mut report = audit::run(&locked, found.len(), &audit_options)
+        .map_err(explain)?
+        .with_notes(sluis_core::audit::lockfiles::notes(&found));
     report.images = sluis_core::audit::images::scan(&paths);
     let rendered = match options.format {
         Format::Text => report::text(&report, options.quiet),
@@ -359,6 +369,8 @@ fn origin(options: &Options) -> Origin {
             .clone()
             .unwrap_or_else(|| tls("registry.npmjs.org")),
         pypi: options.pypi.clone().unwrap_or_else(|| tls("pypi.org")),
+        go: options.go.clone().unwrap_or_else(|| tls("sum.golang.org")),
+        sumdb_key: options.sumdb_key.clone(),
     }
 }
 

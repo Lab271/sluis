@@ -13,7 +13,7 @@ The downstream is what native package managers talk to: on a developer laptop, i
 
 The downstream SHALL serve the cargo sparse index, the PyPI simple API (PEP 691 JSON and PEP 658/714 metadata files; not PEP 503 HTML, since uv and pip ask for JSON and the downstream always asks the index for it), the npm registry API (including scoped packages and abbreviated metadata) and the GOPROXY protocol (including `/sumdb/` proxying) on one loopback port, under `/cargo`, `/pypi`, `/npm` and `/go`. Metadata SHALL keep package managers going through the downstream without writing the downstream's address into lockfiles: cargo gets a local `config.json` whose `dl` points back at the downstream; npm metadata is served **unchanged** for `registry.npmjs.org` tarball URLs, because npm's default `replace-registry-host` routes them to the configured registry and the lockfile stays canonical and portable (spike 002, finding 3). URLs on other hosts SHALL be rewritten only where the client has no such mechanism. PyPI is that case: its file URLs are absolute and on `files.pythonhosted.org`, so they SHALL be rewritten to the downstream (as URLs relative to the project page, so no layer needs its own address), and `uv.lock` records the fixed loopback index URL (ADR-0014). Go needs no rewriting: `go.sum` records `h1:` hashes of contents and no URL, so it stays canonical and portable. But Go sends no credentials to a plain-HTTP URL, so the per-user token SHALL be the first path segment of the proxy URL, `GOPROXY=http://127.0.0.1:7271/go/<token>` (ADR-0015); `GOPROXY` SHALL name the downstream alone, with no `direct`; 404 and 410 SHALL be answered as Go's protocol defines them; and `/sumdb/sum.golang.org/` (`supported`, `lookup`, `tile`) SHALL be served, so that Go never contacts the checksum database itself. Cargo's `config.json` SHALL NOT carry an `api` URL (publishing is out of scope).
 
-**Implementation:** `crates/sluis-core/src/registry/cargo.rs`, `…/pypi.rs`, `…/npm.rs` (ADR-0010; `…/go.rs` with E6)
+**Implementation:** `crates/sluis-core/src/registry/cargo.rs`, `…/pypi.rs`, `…/npm.rs`, `…/go.rs` (ADR-0010), `…/go/sumdb.rs` (the checksum database), `crates/sluis-core/src/guard.rs` (the token in Go's path)
 
 #### Scenario: cargo fetches a crate through sluis
 
@@ -54,7 +54,7 @@ The downstream SHALL serve the cargo sparse index, the PyPI simple API (PEP 691 
 - WHEN `go mod download` runs
 - THEN module and checksum-database requests both go through sluis, with none to `sum.golang.org`
 
-**Tests:** `tests/integration/go.rs::download_with_sumdb_proxy`
+**Tests:** `tests/integration/go.rs::download_with_sumdb_proxy`, `tests/integration/go.rs::a_module_with_capitals_in_its_path_comes_through_percent_encoded`, `tests/integration/go.rs::the_module_list_comes_through_with_the_token_in_the_path`, `tests/integration/go.rs::without_the_token_nothing_is_served`
 
 ### Requirement 2: Minimal client configuration [MUST]
 
@@ -110,9 +110,9 @@ In offline mode (`sluis offline`) the downstream SHALL serve only cached, verifi
 
 - GIVEN a project whose dependencies were prefetched
 - WHEN offline mode is on and the network is unavailable
-- THEN `cargo build`, `uv sync` and `npm ci` succeed from the cache
+- THEN `cargo build`, `uv sync`, `npm ci` and `go build` succeed from the cache
 
-**Tests:** `tests/integration/offline.rs::prefetched_build_offline`
+**Tests:** `tests/integration/offline.rs::prefetched_build_offline`, `tests/integration/go.rs::a_prefetched_go_build_works_offline_from_an_empty_module_cache`
 
 #### Scenario: an uncached artifact fails clearly
 
@@ -234,7 +234,7 @@ The downstream SHALL apply its team's rules on top of what the gate released, as
 
 ### Requirement 10: Lockfile audit [MUST]
 
-`sluis audit` SHALL check every locked name, version and hash (`Cargo.lock`, `package-lock.json`, pnpm and yarn lockfiles, `uv.lock`, `pylock.toml` and hash-pinned `requirements.txt`, later `go.sum`) and SHALL fail on any entry that is recalled, excluded, blocked, younger than the delay, or not known to the gate, even when every artifact is already cached. It SHALL flag cargo git dependencies, which bypass every registry, and container image references without a digest in Dockerfiles, compose files and Kubernetes manifests. It SHALL work in two modes: against the latest snapshot from the server, and **standalone**, without a server, against OSV advisories, publish age and the exclusion list from the policy repository. It SHALL download no package: it reads lockfiles and asks only for metadata, so it can run as a CI step with no cache and no proxy (ADR-0007). Standalone advisories come from OSV.dev either online (`querybatch`, which sends the dependency list to api.osv.dev) or offline from bulk data that `sluis audit update-db` fetched earlier into the cache, which sends nothing; the audit itself never downloads the bulk data, and an ecosystem with no verified data fails the audit rather than pass it.
+`sluis audit` SHALL check every locked name, version and hash (`Cargo.lock`, `package-lock.json`, pnpm and yarn lockfiles, `uv.lock`, `pylock.toml`, hash-pinned `requirements.txt` and `go.sum`, with the `replace` directives of `go.mod`) and SHALL fail on any entry that is recalled, excluded, blocked, younger than the delay, or not known to the gate, even when every artifact is already cached. It SHALL flag cargo git dependencies and Go `replace` directives to a local path or another module, which bypass every registry (a vendored Go project is noted, not audited), and container image references without a digest in Dockerfiles, compose files and Kubernetes manifests. It SHALL work in two modes: against the latest snapshot from the server, and **standalone**, without a server, against OSV advisories, publish age and the exclusion list from the policy repository. It SHALL download no package: it reads lockfiles and asks only for metadata, so it can run as a CI step with no cache and no proxy (ADR-0007). Standalone advisories come from OSV.dev either online (`querybatch`, which sends the dependency list to api.osv.dev) or offline from bulk data that `sluis audit update-db` fetched earlier into the cache, which sends nothing; the audit itself never downloads the bulk data, and an ecosystem with no verified data fails the audit rather than pass it.
 
 **Implementation:** `src/cli/audit.rs`, `crates/sluis-core/src/audit/server.rs`
 
@@ -245,6 +245,14 @@ The downstream SHALL apply its team's rules on top of what the gate released, as
 - THEN it fails, naming the crate, the version and the advisory
 
 **Tests:** `tests/integration/audit_server.rs::recalled_crate_fails_audit`
+
+#### Scenario: a go.sum is judged by the checksum database and the server
+
+- GIVEN a `go.sum` pinning a module version the server recalled, another whose zip hash differs from the checksum database's record, and a `go.mod` that replaces a module with a local path
+- WHEN `sluis audit --server` and `sluis audit --standalone` run
+- THEN the first fails naming the recalled version, the second fails on the hash (the record proven first: signature, inclusion, consistency) and on the replace unless the policy allows that source
+
+**Tests:** `tests/integration/audit_server.rs::a_go_sum_pinning_a_recalled_module_version_fails`, `tests/integration/audit.rs::a_go_sum_hash_that_differs_from_the_checksum_database_fails`, `tests/integration/audit.rs::a_replace_to_a_local_path_or_another_module_is_flagged_unless_allowed`
 
 #### Scenario: a dependency bot's lockfile change
 

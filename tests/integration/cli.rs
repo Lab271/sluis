@@ -90,7 +90,7 @@ fn prefetch_explains_what_is_missing() {
     });
     assert_eq!(code, 1);
     assert!(
-        stderr.contains("no Cargo.lock or package-lock.json"),
+        stderr.contains("no lockfile with registry packages"),
         "{stderr}"
     );
 

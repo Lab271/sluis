@@ -14,6 +14,7 @@ mod filter;
 mod gate_views;
 mod go;
 mod goindex;
+mod golock;
 mod guard;
 mod gzip_metadata;
 mod hash;

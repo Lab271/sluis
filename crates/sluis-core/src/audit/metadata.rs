@@ -18,10 +18,12 @@ use crate::http::Limits;
 use crate::http::client::{self, FetchError};
 use crate::http::tls::TlsClient;
 use crate::json::{self, Value};
+use crate::model::{GoDocument, GoSum, NativeHash};
 use crate::model::{LockSource, LockfileEntry, RegistryFacts};
 use crate::osv::Endpoint;
 use crate::policy::{OnYanked, Policy};
-use crate::registry::{Registry, cargo, npm, pypi};
+use crate::registry::go::sumdb::{self, Record, Verifier};
+use crate::registry::{Registry, cargo, go, npm, pypi};
 
 /// The seconds in a day, for the delay rule.
 const DAY: i64 = 86_400;
@@ -34,6 +36,10 @@ pub enum Origin {
         cargo: Endpoint,
         npm: Endpoint,
         pypi: Endpoint,
+        /// Go's checksum database, and the key it signs with in place of
+        /// Go's (a test server).
+        go: Endpoint,
+        sumdb_key: Option<String>,
     },
     /// Through a running `sluis dev` or `sluis proxy`, which serves both
     /// registries under `/cargo` and `/npm` and wants the sluis token.
@@ -53,6 +59,8 @@ impl Origin {
             cargo: tls("index.crates.io"),
             npm: tls("registry.npmjs.org"),
             pypi: tls("pypi.org"),
+            go: tls("sum.golang.org"),
+            sumdb_key: None,
         }
     }
 }
@@ -201,8 +209,8 @@ fn asks_public_registry(registry: Registry, url: &str) -> bool {
         // registry source.
         Registry::Npm => true,
         Registry::Pypi => crate::registry::pypi::lock::is_public_index(url),
-        // Not audited yet: E6-S6.
-        Registry::Go => false,
+        // `go.sum` records no URL: the checksum database is asked.
+        Registry::Go => url == go::lock::SOURCE,
     }
 }
 
@@ -240,6 +248,7 @@ pub fn check(
     now: i64,
 ) -> Result<Vec<MetaFinding>, MetaError> {
     let fetcher = Fetcher::new(origin)?;
+    let verifier = fetcher.verifier()?;
     let mut metadata: BTreeMap<(&'static str, String), Metadata> = BTreeMap::new();
     let mut findings = Vec::new();
     for (registry, entry) in locked {
@@ -262,6 +271,14 @@ pub fn check(
                 },
                 false,
             );
+            continue;
+        }
+        // A module version is judged by the checksum database's record of
+        // it, not by a page of metadata about the module.
+        if *registry == Registry::Go {
+            for (issue, fails) in go_issues(&fetcher, verifier.as_ref(), entry)? {
+                push(issue, fails);
+            }
             continue;
         }
         let key = (registry.name(), entry.name.clone());
@@ -299,7 +316,13 @@ impl Fetcher {
     #[mvl::partial]
     fn new(origin: &Origin) -> Result<Fetcher, MetaError> {
         let needs_tls = match origin {
-            Origin::Direct { cargo, npm, pypi } => cargo.tls || npm.tls || pypi.tls,
+            Origin::Direct {
+                cargo,
+                npm,
+                pypi,
+                go,
+                ..
+            } => [cargo.tls, npm.tls, pypi.tls, go.tls].contains(&true),
             Origin::Via { endpoint, .. } => endpoint.tls,
         };
         let tls = if needs_tls {
@@ -312,6 +335,91 @@ impl Fetcher {
             tls,
             limits: Limits::standard(),
         })
+    }
+
+    /// GET `path` from `endpoint`, over TLS where the endpoint says so.
+    #[mvl::partial]
+    fn get(
+        &self,
+        endpoint: &Endpoint,
+        path: &str,
+        headers: &[(String, String)],
+    ) -> Result<crate::http::response::Response, MetaError> {
+        let response = match &self.tls {
+            Some(tls) if endpoint.tls => client::fetch(
+                tls,
+                &endpoint.host,
+                endpoint.port,
+                path,
+                headers,
+                &self.limits,
+            ),
+            _ => client::fetch_plain(&endpoint.host, endpoint.port, path, headers, &self.limits),
+        };
+        response.map_err(|e: FetchError| MetaError::Network(format!("{e:?}")))
+    }
+
+    /// The checksum database's verifier, when this audit reads it directly:
+    /// Go's key, or the one the origin names.
+    #[mvl::partial]
+    fn verifier(&self) -> Result<Option<Verifier>, MetaError> {
+        let Origin::Direct { sumdb_key, .. } = &self.origin else {
+            return Ok(None);
+        };
+        let key = sumdb_key.as_deref().unwrap_or(sumdb::KEY);
+        Verifier::new(key)
+            .map(Some)
+            .ok_or_else(|| MetaError::Malformed(format!("not a checksum database key: {key}")))
+    }
+
+    /// The checksum database's record for a module version: proven, when read
+    /// directly (signature, inclusion in the signed tree, consistency with the
+    /// last head), or read from the sluis that already proved it. `None` if
+    /// the database has no record.
+    #[mvl::partial]
+    fn sumdb_record(
+        &self,
+        verifier: Option<&Verifier>,
+        module: &str,
+        version: &str,
+    ) -> Result<Option<Record>, MetaError> {
+        let lookup = format!("/lookup/{}@{}", go::escape(module), go::escape(version));
+        let (endpoint, path, headers) = match &self.origin {
+            Origin::Direct { go, .. } => (go, lookup, Vec::new()),
+            Origin::Via { endpoint, token } => (
+                endpoint,
+                format!("/go/sumdb/{}{lookup}", sumdb::NAME),
+                vec![("Authorization".to_string(), token.clone())],
+            ),
+        };
+        let response = self.get(endpoint, &path, &headers)?;
+        match (response.status, verifier) {
+            (404 | 410, _) => Ok(None),
+            (200, Some(verifier)) => {
+                let tiles = |tile: &sumdb::Tile| {
+                    let path = format!("/{}", tile.path());
+                    match self.get(endpoint, &path, &headers) {
+                        Ok(tile) if tile.status == 200 => Ok(tile.body),
+                        Ok(tile) => Err(format!("status {}", tile.status)),
+                        Err(e) => Err(format!("{e:?}")),
+                    }
+                };
+                verifier
+                    .verify_lookup(module, version, &response.body, tiles)
+                    .map(Some)
+                    .map_err(|e| {
+                        MetaError::Malformed(format!("{module} {version}: {}", e.describe()))
+                    })
+            }
+            (200, None) => sumdb::parse_lookup(&response.body, module, version)
+                .map(Some)
+                .ok_or_else(|| {
+                    MetaError::Malformed(format!(
+                        "{module} {version}: not a checksum database record"
+                    ))
+                }),
+            (status, _) => Err(MetaError::Status { path, status }),
+        }
     }
 
     /// A package's metadata: the sparse index file, or the full packument.
@@ -365,18 +473,8 @@ impl Fetcher {
                 ],
             ),
         };
-        let response = match &self.tls {
-            Some(tls) if endpoint.tls => client::fetch(
-                tls,
-                &endpoint.host,
-                endpoint.port,
-                &path,
-                &headers,
-                &self.limits,
-            ),
-            _ => client::fetch_plain(&endpoint.host, endpoint.port, &path, &headers, &self.limits),
-        };
-        let response = response.map_err(|e: FetchError| MetaError::Network(format!("{e:?}")))?;
+        let response = self.get(endpoint, &path, &headers);
+        let response = response?;
         match response.status {
             200 => match registry {
                 Registry::Pypi => json::parse(&response.body)
@@ -393,4 +491,54 @@ impl Fetcher {
             status => Err(MetaError::Status { path, status }),
         }
     }
+}
+
+/// What the checksum database says of a locked Go module version: each hash
+/// `go.sum` pins, the zip's and the `go.mod`'s, must be the database's. A
+/// version it has no record of fails too: nobody can have published it.
+#[mvl::partial]
+fn go_issues(
+    fetcher: &Fetcher,
+    verifier: Option<&Verifier>,
+    entry: &LockfileEntry,
+) -> Result<Vec<(Issue, bool)>, MetaError> {
+    let Some(record) = fetcher.sumdb_record(verifier, &entry.name, &entry.version)? else {
+        let locked = entry
+            .hashes
+            .first()
+            .map(NativeHash::describe)
+            .unwrap_or_default();
+        return Ok(vec![(
+            Issue::HashMismatch {
+                locked,
+                registry: "no record: the checksum database has never seen this version"
+                    .to_string(),
+            },
+            true,
+        )]);
+    };
+    let mut issues = Vec::new();
+    for locked in &entry.hashes {
+        let NativeHash::Go(sum) = locked else {
+            continue;
+        };
+        let published = match sum.document {
+            GoDocument::Zip => &record.zip,
+            GoDocument::Mod => &record.gomod,
+        };
+        if sum.digest != *published {
+            let registry = NativeHash::Go(GoSum {
+                document: sum.document,
+                digest: published.clone(),
+            });
+            issues.push((
+                Issue::HashMismatch {
+                    locked: locked.describe(),
+                    registry: registry.describe(),
+                },
+                true,
+            ));
+        }
+    }
+    Ok(issues)
 }

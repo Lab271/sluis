@@ -138,6 +138,8 @@ jobs:
         with:
           version: "0.12.17"
           enable-cache: false
+      # The Go suite runs real go through sluis against the real module proxy
+      # and checksum database (tests/integration/go.rs); the runner has go.
       - run: make test
 
   supply-chain:

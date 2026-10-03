@@ -210,7 +210,7 @@ Layer 1 SHALL allow the security team to cut an upstream per registry, per host 
 - WHEN the end-to-end suite runs for projects whose dependencies are stored
 - THEN every build succeeds, and a request for a version that isn't stored fails with a kill-switch error
 
-**Tests:** `tests/integration/killswitch.rs::all_upstreams_cut`
+**Tests:** `tests/integration/killswitch.rs::all_upstreams_cut`, `tests/integration/pypi.rs::the_exit_drill_installs_with_the_index_cut`, `tests/integration/go.rs::the_exit_drill_builds_with_the_proxy_cut`
 
 ### Requirement 9: Break glass [SHOULD]
 

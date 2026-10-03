@@ -239,8 +239,9 @@ impl Gate {
                 Registry::Cargo => cargo::crate_name(name),
                 Registry::Npm => npm::packument_name(&format!("/{name}")),
                 Registry::Pypi => pypi::normalize(name),
-                // Asked per module version by the audit (E6-S6).
-                Registry::Go => None,
+                // The audit writes a module's slashes as `%2f`.
+                Registry::Go => Some(name.replace("%2f", "/").replace("%2F", "/"))
+                    .filter(|m| go::valid_module(m)),
             }?;
             Some((registry, package))
         });
@@ -257,8 +258,13 @@ impl Gate {
             .into_iter()
             .map(|version| {
                 let id = (registry, package.clone(), version.clone(), None);
-                if registry == Registry::Pypi {
-                    return (version.clone(), self.pypi_state(&package, &version));
+                // A version with a record per file: a PyPI wheel or sdist, a
+                // Go module's zip and `go.mod`.
+                if [Registry::Pypi, Registry::Go].contains(&registry) {
+                    return (
+                        version.clone(),
+                        self.files_state(registry, &package, &version),
+                    );
                 }
                 self.book.refresh(std::slice::from_ref(&id));
                 let fields = match self.book.standing(&id) {
@@ -286,21 +292,19 @@ impl Gate {
         json_response(200, "OK", body.to_json().into_bytes(), "application/json")
     }
 
-    /// What the server knows of a PyPI version, per file: a version has a
-    /// record for each wheel and sdist (and `.metadata` file) fetched, so the
-    /// answer lists them, `{"state":…,"files":[{"purl","native","state",
-    /// "reason"}]}`, and the version's own state is the worst of them.
+    /// What the server knows of a version that has several artifacts, per
+    /// file: a PyPI version has a record for each wheel and sdist (and
+    /// `.metadata` file) fetched, a Go version one for its zip and one for its
+    /// `go.mod`. The answer lists them, `{"state":…,"files":[{"purl","native",
+    /// "state","reason"}]}`, and the version's own state is the worst of them.
     #[mvl::partial]
-    fn pypi_state(&self, package: &str, version: &str) -> crate::json::Value {
+    fn files_state(&self, registry: Registry, package: &str, version: &str) -> crate::json::Value {
         use crate::json::Value;
         let text = |s: &str| Value::String(s.to_string());
-        self.book.refresh_package(Registry::Pypi, package);
-        let ids = self.book.artifacts_of(&(
-            Registry::Pypi,
-            package.to_string(),
-            version.to_string(),
-            None,
-        ));
+        self.book.refresh_package(registry, package);
+        let ids =
+            self.book
+                .artifacts_of(&(registry, package.to_string(), version.to_string(), None));
         let mut files = Vec::new();
         let mut worst: Option<(u8, String, String)> = None;
         for id in &ids {
