@@ -7420,19 +7420,19 @@
     "wildcard_risk": false
   },
   {
-    "id": "registry_go_lock_go_sum_656f0da9",
+    "id": "registry_go_lock_go_sum_7104a6bb",
     "file": "crates/sluis-core/src/registry/go/lock.rs",
     "line": 42,
-    "decision": "!valid_module(module) || !valid_version(version)",
-    "conditions": 2,
-    "vectors_required": 3,
+    "decision": "[valid_module(module), valid_version(version)].contains(&false)",
+    "conditions": 1,
+    "vectors_required": 2,
     "compiler_void": false,
     "wildcard_risk": false
   },
   {
     "id": "registry_go_lock_replacement_ac2ae9d7",
     "file": "crates/sluis-core/src/registry/go/lock.rs",
-    "line": 79,
+    "line": 83,
     "decision": "match (local, version) {\n        (true, _) => format!(\"a local path, {new}\"),\n        (false, Some(version)) => format!(\"another module, {new} {version}\"),\n        (false, None) => format!(\"another module, {new}\"),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -7442,7 +7442,7 @@
   {
     "id": "registry_go_lock_replace_entry_2b20ac04",
     "file": "crates/sluis-core/src/registry/go/lock.rs",
-    "line": 92,
+    "line": 96,
     "decision": "match old.as_slice() {\n        [module] => (*module, \"*\"),\n        [module, version] => (*module, *version),\n        _ => return None,\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -7452,7 +7452,7 @@
   {
     "id": "registry_go_lock_replace_entry_50594f3f",
     "file": "crates/sluis-core/src/registry/go/lock.rs",
-    "line": 97,
+    "line": 101,
     "decision": "match new.as_slice() {\n        [path] => replacement(path, None),\n        [path, version] => replacement(path, Some(version)),\n        _ => return None,\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -7462,7 +7462,7 @@
   {
     "id": "registry_go_lock_go_mod_640624c9",
     "file": "crates/sluis-core/src/registry/go/lock.rs",
-    "line": 127,
+    "line": 131,
     "decision": "in_block",
     "conditions": 1,
     "vectors_required": 2,
@@ -7472,7 +7472,7 @@
   {
     "id": "registry_go_lock_go_mod_5326e23a",
     "file": "crates/sluis-core/src/registry/go/lock.rs",
-    "line": 128,
+    "line": 132,
     "decision": "line == \")\"",
     "conditions": 1,
     "vectors_required": 2,
@@ -7482,7 +7482,7 @@
   {
     "id": "registry_go_lock_go_mod_8b5dab93",
     "file": "crates/sluis-core/src/registry/go/lock.rs",
-    "line": 133,
+    "line": 137,
     "decision": "let Some(rest) = line\n            .strip_prefix(\"replace \")\n            .or_else(|| line.strip_prefix(\"replace\\t\"))",
     "conditions": 1,
     "vectors_required": 2,
@@ -7492,7 +7492,7 @@
   {
     "id": "registry_go_lock_go_mod_1cdd1891",
     "file": "crates/sluis-core/src/registry/go/lock.rs",
-    "line": 138,
+    "line": 142,
     "decision": "rest == \"(\"",
     "conditions": 1,
     "vectors_required": 2,
@@ -7502,7 +7502,7 @@
   {
     "id": "registry_go_lock_go_mod_62ec030d",
     "file": "crates/sluis-core/src/registry/go/lock.rs",
-    "line": 146,
+    "line": 150,
     "decision": "words.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -7512,7 +7512,7 @@
   {
     "id": "registry_go_lock_go_mod_640624c9_2",
     "file": "crates/sluis-core/src/registry/go/lock.rs",
-    "line": 151,
+    "line": 155,
     "decision": "in_block",
     "conditions": 1,
     "vectors_required": 2,

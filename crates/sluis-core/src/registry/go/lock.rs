@@ -39,7 +39,7 @@ pub fn go_sum(text: &str) -> Result<Vec<LockfileEntry>, LockError> {
             Some(version) => (version, GoDocument::Mod),
             None => (version, GoDocument::Zip),
         };
-        if !valid_module(module) || !valid_version(version) {
+        if [valid_module(module), valid_version(version)].contains(&false) {
             return Err(syntax("not a module path and version"));
         }
         let digest = h1::parse(hash).ok_or(syntax("not an `h1:` hash"))?;
@@ -75,7 +75,11 @@ fn unquote(word: &str) -> &str {
 /// What a `replace` sends a module to: a local path, or another module.
 #[mvl::total]
 fn replacement(new: &str, version: Option<&str>) -> String {
-    let local = ["./", "../", "/"].iter().any(|p| new.starts_with(p)) || [".", ".."].contains(&new);
+    let local = [
+        ["./", "../", "/"].iter().any(|p| new.starts_with(p)),
+        [".", ".."].contains(&new),
+    ]
+    .contains(&true);
     match (local, version) {
         (true, _) => format!("a local path, {new}"),
         (false, Some(version)) => format!("another module, {new} {version}"),
