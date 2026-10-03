@@ -142,6 +142,35 @@ fn every_file_sluis_creates_lies_under_the_xdg_directories() {
     assert!(state.join("sluis/setup/npmrc.edits").exists());
 }
 
+/// A test that runs `sluis setup` with nothing but the sandbox's env must not
+/// reach the developer's cargo or npm config, even when the shell names them
+/// (`CARGO_HOME`, `NPM_CONFIG_USERCONFIG`): a helper that didn't remove them
+/// once rewrote both on a developer's machine.
+#[test]
+fn setup_with_the_sandbox_env_alone_leaves_the_developers_config_alone() {
+    let xdg = crate::dev::XdgSandbox::without_advisories("setup-sandbox-env");
+    let developer = Home::new();
+    let cargo_home = developer.path().join("cargo");
+    let npmrc = developer.path().join("npmrc");
+    let output = ok(Command::new(env!("CARGO_BIN_EXE_sluis"))
+        .arg("setup")
+        .env("CARGO_HOME", &cargo_home)
+        .env("NPM_CONFIG_USERCONFIG", &npmrc)
+        .env("npm_config_userconfig", &npmrc)
+        .envs(xdg.env())
+        .output());
+    assert!(output.status.success(), "setup failed: {output:?}");
+
+    assert!(
+        !cargo_home.exists(),
+        "setup wrote the developer's CARGO_HOME"
+    );
+    assert!(read(&npmrc).is_none(), "setup wrote the developer's npmrc");
+    let home = xdg.root.join("home");
+    assert!(home.join(".cargo/config.toml").exists());
+    assert!(home.join(".npmrc").exists());
+}
+
 /// What sluis 0.1.0 left behind: its edits in `$HOME`'s defaults, and undo
 /// logs in its own format (no `path=` line). Built with the same core edit
 /// functions 0.1.0 used, so the file contents match byte for byte.
