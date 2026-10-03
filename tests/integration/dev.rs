@@ -475,6 +475,14 @@ fn spawn_split(dev: &Command, log: Arc<Mutex<Vec<String>>>) -> Spawned {
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
         match arg.as_str() {
+            // Both halves read server.toml.
+            "--config" => {
+                let value = iter.next().cloned().unwrap_or_default();
+                for target in [&mut server_args, &mut proxy_args] {
+                    target.push(arg.clone());
+                    target.push(value.clone());
+                }
+            }
             "--upstream"
             | "--policy"
             | "--sumdb-key"

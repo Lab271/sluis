@@ -36,6 +36,8 @@ pub struct Options {
     /// The checksum database's key in place of Go's (`--sumdb-key`), for a
     /// test server that signs its own tree heads.
     pub sumdb_key: Option<String>,
+    /// `server.toml` (`--config`); `None` is the default place.
+    pub config: Option<std::path::PathBuf>,
     /// How often layer 3 polls the gate's snapshot (ADR-0013).
     pub snapshot_interval: std::time::Duration,
     /// How old the snapshot may get before only cached artifacts are served.
@@ -51,6 +53,7 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
         offline: false,
         policy: None,
         sumdb_key: None,
+        config: None,
         snapshot_interval: std::time::Duration::from_secs(30),
         snapshot_max_age: sluis_core::snapshot::MAX_AGE_SECS,
     };
@@ -64,6 +67,7 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
             }
             Some("--policy") => options.policy = Some(std::path::PathBuf::from(arg)),
             Some("--sumdb-key") => options.sumdb_key = Some(arg.clone()),
+            Some("--config") => options.config = Some(std::path::PathBuf::from(arg)),
             Some("--snapshot-interval-ms") => {
                 let millis: u64 = arg
                     .parse()
@@ -88,6 +92,7 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
                 | "--upstream"
                 | "--policy"
                 | "--sumdb-key"
+                | "--config"
                 | "--snapshot-interval-ms"
                 | "--snapshot-max-age-secs") => awaiting = Some(flag),
                 "--offline" => options.offline = true,
@@ -139,7 +144,7 @@ fn start(options: &Options) -> Result<(), String> {
         Some(key) => upstream.with_sumdb_key(key)?,
         None => upstream,
     };
-    let config = load_config()?;
+    let config = load_config(options.config.as_deref())?;
     let upstream = upstream
         .with_metadata_ttl(Duration::from_secs(config.metadata_ttl_secs))
         .with_log(open_log(
@@ -181,7 +186,7 @@ fn start(options: &Options) -> Result<(), String> {
     let mut downstream = if options.offline {
         // Offline, layers 2 and 1 aren't started at all: layer 3 never
         // contacts them, so nothing listens that could reach a registry.
-        for line in describe_places() {
+        for line in describe_places(options.config.as_deref()) {
             println!("{line}");
         }
         println!(
@@ -200,7 +205,7 @@ fn start(options: &Options) -> Result<(), String> {
         let policy = load_policy(options.policy.as_deref())?;
         let advisories = open_advisories()?;
         println!("{}", describe_policy(&policy));
-        for line in describe_places() {
+        for line in describe_places(options.config.as_deref()) {
             println!("{line}");
         }
         println!(

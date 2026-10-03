@@ -152,3 +152,110 @@ fn reload_without_a_server_says_so() {
         text(&out)
     );
 }
+
+// == checking the files before they are used (#205)
+
+fn check(xdg: &XdgSandbox, args: &[&str]) -> std::process::Output {
+    let mut all = vec!["server", "check"];
+    all.extend_from_slice(args);
+    sluis(xdg, &all)
+}
+
+fn stderr(out: &std::process::Output) -> String {
+    String::from_utf8_lossy(&out.stderr).into_owned()
+}
+
+#[test]
+fn check_passes_valid_files_and_absent_defaults() {
+    let xdg = XdgSandbox::new("check-valid");
+    // Nothing in the default places: the defaults apply, which is valid.
+    let out = check(&xdg, &[]);
+    assert_eq!(out.status.code(), Some(0), "{}{}", text(&out), stderr(&out));
+    assert!(
+        text(&out).contains("absent: the defaults apply"),
+        "{}",
+        text(&out)
+    );
+
+    let policy = xdg.root.join("policy.toml");
+    ok(fs::write(
+        &policy,
+        "delay_days = 2\n\n[[cut]]\nregistry = \"npm\"\nreason = \"drill\"\n",
+    ));
+    let config = xdg.root.join("server.toml");
+    ok(fs::write(&config, "metadata-ttl-secs = 5\n"));
+    let out = check(
+        &xdg,
+        &[
+            "--policy",
+            &policy.to_string_lossy(),
+            "--config",
+            &config.to_string_lossy(),
+        ],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}{}", text(&out), stderr(&out));
+    assert!(text(&out).contains("ok, delay 2 days"), "{}", text(&out));
+    assert!(text(&out).contains("1 cuts"), "{}", text(&out));
+}
+
+#[test]
+fn check_names_the_file_and_line_of_what_is_wrong() {
+    let xdg = XdgSandbox::new("check-invalid");
+    let policy = xdg.root.join("policy.toml");
+    ok(fs::write(
+        &policy,
+        "delay_days = 2\n[[exclude]]\nregistry = \"npm\"\nname = \"x\"\n",
+    ));
+    let config = xdg.root.join("server.toml");
+    ok(fs::write(&config, "metadata-ttl-secs = 5\nbogus = 1\n"));
+    let out = check(
+        &xdg,
+        &[
+            "--policy",
+            &policy.to_string_lossy(),
+            "--config",
+            &config.to_string_lossy(),
+        ],
+    );
+    assert_eq!(out.status.code(), Some(1), "{}{}", text(&out), stderr(&out));
+    let said = stderr(&out);
+    assert!(
+        said.contains(&format!("{}:2: missing `date`", policy.display())),
+        "{said}"
+    );
+    assert!(
+        said.contains(&format!("{}:2: unknown key bogus", config.display())),
+        "{said}"
+    );
+
+    // A file that was named must exist.
+    let missing = xdg.root.join("nowhere.toml");
+    let out = check(&xdg, &["--config", &missing.to_string_lossy()]);
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(check(&xdg, &["--bogus"]).status.code(), Some(2));
+}
+
+#[test]
+fn the_server_reads_the_config_it_is_given() {
+    let xdg = XdgSandbox::new("check-config-flag");
+    let config = xdg.root.join("elsewhere.toml");
+    ok(fs::write(&config, "metadata-ttl-secs = 0\n"));
+    let server = crate::dev::spawn_server(
+        &xdg,
+        &[
+            "--config".to_string(),
+            config.to_string_lossy().into_owned(),
+        ],
+    );
+    let banner = ok(server.log.lock().map(|l| l.join("\n")));
+    let line = banner
+        .lines()
+        .find(|l| l.trim_start().starts_with("config:"))
+        .unwrap_or_default();
+    // The file it was given, which exists: not the defaults.
+    assert_eq!(
+        line.trim(),
+        format!("config:   {}", config.display()),
+        "{banner}"
+    );
+}
