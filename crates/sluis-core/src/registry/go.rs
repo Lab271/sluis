@@ -298,3 +298,19 @@ pub fn latest_of(versions: &[String]) -> Option<String> {
     }
     best.map(|(_, _, version)| version.clone())
 }
+
+/// The `h1:` hash of a Go artifact's bytes, as the artifact is named (`<version>.zip` or
+/// `<version>.mod`), for a module no database publishes a hash for (ADR-0017). None for
+/// another kind of artifact, or a zip that doesn't read.
+#[mvl::total]
+pub fn native_of(artifact: &str, bytes: &[u8]) -> Option<crate::model::NativeHash> {
+    use crate::model::{GoDocument, GoSum, NativeHash};
+    let (document, digest) = if artifact.ends_with(".zip") {
+        (GoDocument::Zip, h1::of_zip(bytes)?)
+    } else if artifact.ends_with(".mod") {
+        (GoDocument::Mod, h1::of_mod(bytes))
+    } else {
+        return None;
+    };
+    Some(NativeHash::Go(GoSum { document, digest }))
+}

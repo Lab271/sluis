@@ -750,7 +750,7 @@ impl Upstream {
             // namespace: it would learn the name, and could answer for it.
             sumdb::Route::Lookup(module, _) if self.is_internal(Registry::Go, module) => {
                 Refusal::not_found(format!(
-                    "sluis upstream: {module} is in an internal namespace; sluis never asks the public checksum database about it\n"
+                    "sluis upstream: {module} is in an internal namespace; sluis never asks the public checksum database about it, so go must not either: set GONOSUMDB for the namespace, and go.sum holds the module's hash\n"
                 ))
                 .into_response_for(Some(registry))
             }

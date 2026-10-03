@@ -16,6 +16,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   is the commit time, which an author can backdate, so the delay rule needs
   index.golang.org's first-seen time; that choice goes to an ADR before E6.
 
+## [0.16.0] - 2026-10-03
+
+### Added
+
+- Internal Go modules are served, held to the hash of their first fetch (#173;
+  ADR-0017). No database publishes a hash for a module of an internal
+  namespace, so the gate keeps the `h1:` of the first fetch in the artifact's
+  signed record and refuses a later fetch of that version that differs, on
+  every proxy behind the server. `go.sum` is the independent check: `sluis
+  prefetch` and `sluis audit --server` compare it with the record. Set
+  `GONOSUMDB` for the namespace so go doesn't look the module up publicly.
+
+### Changed
+
+- The 404 sluis answers for an internal module's checksum-database lookup
+  tells go to set `GONOSUMDB`.
+
 ## [0.15.0] - 2026-10-03
 
 ### Added
