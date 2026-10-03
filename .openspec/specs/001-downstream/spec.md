@@ -11,7 +11,7 @@ The downstream is what native package managers talk to: on a developer laptop, i
 
 ### Requirement 1: Native registry protocols [MUST]
 
-The downstream SHALL serve the cargo sparse index, the PyPI simple API (PEP 691 JSON and PEP 658/714 metadata files; not PEP 503 HTML, since uv and pip ask for JSON and the downstream always asks the index for it), the npm registry API (including scoped packages and abbreviated metadata) and the GOPROXY protocol (including `/sumdb/` proxying) on one loopback port, under `/cargo`, `/pypi`, `/npm` and `/go`. Metadata SHALL keep package managers going through the downstream without writing the downstream's address into lockfiles: cargo gets a local `config.json` whose `dl` points back at the downstream; npm metadata is served **unchanged** for `registry.npmjs.org` tarball URLs, because npm's default `replace-registry-host` routes them to the configured registry and the lockfile stays canonical and portable (spike 002, finding 3). URLs on other hosts SHALL be rewritten only where the client has no such mechanism. PyPI is that case: its file URLs are absolute and on `files.pythonhosted.org`, so they SHALL be rewritten to the downstream (as URLs relative to the project page, so no layer needs its own address), and `uv.lock` records the fixed loopback index URL (ADR-0014). Cargo's `config.json` SHALL NOT carry an `api` URL (publishing is out of scope).
+The downstream SHALL serve the cargo sparse index, the PyPI simple API (PEP 691 JSON and PEP 658/714 metadata files; not PEP 503 HTML, since uv and pip ask for JSON and the downstream always asks the index for it), the npm registry API (including scoped packages and abbreviated metadata) and the GOPROXY protocol (including `/sumdb/` proxying) on one loopback port, under `/cargo`, `/pypi`, `/npm` and `/go`. Metadata SHALL keep package managers going through the downstream without writing the downstream's address into lockfiles: cargo gets a local `config.json` whose `dl` points back at the downstream; npm metadata is served **unchanged** for `registry.npmjs.org` tarball URLs, because npm's default `replace-registry-host` routes them to the configured registry and the lockfile stays canonical and portable (spike 002, finding 3). URLs on other hosts SHALL be rewritten only where the client has no such mechanism. PyPI is that case: its file URLs are absolute and on `files.pythonhosted.org`, so they SHALL be rewritten to the downstream (as URLs relative to the project page, so no layer needs its own address), and `uv.lock` records the fixed loopback index URL (ADR-0014). Go needs no rewriting: `go.sum` records `h1:` hashes of contents and no URL, so it stays canonical and portable. But Go sends no credentials to a plain-HTTP URL, so the per-user token SHALL be the first path segment of the proxy URL, `GOPROXY=http://127.0.0.1:7271/go/<token>` (ADR-0015); `GOPROXY` SHALL name the downstream alone, with no `direct`; 404 and 410 SHALL be answered as Go's protocol defines them; and `/sumdb/sum.golang.org/` (`supported`, `lookup`, `tile`) SHALL be served, so that Go never contacts the checksum database itself. Cargo's `config.json` SHALL NOT carry an `api` URL (publishing is out of scope).
 
 **Implementation:** `crates/sluis-core/src/registry/cargo.rs`, `…/pypi.rs`, `…/npm.rs` (ADR-0010; `…/go.rs` with E6)
 
@@ -58,9 +58,17 @@ The downstream SHALL serve the cargo sparse index, the PyPI simple API (PEP 691 
 
 ### Requirement 2: Minimal client configuration [MUST]
 
-`sluis setup` SHALL write the configuration for cargo, uv, pip, npm and go where each tool looks for it, and SHALL record what it changed under `$XDG_STATE_HOME/sluis`. `sluis setup --undo` SHALL restore the previous state exactly.
+`sluis setup` SHALL write the configuration for cargo, uv, pip, npm and go (`GOPROXY` in the file `go env GOENV` names) where each tool looks for it, and SHALL warn when `GOPRIVATE`, `GONOPROXY`, `GONOSUMDB` or a `GOSUMDB` other than the default would send Go around sluis, and SHALL record what it changed under `$XDG_STATE_HOME/sluis`. `sluis setup --undo` SHALL restore the previous state exactly.
 
 **Implementation:** `src/cli/setup.rs`
+
+#### Scenario: go is pointed at sluis without `direct`, and the bypasses are named
+
+- GIVEN a go env file with its own `GOFLAGS` and a `GOPROXY` ending in `,direct`, and `GOPRIVATE` set in the environment
+- WHEN `sluis setup` runs and then `sluis setup --undo`
+- THEN `GOPROXY` is `http://127.0.0.1:<port>/go/<token>` with no `direct` in a user-only file, `GOPRIVATE` is warned about, and the file is restored byte for byte
+
+**Tests:** `tests/integration/setup.rs::setup_points_go_at_sluis_without_direct_and_undo_restores_the_env_file`, `tests/integration/setup.rs::setup_warns_about_what_lets_go_modules_around_sluis`
 
 #### Scenario: setup and undo round-trip
 
@@ -316,7 +324,7 @@ The downstream SHALL keep its files where the XDG Base Directory specification s
 
 The downstream SHALL identify every artifact by its own SHA-256 of the artifact's bytes, and SHALL record every native hash alongside: cargo's SHA-256 `cksum`, npm's SHA-512 `integrity`, PyPI's SHA-256 file hash, and Go's `h1:` hash, which sluis computes over the contents of the module zip. Store keys use the sluis hash; verification and the lockfile audit use each ecosystem's native hash.
 
-**Implementation:** `crates/sluis-core/src/hash.rs`
+**Implementation:** `crates/sluis-core/src/hash.rs`, `crates/sluis-core/src/registry/go/h1.rs` (Go's `h1:`)
 
 #### Scenario: one identity, native checks
 
@@ -332,5 +340,5 @@ The downstream SHALL identify every artifact by its own SHA-256 of the artifact'
 - WHEN sluis computes `h1:` over the zip's contents
 - THEN it equals the `go.sum` value, while the SHA-256 of the zip bytes differs
 
-**Tests:** `tests/unit/hash.rs::go_h1_over_contents`
+**Tests:** `tests/unit/sumdb.rs::the_h1_of_a_zip_is_computed_over_its_contents_not_its_bytes`, `tests/unit/sumdb.rs::go_hashes_verify_the_document_they_are_for`
 

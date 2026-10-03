@@ -6,6 +6,7 @@
 //! every operation that doesn't handle it fail to compile.
 
 pub mod cargo;
+pub mod go;
 pub mod npm;
 pub mod pypi;
 
@@ -18,11 +19,13 @@ pub enum Registry {
     Npm,
     /// pypi.org's simple API and other PEP 691 indexes.
     Pypi,
+    /// proxy.golang.org and other module proxies (GOPROXY).
+    Go,
 }
 
 impl Registry {
     /// All registries, in a stable order.
-    pub const ALL: [Registry; 3] = [Registry::Cargo, Registry::Npm, Registry::Pypi];
+    pub const ALL: [Registry; 4] = [Registry::Cargo, Registry::Npm, Registry::Pypi, Registry::Go];
 
     /// The registry a downstream path belongs to, and the rest of the path:
     /// `/cargo/index/it/oa/itoa` gives `(Cargo, "/index/it/oa/itoa")`.
@@ -47,6 +50,7 @@ impl Registry {
             Registry::Cargo => cargo::NAME,
             Registry::Npm => npm::NAME,
             Registry::Pypi => pypi::NAME,
+            Registry::Go => go::NAME,
         }
     }
 
@@ -57,6 +61,7 @@ impl Registry {
             Registry::Cargo => cargo::same_name(a, b),
             Registry::Npm => npm::same_name(a, b),
             Registry::Pypi => pypi::same_name(a, b),
+            Registry::Go => go::same_name(a, b),
         }
     }
 
@@ -64,7 +69,7 @@ impl Registry {
     #[mvl::total]
     pub fn scope_of(self, name: &str) -> Option<&str> {
         match self {
-            Registry::Cargo | Registry::Pypi => None,
+            Registry::Cargo | Registry::Pypi | Registry::Go => None,
             Registry::Npm => npm::scope(name),
         }
     }
@@ -76,6 +81,7 @@ impl Registry {
             Registry::Cargo => cargo::in_namespace(namespace, name),
             Registry::Npm => npm::in_namespace(namespace, name),
             Registry::Pypi => pypi::in_namespace(namespace, name),
+            Registry::Go => go::in_namespace(namespace, name),
         }
     }
 
@@ -86,6 +92,7 @@ impl Registry {
             Registry::Cargo => cargo::valid_namespace(namespace),
             Registry::Npm => npm::valid_namespace(namespace),
             Registry::Pypi => pypi::valid_namespace(namespace),
+            Registry::Go => go::valid_namespace(namespace),
         }
     }
 

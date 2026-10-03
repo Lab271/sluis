@@ -12,6 +12,7 @@ mod crash;
 mod dirs;
 mod filter;
 mod gate_views;
+mod go;
 mod guard;
 mod gzip_metadata;
 mod hash;
@@ -41,6 +42,9 @@ mod serverconfig;
 mod setup;
 mod snapshot;
 mod store;
+mod sumdb;
+#[path = "sumdb_log.rs"]
+mod sumdb_log;
 mod time;
 mod tmp;
 mod typosquat;

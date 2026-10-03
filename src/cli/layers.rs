@@ -99,7 +99,8 @@ pub fn serve_layer3(
         max_body_bytes: 16 * 1024 * 1024,
         ..limits
     };
-    serve_requests(listener, limits, move |req| {
+    serve_requests(listener, limits, move |mut req| {
+        req.head = downstream.admit(req.head);
         let path = req.head.path.clone();
         let method = req.head.method.clone();
         let mut response = downstream.handle_request(req);

@@ -28,6 +28,8 @@ pub struct Options {
     pub origins: Vec<(Registry, Origin)>,
     /// The policy file (`--policy`); `None` is the default place.
     pub policy: Option<std::path::PathBuf>,
+    /// The checksum database's key in place of Go's (`--sumdb-key`).
+    pub sumdb_key: Option<String>,
 }
 
 /// Split `HOST:PORT`.
@@ -55,6 +57,7 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
         control: ("127.0.0.1".to_string(), 7273),
         origins: Vec::new(),
         policy: None,
+        sumdb_key: None,
     };
     let mut awaiting: Option<&str> = None;
     for arg in args {
@@ -62,6 +65,7 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
             Some("--listen") => options.listen = parse_listen("--listen", arg)?,
             Some("--control") => options.control = parse_listen("--control", arg)?,
             Some("--policy") => options.policy = Some(std::path::PathBuf::from(arg)),
+            Some("--sumdb-key") => options.sumdb_key = Some(arg.clone()),
             Some(_) => {
                 let (name, url) = arg
                     .split_once('=')
@@ -71,7 +75,7 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
                 options.origins.push((registry, Origin::parse(url)?));
             }
             None => match arg.as_str() {
-                flag @ ("--listen" | "--control" | "--upstream" | "--policy") => {
+                flag @ ("--listen" | "--control" | "--upstream" | "--policy" | "--sumdb-key") => {
                     awaiting = Some(flag)
                 }
                 other => return Err(format!("unknown argument for server: {other}")),
@@ -120,7 +124,12 @@ fn start(options: &Options) -> Result<(), String> {
         .iter()
         .fold(Upstream::public(tls, limits), |u, (r, o)| {
             u.with_origin(*r, o.clone())
-        })
+        });
+    let upstream = match &options.sumdb_key {
+        Some(key) => upstream.with_sumdb_key(key)?,
+        None => upstream,
+    };
+    let upstream = upstream
         .with_metadata_ttl(Duration::from_secs(config.metadata_ttl_secs))
         .with_log(open_log(
             "upstream",

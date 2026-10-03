@@ -7,6 +7,7 @@
 
 use crate::hash::{Sha256, Sha512};
 use crate::registry::Registry;
+use crate::registry::go::h1;
 
 /// A single artifact version's identity: which registry it came from, and
 /// its package name and version.
@@ -40,6 +41,25 @@ pub enum NativeHash {
     /// PyPI's `hashes.sha256` from the Simple API (PEP 691): SHA-256 of the
     /// wheel or sdist.
     Pypi(Sha256),
+    /// Go's `h1:` from the checksum database: computed over the contents of
+    /// a module zip, or of its `go.mod`; not the digest of the file's bytes.
+    Go(GoSum),
+}
+
+/// Which of a module version's two verified documents a Go hash is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GoDocument {
+    /// The source, `<version>.zip`.
+    Zip,
+    /// The `go.mod`, `<version>.mod`.
+    Mod,
+}
+
+/// A Go `h1:` hash and the document it is the hash of.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GoSum {
+    pub document: GoDocument,
+    pub digest: Sha256,
 }
 
 impl NativeHash {
@@ -51,6 +71,30 @@ impl NativeHash {
                 Sha256::of(bytes) == *expected
             }
             NativeHash::Npm(expected) => Sha512::of(bytes) == *expected,
+            NativeHash::Go(sum) => match sum.document {
+                GoDocument::Zip => h1::of_zip(bytes).as_ref() == Some(&sum.digest),
+                GoDocument::Mod => h1::of_mod(bytes) == sum.digest,
+            },
+        }
+    }
+
+    /// The same kind of hash, computed over `bytes`: what arrived, to put
+    /// beside what was published. A Go zip that doesn't read has no `h1:`
+    /// and is shown as all zeros.
+    #[mvl::total]
+    pub fn measured(&self, bytes: &[u8]) -> NativeHash {
+        match self {
+            NativeHash::Cargo(_) => NativeHash::Cargo(Sha256::of(bytes)),
+            NativeHash::Npm(_) => NativeHash::Npm(Sha512::of(bytes)),
+            NativeHash::Pypi(_) => NativeHash::Pypi(Sha256::of(bytes)),
+            NativeHash::Go(sum) => NativeHash::Go(GoSum {
+                document: sum.document,
+                digest: match sum.document {
+                    GoDocument::Zip => h1::of_zip(bytes),
+                    GoDocument::Mod => Some(h1::of_mod(bytes)),
+                }
+                .unwrap_or_else(|| Sha256::of(&[])),
+            }),
         }
     }
 
@@ -62,19 +106,34 @@ impl NativeHash {
             Sha256::from_hex(hex).ok().map(NativeHash::Cargo)
         } else if let Some(hex) = s.strip_prefix("sha256:") {
             Sha256::from_hex(hex).ok().map(NativeHash::Pypi)
+        } else if s.starts_with("h1:") {
+            let (hash, document) = match s.strip_suffix(" go.mod") {
+                Some(hash) => (hash, GoDocument::Mod),
+                None => (s, GoDocument::Zip),
+            };
+            h1::parse(hash).map(|digest| NativeHash::Go(GoSum { document, digest }))
         } else {
             Sha512::from_integrity(s).ok().map(NativeHash::Npm)
         }
     }
 
     /// The hash as its ecosystem writes it, for messages: `cksum <hex>`,
-    /// `sha512-<base64>`, `sha256:<hex>`.
+    /// `sha512-<base64>`, `sha256:<hex>`, `h1:<base64>` (and `go.mod` after it for
+    /// a Go module's `go.mod`).
     #[mvl::total]
     pub fn describe(&self) -> String {
         match self {
             NativeHash::Cargo(d) => format!("cksum {}", d.hex()),
             NativeHash::Npm(d) => d.integrity(),
             NativeHash::Pypi(d) => format!("sha256:{}", d.hex()),
+            NativeHash::Go(GoSum {
+                document: GoDocument::Zip,
+                digest,
+            }) => h1::display(digest),
+            NativeHash::Go(GoSum {
+                document: GoDocument::Mod,
+                digest,
+            }) => format!("{} go.mod", h1::display(digest)),
         }
     }
 }

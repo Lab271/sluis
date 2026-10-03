@@ -18,7 +18,7 @@ use crate::fsutil::{
     create_private_dir, read_if_present, read_string_if_present, remove_if_present,
 };
 use crate::hash::Sha256;
-use crate::model::NativeHash;
+use crate::model::{GoDocument, NativeHash};
 use crate::verified::{VerifiedBytes, into_served, received, verify};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
@@ -219,7 +219,7 @@ impl Store {
     fn digest_for(&self, native: &NativeHash) -> io::Result<Option<Sha256>> {
         match native {
             NativeHash::Cargo(d) | NativeHash::Pypi(d) => Ok(Some(d.clone())),
-            NativeHash::Npm(_) => {
+            NativeHash::Npm(_) | NativeHash::Go(_) => {
                 let Some(alias) = self.alias_path(native) else {
                     return Ok(None);
                 };
@@ -254,6 +254,19 @@ impl Store {
                     })
                     .collect();
                 Some(self.root.join("alias").join(name))
+            }
+            // Named by the document and the digest, hex, so one `h1:` of a
+            // zip and of a `go.mod` never share a file.
+            NativeHash::Go(sum) => {
+                let document = match sum.document {
+                    GoDocument::Zip => "h1-zip",
+                    GoDocument::Mod => "h1-mod",
+                };
+                Some(
+                    self.root
+                        .join("alias")
+                        .join(format!("{document}-{}", sum.digest.hex())),
+                )
             }
             NativeHash::Cargo(_) | NativeHash::Pypi(_) => None,
         }

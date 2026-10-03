@@ -16,3 +16,4 @@
 | [0012](0012-no-database.md) | No database: the sidecar is the record, TOML configuration, JSON-lines logs, memory for the rest | Accepted |
 | [0013](0013-snapshot-format.md) | The snapshot: one signed document of what is withdrawn, full every time; release state asked per package; the server key pinned on first use until E7 | Accepted |
 | [0014](0014-python-lockfile-portability.md) | Python: a fixed loopback index URL in `uv.lock`; no TLS interception | Accepted |
+| [0015](0015-go-token-sumdb-and-no-direct.md) | Go: the token in the GOPROXY path; the checksum database through sluis and verified by sluis (inclusion proof); no `direct` | Accepted |

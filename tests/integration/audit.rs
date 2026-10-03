@@ -338,7 +338,8 @@ fn fixture_lock() -> Vec<(Registry, LockfileEntry)> {
 fn offline_and_online_give_identical_results() {
     let osv = FakeOsv::start(None);
     let root = temp_root("identical");
-    for registry in Registry::ALL {
+    // The fake serves no Go advisories: its fixture comes with E6-S5 (#163).
+    for registry in Registry::ALL.into_iter().filter(|r| *r != Registry::Go) {
         let report = db::update(&root, registry, &osv.endpoint()).expect("update-db");
         assert!(report.advisories > 0);
     }

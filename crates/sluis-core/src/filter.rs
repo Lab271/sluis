@@ -37,6 +37,11 @@ pub fn released(registry: Registry, body: &[u8], held: &[String]) -> Result<Vec<
         Registry::Cargo => cargo::filter_index(body, held),
         Registry::Npm => npm::filter_packument(body, held),
         Registry::Pypi => pypi::filter_page(body, held),
+        // Leaving held versions out of `list` and `@latest` is E6-S4; until
+        // then a held version is never listed by guessing.
+        Registry::Go => Err(FilterError::Unparsable(
+            "held versions of a Go module are left out of its list with E6-S4".to_string(),
+        )),
     }
 }
 
@@ -60,7 +65,7 @@ pub fn served(
             };
             pypi::rewrite_page(&page, page_url)
         }
-        Registry::Cargo | Registry::Npm => {
+        Registry::Cargo | Registry::Npm | Registry::Go => {
             if held.is_empty() {
                 Ok(body.to_vec())
             } else {

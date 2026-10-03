@@ -116,6 +116,8 @@ fn run(options: &Options) -> Result<Vec<String>, String> {
     for (registry, entry) in &locked {
         let fetched = match registry {
             Registry::Pypi => prefetch_python(options.port, &token, entry, &references),
+            // go.sum is read and prefetched with E6-S7.
+            Registry::Go => Err("Go modules aren't prefetched yet".to_string()),
             Registry::Cargo | Registry::Npm => prefetch_one(options.port, &token, *registry, entry)
                 .map(|()| {
                     if let Some((key, native)) = lockfile::reference(*registry, entry) {
@@ -213,7 +215,7 @@ fn prefetch_one(
         }
         // npm ci reads nothing but the lockfile and the tarballs; Python is
         // fetched by its page (`prefetch_python`).
-        Registry::Npm | Registry::Pypi => {}
+        Registry::Npm | Registry::Pypi | Registry::Go => {}
     }
     let artifact_path = format!("/{}{rest}", registry.name());
     let body = get(port, token, &artifact_path)?;

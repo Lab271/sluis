@@ -16,6 +16,7 @@ mod dev;
 mod facts;
 mod gate;
 mod gates;
+mod go;
 mod guard;
 mod harness;
 mod internal_upstream;
@@ -32,4 +33,6 @@ mod retention;
 mod setup;
 mod snapshot;
 mod split;
+#[path = "../unit/sumdb_log.rs"]
+mod sumdb_log;
 mod upstream_server;

@@ -58,6 +58,7 @@ pub(crate) fn dev_with(server: &UpstreamServer, xdg: XdgSandbox, extra: &[&str])
     let cargo = format!("cargo={}", server.origin());
     let npm = format!("npm={}", server.origin());
     let pypi = format!("pypi={}", server.origin());
+    let go = format!("go={}", server.origin());
     let mut command = sluis_dev(&[
         "--upstream",
         &cargo,
@@ -65,6 +66,8 @@ pub(crate) fn dev_with(server: &UpstreamServer, xdg: XdgSandbox, extra: &[&str])
         &npm,
         "--upstream",
         &pypi,
+        "--upstream",
+        &go,
     ]);
     command.args(extra).envs(xdg.env());
     let Spawned { running, port, log } = spawn_dev(command);

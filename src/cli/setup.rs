@@ -1,6 +1,7 @@
-//! `sluis setup` / `--undo` (E1-S6, E5-S7, spec 001 Req 2): point cargo, npm,
-//! uv and pip at `sluis dev` by editing `~/.cargo/config.toml`, `~/.npmrc`,
-//! `uv.toml` and `pip.conf`, and record
+//! `sluis setup` / `--undo` (E1-S6, E5-S7, E6-S3, spec 001 Req 2): point
+//! cargo, npm, uv, pip and go at `sluis dev` by editing
+//! `~/.cargo/config.toml`, `~/.npmrc`, `uv.toml`, `pip.conf` and go's env
+//! file, and record
 //! what changed under `$XDG_STATE_HOME/sluis/setup` so `--undo` restores the
 //! previous state byte for byte. The merge itself (`sluis_core::setup`) is
 //! pure; this module only does the reading, writing and undo-log bookkeeping.
@@ -110,6 +111,8 @@ struct Places {
     npmrc: PathBuf,
     uv_toml: PathBuf,
     pip_conf: PathBuf,
+    /// Go's env file; none when `GOENV=off` says go reads none.
+    go_env: Option<PathBuf>,
 }
 
 #[mvl::total]
@@ -120,7 +123,11 @@ fn targets(port: u16, places: &Places, token: &str) -> Vec<Target> {
     // uv and pip send the URL's credentials as `Basic`; the token is the
     // password. uv keeps them out of uv.lock (tests/integration/setup.rs).
     let pypi = format!("http://__token__:{token}@127.0.0.1:{port}/pypi/simple");
-    vec![
+    // Go sends no credentials to a plain-HTTP URL, so the token is the first
+    // path segment. No `,direct`: a 404 would otherwise send go to the
+    // module's own host, around sluis (ADR-0015).
+    let go = format!("http://127.0.0.1:{port}/go/{token}");
+    let mut targets = vec![
         Target {
             name: "cargo-config",
             path: cargo_home.join("config.toml"),
@@ -202,7 +209,17 @@ fn targets(port: u16, places: &Places, token: &str) -> Vec<Target> {
             ini: true,
             secret: true,
         },
-    ]
+    ];
+    if let Some(go_env) = &places.go_env {
+        targets.push(Target {
+            name: "go-env",
+            path: go_env.clone(),
+            edits: vec![(None, "GOPROXY".to_string(), go)],
+            ini: false,
+            secret: true,
+        });
+    }
+    targets
 }
 
 #[mvl::total]
@@ -239,7 +256,13 @@ fn run(options: &Options) -> Result<(), String> {
         pip_conf: env_path("PIP_CONFIG_FILE")
             .filter(|p| p != Path::new("/dev/null"))
             .unwrap_or_else(|| pip_user_config(&home_dir, &config_home)),
+        go_env: go_env_file(&home_dir, &config_home),
     };
+    if !options.undo {
+        for warning in go_bypasses(&places) {
+            println!("sluis setup: warning: {warning}");
+        }
+    }
     if let (false, false) = (options.undo, options.port == DEFAULT_PORT) {
         println!(
             "sluis setup: warning: port {} is not the default {DEFAULT_PORT}; a uv.lock written through it records that port, and installs on machines where sluis listens on {DEFAULT_PORT} fail (ADR-0014)",
@@ -268,6 +291,53 @@ fn pip_user_config(home: &Path, config_home: &Path) -> PathBuf {
         config_home.to_path_buf()
     };
     base.join("pip").join("pip.conf")
+}
+
+/// Go's env file: `$GOENV`, or `go/env` in the user config directory, which
+/// on macOS is `~/Library/Application Support` and ignores `XDG_CONFIG_HOME`.
+/// None for `GOENV=off`, which tells go to read none.
+#[mvl::total]
+#[mvl::effect(Env)]
+fn go_env_file(home: &Path, config_home: &Path) -> Option<PathBuf> {
+    match std::env::var("GOENV").ok().filter(|v| !v.is_empty()) {
+        Some(off) if off == "off" => None,
+        Some(path) => Some(PathBuf::from(path)),
+        None => {
+            let base = if std::env::consts::OS == "macos" {
+                home.join("Library").join("Application Support")
+            } else {
+                config_home.to_path_buf()
+            };
+            Some(base.join("go").join("env"))
+        }
+    }
+}
+
+/// What in the Go setup (the environment, and the env file as it is now)
+/// lets modules go around sluis.
+#[mvl::total]
+#[mvl::effect(Env, Fs)]
+fn go_bypasses(places: &Places) -> Vec<String> {
+    let environment: Vec<(String, String)> =
+        ["GOPRIVATE", "GONOPROXY", "GONOSUMDB", "GOSUMDB", "GOPROXY"]
+            .iter()
+            .filter_map(|name| std::env::var(name).ok().map(|v| (name.to_string(), v)))
+            .collect();
+    let mut warnings = setup::go_warnings(
+        &environment,
+        &places
+            .go_env
+            .as_deref()
+            .and_then(|path| std::fs::read_to_string(path).ok())
+            .unwrap_or_default(),
+    );
+    if places.go_env.is_none() {
+        warnings.push(
+            "GOENV=off: go reads no env file, so setup cannot point it at sluis; set GOPROXY=http://127.0.0.1:<port>/go/<your sluis token> in the environment"
+                .to_string(),
+        );
+    }
+    warnings
 }
 
 /// Where sluis 0.1.0 wrote each target: it always used `$HOME`'s defaults,

@@ -143,6 +143,9 @@ fn take_value(options: &mut Options, flag: &str, value: &str) -> Result<(), Stri
                 Some(Registry::Cargo) => options.cargo = Some(endpoint(url)?),
                 Some(Registry::Npm) => options.npm = Some(endpoint(url)?),
                 Some(Registry::Pypi) => options.pypi = Some(endpoint(url)?),
+                Some(Registry::Go) => {
+                    return Err("`go` modules aren't audited yet (go.sum, E6-S6)".to_string());
+                }
                 None => {
                     return Err(format!(
                         "unknown registry `{name}`; expected {}",

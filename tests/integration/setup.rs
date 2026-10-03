@@ -53,6 +53,13 @@ impl Home {
             .env_remove("CARGO_HOME")
             .env_remove("NPM_CONFIG_USERCONFIG")
             .env_remove("npm_config_userconfig")
+            // Go's settings are the developer's own: none of them reach a test.
+            .env_remove("GOENV")
+            .env_remove("GOPROXY")
+            .env_remove("GOPRIVATE")
+            .env_remove("GONOPROXY")
+            .env_remove("GONOSUMDB")
+            .env_remove("GOSUMDB")
             .envs(env.iter().map(|(k, v)| (*k, v.as_os_str())))
             .output())
     }
@@ -359,4 +366,119 @@ fn a_port_other_than_the_default_warns_that_uv_lock_records_it() {
     );
     let default = home.sluis(&["setup"]);
     assert!(!String::from_utf8_lossy(&default.stdout).contains("warning"));
+}
+
+/// Where go reads its env file when `GOENV` says nothing.
+fn default_go_env(home: &Home) -> PathBuf {
+    if std::env::consts::OS == "macos" {
+        home.path().join("Library/Application Support/go/env")
+    } else {
+        home.path().join(".config/go/env")
+    }
+}
+
+#[test]
+fn setup_points_go_at_sluis_without_direct_and_undo_restores_the_env_file() {
+    let home = Home::new();
+    let go_env = default_go_env(&home);
+    ok(std::fs::create_dir_all(ok(go_env.parent().ok_or("parent"))));
+    let original = "GOFLAGS=-mod=mod\nGOPROXY=https://proxy.example.com,direct\n";
+    ok(std::fs::write(&go_env, original));
+
+    let setup = home.sluis(&["setup", "--port", "7271"]);
+    assert!(setup.status.success(), "{setup:?}");
+    let token = ok(std::fs::read_to_string(
+        home.path().join("data/sluis/token"),
+    ));
+    let env = read(&go_env).unwrap_or_default();
+    assert!(
+        env.contains(&format!(
+            "GOPROXY=http://127.0.0.1:7271/go/{}\n",
+            token.trim()
+        )),
+        "{env}"
+    );
+    assert!(!env.contains("direct"), "{env}");
+    assert!(env.contains("GOFLAGS=-mod=mod"), "{env}");
+    assert_eq!(mode(&go_env), 0o600, "it holds the token");
+    assert!(!String::from_utf8_lossy(&setup.stdout).contains(token.trim()));
+    assert!(!String::from_utf8_lossy(&setup.stdout).contains("warning"));
+
+    let undo = home.sluis(&["setup", "--undo"]);
+    assert!(undo.status.success(), "{undo:?}");
+    assert_eq!(read(&go_env).as_deref(), Some(original));
+}
+
+#[test]
+fn setup_makes_the_go_env_file_it_needs_and_undo_removes_it() {
+    let home = Home::new();
+    let go_env = home.path().join("elsewhere/go.env");
+    let env = [("GOENV", go_env.clone())];
+    let setup = home.sluis_with(&["setup"], &env);
+    assert!(setup.status.success(), "{setup:?}");
+    assert!(read(&go_env).is_some_and(|c| c.starts_with("GOPROXY=http://127.0.0.1:7271/go/")));
+    assert!(
+        !default_go_env(&home).exists(),
+        "GOENV names the file, not the default place"
+    );
+    let undo = home.sluis_with(&["setup", "--undo"], &env);
+    assert!(undo.status.success(), "{undo:?}");
+    assert!(!go_env.exists());
+}
+
+#[test]
+fn setup_warns_about_what_lets_go_modules_around_sluis() {
+    let home = Home::new();
+    let go_env = home.path().join("go.env");
+    ok(std::fs::write(&go_env, "GONOPROXY=internal.example\n"));
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_sluis"))
+        .args(["setup"])
+        .env("HOME", home.path())
+        .env("XDG_STATE_HOME", home.path().join("state"))
+        .env("XDG_DATA_HOME", home.path().join("data"))
+        .env("XDG_CONFIG_HOME", home.path().join(".config"))
+        .env_remove("UV_CONFIG_FILE")
+        .env_remove("PIP_CONFIG_FILE")
+        .env_remove("CARGO_HOME")
+        .env_remove("NPM_CONFIG_USERCONFIG")
+        .env_remove("npm_config_userconfig")
+        .env("GOENV", &go_env)
+        .env("GOPRIVATE", "corp.example")
+        .env("GOSUMDB", "off")
+        .env("GOPROXY", "https://other.example")
+        .env_remove("GONOSUMDB")
+        .env_remove("GONOPROXY")
+        .output();
+    let output = ok(output);
+    assert!(output.status.success(), "{output:?}");
+    let out = String::from_utf8_lossy(&output.stdout);
+    for expected in [
+        "GOPRIVATE is set (corp.example)",
+        "GONOPROXY is set (internal.example)",
+        "GOSUMDB is off",
+        "GOPROXY is set in the environment",
+    ] {
+        assert!(out.contains(expected), "{expected}\n{out}");
+    }
+}
+
+#[test]
+fn goenv_off_is_warned_about_and_nothing_is_written_for_go() {
+    let home = Home::new();
+    let output = ok(std::process::Command::new(env!("CARGO_BIN_EXE_sluis"))
+        .args(["setup"])
+        .env("HOME", home.path())
+        .env("XDG_STATE_HOME", home.path().join("state"))
+        .env("XDG_DATA_HOME", home.path().join("data"))
+        .env("XDG_CONFIG_HOME", home.path().join(".config"))
+        .env_remove("UV_CONFIG_FILE")
+        .env_remove("PIP_CONFIG_FILE")
+        .env_remove("CARGO_HOME")
+        .env_remove("NPM_CONFIG_USERCONFIG")
+        .env_remove("npm_config_userconfig")
+        .env("GOENV", "off")
+        .output());
+    assert!(output.status.success(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stdout).contains("GOENV=off"));
+    assert!(!default_go_env(&home).exists());
 }

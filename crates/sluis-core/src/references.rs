@@ -7,9 +7,11 @@
 use crate::book::Id;
 use crate::fsutil::{read_string_if_present, write_atomic};
 use crate::json;
-use crate::model::NativeHash;
+use crate::model::{GoDocument, GoSum, NativeHash};
 use crate::registry::Registry;
 use crate::registry::cargo;
+use crate::registry::go;
+use crate::registry::go::sumdb;
 use crate::registry::npm;
 use crate::registry::pypi;
 use std::collections::HashMap;
@@ -48,6 +50,11 @@ pub fn artifact_key(registry: Registry, rest: &str) -> Option<ArtifactKey> {
             package,
             artifact: file,
         }),
+        Registry::Go => go::artifact_target(rest).map(|(package, file)| ArtifactKey {
+            registry,
+            package,
+            artifact: file,
+        }),
     }
 }
 
@@ -65,6 +72,7 @@ pub fn package_name(registry: Registry, rest: &str) -> Option<String> {
         },
         Registry::Npm => npm::packument_name(rest),
         Registry::Pypi => pypi::page_name(rest),
+        Registry::Go => go::module_name(rest),
     }
 }
 
@@ -80,6 +88,11 @@ pub fn artifact_id(key: &ArtifactKey) -> Option<Id> {
             pypi::file_version(&key.package, &key.artifact),
             Some(key.artifact.clone()),
         ),
+        // A version has a `.zip` and a `.mod`, each its own record.
+        Registry::Go => (
+            go::artifact_version(&key.artifact),
+            Some(key.artifact.clone()),
+        ),
     };
     Some((key.registry, key.package.clone(), version?, file))
 }
@@ -93,6 +106,12 @@ pub fn metadata_path(key: &ArtifactKey) -> String {
         Registry::Cargo => format!("/index{}", cargo::index_path(&key.package)),
         Registry::Npm => npm::packument_path(&key.package),
         Registry::Pypi => pypi::page_path(&key.package),
+        // The checksum database's record for the version: `/sumdb/…/lookup`.
+        Registry::Go => format!(
+            "/sumdb/sum.golang.org/lookup/{}@{}",
+            go::escape(&key.package),
+            go::escape(&go::artifact_version(&key.artifact).unwrap_or_default())
+        ),
     }
 }
 
@@ -241,6 +260,23 @@ impl References {
                         .and_then(|page| pypi::page_hashes(&page).ok()),
                 )
             }
+            // The checksum database's record for one version (a lookup layer
+            // 1 has proven): the hashes of its zip and its `go.mod`.
+            Registry::Go => match go::route(rest) {
+                Some(go::Route::Sumdb(sumdb::Route::Lookup(module, version))) => {
+                    sumdb::parse_lookup(body, &module, &version).map(|record| {
+                        let sum = |document, digest| NativeHash::Go(GoSum { document, digest });
+                        (
+                            module,
+                            vec![
+                                (format!("{version}.zip"), sum(GoDocument::Zip, record.zip)),
+                                (format!("{version}.mod"), sum(GoDocument::Mod, record.gomod)),
+                            ],
+                        )
+                    })
+                }
+                _ => None,
+            },
         };
         let Some((package, entries)) = entries else {
             return;
@@ -249,7 +285,11 @@ impl References {
             // Metadata is the authority for its own package: a version it no
             // longer lists (held, recalled, unpublished) is no longer a
             // reference, so nothing cached for it is served.
-            map.retain(|k, _| !(k.registry == registry && k.package == package));
+            // A Go lookup is about one version of a module, not all of them:
+            // it adds, and replaces nothing.
+            if registry != Registry::Go {
+                map.retain(|k, _| !(k.registry == registry && k.package == package));
+            }
             for (artifact, native) in entries {
                 map.insert(
                     ArtifactKey {

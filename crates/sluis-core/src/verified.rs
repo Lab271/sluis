@@ -9,7 +9,6 @@
 //! only the book of records grants, for an artifact whose signed record says
 //! `released`. The gate's response writer takes only `Released` bytes.
 
-use crate::hash::{Sha256, Sha512};
 use crate::model::NativeHash;
 use crate::references::{ArtifactKey, describe};
 use crate::refusal::Refusal;
@@ -48,11 +47,7 @@ pub fn verify(bytes: Tainted<Vec<u8>>, native: &NativeHash) -> Result<VerifiedBy
     if native.verify(&raw) {
         Ok(Labeled::<Verified, _>::new(raw))
     } else {
-        let actual = match native {
-            NativeHash::Cargo(_) => NativeHash::Cargo(Sha256::of(&raw)),
-            NativeHash::Npm(_) => NativeHash::Npm(Sha512::of(&raw)),
-            NativeHash::Pypi(_) => NativeHash::Pypi(Sha256::of(&raw)),
-        };
+        let actual = native.measured(&raw);
         Err(Mismatch {
             expected: native.clone(),
             actual,

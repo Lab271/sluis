@@ -45,6 +45,8 @@ pub fn artifact_path(registry: Registry, entry: &LockfileEntry) -> Option<String
         )),
         // No Python lockfile is read yet: E5-S9 (#125).
         Registry::Pypi => None,
+        // `go.sum` is read with E6-S6.
+        Registry::Go => None,
     }
 }
 

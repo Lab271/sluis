@@ -1,5 +1,5 @@
 use sluis_core::setup::{
-    revert_ini_key, revert_toml_key, set_ini_key, set_section_key, set_toml_key,
+    go_warnings, revert_ini_key, revert_toml_key, set_ini_key, set_section_key, set_toml_key,
 };
 
 #[test]
@@ -120,4 +120,54 @@ fn ini_section_keys_are_unquoted_and_revert_byte_for_byte() {
     let (created, edit) = set_section_key("", "global", "disable-pip-version-check", "true");
     assert_eq!(created, "[global]\ndisable-pip-version-check = true\n");
     assert_eq!(revert_toml_key(&created, &edit), "");
+}
+
+fn env(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+    pairs
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect()
+}
+
+#[test]
+fn nothing_in_a_plain_go_setup_is_warned_about() {
+    assert!(go_warnings(&[], "").is_empty());
+    assert!(go_warnings(&env(&[("GOSUMDB", "sum.golang.org")]), "GOFLAGS=-mod=mod\n").is_empty());
+    assert!(
+        go_warnings(
+            &[],
+            "GOSUMDB=sum.golang.org+033de0ae+Ac4zctda0e5eza+HJyk9SxEdh+s3Ux18htTTAD8OuAn8\n"
+        )
+        .is_empty()
+    );
+    // Set but empty is not set.
+    assert!(go_warnings(&env(&[("GOPRIVATE", "")]), "GONOPROXY=\n").is_empty());
+}
+
+#[test]
+fn what_lets_modules_around_sluis_is_named_in_the_environment_and_in_the_file() {
+    let warnings = go_warnings(
+        &env(&[
+            ("GOPRIVATE", "corp.example"),
+            ("GOPROXY", "https://x.example"),
+        ]),
+        "GONOSUMDB=legacy.example\nGOSUMDB=sum.example.org\n",
+    );
+    let all = warnings.join("\n");
+    for expected in [
+        "GOPRIVATE is set (corp.example)",
+        "GONOSUMDB is set (legacy.example)",
+        "GOSUMDB is sum.example.org",
+        "GOPROXY is set in the environment (https://x.example)",
+    ] {
+        assert!(all.contains(expected), "{expected}\n{all}");
+    }
+    assert_eq!(warnings.len(), 4, "{all}");
+}
+
+#[test]
+fn the_environment_wins_over_the_env_file_as_it_does_for_go() {
+    let warnings = go_warnings(&env(&[("GOPRIVATE", "from.env")]), "GOPRIVATE=from.file\n");
+    assert_eq!(warnings.len(), 1);
+    assert!(warnings.join("").contains("from.env"));
 }

@@ -113,6 +113,9 @@ pub(crate) fn install_test_token(xdg_data: &Path) {
 /// The committed PyPI advisory data, installed with every other set.
 pub(crate) const PYPI_ADVISORIES: &[u8] = include_bytes!("../fixtures/osv/PyPI/all.zip");
 
+/// The committed Go advisory data, installed with every other set.
+pub(crate) const GO_ADVISORIES: &[u8] = include_bytes!("../fixtures/osv/Go/all.zip");
+
 /// Install OSV `all.zip` archives as advisory data under `xdg_cache`,
 /// where `sluis audit update-db` would put them, with the PyPI fixture.
 pub(crate) fn install_advisories(xdg_cache: &Path, cargo: &[u8], npm: &[u8]) {
@@ -122,6 +125,7 @@ pub(crate) fn install_advisories(xdg_cache: &Path, cargo: &[u8], npm: &[u8]) {
     ok(db::install(&root, Registry::Cargo, cargo, ""));
     ok(db::install(&root, Registry::Npm, npm, ""));
     ok(db::install(&root, Registry::Pypi, PYPI_ADVISORIES, ""));
+    ok(db::install(&root, Registry::Go, GO_ADVISORIES, ""));
 }
 
 /// [`install_advisories`] with the committed fixture data.
@@ -459,6 +463,7 @@ fn spawn_split(dev: &Command, log: Arc<Mutex<Vec<String>>>) -> Spawned {
         match arg.as_str() {
             "--upstream"
             | "--policy"
+            | "--sumdb-key"
             | "--port"
             | "--snapshot-interval-ms"
             | "--snapshot-max-age-secs" => {
