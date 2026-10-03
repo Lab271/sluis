@@ -39,6 +39,8 @@ pub struct Options {
     pub snapshot_max_age: i64,
     /// The server's public key, pinned instead of trusted on first use.
     pub server_key: Option<String>,
+    /// `server.toml` (`--config`); `None` is the default place.
+    pub config: Option<std::path::PathBuf>,
 }
 
 /// `--server` takes `http://HOST:PORT`, plain HTTP on loopback until E8.
@@ -72,6 +74,7 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
     let mut snapshot_interval = Duration::from_secs(30);
     let mut snapshot_max_age = sluis_core::snapshot::MAX_AGE_SECS;
     let mut server_key: Option<String> = None;
+    let mut config: Option<std::path::PathBuf> = None;
     let mut offline = false;
     let mut awaiting: Option<&str> = None;
     for arg in args {
@@ -90,6 +93,7 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
                     .parse()
                     .map_err(|_| format!("invalid --snapshot-max-age-secs: {arg}"))?;
             }
+            Some("--config") => config = Some(std::path::PathBuf::from(arg)),
             Some("--server-key") => {
                 let valid = [arg.len() == 64, arg.chars().all(|c| c.is_ascii_hexdigit())];
                 if valid.contains(&false) {
@@ -112,6 +116,7 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
                 | "--upload-interval-ms"
                 | "--snapshot-interval-ms"
                 | "--snapshot-max-age-secs"
+                | "--config"
                 | "--server-key") => {
                     awaiting = Some(flag);
                 }
@@ -147,6 +152,7 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
         snapshot_interval,
         snapshot_max_age,
         server_key,
+        config,
     })
 }
 
@@ -194,7 +200,7 @@ fn start(options: &Options) -> Result<(), String> {
         open_log(
             "served",
             SyncPolicy::BATCHED,
-            load_config()?.log_retention_days,
+            load_config(options.config.as_deref())?.log_retention_days,
         )?,
         local_user(),
     );
@@ -209,7 +215,7 @@ fn start(options: &Options) -> Result<(), String> {
         let path = references_path()?;
         let references =
             References::load(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-        for line in describe_places() {
+        for line in describe_places(options.config.as_deref()) {
             println!("{line}");
         }
         println!(
@@ -219,7 +225,7 @@ fn start(options: &Options) -> Result<(), String> {
         );
         downstream = downstream.offline(references);
     } else {
-        for line in describe_places() {
+        for line in describe_places(options.config.as_deref()) {
             println!("{line}");
         }
         println!(

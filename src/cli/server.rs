@@ -4,9 +4,9 @@
 //! over loopback until E8.
 
 use super::layers::{
-    describe_places, describe_policy, exit_when_stdin_closes, fail, listen, load_config,
-    load_policy, local, open_advisories, open_log, open_token, spawn_control_plane,
-    spawn_layers_1_and_2, spawn_osv_refresh, spawn_reverify, warn_plaintext,
+    config_path, describe_places, describe_policy, exit_when_stdin_closes, fail, listen,
+    load_config, load_policy, local, open_advisories, open_log, open_token, policy_path,
+    spawn_control_plane, spawn_layers_1_and_2, spawn_osv_refresh, spawn_reverify, warn_plaintext,
 };
 use sluis_core::control::ControlPlane;
 use sluis_core::dirs;
@@ -15,6 +15,7 @@ use sluis_core::http::tls::TlsClient;
 use sluis_core::logs::SyncPolicy;
 use sluis_core::registry::Registry;
 use sluis_core::upstream::{Origin, Upstream};
+use std::io::Write;
 use std::time::Duration;
 
 /// Options for `sluis server`.
@@ -30,6 +31,8 @@ pub struct Options {
     pub policy: Option<std::path::PathBuf>,
     /// The checksum database's key in place of Go's (`--sumdb-key`).
     pub sumdb_key: Option<String>,
+    /// `server.toml` (`--config`); `None` is the default place.
+    pub config: Option<std::path::PathBuf>,
 }
 
 /// Split `HOST:PORT`.
@@ -58,6 +61,7 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
         origins: Vec::new(),
         policy: None,
         sumdb_key: None,
+        config: None,
     };
     let mut awaiting: Option<&str> = None;
     for arg in args {
@@ -66,6 +70,7 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
             Some("--control") => options.control = parse_listen("--control", arg)?,
             Some("--policy") => options.policy = Some(std::path::PathBuf::from(arg)),
             Some("--sumdb-key") => options.sumdb_key = Some(arg.clone()),
+            Some("--config") => options.config = Some(std::path::PathBuf::from(arg)),
             Some(_) => {
                 let (name, url) = arg
                     .split_once('=')
@@ -75,9 +80,8 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
                 options.origins.push((registry, Origin::parse(url)?));
             }
             None => match arg.as_str() {
-                flag @ ("--listen" | "--control" | "--upstream" | "--policy" | "--sumdb-key") => {
-                    awaiting = Some(flag)
-                }
+                flag @ ("--listen" | "--control" | "--upstream" | "--policy" | "--sumdb-key"
+                | "--config") => awaiting = Some(flag),
                 other => return Err(format!("unknown argument for server: {other}")),
             },
         }
@@ -91,7 +95,7 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
 /// Run `sluis server` until the process is stopped. Returns an exit code
 /// only when startup fails.
 #[mvl::partial]
-#[mvl::effect(Console)]
+#[mvl::effect(Console, Fs, Env)]
 pub fn command(args: &[String]) -> i32 {
     // `sluis server recall|block|release|verify …` works on the records.
     if let Some(action @ ("recall" | "block" | "release" | "verify" | "rescan")) =
@@ -102,6 +106,9 @@ pub fn command(args: &[String]) -> i32 {
     if args.first().map(String::as_str) == Some("reload") {
         return reload(args.get(1..).unwrap_or(&[]));
     }
+    if args.first().map(String::as_str) == Some("check") {
+        return check(args.get(1..).unwrap_or(&[]));
+    }
     let mut stderr = std::io::stderr();
     let options = match parse_options(args) {
         Ok(o) => o,
@@ -110,6 +117,100 @@ pub fn command(args: &[String]) -> i32 {
     match start(&options) {
         Ok(()) => 0,
         Err(e) => fail(&mut stderr, "sluis server", &e, 1),
+    }
+}
+
+/// `sluis server check [--policy FILE] [--config FILE]`: read the policy and
+/// `server.toml` as the server would, without starting anything, and say for
+/// each whether it is valid (E8 hardening, #205). Exit 0 when both are (an
+/// absent default file is: the defaults apply), 1 when one isn't, 2 for bad
+/// arguments. Each parser stops at its first error, which is the one named.
+#[mvl::partial]
+#[mvl::effect(Console, Fs, Env)]
+fn check(args: &[String]) -> i32 {
+    let mut stderr = std::io::stderr();
+    let usage = "usage: sluis server check [--policy FILE] [--config FILE]";
+    let mut policy: Option<std::path::PathBuf> = None;
+    let mut config: Option<std::path::PathBuf> = None;
+    for pair in args.chunks(2) {
+        match pair {
+            [flag, value] if flag == "--policy" => policy = Some(value.into()),
+            [flag, value] if flag == "--config" => config = Some(value.into()),
+            _ => return fail(&mut stderr, "sluis server check", usage, 2),
+        }
+    }
+    let policy_file = match policy.clone().map_or_else(policy_path, Ok) {
+        Ok(path) => path,
+        Err(e) => return fail(&mut stderr, "sluis server check", &e, 1),
+    };
+    let config_file = match config_path(config.as_deref()) {
+        Ok(path) => path,
+        Err(e) => return fail(&mut stderr, "sluis server check", &e, 1),
+    };
+    let policy_ok = check_file(&policy_file, policy.is_some(), |text| {
+        sluis_core::policy::parse(text)
+            .map(|p| {
+                format!(
+                    "ok, delay {} days, {} exclusions, {} internal namespaces, {} cuts",
+                    p.delay_days,
+                    p.exclusions.len(),
+                    p.internal.len(),
+                    p.cuts.len()
+                )
+            })
+            .map_err(|e| format!("{}: {}", e.line, e.what))
+    });
+    let config_ok = check_file(&config_file, config.is_some(), |text| {
+        sluis_core::serverconfig::ServerConfig::parse(text)
+            .map(|_| "ok".to_string())
+            .map_err(|e| e.strip_prefix("line ").unwrap_or(&e).to_string())
+    });
+    if [policy_ok, config_ok].contains(&false) {
+        1
+    } else {
+        0
+    }
+}
+
+/// Read and parse one file for `check`, printing the outcome: `FILE: ok …`
+/// on stdout, or `FILE:LINE: what` on stderr. A missing file is valid when
+/// it is the default place (the defaults apply), not when it was named.
+#[mvl::partial]
+#[mvl::effect(Console, Fs)]
+fn check_file(
+    path: &std::path::Path,
+    named: bool,
+    parse: impl Fn(&str) -> Result<String, String>,
+) -> bool {
+    let shown = path.display();
+    match std::fs::read_to_string(path) {
+        Ok(text) => match parse(&text) {
+            Ok(summary) => {
+                println!("{shown}: {summary}");
+                true
+            }
+            Err(e) => {
+                say_error(&format!("{shown}:{e}"));
+                false
+            }
+        },
+        Err(e) if ![e.kind() == std::io::ErrorKind::NotFound, !named].contains(&false) => {
+            println!("{shown}: absent: the defaults apply");
+            true
+        }
+        Err(e) => {
+            say_error(&format!("{shown}: cannot read: {e}"));
+            false
+        }
+    }
+}
+
+/// One line on stderr; a failed write changes nothing about the outcome.
+#[mvl::total]
+#[mvl::effect(Console)]
+fn say_error(line: &str) {
+    match writeln!(std::io::stderr(), "{line}") {
+        Ok(()) | Err(_) => {}
     }
 }
 
@@ -198,7 +299,7 @@ fn reload(args: &[String]) -> i32 {
 #[mvl::effect(Console)]
 fn start(options: &Options) -> Result<(), String> {
     warn_plaintext("sluis server", &options.origins);
-    let config = load_config()?;
+    let config = load_config(options.config.as_deref())?;
     let policy = load_policy(options.policy.as_deref())?;
     let advisories = open_advisories()?;
     let limits = Limits::standard();
@@ -242,7 +343,7 @@ fn start(options: &Options) -> Result<(), String> {
         );
     }
     println!("{}", describe_policy(&policy));
-    for line in describe_places() {
+    for line in describe_places(options.config.as_deref()) {
         println!("{line}");
     }
     // The gate's line comes last: tests wait for it, and read these too.

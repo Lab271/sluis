@@ -10,7 +10,7 @@ use sluis_core::protocol::LayerAddr;
 use sluis_core::upstream::Origin;
 use std::io::Write;
 use std::net::TcpListener;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Print `{prefix}: {message}` to `stderr` and return `code` regardless of
 /// whether the write itself succeeded.
@@ -332,16 +332,29 @@ pub fn describe_policy(policy: &sluis_core::policy::watch::Watched) -> String {
     )
 }
 
+/// Where `server.toml` is: `--config` if given, else
+/// `$XDG_CONFIG_HOME/sluis/server.toml`.
+#[mvl::total]
+#[mvl::effect(Env)]
+pub fn config_path(given: Option<&Path>) -> Result<PathBuf, String> {
+    match given {
+        Some(path) => Ok(path.to_path_buf()),
+        None => dirs::config_dir()
+            .map(|d| d.join("server.toml"))
+            .ok_or_else(|| "$HOME is not set; no place for the configuration".to_string()),
+    }
+}
+
 /// The startup banner's lines for where this process keeps things: the
-/// configuration, and the XDG directories everything else lives in (there is
-/// no `--config`; only the policy has a flag, `--policy`).
+/// configuration file (`--config`, else XDG), and the XDG directories
+/// everything else lives in.
 #[mvl::partial]
 #[mvl::effect(Fs, Env)]
-pub fn describe_places() -> Vec<String> {
+pub fn describe_places(config: Option<&Path>) -> Vec<String> {
     let shown = |dir: Option<PathBuf>| {
         dir.map_or_else(|| "(no $HOME)".to_string(), |d| d.display().to_string())
     };
-    let config = dirs::config_dir().map(|d| d.join("server.toml"));
+    let config = config_path(config).ok();
     let config_note = match &config {
         Some(path) if path.exists() => "",
         _ => " (absent: the defaults)",
@@ -363,13 +376,16 @@ pub fn describe_places() -> Vec<String> {
     ]
 }
 
-/// The server's configuration (`server.toml`, every key optional).
+/// The server's configuration (`server.toml`, every key optional): the
+/// file `--config` names, else the one in `$XDG_CONFIG_HOME/sluis`. A file
+/// named with `--config` must exist.
 #[mvl::partial]
-#[mvl::effect(Fs)]
-pub fn load_config() -> Result<sluis_core::serverconfig::ServerConfig, String> {
-    let path = dirs::config_dir()
-        .map(|d| d.join("server.toml"))
-        .ok_or_else(|| "$HOME is not set; no place for the configuration".to_string())?;
+#[mvl::effect(Fs, Env)]
+pub fn load_config(given: Option<&Path>) -> Result<sluis_core::serverconfig::ServerConfig, String> {
+    let path = config_path(given)?;
+    if ![given.is_some(), !path.exists()].contains(&false) {
+        return Err(format!("--config {}: no such file", path.display()));
+    }
     sluis_core::serverconfig::ServerConfig::load(&path)
 }
 

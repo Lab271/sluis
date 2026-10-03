@@ -18,6 +18,24 @@ policy blocked or held is released again once the policy no longer holds
 it; a block an administrator made (`sluis server block`) stays until an
 administrator lifts it.
 
+## Checking the policy before it is used
+
+`sluis server check` reads the policy and the server's `server.toml` as the
+server would, without starting anything, and names the file and line of the
+first problem in each:
+
+```sh
+sluis server check --policy sluis-policy.toml          # exit 0 valid, 1 invalid
+sluis server check --policy sluis-policy.toml --config server.toml
+```
+
+Run it in the policy repository's CI, so a typo is caught in review rather
+than on the server. Without `--policy` and `--config` it checks the files in
+`$XDG_CONFIG_HOME/sluis`; an absent default file is valid (the defaults
+apply), a file named on the command line must exist. `sluis server`,
+`sluis proxy` and `sluis dev` take `--config FILE` too, in place of
+`$XDG_CONFIG_HOME/sluis/server.toml`.
+
 ## `[[internal]]`: internal registries and their namespaces
 
 A name in an internal namespace resolves from its internal registry only

@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-10-04
+
+### Added
+
+- `sluis server check [--policy FILE] [--config FILE]` validates the policy
+  and `server.toml` without starting anything, naming the file and line of
+  the first problem in each; exit 0 valid, 1 invalid, for the policy
+  repository's CI (#205). `sluis server`, `sluis proxy` and `sluis dev` take
+  `--config FILE` in place of `$XDG_CONFIG_HOME/sluis/server.toml`, and the
+  banner shows the file in use.
+
 ## [0.20.0] - 2026-10-03
 
 ### Changed
