@@ -84,13 +84,17 @@ fn serve(server: &UpstreamServer, log: &Log) {
     );
 }
 
-/// `sluis dev` against the test server, trusting the log's key. No delay: a
-/// Go version's publish time comes with E6-S4 (#162), until then it is the
-/// time sluis first saw it.
+/// `sluis dev` against the test server, trusting the log's key, with no
+/// delay.
 fn dev(server: &UpstreamServer, log: &Log, tag: &str) -> Dev {
+    dev_delayed(server, log, tag, 0)
+}
+
+/// [`dev`] with a delay of `days`.
+fn dev_delayed(server: &UpstreamServer, log: &Log, tag: &str, days: u32) -> Dev {
     let xdg = XdgSandbox::new(tag);
     let policy = xdg.root.join("policy.toml");
-    crate::harness::write(&policy, b"delay_days = 0\n");
+    crate::harness::write(&policy, format!("delay_days = {days}\n").as_bytes());
     dev_with(
         server,
         xdg,
@@ -467,5 +471,179 @@ fn a_module_with_capitals_in_its_path_comes_through_percent_encoded() {
             .any(|l| l.contains("toml/@v/v1.4.0.zip") && l.contains("200")),
         "{}",
         lines.join("\n")
+    );
+}
+
+// == the delay rule, from the index feed (E6-S4, #162, ADR-0016)
+
+const M: &str = "example.com/m";
+
+fn now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| i64::try_from(d.as_secs()).unwrap_or(0))
+        .unwrap_or(0)
+}
+
+/// A module `example.com/m` with `v1.0.0` (old: not in the feed) and `v1.1.0`
+/// (first served an hour ago), both with the fixture's zip, and a feed of
+/// 2,500 other versions so that reading it takes more than one page.
+fn young_version(server: &UpstreamServer, tag: &str, delay_days: u32) -> Dev {
+    let zip = h1::of_zip(ZIP).unwrap_or_else(|| unreachable!("fixture zip"));
+    let gomod = h1::of_mod(MOD);
+    let mut records: Vec<Vec<u8>> = (0..6)
+        .map(|i| {
+            record(
+                &format!("example.com/other{i}"),
+                "v0.1.0",
+                &Sha256::of(b"z"),
+                &Sha256::of(b"m"),
+            )
+        })
+        .collect();
+    if let Some(slot) = records.get_mut(3) {
+        *slot = record(M, "v1.0.0", &zip, &gomod);
+    }
+    if let Some(slot) = records.get_mut(4) {
+        *slot = record(M, "v1.1.0", &zip, &gomod);
+    }
+    let log = Log::new(records);
+    for (version, id) in [("v1.0.0", 3), ("v1.1.0", 4)] {
+        server.set_body(
+            &format!("/lookup/{M}@{version}"),
+            "text/plain; charset=utf-8",
+            log.lookup(id, SIZE),
+        );
+        server.set_body(
+            &format!("/{M}/@v/{version}.zip"),
+            "application/zip",
+            ZIP.to_vec(),
+        );
+        server.set_body(
+            &format!("/{M}/@v/{version}.mod"),
+            "text/plain; charset=utf-8",
+            MOD.to_vec(),
+        );
+        let at = if version == "v1.1.0" {
+            "2026-10-03T00:00:00Z"
+        } else {
+            "2020-01-01T00:00:00Z"
+        };
+        server.set_body(
+            &format!("/{M}/@v/{version}.info"),
+            "application/json",
+            format!("{{\"Version\":\"{version}\",\"Time\":\"{at}\"}}").into_bytes(),
+        );
+    }
+    let tile = Tile {
+        level: 0,
+        index: 0,
+        width: u32::try_from(SIZE).unwrap_or(0),
+    };
+    server.set_body(
+        &format!("/{}", tile.path()),
+        "application/octet-stream",
+        log.tile(&tile),
+    );
+    server.set_body(
+        &format!("/{M}/@v/list"),
+        "text/plain; charset=utf-8",
+        b"v1.0.0\nv1.1.0\n".to_vec(),
+    );
+    // `.info` Time is the commit time: it says v1.1.0 is old. The feed knows
+    // better.
+    server.set_body(
+        &format!("/{M}/@latest"),
+        "application/json",
+        b"{\"Version\":\"v1.1.0\",\"Time\":\"2020-01-01T00:00:00Z\"}".to_vec(),
+    );
+    let mut feed: Vec<(String, String, i64)> = (0..2500)
+        .map(|i| {
+            (
+                format!("example.com/filler{i}"),
+                "v1.0.0".to_string(),
+                now().saturating_sub(2 * 86_400).saturating_add(i),
+            )
+        })
+        .collect();
+    feed.push((
+        M.to_string(),
+        "v1.1.0".to_string(),
+        now().saturating_sub(3600),
+    ));
+    server.set_index(feed);
+    dev_delayed(server, &log, tag, delay_days)
+}
+
+/// The module's `list` once sluis has read the feed (the first request starts
+/// it, and until it has caught up nothing is known and everything is held).
+fn list_when_known(port: u16, wanted: &str) -> String {
+    let mut last = String::new();
+    for _ in 0..50 {
+        let list = go_get(port, &tokened(&format!("/{M}/@v/list")));
+        last = body(&list);
+        if last == wanted {
+            return last;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    last
+}
+
+#[test]
+fn a_version_published_an_hour_ago_is_left_out_and_latest_is_the_one_before() {
+    let server = UpstreamServer::start();
+    let dev = young_version(&server, "e6-delay", 3);
+    // The feed says an hour ago, though `.info` says 2020: the list leaves it out.
+    assert_eq!(list_when_known(dev.port, "v1.0.0\n"), "v1.0.0\n");
+    let latest = go_get(dev.port, &tokened(&format!("/{M}/@latest")));
+    assert_eq!(latest.status, 200, "{}", body(&latest));
+    assert!(body(&latest).contains("\"v1.0.0\""), "{}", body(&latest));
+    // Asked for directly, the held version is refused, in every form.
+    for document in ["info", "mod", "zip"] {
+        let held = go_get(dev.port, &tokened(&format!("/{M}/@v/v1.1.0.{document}")));
+        assert_eq!(held.status, 403, "{document}: {}", body(&held));
+        assert!(body(&held).contains("delay"), "{document}: {}", body(&held));
+    }
+    // The old one is served.
+    let zip = go_get(dev.port, &tokened(&format!("/{M}/@v/v1.0.0.zip")));
+    assert_eq!(zip.status, 200, "{}", body(&zip));
+    assert_eq!(
+        go_get(dev.port, &tokened(&format!("/{M}/@v/v1.0.0.info"))).status,
+        200
+    );
+    // The feed was read in pages.
+    assert!(server.requests_matching("/index?") >= 2);
+}
+
+#[test]
+fn without_a_delay_the_feed_is_not_read_and_every_version_is_listed() {
+    let server = UpstreamServer::start();
+    let dev = young_version(&server, "e6-nodelay", 0);
+    let list = go_get(dev.port, &tokened(&format!("/{M}/@v/list")));
+    assert_eq!(body(&list), "v1.0.0\nv1.1.0\n");
+    let latest = go_get(dev.port, &tokened(&format!("/{M}/@latest")));
+    assert!(body(&latest).contains("\"v1.1.0\""), "{}", body(&latest));
+    assert_eq!(server.requests_matching("/index?"), 0);
+}
+
+#[test]
+fn listing_a_module_with_hundreds_of_versions_is_one_fast_request() {
+    let server = UpstreamServer::start();
+    let dev = young_version(&server, "e6-latency", 3);
+    let versions: String = (0..600).map(|i| format!("v0.{i}.0\n")).collect();
+    server.set_body(
+        &format!("/{M}/@v/list"),
+        "text/plain; charset=utf-8",
+        versions.clone().into_bytes(),
+    );
+    assert_eq!(list_when_known(dev.port, &versions), versions);
+    let started = std::time::Instant::now();
+    let list = go_get(dev.port, &tokened(&format!("/{M}/@v/list")));
+    assert_eq!(body(&list), versions);
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(2),
+        "{:?}",
+        started.elapsed()
     );
 }
