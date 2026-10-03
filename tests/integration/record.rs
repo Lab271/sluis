@@ -328,18 +328,29 @@ fn an_unsigned_sidecar_at_startup_is_an_incident_and_the_artifact_stays_held() {
     ok(fs::write(&path, format!("{unsigned}}}")));
 
     let stack = stack.restart();
-    std::thread::sleep(Duration::from_millis(200));
-    let log = stack
-        .server
-        .log
-        .lock()
-        .map(|l| l.clone())
-        .unwrap_or_default();
-    assert!(
-        log.iter()
-            .any(|l| l.starts_with("INTEGRITY INCIDENT") && l.contains("no signature")),
-        "{log:?}"
-    );
+    // The incident is printed while the book is read at startup; the reader
+    // of the server's output may be behind, more so on a busy CI runner.
+    let incident = |l: &String| {
+        ![
+            l.starts_with("INTEGRITY INCIDENT"),
+            l.contains("no signature"),
+        ]
+        .contains(&false)
+    };
+    let mut log = Vec::new();
+    for _ in 0..50 {
+        log = stack
+            .server
+            .log
+            .lock()
+            .map(|l| l.clone())
+            .unwrap_or_default();
+        if log.iter().any(incident) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(log.iter().any(incident), "{log:?}");
     assert!(
         decisions(&stack.xdg)
             .iter()
