@@ -49,3 +49,8 @@ reason = "spike 002, in this repository"
 name = "spike-004-python-proxy"
 source = "path"
 reason = "spike 004, in this repository"
+
+[[allow_source]]
+name = "spike-006-go-proxy"
+source = "path"
+reason = "spike 006, in this repository"

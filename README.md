@@ -236,6 +236,7 @@ Spikes are experiments that answer one question, and they're kept as evidence:
 | [002_proxy_npm](tests/spike/002_proxy_npm/FINDINGS.md) | And npm? | Yes. Don't rewrite `dist.tarball`, which keeps lockfiles portable. |
 | [003_publish_time](tests/spike/003_publish_time/FINDINGS.md) | Where does the delay rule get a publish time for crates? | From the sparse index: every entry carries `pubtime`, so no extra request is needed. |
 | [004_proxy_python](tests/spike/004_proxy_python/FINDINGS.md) | Can uv and pip go through a local proxy? | Yes, but only with the file URLs rewritten, which puts the proxy into `uv.lock`. Keeping lockfiles portable needs an ADR before E5. |
+| [006_proxy_go](tests/spike/006_proxy_go/FINDINGS.md) | And the go command, checksum database included? | Yes, and `go.sum` stays portable. sluis computes `h1:` itself. The delay rule can't use `.info` `Time`, which is a backdatable commit time. |
 
 `tests/spike/run_all.sh` runs every spike's offline check. Step into a spike's folder to run it in full.
 

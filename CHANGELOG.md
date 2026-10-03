@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Spike 006 (#168): a Go module proxy pass-through for the go command, with
+  the checksum database proxied from sum.golang.org and `h1:` computed with
+  sluis-core's zip reader; all 18 `go.sum` lines of the demo match. `go.sum`
+  is byte-identical with and without the proxy. Main finding: `.info` `Time`
+  is the commit time, which an author can backdate, so the delay rule needs
+  index.golang.org's first-seen time; that choice goes to an ADR before E6.
+
 ## [0.12.1] - 2026-10-03
 
 ### Fixed
