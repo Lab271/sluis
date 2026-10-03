@@ -162,6 +162,8 @@ fn sluis_setup_configures_real_cargo_and_npm_with_the_token() {
         ("HOME", home.clone()),
         ("CARGO_HOME", cargo_home.clone()),
         ("NPM_CONFIG_USERCONFIG", npmrc.clone()),
+        // npm, and sluis setup, read the lower-case name first.
+        ("npm_config_userconfig", npmrc.clone()),
     ];
     let sluis_env: Vec<(&str, PathBuf)> = [dev.xdg.env(), tool_env.clone()].concat();
 

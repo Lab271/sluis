@@ -401,6 +401,7 @@ impl Python {
             .env("XDG_STATE_HOME", root.join("setup-state"))
             .env("CARGO_HOME", root.join("cargo-home"))
             .env("NPM_CONFIG_USERCONFIG", root.join("npmrc"))
+            .env_remove("npm_config_userconfig")
             .env_remove("UV_CONFIG_FILE")
             .env_remove("PIP_CONFIG_FILE")
             .output());

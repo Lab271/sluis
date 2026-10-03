@@ -256,9 +256,19 @@ impl XdgSandbox {
         ));
     }
 
-    /// Env vars for `sluis dev`: `HOME` and every XDG variable inside the sandbox.
+    /// Env vars for `sluis dev`: `HOME` and every XDG variable inside the
+    /// sandbox, and cargo's and npm's config where they would be under that
+    /// `HOME`. The developer's own `CARGO_HOME` and npm userconfig are
+    /// overridden, never inherited, so a test that runs `sluis setup` with
+    /// this env alone can't rewrite the real ones.
     pub(crate) fn env(&self) -> Vec<(&'static str, PathBuf)> {
-        let mut env = vec![("HOME", self.root.join("home"))];
+        let home = self.root.join("home");
+        let mut env = vec![
+            ("CARGO_HOME", home.join(".cargo")),
+            ("NPM_CONFIG_USERCONFIG", home.join(".npmrc")),
+            ("npm_config_userconfig", home.join(".npmrc")),
+            ("HOME", home),
+        ];
         env.extend(
             XDG_DIRS
                 .iter()

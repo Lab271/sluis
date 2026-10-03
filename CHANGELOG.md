@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.12.1] - 2026-10-03
+
+### Fixed
+
+- The integration tests' sandbox now points `CARGO_HOME` and the npm
+  userconfig (both spellings) inside it (#169). A test that ran `sluis setup`
+  with only the sandbox's env used to write the developer's real cargo config
+  and npmrc, and one did. A regression test runs setup with both set outside
+  the sandbox.
+
 ## [0.12.0] - 2026-10-02
 
 ### Added
