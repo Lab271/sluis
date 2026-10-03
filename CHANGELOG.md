@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.19.1] - 2026-10-03
+
 ### Added
 
 - Spike 006 (#168): a Go module proxy pass-through for the go command, with
