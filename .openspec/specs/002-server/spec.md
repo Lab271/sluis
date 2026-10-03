@@ -286,7 +286,7 @@ The server SHALL publish policy, release state and facts as signed (Ed25519), ve
 
 The server SHALL separate a **data plane** on a dedicated proxy port from a **control plane** on the management port (443), with separate limits and threads (ADR-0008). The data plane SHALL be one-way and read-only: it SHALL accept only `GET` and `HEAD` for artifacts, metadata and snapshots, SHALL NOT set cookies or serve HTML, and SHALL change no server state. Every state change SHALL go through the control plane: machine calls (enrollment, the OIDC exchange for CI jobs, audit-log upload) and human access at the deployment's access level (Req 15). Browser sessions SHALL use CSRF protection and strict security headers; the CLI SHALL use bearer tokens.
 
-**Implementation:** `crates/sluis-core/src/control.rs`, `crates/sluis-core/src/http/server.rs`, `crates/sluis-core/src/protocol.rs`
+**Implementation:** `crates/sluis-core/src/control.rs`, `crates/sluis-core/src/http/server.rs`, `crates/sluis-core/src/protocol.rs`, `crates/sluis-core/src/gate.rs::Gate::handle`
 
 #### Scenario: a flood on one port doesn't starve the other
 
@@ -296,6 +296,14 @@ The server SHALL separate a **data plane** on a dedicated proxy port from a **co
 
 **Tests:** `tests/integration/listeners.rs::flood_does_not_starve`
 
+#### Scenario: a flood on the proxy port doesn't starve the management port
+
+- GIVEN the proxy port is saturated with connections
+- WHEN a downstream uploads an audit-log batch on the management port
+- THEN it's accepted promptly
+
+**Tests:** `tests/integration/listeners.rs::data_plane_flood_does_not_starve_control`
+
 #### Scenario: the data plane refuses writes
 
 - GIVEN a downstream with a valid client certificate
@@ -303,6 +311,14 @@ The server SHALL separate a **data plane** on a dedicated proxy port from a **co
 - THEN the server responds 405 and no state changes
 
 **Tests:** `tests/integration/listeners.rs::data_plane_refuses_writes`
+
+#### Scenario: the data plane sets no cookies and serves no HTML
+
+- GIVEN a registry that answers with `Set-Cookie` and an HTML body
+- WHEN a downstream fetches through the proxy port
+- THEN the answer carries no cookie, is labelled plain text, and has `X-Content-Type-Options: nosniff`
+
+**Tests:** `tests/integration/listeners.rs::data_plane_sets_no_cookies_and_serves_no_html`
 
 ### Requirement 15: Access cascade, enrollment and roles [MUST]
 

@@ -32,7 +32,7 @@ use crate::policy::baseline::{self, Advisories, Candidate, Verdict};
 use crate::policy::watch::{Reload, Watched};
 use crate::protocol::{
     ADVISORIES_PATH, LayerAddr, NATIVE_HEADER, PROTOCOL_VERSION, check_version_as,
-    forward_headers_as, pass_back, require_get,
+    forward_headers_as, harden_data_plane, pass_back, require_read,
 };
 use crate::record::{BY_POLICY, State};
 use crate::references::{ArtifactKey, References, artifact_id, artifact_key, describe};
@@ -485,11 +485,19 @@ impl Gate {
     }
 
     /// Answer a request from layer 3: artifacts verified and released,
-    /// metadata built from the released set.
+    /// metadata built from the released set. This is the server's proxy port
+    /// (ADR-0008): `GET` and `HEAD` only, no cookies, never HTML.
     #[mvl::partial]
     pub fn handle(&self, request: RequestHead) -> Response {
+        harden_data_plane(self.respond(request))
+    }
+
+    /// [`Gate::handle`] before the data plane's last step. A `HEAD` is
+    /// answered as a `GET`; the server loop leaves out the body.
+    #[mvl::partial]
+    fn respond(&self, request: RequestHead) -> Response {
         if let Err(refusal) =
-            require_get(&request).and_then(|()| check_version_as(&request, self.protocol))
+            require_read(&request).and_then(|()| check_version_as(&request, self.protocol))
         {
             return refusal;
         }
