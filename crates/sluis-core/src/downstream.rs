@@ -23,7 +23,7 @@ use crate::http::server::Request;
 use crate::json::{self, Value};
 use crate::model::NativeHash;
 use crate::protocol::{
-    ADVISORIES_PATH, LayerAddr, PROTOCOL_VERSION, for_client, forward_headers_as,
+    ADVISORIES_PATH, LayerAddr, NATIVE_HEADER, PROTOCOL_VERSION, for_client, forward_headers_as,
     harden_data_plane, require_read,
 };
 use crate::references::{ArtifactKey, References, artifact_id, artifact_key, describe};
@@ -550,10 +550,17 @@ impl Downstream {
             )
             .into_response_for(Some(registry));
         }
-        let verified = match self.fetch_verified(registry, key, expected.as_ref(), request) {
-            Ok(verified) => verified,
-            Err(response) => return response,
-        };
+        let published = expected.is_some();
+        let (verified, expected) =
+            match self.fetch_verified(registry, key, expected.as_ref(), request) {
+                Ok(checked) => checked,
+                Err(response) => return response,
+            };
+        // The hash the gate held it to (no registry publishes one): later
+        // requests are verified against it, and served from the store.
+        if let (false, Some(native)) = (published, &expected) {
+            self.references.insert(key.clone(), native.clone());
+        }
         let mut response = match (&self.store, &expected) {
             (Some(store), Some(native)) => match store.put(native, verified) {
                 Ok(stored) => artifact_response(stored, "miss"),
@@ -579,8 +586,11 @@ impl Downstream {
         response
     }
 
-    /// The artifact through the gate, verified against `expected`; or the
-    /// response to send instead (the gate's own error, or a refusal).
+    /// The artifact through the gate, verified against `expected`, and the
+    /// hash it was verified against; or the response to send instead (the
+    /// gate's own error, or a refusal). A Go module of an internal namespace
+    /// has no published hash: the gate says which one it holds the artifact
+    /// to (ADR-0017), and layer 3 checks the bytes against that.
     #[mvl::partial]
     fn fetch_verified(
         &self,
@@ -588,7 +598,7 @@ impl Downstream {
         key: &ArtifactKey,
         expected: Option<&NativeHash>,
         request: &RequestHead,
-    ) -> Result<VerifiedBytes, Response> {
+    ) -> Result<(VerifiedBytes, Option<NativeHash>), Response> {
         let response = self.through_gate(
             registry,
             &request.path,
@@ -597,8 +607,16 @@ impl Downstream {
         if response.status != 200 {
             return Err(response);
         }
-        verify_artifact("sluis", key, expected, response.body)
-            .map_err(|rejected| rejected.refusal.into_response_for(Some(registry)))
+        let claimed = match registry {
+            Registry::Go => response
+                .header(NATIVE_HEADER)
+                .and_then(NativeHash::from_description),
+            Registry::Cargo | Registry::Npm | Registry::Pypi => None,
+        };
+        let native = expected.cloned().or(claimed);
+        let verified = verify_artifact("sluis", key, native.as_ref(), response.body)
+            .map_err(|rejected| rejected.refusal.into_response_for(Some(registry)))?;
+        Ok((verified, native))
     }
 
     #[mvl::partial]

@@ -868,10 +868,10 @@ fn an_internal_module_path_never_reaches_the_public_proxy_or_database() {
         0,
         "a namespaced module reached the public proxy or database"
     );
-    // Its zip has no published hash to be checked against (ADR-0017), so it
-    // is refused rather than served unchecked.
+    // Its zip has no published hash; it is held to the hash of its first
+    // fetch (ADR-0017), and still never asks the public side.
     let zip = go_get(dev.port, &tokened("/corp.example/tools/@v/v1.0.0.zip"));
-    assert_ne!(zip.status, 200, "{}", body(&zip));
+    assert_eq!(zip.status, 200, "{}", body(&zip));
     assert_eq!(public.total_requests(), 0);
 }
 
@@ -1015,4 +1015,147 @@ fn the_exit_drill_builds_with_the_proxy_cut() {
         "a cut registry was asked"
     );
     fs::remove_dir_all(&dir).ok();
+}
+
+// == internal modules: held to the hash of their first fetch (ADR-0017, #173)
+
+/// A policy making `corp.example/` internal to `internal`, with no delay.
+fn internal_policy(dir: &std::path::Path, internal: &UpstreamServer) -> PathBuf {
+    let policy = dir.join("sluis-policy.toml");
+    ok(fs::write(
+        &policy,
+        format!(
+            "delay_days = 0\n\n[[internal]]\nregistry = \"go\"\nnamespace = \"corp.example/\"\norigin = \"{}\"\n",
+            internal.origin()
+        ),
+    ));
+    policy
+}
+
+fn serve_internal(internal: &UpstreamServer, zip: &[u8]) {
+    internal.set_body(
+        "/corp.example/tools/@v/v1.0.0.zip",
+        "application/zip",
+        zip.to_vec(),
+    );
+    internal.set_body(
+        "/corp.example/tools/@v/v1.0.0.mod",
+        "text/plain; charset=utf-8",
+        MOD.to_vec(),
+    );
+    internal.set_body(
+        "/corp.example/tools/@v/v1.0.0.info",
+        "application/json",
+        b"{\"Version\":\"v1.0.0\",\"Time\":\"2020-01-01T00:00:00Z\"}".to_vec(),
+    );
+}
+
+#[test]
+fn an_internal_go_module_is_served_and_then_held_to_the_hash_of_its_first_fetch() {
+    use crate::record::{Stack, record_of};
+    let internal = UpstreamServer::start();
+    serve_internal(&internal, ZIP);
+    let dir = std::env::temp_dir().join(crate::dev::unique("e6-internal-tofu"));
+    ok(fs::create_dir_all(&dir));
+    let policy = internal_policy(&dir, &internal);
+    let stack = Stack::start_with(
+        "e6-internal-tofu",
+        &[
+            "--policy".to_string(),
+            policy.to_string_lossy().into_owned(),
+        ],
+    );
+
+    // First fetch: no database has a hash for it, so the hash of what the
+    // internal registry served is the one its record keeps.
+    let first = stack.proxy(0);
+    for document in ["zip", "mod"] {
+        let r = go_get(
+            first.port,
+            &tokened(&format!("/corp.example/tools/@v/v1.0.0.{document}")),
+        );
+        assert_eq!(r.status, 200, "{document}: {}", body(&r));
+    }
+    assert_eq!(
+        go_get(first.port, &tokened("/corp.example/tools/@v/v1.0.0.zip")).body,
+        ZIP
+    );
+    let purl = "pkg:golang/corp.example/tools@v1.0.0?file_name=v1.0.0.zip";
+    let record = record_of(&stack.xdg, purl);
+    assert_eq!(record.state, sluis_core::record::State::Released);
+    assert_eq!(
+        record.native.describe(),
+        "h1:CqRWpUltbk8bA0u7M+XpfUEq7qKY0sqUZ84/3nrp0Ag="
+    );
+    assert_eq!(
+        stack.upstream.total_requests(),
+        0,
+        "the public side was never asked about an internal module"
+    );
+
+    // The internal registry now serves other bytes for the same version, and
+    // the server's copy is gone: a fresh proxy asks, and the gate holds the
+    // fetch to the first hash.
+    let mut changed = ZIP.to_vec();
+    let middle = changed.len() / 2;
+    if let Some(byte) = changed.get_mut(middle) {
+        *byte ^= 1;
+    }
+    serve_internal(&internal, &changed);
+    let mirror = stack.xdg.root.join("xdg-data/sluis/mirror/go");
+    for entry in ok(fs::read_dir(&mirror)).flatten() {
+        ok(fs::remove_file(entry.path()));
+    }
+    let second = stack.proxy(1);
+    let refused = go_get(second.port, &tokened("/corp.example/tools/@v/v1.0.0.zip"));
+    assert_eq!(refused.status, 502, "{}", body(&refused));
+    assert!(
+        body(&refused).contains("doesn't match its published hash"),
+        "{}",
+        body(&refused)
+    );
+    assert_eq!(
+        record_of(&stack.xdg, purl).state,
+        sluis_core::record::State::Quarantined
+    );
+    fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn a_go_sum_that_disagrees_with_an_internal_modules_bytes_fails_prefetch() {
+    use crate::harness::succeeded;
+    let internal = UpstreamServer::start();
+    serve_internal(&internal, ZIP);
+    let public = UpstreamServer::start();
+    let xdg = XdgSandbox::new("e6-internal-prefetch");
+    let policy = internal_policy(&xdg.root, &internal);
+    let dev = dev_with(&public, xdg, &["--policy", &policy.to_string_lossy()]);
+    let project = dev.xdg.root.join("project");
+    ok(fs::create_dir_all(&project));
+    let prefetch = |zip: &str| {
+        ok(fs::write(
+            project.join("go.sum"),
+            format!(
+                "corp.example/tools v1.0.0 {zip}\ncorp.example/tools v1.0.0/go.mod h1:1PQX3PQCTSLmC0Te0lhrf6lEdhjhPdh+cAdXyv/CpD0=\n"
+            ),
+        ));
+        ok(Command::new(env!("CARGO_BIN_EXE_sluis"))
+            .args(["prefetch", "--port", &dev.port.to_string()])
+            .arg(&project)
+            .envs(dev.xdg.env())
+            .output())
+    };
+    // go.sum has what the registry serves: cached, verified.
+    let good = prefetch("h1:CqRWpUltbk8bA0u7M+XpfUEq7qKY0sqUZ84/3nrp0Ag=");
+    succeeded("sluis prefetch", &good);
+    // go.sum has something else: the project was resolved against other
+    // bytes than the ones the internal registry serves now.
+    let bad = prefetch("h1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=");
+    assert_eq!(bad.status.code(), Some(1), "{bad:?}");
+    assert!(
+        String::from_utf8_lossy(&bad.stderr).contains("doesn't match go.sum"),
+        "{}",
+        String::from_utf8_lossy(&bad.stderr)
+    );
+    assert_eq!(public.total_requests(), 0);
 }

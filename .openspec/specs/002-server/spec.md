@@ -444,3 +444,11 @@ Layer 1 SHALL support internal registries as additional upstreams, each bound to
 
 **Tests:** `tests/integration/go.rs::an_internal_module_path_never_reaches_the_public_proxy_or_database`
 
+#### Scenario: an internal Go module is held to the hash of its first fetch
+
+- GIVEN an internal Go module served by its internal registry, which no checksum database holds
+- WHEN it is fetched through the server, and later the internal registry serves other bytes for the same version while the server's copy is gone
+- THEN the first fetch is served and its `h1:` kept in the record; the later one is refused as an integrity mismatch and quarantined; and a `go.sum` that disagrees with the record fails `sluis prefetch` and `sluis audit --server`
+
+**Tests:** `tests/integration/go.rs::an_internal_go_module_is_served_and_then_held_to_the_hash_of_its_first_fetch`, `tests/integration/go.rs::a_go_sum_that_disagrees_with_an_internal_modules_bytes_fails_prefetch`
+

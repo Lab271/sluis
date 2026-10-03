@@ -31,13 +31,20 @@ pub const PROTOCOL_HEADER: &str = "Sluis-Protocol";
 /// Request headers a layer passes on to the layer above.
 pub const FORWARDED_REQUEST_HEADERS: [&str; 3] = ["accept", "if-none-match", "if-modified-since"];
 
+/// The header on a gate's answer for a Go module of an internal namespace:
+/// the native hash the artifact was verified against, which no registry
+/// publishes for it (the hash of its first fetch, ADR-0017). Layer 3 checks
+/// the bytes against it. Never forwarded to a package manager.
+pub const NATIVE_HEADER: &str = "Sluis-Native";
+
 /// Response headers a layer passes back to the layer below.
-pub const FORWARDED_RESPONSE_HEADERS: [&str; 5] = [
+pub const FORWARDED_RESPONSE_HEADERS: [&str; 6] = [
     "content-type",
     "etag",
     "last-modified",
     "cache-control",
     PROTOCOL_HEADER,
+    NATIVE_HEADER,
 ];
 
 /// Check that a request from the layer below speaks a protocol version this

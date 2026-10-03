@@ -31,8 +31,8 @@ use crate::policy::Policy;
 use crate::policy::baseline::{self, Advisories, Candidate, Verdict};
 use crate::policy::watch::{Reload, Watched};
 use crate::protocol::{
-    ADVISORIES_PATH, LayerAddr, PROTOCOL_VERSION, check_version_as, forward_headers_as, pass_back,
-    require_get,
+    ADVISORIES_PATH, LayerAddr, NATIVE_HEADER, PROTOCOL_VERSION, check_version_as,
+    forward_headers_as, pass_back, require_get,
 };
 use crate::record::{BY_POLICY, State};
 use crate::references::{ArtifactKey, References, artifact_id, artifact_key, describe};
@@ -861,7 +861,7 @@ impl Gate {
                 registry,
             );
         };
-        let Some(native) = self.references.expected(key, |path| {
+        let published = self.references.expected(key, |path| {
             let body = self
                 .fetch(
                     path,
@@ -872,7 +872,10 @@ impl Gate {
                 .map(|r| r.body)?;
             self.observe(registry, path, &body);
             Some(body)
-        }) else {
+        });
+        let internal_go = published.is_none() && self.is_internal_go(key);
+        let Some(native) = published.or_else(|| self.first_use_hash(key, &id, &response.body))
+        else {
             return incident(
                 Refusal::unverifiable("sluis gate", &describe(key)),
                 registry,
@@ -933,12 +936,19 @@ impl Gate {
                     install.describe(),
                     bytes,
                 ) {
-                    Ok(body) => Response {
-                        status,
-                        reason,
-                        headers,
-                        body,
-                    },
+                    Ok(body) => {
+                        let mut headers = headers;
+                        if internal_go {
+                            // Layer 3 has no registry hash for it either.
+                            headers.push((NATIVE_HEADER.to_string(), native.describe()));
+                        }
+                        Response {
+                            status,
+                            reason,
+                            headers,
+                            body,
+                        }
+                    }
                     Err(refusal) => refusal,
                 }
             }
@@ -950,6 +960,32 @@ impl Gate {
                 }
                 incident(rejected.refusal, registry)
             }
+        }
+    }
+
+    /// Whether `key` is a Go module of an internal namespace: fetched from
+    /// its internal registry only, and in no checksum database.
+    #[mvl::total]
+    fn is_internal_go(&self, key: &ArtifactKey) -> bool {
+        key.registry == Registry::Go
+            && self
+                .policy()
+                .internal_for(Registry::Go, &key.package)
+                .is_some()
+    }
+
+    /// The hash an internal Go module's artifact is held to, since no registry
+    /// publishes one (ADR-0017): the one its record already has, so a later
+    /// fetch that differs is refused; else the hash of these bytes, which
+    /// the record then keeps (trust on first use).
+    #[mvl::total]
+    fn first_use_hash(&self, key: &ArtifactKey, id: &Id, body: &[u8]) -> Option<NativeHash> {
+        if !self.is_internal_go(key) {
+            return None;
+        }
+        match self.book.record(id) {
+            Some(record) if matches!(record.native, NativeHash::Go(_)) => Some(record.native),
+            _ => go::native_of(&key.artifact, body),
         }
     }
 

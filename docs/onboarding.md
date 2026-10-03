@@ -71,6 +71,16 @@ against the checksum database). A `GOPROXY` set in your environment overrides
 go's env file. A `replace` in `go.mod` to a local path or a fork also bypasses
 every registry, and `sluis audit` flags it.
 
+**Internal Go modules.** A module path in one of the policy's internal
+namespaces comes from your internal registry only, and sluis never asks the
+public proxy or checksum database about it. No database has a hash for it, so
+sluis keeps the hash of the first fetch in the module's record and refuses a
+later fetch of that version that differs. Tell go not to look the module up in
+the public database: `go env -w GONOSUMDB=corp.example/*` (not `GOPRIVATE`,
+which also sends go around sluis). Commit `go.sum`: it is the second check,
+and `sluis prefetch` and `sluis audit --server` compare it with what the server
+holds.
+
 **Python and the port.** PyPI has no way to keep a lockfile free of the index
 it was resolved through, so a `uv.lock` written through sluis names
 `http://127.0.0.1:7271/pypi/simple` (the token is not written to it). Keep sluis
