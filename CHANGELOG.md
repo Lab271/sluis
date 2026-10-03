@@ -7,15 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-### Added
-
-- Spike 006 (#168): a Go module proxy pass-through for the go command, with
-  the checksum database proxied from sum.golang.org and `h1:` computed with
-  sluis-core's zip reader; all 18 `go.sum` lines of the demo match. `go.sum`
-  is byte-identical with and without the proxy. Main finding: `.info` `Time`
-  is the commit time, which an author can backdate, so the delay rule needs
-  index.golang.org's first-seen time; that choice goes to an ADR before E6.
-
 ## [0.20.0] - 2026-10-03
 
 ### Changed
@@ -26,6 +17,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   audit of a cargo workspace no longer fails on its own crates; they needed an
   `[[allow_source]]` entry before. A path or link out of the lockfile's
   directory still fails as a non-registry source.
+
+## [0.19.1] - 2026-10-03
+
+### Added
+
+- Spike 006 (#168): a Go module proxy pass-through for the go command, with
+  the checksum database proxied from sum.golang.org and `h1:` computed with
+  sluis-core's zip reader; all 18 `go.sum` lines of the demo match. `go.sum`
+  is byte-identical with and without the proxy. Main finding: `.info` `Time`
+  is the commit time, which an author can backdate, so the delay rule needs
+  index.golang.org's first-seen time; that choice goes to an ADR before E6.
+
+### Fixed
+
+- `sluis audit` (#181): a metadata fetch that fails names its package
+  (`cannot reach the registry for npm:vitest (Timeout)`), a timed-out fetch
+  is tried once more, and fetches through a local sluis wait as long as a
+  client of its outermost layer does (25s per read, not 10s), since a cold
+  package is fetched and filtered upstream before the first byte.
 
 ## [0.19.0] - 2026-10-03
 
