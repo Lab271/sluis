@@ -27,7 +27,7 @@ Pinning and lockfiles don't protect you from something that was already bad when
 
 1. **Compromised packages don't get in.** They are held in quarantine until they're old enough and verified. Recalled versions are pulled back from every cache, and every lockfile that pins one fails the audit.
 2. **Builds keep working when upstream doesn't.** What you use is kept, and there's an offline mode and a kill switch per registry.
-3. **Developers barely notice.** Native protocols, your usual `cargo`, `npm`, `uv` and `go` commands, and no rewritten lockfiles. (For Python this still needs a design decision, see [spike 004](tests/spike/004_proxy_python/FINDINGS.md).)
+3. **Developers barely notice.** Native protocols, your usual `cargo`, `npm`, `uv` and `go` commands, and no rewritten lockfiles. (Python's lockfile names sluis's fixed loopback address, ADR-0014; Go's `go.sum` stays portable.)
 
 ## How it works
 
@@ -248,7 +248,7 @@ sluis is built **from working to working**: every MVP works end to end against t
 |---|---|
 | **M1 Local, Rust + JS** | **MVP 1** cargo and npm through sluis ✓ (v0.1.0) · **MVP 2** cached, verified, offline ✓ (v0.2.0) |
 | **M2 The gate** | **MVP 3** the gate verifies and keeps · **MVP 4** compromised versions stay out, on laptops and in CI |
-| **M3 More languages** | **MVP 5** Rust, JavaScript, Python and Go protected |
+| **M3 More languages** | **MVP 5** Rust, JavaScript, Python and Go protected ✓ (v0.15.0) |
 | **M4 Shared** | **MVP 6** one server for the organization · **MVP 7** public, with SSO |
 | **M5 Added value** | **MVP 8** every team and CI job behind sluis, with SBOMs · **MVP 9** sluis advises what to regenerate · **MVP 10** containers through sluis |
 

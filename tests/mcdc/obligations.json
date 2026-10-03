@@ -12402,7 +12402,7 @@
   {
     "id": "cli_prefetch_parse_options_51ec676d",
     "file": "src/cli/prefetch.rs",
-    "line": 45,
+    "line": 46,
     "decision": "awaiting_port",
     "conditions": 1,
     "vectors_required": 2,
@@ -12412,7 +12412,7 @@
   {
     "id": "cli_prefetch_parse_options_2c9eba4f",
     "file": "src/cli/prefetch.rs",
-    "line": 48,
+    "line": 49,
     "decision": "arg == \"--port\"",
     "conditions": 1,
     "vectors_required": 2,
@@ -12422,7 +12422,7 @@
   {
     "id": "cli_prefetch_parse_options_51b3f686",
     "file": "src/cli/prefetch.rs",
-    "line": 50,
+    "line": 51,
     "decision": "arg.starts_with('-')",
     "conditions": 1,
     "vectors_required": 2,
@@ -12432,7 +12432,7 @@
   {
     "id": "cli_prefetch_parse_options_ff1d0cf4",
     "file": "src/cli/prefetch.rs",
-    "line": 52,
+    "line": 53,
     "decision": "dir_given",
     "conditions": 1,
     "vectors_required": 2,
@@ -12442,7 +12442,7 @@
   {
     "id": "cli_prefetch_parse_options_51ec676d_2",
     "file": "src/cli/prefetch.rs",
-    "line": 61,
+    "line": 62,
     "decision": "awaiting_port",
     "conditions": 1,
     "vectors_required": 2,
@@ -12452,7 +12452,7 @@
   {
     "id": "cli_prefetch_command_46887497",
     "file": "src/cli/prefetch.rs",
-    "line": 73,
+    "line": 74,
     "decision": "match parse_options(args) {\n        Ok(o) => o,\n        Err(e) => return fail(&mut stderr, &e, 2),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12462,7 +12462,7 @@
   {
     "id": "cli_prefetch_command_c4bf210e",
     "file": "src/cli/prefetch.rs",
-    "line": 77,
+    "line": 78,
     "decision": "match run(&options) {\n        Ok(failures) if failures.is_empty() => 0,\n        Ok(failures) => {\n            for failure in &failures {\n                match writeln!(stderr, \"sluis prefetch: {failure}\") {\n                    Ok(()) | Err(_) => {}\n                }\n            }\n            1\n        }\n        Err(e) => fail(&mut stderr, &e, 1),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12472,7 +12472,7 @@
   {
     "id": "cli_prefetch_command_862c2695",
     "file": "src/cli/prefetch.rs",
-    "line": 78,
+    "line": 79,
     "decision": "failures.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -12482,7 +12482,7 @@
   {
     "id": "cli_prefetch_command_a0b449d3",
     "file": "src/cli/prefetch.rs",
-    "line": 81,
+    "line": 82,
     "decision": "match writeln!(stderr, \"sluis prefetch: {failure}\") {\n                    Ok(()) | Err(_) => {}\n                }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12492,7 +12492,7 @@
   {
     "id": "cli_prefetch_run_74d50b0c",
     "file": "src/cli/prefetch.rs",
-    "line": 96,
+    "line": 97,
     "decision": "locked.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -12500,10 +12500,10 @@
     "wildcard_risk": false
   },
   {
-    "id": "cli_prefetch_run_4ca8c673",
+    "id": "cli_prefetch_run_e1c32735",
     "file": "src/cli/prefetch.rs",
-    "line": 117,
-    "decision": "match registry {\n            Registry::Pypi => prefetch_python(options.port, &token, entry, &references),\n            // go.sum is read and prefetched with E6-S7.\n            Registry::Go => Err(\"Go modules aren't prefetched yet\".to_string()),\n            Registry::Cargo | Registry::Npm => prefetch_one(options.port, &token, *registry, entry)\n                .map(|()| {\n                    if let Some((key, native)) = lockfile::reference(*registry, entry) {\n                        references.insert(key, native);\n                    }\n                }),\n        }",
+    "line": 118,
+    "decision": "match registry {\n            Registry::Pypi => prefetch_python(options.port, &token, entry, &references),\n            Registry::Go => prefetch_go(options.port, &token, entry, &references),\n            Registry::Cargo | Registry::Npm => prefetch_one(options.port, &token, *registry, entry)\n                .map(|()| {\n                    if let Some((key, native)) = lockfile::reference(*registry, entry) {\n                        references.insert(key, native);\n                    }\n                }),\n        }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
@@ -12532,7 +12532,7 @@
   {
     "id": "cli_prefetch_prefetch_one_a5d032e5",
     "file": "src/cli/prefetch.rs",
-    "line": 204,
+    "line": 206,
     "decision": "match registry {\n        Registry::Cargo => {\n            // The index file cargo will ask for offline.\n            let key = artifact_key(registry, &rest).ok_or_else(|| {\n                format!(\"{} {} is not a cargo artifact\", entry.name, entry.version)\n            })?;\n            get(\n                port,\n                token,\n                &format!(\"/{}{}\", registry.name(), metadata_path(&key)),\n            )?;\n        }\n        // npm ci reads nothing but the lockfile and the tarballs; Python is\n        // fetched by its page (`prefetch_python`).\n        Registry::Npm | Registry::Pypi | Registry::Go => {}\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12542,7 +12542,7 @@
   {
     "id": "cli_prefetch_prefetch_one_a87810a3",
     "file": "src/cli/prefetch.rs",
-    "line": 222,
+    "line": 224,
     "decision": "match &entry.native_hash {\n        Some(native) if native.verify(&body) => Ok(()),\n        _ => Err(\"sluis served bytes that don't match the lockfile's hash\".to_string()),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12552,8 +12552,28 @@
   {
     "id": "cli_prefetch_prefetch_one_56598c35",
     "file": "src/cli/prefetch.rs",
-    "line": 223,
+    "line": 225,
     "decision": "native.verify(&body)",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_prefetch_prefetch_go_80ab5b5f",
+    "file": "src/cli/prefetch.rs",
+    "line": 255,
+    "decision": "match sum.document {\n            GoDocument::Zip => \"zip\",\n            GoDocument::Mod => \"mod\",\n        }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_prefetch_prefetch_go_ee32b24a",
+    "file": "src/cli/prefetch.rs",
+    "line": 260,
+    "decision": "!locked.verify(&body)",
     "conditions": 1,
     "vectors_required": 2,
     "compiler_void": false,
@@ -12562,7 +12582,7 @@
   {
     "id": "cli_prefetch_prefetch_python_cfcd9f26",
     "file": "src/cli/prefetch.rs",
-    "line": 250,
+    "line": 300,
     "decision": "pinned.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -12572,7 +12592,7 @@
   {
     "id": "cli_prefetch_prefetch_python_132c7f45",
     "file": "src/cli/prefetch.rs",
-    "line": 258,
+    "line": 308,
     "decision": "wheels.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -12582,7 +12602,7 @@
   {
     "id": "cli_prefetch_prefetch_python_27aa8212",
     "file": "src/cli/prefetch.rs",
-    "line": 266,
+    "line": 316,
     "decision": "wanted.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -12592,7 +12612,7 @@
   {
     "id": "cli_prefetch_prefetch_python_88f6f21e",
     "file": "src/cli/prefetch.rs",
-    "line": 276,
+    "line": 326,
     "decision": "!file.sha256.verify(&body)",
     "conditions": 1,
     "vectors_required": 2,
@@ -12602,7 +12622,7 @@
   {
     "id": "cli_prefetch_prefetch_python_bd0f1f4f",
     "file": "src/cli/prefetch.rs",
-    "line": 283,
+    "line": 333,
     "decision": "let Some(metadata) = &file.metadata",
     "conditions": 1,
     "vectors_required": 2,
@@ -12612,7 +12632,7 @@
   {
     "id": "cli_prefetch_prefetch_python_798e440f",
     "file": "src/cli/prefetch.rs",
-    "line": 285,
+    "line": 335,
     "decision": "!metadata.verify(&body)",
     "conditions": 1,
     "vectors_required": 2,
@@ -12622,7 +12642,7 @@
   {
     "id": "cli_prefetch_get_ca509812",
     "file": "src/cli/prefetch.rs",
-    "line": 307,
+    "line": 357,
     "decision": "response.status == 200",
     "conditions": 1,
     "vectors_required": 2,
@@ -12632,7 +12652,7 @@
   {
     "id": "cli_prefetch_fail_f7c5f816",
     "file": "src/cli/prefetch.rs",
-    "line": 321,
+    "line": 371,
     "decision": "match writeln!(stderr, \"sluis prefetch: {message}\") {\n        Ok(()) | Err(_) => {}\n    }",
     "conditions": 0,
     "vectors_required": 0,

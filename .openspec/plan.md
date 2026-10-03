@@ -141,7 +141,7 @@ Each language arrives with M1 and M2 already in place. What each epic adds is th
 
 ### E6: Go
 
-*Stories:* GOPROXY protocol, `h1:` computed over the module zip's contents, delay rule from the `.info` time, **`/sumdb/` proxying** so Go no longer depends on `sum.golang.org`, `go.sum` in the audit, `sluis setup` for go.
+*Done (v0.13.0 to v0.15.0, ADR-0015, ADR-0016, ADR-0017):* the GOPROXY protocol with the token in the URL path, `h1:` computed over the module zip's contents, **`/sumdb/` proxying** with sluis proving every lookup itself (signature, inclusion in the signed tree, consistency), the delay rule from index.golang.org's first-served time (`.info` `Time` is a commit time an author can set), OSV advisories, exclusions, internal module paths, `go.sum` and `replace` in the audit, `sluis setup` for go, prefetch and offline, and the exit drill. *Open:* internal Go modules have no hash to be verified against (#173).
 
 > **MVP 5: four languages protected.** `cargo build`, `npm ci`, `uv sync`, `pip install` and `go mod download` on real projects all resolve through the gate, with quarantine, advisories, exclusions and the lockfile audit in force.
 > *Value signal:* share of the organization's projects whose lockfiles pass the audit.

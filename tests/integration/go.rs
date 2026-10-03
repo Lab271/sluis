@@ -428,6 +428,7 @@ fn a_build_from_a_go_sum_fetches_and_verifies_through_sluis() {
     go.setup(port);
     ok(fs::write(go.project.join("go.sum"), GO_SUM));
 
+    assert_ok("go mod download", &go.go(&["mod", "download"]));
     let build = go.go(&["build", "./..."]);
     assert_ok("go build", &build);
     let lines = drain(&log);
@@ -872,4 +873,146 @@ fn an_internal_module_path_never_reaches_the_public_proxy_or_database() {
     let zip = go_get(dev.port, &tokened("/corp.example/tools/@v/v1.0.0.zip"));
     assert_ne!(zip.status, 200, "{}", body(&zip));
     assert_eq!(public.total_requests(), 0);
+}
+
+// == prefetch and offline (E6-S7, #165)
+
+#[test]
+fn a_prefetched_go_build_works_offline_from_an_empty_module_cache() {
+    use crate::harness::succeeded;
+    let go = Golang::new("e6-offline");
+    let log = module_log(M, "v1.0.0");
+    let server = UpstreamServer::start();
+    serve_module(&server, &log, M, "v1.0.0");
+    let policy = go.xdg.root.join("policy.toml");
+    let sluis_args = |log: &Log| {
+        vec![
+            "--sumdb-key".to_string(),
+            log.vkey(),
+            "--policy".to_string(),
+            policy.to_string_lossy().into_owned(),
+        ]
+    };
+    let args = sluis_args(&log);
+    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    let dev = dev_with(&server, go.xdg.clone(), &refs);
+
+    example_project(&go);
+
+    // Online: prefetch what go.sum pins.
+    let prefetch = ok(Command::new(env!("CARGO_BIN_EXE_sluis"))
+        .args(["prefetch", "--port", &dev.port.to_string()])
+        .arg(&go.project)
+        .envs(dev.xdg.env())
+        .output());
+    succeeded("sluis prefetch", &prefetch);
+    assert!(
+        String::from_utf8_lossy(&prefetch.stdout).contains("1 of 1 locked artifacts cached"),
+        "{}",
+        String::from_utf8_lossy(&prefetch.stdout)
+    );
+
+    // Offline: the proxy and database are gone, a fresh test server stands
+    // where they were to catch any connection, and go starts with an empty
+    // module cache.
+    let xdg = dev.stop();
+    drop(server);
+    let upstream = UpstreamServer::start();
+    let offline = dev_with(&upstream, xdg, &[&refs[..], &["--offline"]].concat());
+    go.setup(offline.port);
+    assert!(
+        !go.xdg.root.join("gomod").exists(),
+        "the module cache starts empty"
+    );
+    let build = go.go(&["build", "./..."]);
+    assert_ok("go build (offline)", &build);
+    assert_eq!(
+        upstream.total_requests(),
+        0,
+        "offline, layer 1 made no connection"
+    );
+    let lines = offline.log();
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.contains("/v1.0.0.zip") && l.ends_with("from cache (offline)")),
+        "the zip should be served from the cache:\n{}",
+        lines.join("\n")
+    );
+}
+
+/// The project that builds against `example.com/m` v1.0.0, with the `go.sum`
+/// a resolve through sluis would have written.
+fn example_project(go: &Golang) {
+    ok(fs::write(
+        go.project.join("go.mod"),
+        format!("module example.test/app\n\ngo 1.20\n\nrequire {M} v1.0.0\n"),
+    ));
+    ok(fs::write(
+        go.project.join("main.go"),
+        format!("package main\n\nimport \"{M}\"\n\nfunc main() {{ _ = m.Hello() }}\n"),
+    ));
+    ok(fs::write(
+        go.project.join("go.sum"),
+        "example.com/m v1.0.0 h1:CqRWpUltbk8bA0u7M+XpfUEq7qKY0sqUZ84/3nrp0Ag=\nexample.com/m v1.0.0/go.mod h1:1PQX3PQCTSLmC0Te0lhrf6lEdhjhPdh+cAdXyv/CpD0=\n",
+    ));
+}
+
+// == the exit drill (E6-S8, #166; spec 002, Req 8)
+
+#[test]
+fn the_exit_drill_builds_with_the_proxy_cut() {
+    use crate::record::Stack;
+    let go = Golang::new("e6-drill-client");
+    let log = module_log(M, "v1.0.0");
+    let dir = std::env::temp_dir().join(crate::dev::unique("e6-drill-policy"));
+    ok(fs::create_dir_all(&dir));
+    let policy = dir.join("sluis-policy.toml");
+    ok(fs::write(&policy, "delay_days = 0\n"));
+    let stack = Stack::start_with(
+        "e6-drill",
+        &[
+            "--sumdb-key".to_string(),
+            log.vkey(),
+            "--policy".to_string(),
+            policy.to_string_lossy().into_owned(),
+        ],
+    );
+    serve_module(&stack.upstream, &log, M, "v1.0.0");
+    example_project(&go);
+
+    // Used once, through a proxy: the server keeps what it served.
+    let first = stack.proxy(0);
+    go.setup(first.port);
+    assert_ok("go build", &go.go(&["build", "./..."]));
+
+    // The security team cuts the Go registry.
+    ok(fs::write(
+        &policy,
+        "delay_days = 0\n\n[[cut]]\nregistry = \"go\"\nreason = \"exit drill\"\n",
+    ));
+    let asked = stack.upstream.total_requests();
+
+    // A fresh proxy and an empty module cache: everything already used still
+    // builds, from the server alone.
+    let second = stack.proxy(1);
+    go.setup(second.port);
+    ok(fs::remove_dir_all(go.xdg.root.join("gomod")));
+    ok(fs::remove_dir_all(go.xdg.root.join("gocache")));
+    assert_ok("go build (Go cut)", &go.go(&["build", "./..."]));
+
+    // What isn't kept is refused, naming the kill switch.
+    let new = go_get(second.port, &tokened("/example.com/other/@v/list"));
+    assert_eq!(new.status, 502, "{}", body(&new));
+    assert!(
+        body(&new).contains("cut off by the kill switch (exit drill)"),
+        "{}",
+        body(&new)
+    );
+    assert_eq!(
+        stack.upstream.total_requests(),
+        asked,
+        "a cut registry was asked"
+    );
+    fs::remove_dir_all(&dir).ok();
 }

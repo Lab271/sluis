@@ -16,9 +16,10 @@ use sluis_core::guard;
 use sluis_core::http::Limits;
 use sluis_core::http::client::fetch_plain;
 use sluis_core::lockfile;
-use sluis_core::model::LockfileEntry;
+use sluis_core::model::{GoDocument, LockfileEntry, NativeHash};
 use sluis_core::references::{ArtifactKey, References, artifact_key, metadata_path};
 use sluis_core::registry::Registry;
+use sluis_core::registry::go;
 use sluis_core::registry::pypi::{self, PageFile};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -95,7 +96,7 @@ fn run(options: &Options) -> Result<Vec<String>, String> {
     let locked = read_lockfiles(&options.dir)?;
     if locked.is_empty() {
         return Err(format!(
-            "no Cargo.lock or package-lock.json with registry packages in {}",
+            "no lockfile with registry packages (Cargo.lock, package-lock.json, go.sum, …) in {}",
             options.dir.display()
         ));
     }
@@ -116,8 +117,7 @@ fn run(options: &Options) -> Result<Vec<String>, String> {
     for (registry, entry) in &locked {
         let fetched = match registry {
             Registry::Pypi => prefetch_python(options.port, &token, entry, &references),
-            // go.sum is read and prefetched with E6-S7.
-            Registry::Go => Err("Go modules aren't prefetched yet".to_string()),
+            Registry::Go => prefetch_go(options.port, &token, entry, &references),
             Registry::Cargo | Registry::Npm => prefetch_one(options.port, &token, *registry, entry)
                 .map(|()| {
                     if let Some((key, native)) = lockfile::reference(*registry, entry) {
@@ -148,8 +148,9 @@ fn run(options: &Options) -> Result<Vec<String>, String> {
 
 /// The lockfiles prefetch reads in a project directory, as the audit reads
 /// them (E2-S5, E5-S9): `Cargo.lock`, `package-lock.json`, `pnpm-lock.yaml`,
-/// `yarn.lock`, `uv.lock`, `pylock.toml` and a hash-pinned `requirements.txt`.
-const LOCKFILES: [&str; 7] = [
+/// `yarn.lock`, `uv.lock`, `pylock.toml`, a hash-pinned `requirements.txt` and
+/// `go.sum`.
+const LOCKFILES: [&str; 8] = [
     "Cargo.lock",
     "package-lock.json",
     "pnpm-lock.yaml",
@@ -157,6 +158,7 @@ const LOCKFILES: [&str; 7] = [
     "uv.lock",
     "pylock.toml",
     "requirements.txt",
+    "go.sum",
 ];
 
 /// Every registry package with a recorded hash in `dir`'s lockfiles: the ones
@@ -223,6 +225,54 @@ fn prefetch_one(
         Some(native) if native.verify(&body) => Ok(()),
         _ => Err("sluis served bytes that don't match the lockfile's hash".to_string()),
     }
+}
+
+/// Fetch one locked Go module version through `sluis dev`: its `.info`, and
+/// the zip and `go.mod` whose hashes `go.sum` pins, each checked against that
+/// hash (computed over the contents, as go does), and recorded as the
+/// reference offline mode serves it from. The checksum database's record of
+/// the version is read by sluis itself on the way, and kept with the rest of
+/// what `sluis dev` fetched.
+#[mvl::partial]
+#[mvl::effect(Net)]
+fn prefetch_go(
+    port: u16,
+    token: &str,
+    entry: &LockfileEntry,
+    references: &References,
+) -> Result<(), String> {
+    let base = format!(
+        "/{}/{}/@v/{}",
+        Registry::Go.name(),
+        go::escape(&entry.name),
+        go::escape(&entry.version)
+    );
+    get(port, token, &format!("{base}.info"))?;
+    for locked in &entry.hashes {
+        let NativeHash::Go(sum) = locked else {
+            continue;
+        };
+        let suffix = match sum.document {
+            GoDocument::Zip => "zip",
+            GoDocument::Mod => "mod",
+        };
+        let body = get(port, token, &format!("{base}.{suffix}"))?;
+        if !locked.verify(&body) {
+            return Err(format!(
+                "sluis served a {suffix} that doesn't match go.sum's {}",
+                locked.describe()
+            ));
+        }
+        references.insert(
+            ArtifactKey {
+                registry: Registry::Go,
+                package: entry.name.clone(),
+                artifact: format!("{}.{suffix}", entry.version),
+            },
+            locked.clone(),
+        );
+    }
+    Ok(())
 }
 
 /// Fetch the files of one locked Python version that this machine installs,

@@ -149,6 +149,44 @@ reason = "the project itself"
 For a container build that runs without sluis, install from the portable
 form (`uv export --format requirements-txt`, pinned by hash) and audit that.
 
+### Go
+
+The same job for a Go project. `go.sum` records contents hashes and no URL, so
+it is portable: it names neither sluis nor the token, and the lock written on a
+laptop is the one CI audits. The token is in `GOPROXY`, which `sluis setup`
+writes to go's env file; the job's own sluis has its own token, and a public CI
+log must not print `go env`:
+
+```yaml
+      - run: |
+          ./sluis setup
+          go mod download
+      - run: ./sluis audit --server http://127.0.0.1:7272 go.sum go.mod
+```
+
+`sluis audit` reads `go.sum` (the hash of each module's zip and of its
+`go.mod`) and the `replace` directives of `go.mod`. Against a server, every
+module version must be released by the gate, not recalled, and have the hash
+the lock pins. Standalone, it reads the checksum database's record of each
+version, proves it (the tree head's signature, the record's inclusion in the
+signed tree, and consistency with the last head it saw), and fails on a hash
+that differs or a version the database never saw. It does not judge Go's
+delay: the publish time is the time index.golang.org first served a version,
+which only a sluis that follows the feed knows, so use `--server` for that. A
+`replace` to a local path or another module is flagged unless the policy
+allows that source; a vendored project (`vendor/modules.txt`) is noted, and
+`vendor/` is not searched.
+
+```toml
+[[allow_source]]
+name = "example.com/m"
+source = "replaced by a local path, ../m"
+reason = "developed next door"
+```
+
+sluis's own CI runs the real-`go` suite (`tests/integration/go.rs`) in the
+`test` job with the Go the runner has.
+
 The same job in Forgejo Actions differs only in `runs-on` and the checkout
 action's mirror, pinned by SHA, as above.
 

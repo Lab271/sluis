@@ -1,7 +1,7 @@
 # Getting started with sluis
 
 sluis sits between your package managers and the public registries. cargo, npm,
-uv and pip resolve through it; it checks every artifact before you get it (the hash
+uv, pip and go resolve through it; it checks every artifact before you get it (the hash
 the registry publishes, advisories, a delay for new versions, the exclusion
 list, look-alike names) and keeps what you use. Your lockfile records each
 artifact's hash, so every later install, in CI or on another machine, gets
@@ -16,13 +16,13 @@ cargo install --locked --path .
 sluis version
 ```
 
-## 2. Point cargo, npm, uv and pip at sluis
+## 2. Point cargo, npm, uv, pip and go at sluis
 
 On your own machine, `sluis dev` runs everything in one process:
 
 ```sh
 sluis dev &            # listens on 127.0.0.1:7271
-sluis setup            # edits ~/.cargo/config.toml, your npmrc, uv.toml and pip.conf
+sluis setup            # edits ~/.cargo/config.toml, your npmrc, uv.toml, pip.conf and go's env file
 ```
 
 In front of a team's sluis server, run the proxy instead:
@@ -40,8 +40,10 @@ and refuses any other afterwards.
 back byte for byte. It edits the config each tool itself reads: with
 `NPM_CONFIG_USERCONFIG`, `UV_CONFIG_FILE` or `PIP_CONFIG_FILE` set, those are
 the files it edits (pip on macOS reads `~/.config/pip/pip.conf`, not
-`XDG_CONFIG_HOME`). The files for npm, uv and pip hold your sluis token, so
-they are user-only.
+`XDG_CONFIG_HOME`). go's env file is the one `go env GOENV` names, or
+`~/Library/Application Support/go/env` on macOS and `$XDG_CONFIG_HOME/go/env`
+elsewhere. The files for npm, uv, pip and go hold your sluis token, so they
+are user-only.
 
 Check it works:
 
@@ -49,7 +51,25 @@ Check it works:
 cargo fetch --locked
 npm ci
 uv sync --frozen        # or: pip install -r requirements.txt
+go mod download
 ```
+
+**Go and the token.** go sends no credentials to a plain-HTTP URL, so the
+token is part of the `GOPROXY` URL's path: `sluis setup` writes
+`GOPROXY=http://127.0.0.1:7271/go/<token>`, with no `,direct` after it (a 404
+would otherwise send go to the module's own host, around sluis). go prints
+that URL in its own error output, which is why go's env file is user-only: keep
+it out of CI logs that are public. sluis serves the checksum database too
+(`/sumdb/sum.golang.org/…`), so go never contacts sum.golang.org, and checks
+every module against it itself. `go.sum` records contents hashes and no URL,
+so it is portable: it names neither sluis nor the token.
+
+Three things send modules around sluis, and `sluis setup` warns about each:
+`GOPRIVATE` and `GONOPROXY` (modules matching them are fetched directly) and
+`GONOSUMDB` or a `GOSUMDB` other than sum.golang.org (they are not checked
+against the checksum database). A `GOPROXY` set in your environment overrides
+go's env file. A `replace` in `go.mod` to a local path or a fork also bypasses
+every registry, and `sluis audit` flags it.
 
 **Python and the port.** PyPI has no way to keep a lockfile free of the index
 it was resolved through, so a `uv.lock` written through sluis names
@@ -76,6 +96,11 @@ Install from the lockfile:
   dependency list doesn't go to the public registry.
 - **`uv sync --frozen`** and **`pip install --require-hashes -r requirements.txt`**
   for Python. Both fetch exactly the files the lock pins by hash.
+- **`go build`** and **`go mod download`** with a committed `go.sum`: go checks
+  each module against `go.sum`, and sluis checks it against the checksum
+  database before it serves it. A version released less than the delay ago is
+  left out of `go list -m -versions` and of `@latest`, so go resolves the
+  version before.
 
 ## 4. When sluis refuses
 
@@ -90,7 +115,7 @@ server and released when the reason goes away.
 | The reason says | What it means | What to do |
 |---|---|---|
 | `published …, younger than the N-day delay; it is released from …` | The version is newer than the policy's delay. Most malicious releases are found and pulled within days. | Use the previous version, or wait until the date it names. Metadata sluis serves already leaves it out, so a fresh resolution picks the previous one. |
-| `first seen by this sluis server …, younger than the N-day delay` | The registry gives no publish time, so the delay counts from when sluis first saw it. | As above. |
+| `first seen by this sluis server …, younger than the N-day delay` | The registry gives no publish time, so the delay counts from when sluis first saw it. For Go this also holds for the first minutes after sluis starts, while it reads index.golang.org's feed of when each version was first served. | As above; for Go, retry in a few minutes. |
 | `its advisories can't be checked: …` | The server has no current OSV data, so it can't tell whether the version is known malware. | Nothing on your side: tell whoever runs the server. It releases on its own once the data is there. |
 | `it runs code at interpreter start (….pth), and the policy refuses .pth files` or `it builds from source on install, and the policy refuses sdists` | A wheel with a top-level `.pth` file runs code every time Python starts; an sdist runs its build backend at install. The policy refuses them. | Use a wheel (for sdists, pages then list wheels only), or another version. |
 | `… looks like the popular … (1 edit away)` | The name is one edit from a much more popular package: the most common way malware gets installed. | Check you meant this package and not the popular one. If you did, ask for an `[[allow_name]]` in the policy. |
@@ -124,10 +149,10 @@ server and released when the reason goes away.
 
 | Message | What to do |
 |---|---|
-| `this request has no valid sluis token; run sluis setup` | Run `sluis setup` again; something replaced your cargo, npm, uv or pip configuration. |
+| `this request has no valid sluis token; run sluis setup` | Run `sluis setup` again; something replaced your cargo, npm, uv, pip or go configuration (for go, check `go env GOPROXY`). |
 | `this server only answers requests for 127.0.0.1 or localhost` | Point the tool at `127.0.0.1`, not another name. |
 | `protocol version mismatch …: upgrade …` | Your proxy and the server are too far apart in version: upgrade the one it names. |
-| `… is not a registry path` | A tool is configured with the wrong URL: sluis serves `/cargo/`, `/npm/` and `/pypi/`. |
+| `… is not a registry path` | A tool is configured with the wrong URL: sluis serves `/cargo/`, `/npm/`, `/pypi/` and `/go/`. |
 
 ## 5. Asking for an exception
 
