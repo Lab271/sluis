@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-10-03
+
+### Changed
+
+- `sluis audit` leaves the repository's own packages out (#182): a cargo
+  package without a source whose `Cargo.toml` is under the lockfile's
+  directory, and an npm workspace package linked from inside it. A first
+  audit of a cargo workspace no longer fails on its own crates; they needed an
+  `[[allow_source]]` entry before. A path or link out of the lockfile's
+  directory still fails as a non-registry source.
+
 ## [0.19.1] - 2026-10-03
 
 ### Added

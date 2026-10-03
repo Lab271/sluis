@@ -155,8 +155,13 @@ The audit flags it unless it is listed here.
 | `source` | Required. The source as the lockfile records it, for example `"git+https://github.com/mvl-lang/mvl-rust"`. |
 | `reason` | Required. Why it is acceptable. |
 
-Cargo records path and workspace packages without a source, so those show up
-as non-registry too; list your own workspace crates here (with source `"path"`).
+The repository's own packages need no entry: a cargo package without a source
+whose `Cargo.toml` is under the lockfile's directory (a workspace member, or
+another crate in the tree), and an npm workspace package (`link`, a relative
+`resolved` that stays inside). They are not dependencies, so the audit leaves
+them out. A path or link that leaves the lockfile's directory
+(`path = "../elsewhere"`) is a non-registry source like any other: list it
+here with source `"path"` for cargo, or the `resolved` path for npm.
 
 ## Example
 

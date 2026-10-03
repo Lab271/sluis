@@ -22,35 +22,9 @@ name = "mvl-rust-core"
 source = "git+https://github.com/mvl-lang/mvl-rust?rev=981e1c38c1e2dc91faf9965b0d784ca1c1c3e115#981e1c38c1e2dc91faf9965b0d784ca1c1c3e115"
 reason = "part of mvl-rust (ADR-0004); not on crates.io (#25)"
 
-# Cargo.lock records our own workspace crates without a source.
-[[allow_source]]
-name = "sluis"
-source = "path"
-reason = "this workspace"
-
+# A workspace's own crates need no entry (#182), but spike 006 depends on
+# sluis-core by a path out of its own tree (../../../crates/sluis-core).
 [[allow_source]]
 name = "sluis-core"
 source = "path"
-reason = "this workspace"
-
-# The spikes (tests/spike/) are separate cargo projects with their own
-# lockfiles, which CI builds; their own crates are path packages too.
-[[allow_source]]
-name = "spike-001-proxy"
-source = "path"
-reason = "spike 001, in this repository"
-
-[[allow_source]]
-name = "spike-002-npm-proxy"
-source = "path"
-reason = "spike 002, in this repository"
-
-[[allow_source]]
-name = "spike-004-python-proxy"
-source = "path"
-reason = "spike 004, in this repository"
-
-[[allow_source]]
-name = "spike-006-go-proxy"
-source = "path"
-reason = "spike 006, in this repository"
+reason = "spike 006 builds against this repository's sluis-core"

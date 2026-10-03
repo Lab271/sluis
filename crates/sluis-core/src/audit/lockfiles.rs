@@ -10,7 +10,7 @@ use crate::lockfile::{
     cargo_lock, go_mod, go_sum, package_lock, pnpm_lock, pylock_toml, requirements_txt, uv_lock,
     yarn_lock,
 };
-use crate::model::LockfileEntry;
+use crate::model::{LockSource, LockfileEntry};
 use crate::registry::Registry;
 
 /// How many directory levels below a root are searched.
@@ -166,9 +166,109 @@ pub fn read(found: &[Found]) -> Result<Vec<(Registry, LockfileEntry)>, String> {
             (Registry::Go, _) => go_sum(&text),
         }
         .map_err(|e| describe(&lockfile.path, format!("{e:?}")))?;
-        locked.extend(entries.into_iter().map(|e| (lockfile.registry, e)));
+        let crates = match name {
+            "Cargo.lock" => own_crates(&lockfile.path),
+            _ => Vec::new(),
+        };
+        locked.extend(
+            entries
+                .into_iter()
+                .filter(|e| !is_own(name, &crates, e))
+                .map(|e| (lockfile.registry, e)),
+        );
     }
     Ok(locked)
+}
+
+/// Whether a locked package is the repository's own code, under the
+/// lockfile's directory (#182): a cargo package with no source whose crate is
+/// in `crates`, or an npm workspace package (`link`, a relative `resolved`
+/// that stays inside). It is no dependency, so no source check applies; a
+/// path or link out of the tree is still a non-registry source.
+#[mvl::total]
+fn is_own(file_name: &str, crates: &[String], entry: &LockfileEntry) -> bool {
+    let LockSource::NonRegistry { source } = &entry.source else {
+        return false;
+    };
+    match file_name {
+        "Cargo.lock" => ![source == "path", crates.contains(&entry.name)].contains(&false),
+        "package-lock.json" => in_tree(source),
+        _ => false,
+    }
+}
+
+/// Whether `resolved` is a relative path that doesn't leave its directory:
+/// no scheme (`file:`, `git+…`, `https:`), not absolute, no `..`.
+#[mvl::total]
+fn in_tree(resolved: &str) -> bool {
+    let escapes = resolved.split(['/', '\\']).any(|part| part == "..");
+    ![
+        !resolved.is_empty(),
+        !resolved.contains(':'),
+        !resolved.starts_with(['/', '\\']),
+        !escapes,
+    ]
+    .contains(&false)
+}
+
+/// The `[package] name` of every `Cargo.toml` under the directory of the
+/// `Cargo.lock` at `lockfile`. A manifest that can't be read is left out, so
+/// its crate is checked as a non-registry source, never waved through.
+#[mvl::partial]
+fn own_crates(lockfile: &Path) -> Vec<String> {
+    let mut names = Vec::new();
+    // A bare `Cargo.lock` has an empty parent: the working directory.
+    let root = match lockfile.parent() {
+        Some(dir) if !dir.as_os_str().is_empty() => dir,
+        _ => Path::new("."),
+    };
+    let mut level = vec![root.to_path_buf()];
+    for _ in 0..=MAX_DEPTH {
+        let mut next = Vec::new();
+        for dir in &level {
+            let Ok(entries) = fs::read_dir(dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let file_name = entry.file_name().to_string_lossy().to_string();
+                let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
+                if is_dir {
+                    if !SKIPPED.contains(&file_name.as_str()) {
+                        next.push(entry.path());
+                    }
+                } else if file_name == "Cargo.toml" {
+                    let manifest = fs::read_to_string(entry.path()).unwrap_or_default();
+                    names.extend(package_name(&manifest));
+                }
+            }
+        }
+        level = next;
+    }
+    names
+}
+
+/// The `name` in a `Cargo.toml`'s `[package]` table, as a quoted string.
+#[mvl::total]
+pub fn package_name(manifest: &str) -> Option<String> {
+    let mut in_package = false;
+    for raw in manifest.lines() {
+        let line = raw.split('#').next().unwrap_or("").trim();
+        if line.starts_with('[') {
+            in_package = line == "[package]";
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        if ![in_package, key.trim() == "name"].contains(&false) {
+            let value = value.trim();
+            return ['"', '\'']
+                .iter()
+                .find_map(|q| value.strip_prefix(*q)?.strip_suffix(*q))
+                .map(str::to_string);
+        }
+    }
+    None
 }
 
 #[mvl::partial]
