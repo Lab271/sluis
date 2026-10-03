@@ -1,7 +1,7 @@
 //! Exclusion ranges in each ecosystem's syntax (E2b-S5).
 
-use sluis_core::audit::ranges::matches;
-use sluis_core::registry::Registry::{Cargo, Npm};
+use sluis_core::audit::ranges::{matches, readable};
+use sluis_core::registry::Registry::{Cargo, Go, Npm};
 
 #[test]
 fn cargo_requirements() {
@@ -99,4 +99,35 @@ fn what_cant_be_read_matches() {
         matches(Npm, "1.0.0", "not-a-version"),
         "an unreadable version is excluded, not passed"
     );
+}
+
+#[test]
+fn go_ranges_read_go_versions() {
+    for (range, version, expected) in [
+        (">=v1.2.0 <v1.4.0", "v1.3.0", true),
+        (">=v1.2.0 <v1.4.0", "v1.4.0", false),
+        (">=v1.2.0 <v1.4.0", "v1.1.9", false),
+        (">=1.2.0 <1.4.0", "v1.3.0", true),
+        ("v1.2.3", "v1.2.3", true),
+        ("v1.2.3", "v1.2.4", false),
+        ("^v1.2.3", "v1.9.0", true),
+        ("^v1.2.3", "v2.0.0", false),
+        ("<v2.0.0 || >=v3.0.0", "v3.1.0", true),
+        ("<v2.0.0 || >=v3.0.0", "v2.5.0", false),
+        // A pseudo-version is a pre-release of the version before it.
+        ("<v0.5.0", "v0.0.0-20200101000000-abcdefabcdef", true),
+        (">=v1.0.0", "v0.0.0-20200101000000-abcdefabcdef", false),
+        // `+incompatible` is build metadata.
+        ("<v3.0.0", "v2.1.0+incompatible", true),
+        // The `v` in a pre-release stays.
+        (">=v1.0.0-dev", "v1.0.0-dev", true),
+        (">v1.0.0-dev", "v1.0.0-dev", false),
+    ] {
+        assert!(readable(Go, range), "{range} is readable");
+        assert_eq!(
+            matches(Go, range, version),
+            expected,
+            "{version} in {range}"
+        );
+    }
 }

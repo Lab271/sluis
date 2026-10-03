@@ -721,6 +721,14 @@ impl Upstream {
         }
     }
 
+    /// Whether the policy names an internal registry for `package`.
+    #[mvl::total]
+    fn is_internal(&self, registry: Registry, package: &str) -> bool {
+        self.policy
+            .as_ref()
+            .is_some_and(|p| p.in_force().internal_for(registry, package).is_some())
+    }
+
     /// The checksum database through layer 1. A lookup is answered only once
     /// it is proven (signature, inclusion in the signed tree, consistency
     /// with the latest tree); tiles are immutable, so the mirror keeps them.
@@ -737,6 +745,14 @@ impl Upstream {
             .into_response_for(Some(registry)),
             sumdb::Route::Tile(_) => {
                 self.fetch_from(registry, Kind::Artifact, &origin, &path, request)
+            }
+            // The public database is never asked about a module of an internal
+            // namespace: it would learn the name, and could answer for it.
+            sumdb::Route::Lookup(module, _) if self.is_internal(Registry::Go, module) => {
+                Refusal::not_found(format!(
+                    "sluis upstream: {module} is in an internal namespace; sluis never asks the public checksum database about it\n"
+                ))
+                .into_response_for(Some(registry))
             }
             sumdb::Route::Lookup(module, version) => {
                 let response = self.fetch_from(registry, Kind::Metadata, &origin, &path, request);

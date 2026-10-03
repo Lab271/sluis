@@ -77,7 +77,7 @@ fn change(action: &str, args: &[String]) -> Result<(), (String, i32)> {
     })?;
     let id = parse_package_url(purl).ok_or_else(|| {
         (
-            format!("not a package URL sluis knows (pkg:cargo/…, pkg:npm/… or pkg:pypi/…): {purl}"),
+            format!("not a package URL sluis knows (pkg:cargo/…, pkg:npm/…, pkg:pypi/… or pkg:golang/…): {purl}"),
             2,
         )
     })?;

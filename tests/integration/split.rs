@@ -25,6 +25,8 @@ pub(crate) fn upstream_args(server: &UpstreamServer) -> Vec<String> {
         format!("npm={}", server.origin()),
         "--upstream".to_string(),
         format!("pypi={}", server.origin()),
+        "--upstream".to_string(),
+        format!("go={}", server.origin()),
     ]
 }
 

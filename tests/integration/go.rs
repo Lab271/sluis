@@ -647,3 +647,229 @@ fn listing_a_module_with_hundreds_of_versions_is_one_fast_request() {
         started.elapsed()
     );
 }
+
+// == advisories, exclusions and internal modules (E6-S5, #163)
+
+/// A log holding one record, for `module` at `version`, with the fixture's
+/// hashes, at position `ID` among fillers.
+fn module_log(module: &str, version: &str) -> Log {
+    let zip = h1::of_zip(ZIP).unwrap_or_else(|| unreachable!("fixture zip"));
+    let mut records: Vec<Vec<u8>> = (0..SIZE)
+        .map(|i| {
+            record(
+                &format!("example.com/other{i}"),
+                "v0.1.0",
+                &Sha256::of(b"z"),
+                &Sha256::of(b"m"),
+            )
+        })
+        .collect();
+    if let Some(slot) = records.get_mut(ID) {
+        *slot = record(module, version, &zip, &h1::of_mod(MOD));
+    }
+    Log::new(records)
+}
+
+/// `module` at `version` on the test server: its zip, `go.mod` and `.info`,
+/// and its record and tile in the database `log`.
+fn serve_module(server: &UpstreamServer, log: &Log, module: &str, version: &str) {
+    let escaped = sluis_core::registry::go::escape(module);
+    server.set_body(
+        &format!("/{escaped}/@v/{version}.zip"),
+        "application/zip",
+        ZIP.to_vec(),
+    );
+    server.set_body(
+        &format!("/{escaped}/@v/{version}.mod"),
+        "text/plain; charset=utf-8",
+        MOD.to_vec(),
+    );
+    server.set_body(
+        &format!("/{escaped}/@v/{version}.info"),
+        "application/json",
+        format!("{{\"Version\":\"{version}\",\"Time\":\"2020-01-01T00:00:00Z\"}}").into_bytes(),
+    );
+    server.set_body(
+        &format!("/lookup/{escaped}@{version}"),
+        "text/plain; charset=utf-8",
+        log.lookup(ID, SIZE),
+    );
+    let tile = Tile {
+        level: 0,
+        index: 0,
+        width: u32::try_from(SIZE).unwrap_or(0),
+    };
+    server.set_body(
+        &format!("/{}", tile.path()),
+        "application/octet-stream",
+        log.tile(&tile),
+    );
+}
+
+#[test]
+fn a_malware_advisory_refuses_a_module_version_at_fetch_time() {
+    let server = UpstreamServer::start();
+    let log = module_log("example.com/evil", "v0.1.0");
+    serve_module(&server, &log, "example.com/evil", "v0.1.0");
+    let dev = dev(&server, &log, "e6-malware");
+    let zip = go_get(dev.port, &tokened("/example.com/evil/@v/v0.1.0.zip"));
+    assert_eq!(zip.status, 403, "{}", body(&zip));
+    assert!(
+        body(&zip).contains("OSV advisory MAL-2026-0201 (malware)"),
+        "{}",
+        body(&zip)
+    );
+    // Another version of it, outside the advisory's versions, is not.
+    let log = module_log("example.com/evil", "v0.2.0");
+    serve_module(&server, &log, "example.com/evil", "v0.2.0");
+    assert_ne!(
+        go_get(dev.port, &tokened("/example.com/evil/@v/v0.1.0.zip")).status,
+        200
+    );
+}
+
+#[test]
+fn a_new_go_advisory_recalls_a_cached_module_version() {
+    use crate::record::{Stack, record_of, sluis, text};
+    let log = module_log(M, "v1.0.0");
+    let policy_dir = std::env::temp_dir().join(crate::dev::unique("e6-recall-policy"));
+    ok(fs::create_dir_all(&policy_dir));
+    let policy = policy_dir.join("policy.toml");
+    ok(fs::write(&policy, "delay_days = 0\n"));
+    let stack = Stack::start_with(
+        "e6-recall",
+        &[
+            "--sumdb-key".to_string(),
+            log.vkey(),
+            "--policy".to_string(),
+            policy.to_string_lossy().into_owned(),
+        ],
+    );
+    serve_module(&stack.upstream, &log, M, "v1.0.0");
+    let proxy = stack.proxy(0);
+    let purl = format!("pkg:golang/{M}@v1.0.0?file_name=v1.0.0.zip");
+    assert_eq!(
+        go_get(proxy.port, &tokened(&format!("/{M}/@v/v1.0.0.zip"))).status,
+        200
+    );
+    assert_eq!(
+        record_of(&stack.xdg, &purl).state,
+        sluis_core::record::State::Released
+    );
+
+    stack
+        .xdg
+        .install_go_advisories(include_bytes!("../fixtures/osv/Go/m-malware.zip"));
+    let out = sluis(&stack.xdg, &["server", "rescan"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    assert!(
+        text(&out).contains(&format!("RECALLED: {purl}")),
+        "{}",
+        text(&out)
+    );
+    assert_eq!(
+        record_of(&stack.xdg, &purl).state,
+        sluis_core::record::State::Recalled
+    );
+    let again = go_get(
+        stack.proxy(1).port,
+        &tokened(&format!("/{M}/@v/v1.0.0.zip")),
+    );
+    assert_eq!(again.status, 403, "{}", body(&again));
+    fs::remove_dir_all(&policy_dir).ok();
+}
+
+#[test]
+fn an_exclusion_range_reads_go_versions() {
+    let server = UpstreamServer::start();
+    let log = module_log(M, "v1.0.0");
+    serve_module(&server, &log, M, "v1.0.0");
+    let xdg = XdgSandbox::new("e6-exclude");
+    let policy = xdg.root.join("policy.toml");
+    crate::harness::write(
+        &policy,
+        b"delay_days = 0\n\n[[exclude]]\nregistry = \"go\"\nname = \"example.com/m\"\nversions = \">=v1.0.0 <v1.2.0\"\nreason = \"broken release\"\ndate = 2026-10-01\n",
+    );
+    let dev = dev_with(
+        &server,
+        xdg,
+        &[
+            "--sumdb-key",
+            &log.vkey(),
+            "--policy",
+            &policy.to_string_lossy(),
+        ],
+    );
+    let zip = go_get(dev.port, &tokened(&format!("/{M}/@v/v1.0.0.zip")));
+    assert_eq!(zip.status, 403, "{}", body(&zip));
+    assert!(body(&zip).contains("broken release"), "{}", body(&zip));
+}
+
+#[test]
+fn an_internal_module_path_never_reaches_the_public_proxy_or_database() {
+    let public = UpstreamServer::start();
+    let internal = UpstreamServer::start();
+    // The public proxy has the name too: that is the confusion.
+    let log = module_log("corp.example/tools", "v1.0.0");
+    serve_module(&public, &log, "corp.example/tools", "v1.0.0");
+    public.set_body(
+        "/corp.example/tools/@v/list",
+        "text/plain; charset=utf-8",
+        b"v1.0.0\n".to_vec(),
+    );
+    serve_module(&internal, &log, "corp.example/tools", "v1.0.0");
+    internal.set_body(
+        "/corp.example/tools/@v/list",
+        "text/plain; charset=utf-8",
+        b"v1.0.0\n".to_vec(),
+    );
+    let xdg = XdgSandbox::new("e6-internal");
+    let policy = xdg.root.join("policy.toml");
+    crate::harness::write(
+        &policy,
+        format!(
+            "delay_days = 0\n\n[[internal]]\nregistry = \"go\"\nnamespace = \"corp.example/\"\norigin = \"{}\"\n",
+            internal.origin()
+        )
+        .as_bytes(),
+    );
+    let dev = dev_with(
+        &public,
+        xdg,
+        &[
+            "--sumdb-key",
+            &log.vkey(),
+            "--policy",
+            &policy.to_string_lossy(),
+        ],
+    );
+    // The documents come from the internal registry.
+    let list = go_get(dev.port, &tokened("/corp.example/tools/@v/list"));
+    assert_eq!(body(&list), "v1.0.0\n");
+    assert!(internal.requests("/corp.example/tools/@v/list") >= 1);
+    assert_eq!(
+        go_get(dev.port, &tokened("/corp.example/tools/@v/v1.0.0.info")).status,
+        200
+    );
+    // A name the internal registry lacks is missing, not found publicly.
+    assert_eq!(
+        go_get(dev.port, &tokened("/corp.example/other/@v/list")).status,
+        404
+    );
+    // The public checksum database is not asked about it either.
+    let lookup = go_get(
+        dev.port,
+        &tokened("/sumdb/sum.golang.org/lookup/corp.example/tools@v1.0.0"),
+    );
+    assert_eq!(lookup.status, 404, "{}", body(&lookup));
+    assert_eq!(
+        public.total_requests(),
+        0,
+        "a namespaced module reached the public proxy or database"
+    );
+    // Its zip has no published hash to be checked against (ADR-0017), so it
+    // is refused rather than served unchecked.
+    let zip = go_get(dev.port, &tokened("/corp.example/tools/@v/v1.0.0.zip"));
+    assert_ne!(zip.status, 200, "{}", body(&zip));
+    assert_eq!(public.total_requests(), 0);
+}
