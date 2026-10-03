@@ -69,7 +69,12 @@ impl Origin {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MetaError {
     /// The request failed before an answer: resolve, connect, TLS, timeout, I/O.
-    Network(String),
+    /// `package` names what was being asked about (`npm:vitest`), when
+    /// anything was.
+    Network {
+        package: Option<String>,
+        error: String,
+    },
     /// The registry answered with a status other than 200 or 404.
     Status { path: String, status: u16 },
     /// The answer isn't a sparse index file or a packument.
@@ -326,26 +331,39 @@ impl Fetcher {
             Origin::Via { endpoint, .. } => endpoint.tls,
         };
         let tls = if needs_tls {
-            Some(TlsClient::with_mozilla_roots().map_err(MetaError::Network)?)
+            Some(
+                TlsClient::with_mozilla_roots().map_err(|error| MetaError::Network {
+                    package: None,
+                    error,
+                })?,
+            )
         } else {
             None
+        };
+        // A sluis in front of the registries fetches and filters a cold
+        // package before its first byte: wait on it as a client of its
+        // outermost layer does (as `sluis prefetch` does).
+        let limits = match origin {
+            Origin::Direct { .. } => Limits::standard(),
+            Origin::Via { .. } => Limits::standard().in_front().in_front().in_front(),
         };
         Ok(Fetcher {
             origin: origin.clone(),
             tls,
-            limits: Limits::standard(),
+            limits,
         })
     }
 
-    /// GET `path` from `endpoint`, over TLS where the endpoint says so.
+    /// GET `path` from `endpoint`, over TLS where the endpoint says so, once
+    /// more if the first try times out.
     #[mvl::partial]
     fn get(
         &self,
         endpoint: &Endpoint,
         path: &str,
         headers: &[(String, String)],
-    ) -> Result<crate::http::response::Response, MetaError> {
-        let response = match &self.tls {
+    ) -> Result<crate::http::response::Response, FetchError> {
+        once_more_on_timeout(|| match &self.tls {
             Some(tls) if endpoint.tls => client::fetch(
                 tls,
                 &endpoint.host,
@@ -355,8 +373,7 @@ impl Fetcher {
                 &self.limits,
             ),
             _ => client::fetch_plain(&endpoint.host, endpoint.port, path, headers, &self.limits),
-        };
-        response.map_err(|e: FetchError| MetaError::Network(format!("{e:?}")))
+        })
     }
 
     /// The checksum database's verifier, when this audit reads it directly:
@@ -392,7 +409,9 @@ impl Fetcher {
                 vec![("Authorization".to_string(), token.clone())],
             ),
         };
-        let response = self.get(endpoint, &path, &headers)?;
+        let response = self
+            .get(endpoint, &path, &headers)
+            .map_err(|e| network(format!("go:{module}@{version}"), e))?;
         match (response.status, verifier) {
             (404 | 410, _) => Ok(None),
             (200, Some(verifier)) => {
@@ -473,8 +492,9 @@ impl Fetcher {
                 ],
             ),
         };
-        let response = self.get(endpoint, &path, &headers);
-        let response = response?;
+        let response = self
+            .get(endpoint, &path, &headers)
+            .map_err(|e| network(format!("{}:{name}", registry.name()), e))?;
         match response.status {
             200 => match registry {
                 Registry::Pypi => json::parse(&response.body)
@@ -490,6 +510,27 @@ impl Fetcher {
             404 | 410 => Ok(Metadata::Missing),
             status => Err(MetaError::Status { path, status }),
         }
+    }
+}
+
+/// Run `fetch`, and once more if it timed out: a cold upstream can stall one
+/// request that the next one, a moment later, gets through.
+#[mvl::partial]
+fn once_more_on_timeout<T>(
+    mut fetch: impl FnMut() -> Result<T, FetchError>,
+) -> Result<T, FetchError> {
+    match fetch() {
+        Err(FetchError::Timeout) => fetch(),
+        other => other,
+    }
+}
+
+/// A failed request about `package`, as the audit reports it.
+#[mvl::total]
+fn network(package: String, error: FetchError) -> MetaError {
+    MetaError::Network {
+        package: Some(package),
+        error: format!("{error:?}"),
     }
 }
 
@@ -541,4 +582,39 @@ fn go_issues(
         }
     }
     Ok(issues)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[mvl::partial]
+    fn a_timeout_is_tried_once_more_and_other_failures_are_not() {
+        let mut tries = 0;
+        let result = once_more_on_timeout(|| {
+            tries += 1;
+            if tries == 1 {
+                Err(FetchError::Timeout)
+            } else {
+                Ok(tries)
+            }
+        });
+        assert_eq!(result, Ok(2));
+
+        let mut tries = 0;
+        let result: Result<(), FetchError> = once_more_on_timeout(|| {
+            tries += 1;
+            Err(FetchError::Timeout)
+        });
+        assert_eq!((result, tries), (Err(FetchError::Timeout), 2));
+
+        let mut tries = 0;
+        let result: Result<(), FetchError> = once_more_on_timeout(|| {
+            tries += 1;
+            Err(FetchError::Connect("refused".to_string()))
+        });
+        assert!(matches!(result, Err(FetchError::Connect(_))));
+        assert_eq!(tries, 1);
+    }
 }
