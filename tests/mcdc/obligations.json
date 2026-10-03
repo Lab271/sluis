@@ -370,6 +370,96 @@
     "wildcard_risk": false
   },
   {
+    "id": "audit_lockfiles_read_ef46d81a",
+    "file": "crates/sluis-core/src/audit/lockfiles.rs",
+    "line": 169,
+    "decision": "match name {\n            \"Cargo.lock\" => own_crates(&lockfile.path),\n            _ => Vec::new(),\n        }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": true
+  },
+  {
+    "id": "audit_lockfiles_is_own_0379154a",
+    "file": "crates/sluis-core/src/audit/lockfiles.rs",
+    "line": 193,
+    "decision": "match file_name {\n        \"Cargo.lock\" => ![source == \"path\", crates.contains(&entry.name)].contains(&false),\n        \"package-lock.json\" => in_tree(source),\n        _ => false,\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": true
+  },
+  {
+    "id": "audit_lockfiles_own_crates_bb92959b",
+    "file": "crates/sluis-core/src/audit/lockfiles.rs",
+    "line": 221,
+    "decision": "match lockfile.parent() {\n        Some(dir) if !dir.as_os_str().is_empty() => dir,\n        _ => Path::new(\".\"),\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": true
+  },
+  {
+    "id": "audit_lockfiles_own_crates_0c4bc086",
+    "file": "crates/sluis-core/src/audit/lockfiles.rs",
+    "line": 222,
+    "decision": "!dir.as_os_str().is_empty()",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "audit_lockfiles_own_crates_8d799795",
+    "file": "crates/sluis-core/src/audit/lockfiles.rs",
+    "line": 235,
+    "decision": "is_dir",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "audit_lockfiles_own_crates_b84553a1",
+    "file": "crates/sluis-core/src/audit/lockfiles.rs",
+    "line": 236,
+    "decision": "!SKIPPED.contains(&file_name.as_str())",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "audit_lockfiles_own_crates_d6859b97",
+    "file": "crates/sluis-core/src/audit/lockfiles.rs",
+    "line": 239,
+    "decision": "file_name == \"Cargo.toml\"",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "audit_lockfiles_package_name_f5d272a5",
+    "file": "crates/sluis-core/src/audit/lockfiles.rs",
+    "line": 256,
+    "decision": "line.starts_with('[')",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "audit_lockfiles_package_name_76e2d40a",
+    "file": "crates/sluis-core/src/audit/lockfiles.rs",
+    "line": 263,
+    "decision": "![in_package, key.trim() == \"name\"].contains(&false)",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
     "id": "audit_metadata_evaluate_767fe53c",
     "file": "crates/sluis-core/src/audit/metadata.rs",
     "line": 136,

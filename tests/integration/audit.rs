@@ -787,8 +787,14 @@ impl Stand {
 
     /// `sluis audit --standalone` pointed at the stand-ins, then `args`.
     fn audit(&self, args: &[&str]) -> Output {
+        self.audit_in(Path::new("."), args)
+    }
+
+    /// [`Stand::audit`], run in the directory `cwd`.
+    fn audit_in(&self, cwd: &Path, args: &[&str]) -> Output {
         let registries = format!("http://127.0.0.1:{}", self.registries.port());
         Command::new(env!("CARGO_BIN_EXE_sluis"))
+            .current_dir(cwd)
             .args([
                 "audit",
                 "--standalone",
@@ -840,6 +846,28 @@ fn a_passing_audit_is_one_line() {
     assert_eq!(
         (quiet.status.code(), stdout(&quiet)),
         (Some(0), String::new())
+    );
+}
+
+#[test]
+fn a_workspace_crate_is_no_dependency_even_for_a_bare_lockfile_path() {
+    let stand = Stand::new();
+    let lock = format!(
+        "{}\n[[package]]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+        cargo_lock_text("1.0.0", CKSUM)
+    );
+    let project = project(
+        "own",
+        &[
+            ("Cargo.lock", lock),
+            ("Cargo.toml", "[package]\nname = \"demo\"\n".to_string()),
+        ],
+    );
+    let out = stand.audit_in(&project, &["Cargo.lock"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stdout(&out));
+    assert_eq!(
+        stdout(&out),
+        "sluis audit: 1 packages · 1 lockfiles · policy delay=3d · ok\n"
     );
 }
 

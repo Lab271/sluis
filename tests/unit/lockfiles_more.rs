@@ -148,3 +148,146 @@ fn image_references_without_a_digest_are_found() {
     let compose = "services:\n  db:\n    image: postgres:16\n";
     assert_eq!(yaml(compose), [(3, "postgres:16".to_string())]);
 }
+
+// == the repository's own packages (#182)
+
+mod own_packages {
+    use sluis_core::audit::lockfiles::{Found, package_name, read};
+    use sluis_core::model::LockSource;
+    use sluis_core::registry::Registry;
+
+    use super::{MS, ok};
+    use crate::tmp::TempDir;
+
+    const CKSUM: &str = "baf1de4339761588bc0619e3cbc0120ee582ebb74b53b4efbf79117bd2da40fd";
+
+    fn write(dir: &TempDir, file: &str, text: &str) {
+        let path = dir.path().join(file);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).ok();
+        }
+        if let Err(e) = std::fs::write(&path, text) {
+            unreachable!("cannot write {}: {e}", path.display());
+        }
+    }
+
+    /// `(name, source)` of what `read` keeps from the one lockfile `file`.
+    fn kept(dir: &TempDir, file: &str, registry: Registry) -> Vec<(String, String)> {
+        let found = [Found {
+            path: dir.path().join(file),
+            registry,
+        }];
+        ok(read(&found))
+            .into_iter()
+            .map(|(_, e)| {
+                let source = match e.source {
+                    LockSource::Registry { .. } => "registry".to_string(),
+                    LockSource::NonRegistry { source } => source,
+                };
+                (e.name, source)
+            })
+            .collect()
+    }
+
+    fn pairs(want: &[(&str, &str)]) -> Vec<(String, String)> {
+        want.iter()
+            .map(|(n, s)| (n.to_string(), s.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn cargo_workspace_crates_are_not_dependencies_but_a_path_out_of_the_tree_is() {
+        let dir = TempDir::new("own-cargo");
+        write(
+            &dir,
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"crates/*\"]\n\n[package]\nname = \"app\" # the root\nversion = \"0.1.0\"\n",
+        );
+        write(
+            &dir,
+            "crates/lib/Cargo.toml",
+            "[package]\nname = 'lib'\nversion = \"0.1.0\"\n\n[dependencies]\nfar = { path = \"../../../far\" }\n",
+        );
+        // A crate under target/ is a build product, not the repository's code.
+        write(
+            &dir,
+            "target/package/far/Cargo.toml",
+            "[package]\nname = \"far\"\n",
+        );
+        write(
+            &dir,
+            "Cargo.lock",
+            &format!(
+                "version = 4\n\n\
+                 [[package]]\nname = \"app\"\nversion = \"0.1.0\"\n\n\
+                 [[package]]\nname = \"cfg-if\"\nversion = \"1.0.0\"\n\
+                 source = \"registry+https://github.com/rust-lang/crates.io-index\"\n\
+                 checksum = \"{CKSUM}\"\n\n\
+                 [[package]]\nname = \"far\"\nversion = \"0.1.0\"\n\n\
+                 [[package]]\nname = \"lib\"\nversion = \"0.1.0\"\n\
+                 source = \"git+https://example.com/lib#abc\"\n\n\
+                 [[package]]\nname = \"lib\"\nversion = \"0.1.0\"\n"
+            ),
+        );
+        assert_eq!(
+            kept(&dir, "Cargo.lock", Registry::Cargo),
+            pairs(&[
+                ("cfg-if", "registry"),
+                ("far", "path"),
+                // Sharing a name with an in-tree crate doesn't excuse a git source.
+                ("lib", "git+https://example.com/lib#abc"),
+            ])
+        );
+    }
+
+    #[test]
+    fn npm_workspace_links_are_not_dependencies_but_links_out_of_the_tree_are() {
+        let dir = TempDir::new("own-npm");
+        write(
+            &dir,
+            "package-lock.json",
+            &format!(
+                r#"{{"lockfileVersion": 3, "packages": {{
+                  "": {{"name": "root", "workspaces": ["packages/*"]}},
+                  "packages/ui": {{"name": "ui", "version": "1.0.0"}},
+                  "node_modules/ui": {{"resolved": "packages/ui", "link": true}},
+                  "node_modules/up": {{"resolved": "../up", "link": true}},
+                  "node_modules/abs": {{"resolved": "/opt/abs", "link": true}},
+                  "node_modules/sneaky": {{"resolved": "packages/../../sneaky", "link": true}},
+                  "node_modules/tar": {{"version": "1.0.0", "resolved": "file:vendor/tar.tgz"}},
+                  "node_modules/ms": {{"version": "2.1.3", "resolved": "https://registry.npmjs.org/ms/-/ms-2.1.3.tgz", "integrity": "{MS}"}}
+                }}}}"#
+            ),
+        );
+        let mut got = kept(&dir, "package-lock.json", Registry::Npm);
+        got.sort();
+        assert_eq!(
+            got,
+            pairs(&[
+                ("abs", "/opt/abs"),
+                ("ms", "registry"),
+                ("sneaky", "packages/../../sneaky"),
+                ("tar", "file:vendor/tar.tgz"),
+                ("up", "../up"),
+            ])
+        );
+    }
+
+    #[test]
+    fn a_package_name_is_read_from_the_package_table_only() {
+        assert_eq!(
+            package_name("[package]\nname = \"a\" # c\n").as_deref(),
+            Some("a")
+        );
+        assert_eq!(package_name("[package]\nname='b'\n").as_deref(), Some("b"));
+        for none in [
+            "name = \"top\"\n[package]\nversion = \"1\"\n",
+            "[workspace]\nmembers = [\"a\"]\n",
+            "[package]\nversion = \"1\"\n[dependencies]\nname = \"dep\"\n",
+            "[package]\nname = { workspace = true }\n",
+            "",
+        ] {
+            assert_eq!(package_name(none), None, "{none:?}");
+        }
+    }
+}
