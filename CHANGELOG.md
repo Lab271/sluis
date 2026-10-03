@@ -20,8 +20,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   call, not `SIGHUP`, since signal handling needs `unsafe` or a new
   dependency.
 
-### Added
-
 - Spike 006 (#168): a Go module proxy pass-through for the go command, with
   the checksum database proxied from sum.golang.org and `h1:` computed with
   sluis-core's zip reader; all 18 `go.sum` lines of the demo match. `go.sum`
