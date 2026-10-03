@@ -1,6 +1,8 @@
-//! The two listeners (E3-S3, #50; ADR-0008): the data plane is read-only, and
-//! the control plane takes machine calls only, with limits and threads of its
-//! own so a flood on one doesn't starve the other.
+//! The two listeners (E3-S3, #50; E7-S1, #137; ADR-0008): the data plane is
+//! read-only, and the control plane takes machine calls only, with limits and
+//! threads of its own so a flood on one doesn't starve the other. The data
+//! plane is checked on both sides: the server's proxy port (the gate, which
+//! E8 puts on the network) and layer 3 on the developer's machine.
 
 use crate::dev::{TEST_TOKEN, XdgSandbox, control_port, ok, spawn_proxy, spawn_server};
 use crate::harness::{body, get};
@@ -40,6 +42,9 @@ pub(crate) fn raw_request(
 
 const AUTH: (&str, &str) = ("Authorization", TEST_TOKEN);
 
+/// What a layer 3 sends the server's proxy port: the token and the protocol.
+const TO_SERVER: [(&str, &str); 2] = [AUTH, (PROTOCOL_HEADER, "1")];
+
 #[test]
 fn data_plane_refuses_writes() {
     let upstream = UpstreamServer::start();
@@ -50,15 +55,17 @@ fn data_plane_refuses_writes() {
     let proxy_xdg = XdgSandbox::new("listeners-proxy");
     let proxy = spawn_proxy(&proxy_xdg, server.port, &[]);
 
-    for method in ["POST", "PUT", "DELETE", "PATCH"] {
-        for path in [
-            "/npm/ms",
-            "/npm/ms/-/ms-2.1.3.tgz",
-            "/cargo/index/cf/g-/cfg-if",
-        ] {
-            let r = raw_request(proxy.port, method, path, &[AUTH], b"{}");
-            assert_eq!(r.status, 405, "{method} {path}");
-            assert!(body(&r).contains("only answers GET and HEAD"));
+    for (port, headers) in [(server.port, &TO_SERVER[..]), (proxy.port, &[AUTH][..])] {
+        for method in ["POST", "PUT", "DELETE", "PATCH"] {
+            for path in [
+                "/npm/ms",
+                "/npm/ms/-/ms-2.1.3.tgz",
+                "/cargo/index/cf/g-/cfg-if",
+            ] {
+                let r = raw_request(port, method, path, headers, b"{}");
+                assert_eq!(r.status, 405, "{method} {path} on :{port}");
+                assert!(body(&r).contains("only answers GET and HEAD"));
+            }
         }
     }
     assert_eq!(
@@ -80,6 +87,16 @@ fn data_plane_refuses_writes() {
     assert_eq!(head.status, 200);
     assert!(head.body.is_empty());
     let full = get(proxy.port, "/npm/ms");
+    assert_eq!(
+        head.header("content-length"),
+        Some(full.body.len().to_string().as_str())
+    );
+
+    // The same on the server's proxy port.
+    let head = raw_request(server.port, "HEAD", "/npm/ms", &TO_SERVER, b"");
+    assert_eq!(head.status, 200);
+    assert!(head.body.is_empty());
+    let full = raw_request(server.port, "GET", "/npm/ms", &TO_SERVER, b"");
     assert_eq!(
         head.header("content-length"),
         Some(full.body.len().to_string().as_str())
@@ -112,16 +129,20 @@ fn data_plane_sets_no_cookies_and_serves_no_html() {
         ],
     );
     let proxy = spawn_proxy(&XdgSandbox::new("listeners-html-proxy"), server.port, &[]);
-    let r = get(proxy.port, "/npm/ms");
-    assert_eq!(r.status, 200);
-    assert_eq!(r.header("set-cookie"), None);
-    assert!(
-        r.header("content-type")
-            .is_some_and(|c| c.starts_with("text/plain")),
-        "{:?}",
-        r.header("content-type")
-    );
-    assert_eq!(r.header("x-content-type-options"), Some("nosniff"));
+    for r in [
+        raw_request(server.port, "GET", "/npm/ms", &TO_SERVER, b""),
+        get(proxy.port, "/npm/ms"),
+    ] {
+        assert_eq!(r.status, 200);
+        assert_eq!(r.header("set-cookie"), None);
+        assert!(
+            r.header("content-type")
+                .is_some_and(|c| c.starts_with("text/plain")),
+            "{:?}",
+            r.header("content-type")
+        );
+        assert_eq!(r.header("x-content-type-options"), Some("nosniff"));
+    }
 }
 
 /// [`upload`] that gives up quietly if the connection is reset.
@@ -185,6 +206,50 @@ fn flood_does_not_starve() {
     assert!(
         flooded < normal.saturating_mul(10).max(Duration::from_secs(1)),
         "normal {normal:?}, with the management port saturated {flooded:?}"
+    );
+    drop(flood);
+}
+
+#[test]
+fn data_plane_flood_does_not_starve_control() {
+    let upstream = UpstreamServer::start();
+    let server = spawn_server(
+        &XdgSandbox::new("listeners-dflood"),
+        &upstream_args(&upstream),
+    );
+    let control = control_port(&server);
+
+    // Saturate the server's proxy port: more half-written requests than it
+    // serves at once.
+    let mut flood = Vec::new();
+    for _ in 0..Limits::standard().max_connections.saturating_add(16) {
+        let mut stream = ok(TcpStream::connect(("127.0.0.1", server.port)));
+        ok(stream.write_all(b"GET /npm/ms HTTP/1.1\r\nHost: 127.0.0.1\r\n"));
+        flood.push(stream);
+    }
+    // The proxy port is full: a 503, or a reset if the caller was still
+    // writing.
+    let refused = TcpStream::connect(("127.0.0.1", server.port))
+        .ok()
+        .and_then(|mut stream| {
+            stream
+                .write_all(b"GET /npm/ms HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+                .ok()?;
+            read_response(&mut BufReader::new(stream), &Limits::standard(), false).ok()
+        });
+    assert!(
+        refused.as_ref().is_none_or(|r| r.status == 503),
+        "{refused:?}"
+    );
+
+    // The management port still takes a machine call, quickly.
+    let started = Instant::now();
+    let r = upload(control, Some("during-flood"), "{\"schema\":1}\n");
+    assert_eq!(r.status, 200, "{}", body(&r));
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "{:?}",
+        started.elapsed()
     );
     drop(flood);
 }

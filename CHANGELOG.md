@@ -16,6 +16,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   is the commit time, which an author can backdate, so the delay rule needs
   index.golang.org's first-seen time; that choice goes to an ADR before E6.
 
+### Fixed
+
+- The server's proxy port (the gate, layer 2) now holds the data plane's rules
+  itself, as layer 3 already did (#137, ADR-0008). It answers `HEAD` as well as
+  `GET`, sets no cookies, and relabels an HTML body from a registry as plain
+  text with `X-Content-Type-Options: nosniff`. Before, an HTML error page from
+  a registry reached whatever talked to the server's port unchanged, which
+  matters once E8 puts that port on the network. The listener tests now check
+  the server's port as well as layer 3's, and that a flood on the proxy port
+  doesn't starve the management port.
+
 ## [0.16.0] - 2026-10-03
 
 ### Added
