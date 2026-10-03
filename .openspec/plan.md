@@ -161,6 +161,8 @@ The control plane from E3 gets what a shared server needs (ADR-0008), managed th
 
 ### E8: Shared server
 
+*First,* the server dogfooded on a real Linux box over an SSH tunnel (#178): no code needed, and it finds what breaks on a real machine before E8 makes the server exposable. *Storage* stays on the filesystem (ADR-0012), which is enough for MVP 6: S3 (story 5) waits until two instances must share one store (story 6), and its Garage tests (ADR-0005 level 4) move with it. The egress proof (level 5) can be a network namespace on Linux CI, a container only where one is needed.
+
 *Stories:*
 
 1. **mTLS on the proxy port** for laptops, persistent CI runners and team deployments, with certificates enrolled through E7 (one-time code) or E9 (Okta), and revocation. No anonymous access, metadata included (ADR-0007).
