@@ -56,6 +56,7 @@ jobs:
           tests/spike/001_proxy_rust/Cargo.lock
           tests/spike/002_proxy_npm/Cargo.lock
           tests/spike/004_proxy_python/Cargo.lock
+          tests/spike/006_proxy_go/Cargo.lock
 
   # The same lockfile audited against a sluis server (E4-S12, docs/ci.md): the
   # job starts `sluis server` and `sluis proxy`, resolves Cargo.lock through
@@ -195,4 +196,5 @@ jobs:
             tests/spike/001_proxy_rust
             tests/spike/002_proxy_npm
             tests/spike/004_proxy_python
+            tests/spike/006_proxy_go
       - run: tests/spike/run_all.sh
