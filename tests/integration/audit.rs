@@ -699,8 +699,11 @@ fn each_package_is_fetched_once_and_a_failure_fails_the_audit() {
     };
     let unreachable = metadata::check(&down, &locked, &Policy::default(), now());
     assert!(
-        matches!(unreachable, Err(MetaError::Network(_))),
-        "{unreachable:?}"
+        matches!(
+            &unreachable,
+            Err(MetaError::Network { package: Some(p), .. }) if p == "npm:ms"
+        ),
+        "the error names the package: {unreachable:?}"
     );
 }
 

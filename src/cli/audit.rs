@@ -418,9 +418,14 @@ fn explain(error: AuditError) -> String {
             format!("OSV answered {status} for {path}; retry, or use --offline")
         }
         AuditError::Osv(other) => format!("OSV: {other:?}"),
-        AuditError::Metadata(sluis_core::audit::metadata::MetaError::Network(what)) => {
-            format!("cannot reach the registry ({what}); retry")
-        }
+        AuditError::Metadata(sluis_core::audit::metadata::MetaError::Network {
+            package: Some(package),
+            error,
+        }) => format!("cannot reach the registry for {package} ({error}); retry"),
+        AuditError::Metadata(sluis_core::audit::metadata::MetaError::Network {
+            package: None,
+            error,
+        }) => format!("cannot reach the registry ({error}); retry"),
         AuditError::Metadata(sluis_core::audit::metadata::MetaError::Status { path, status }) => {
             format!("the registry answered {status} for {path}; retry")
         }

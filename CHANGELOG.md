@@ -16,6 +16,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   is the commit time, which an author can backdate, so the delay rule needs
   index.golang.org's first-seen time; that choice goes to an ADR before E6.
 
+### Fixed
+
+- `sluis audit` (#181): a metadata fetch that fails names its package
+  (`cannot reach the registry for npm:vitest (Timeout)`), a timed-out fetch
+  is tried once more, and fetches through a local sluis wait as long as a
+  client of its outermost layer does (25s per read, not 10s), since a cold
+  package is fetched and filtered upstream before the first byte.
+
 ## [0.19.0] - 2026-10-03
 
 ### Changed
