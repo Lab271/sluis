@@ -479,23 +479,40 @@ impl Book {
         }
     }
 
-    /// Record in `decisions.jsonl` that the policy file changed: `outcome`
-    /// (loaded, or refused) and `what` (where from, or why not).
+    /// Record in `decisions.jsonl` that the policy file was read again:
+    /// `outcome` (loaded, unchanged or refused), `what` (where from, or why
+    /// not) and, for a change that took, its `diff`.
     #[mvl::partial]
     #[mvl::effect(Console)]
-    pub fn note_policy(&self, outcome: &str, what: &str) {
+    pub fn note_policy(&self, outcome: &str, what: &str, diff: &str) {
         let Some(log) = &self.decisions else {
             return;
         };
         let text = |s: &str| Value::String(s.to_string());
-        let fields = vec![
+        let mut fields = vec![
             ("event".to_string(), text("policy")),
             ("outcome".to_string(), text(outcome)),
             ("what".to_string(), text(what)),
         ];
+        if !diff.is_empty() {
+            fields.push(("diff".to_string(), text(diff)));
+        }
         match log.append_at((self.clock)(), fields) {
             Ok(()) => {}
             Err(e) => report_log_failure(&e),
+        }
+    }
+
+    /// Note in `decisions.jsonl` what reading the policy file again found:
+    /// the diff of a change that took, or why one didn't.
+    #[mvl::partial]
+    #[mvl::effect(Console)]
+    pub fn note_reload(&self, reload: &crate::policy::watch::Reload) {
+        use crate::policy::watch::Reload;
+        match reload {
+            Reload::Loaded { from, diff } => self.note_policy("loaded", from, diff),
+            Reload::Unchanged(from) => self.note_policy("unchanged", from, ""),
+            Reload::Refused(why) => self.note_policy("refused, the policy in force stays", why, ""),
         }
     }
 

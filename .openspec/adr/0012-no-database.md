@@ -17,7 +17,7 @@ A database is one more thing to secure, back up and keep consistent with the fil
 | Artifact | `$XDG_DATA_HOME/sluis/store/sha256/<2>/<hash>` | once, on first fetch | never; deleted only by garbage collection |
 | **Sidecar = the artifact record** | `…/<hash>.cdx.json`, CycloneDX + an Ed25519 signature | on first fetch | rewritten (temp file + rename) and **re-signed** at every state or fact change |
 | Upstream metadata (the mirror of 002/Req 7) | `$XDG_DATA_HOME/sluis/metadata/<registry>/<name>` + ETag | per package | when upstream publishes versions |
-| Configuration: server, policy, exclusions, kill switch, team rules, CI trust | `$XDG_CONFIG_HOME/sluis/*.toml`, kept in git | by humans (`sluis admin`, editor) | reload on `SIGHUP`, diff logged to `decisions.jsonl` (002/Req 15 level 0) |
+| Configuration: server, policy, exclusions, kill switch, team rules, CI trust | `$XDG_CONFIG_HOME/sluis/*.toml`, kept in git | by humans (`sluis admin`, editor) | reload on `sluis server reload` (ADR-0008), diff logged to `decisions.jsonl` (002/Req 15 level 0) |
 | Snapshots: policy, release state, facts | `$XDG_DATA_HOME/sluis/snapshots/<seq>.json` + signature | on change | never (next sequence number instead) |
 | Logs | `$XDG_STATE_HOME/sluis/log/{upstream,served,decisions}.jsonl` | appended | never; rotated daily |
 | Ephemeral: released-versions index per package, rate limits, sessions, one-time codes | memory | constantly | constantly |

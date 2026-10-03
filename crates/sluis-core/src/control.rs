@@ -1,7 +1,9 @@
 //! The control plane (ADR-0008, E3-S3): a second listener, apart from the
-//! data plane, that takes machine calls only. E3 has one endpoint, the
+//! data plane, that takes every state change. Two endpoints so far: the
 //! audit-log batch upload (`POST /control/v1/audit-log`, ADR-0002: logs are
-//! pushed up); E7 completes the plane.
+//! pushed up), and the configuration reload (`POST /control/v1/reload`,
+//! E7-S2), which reads the policy file again now, logs the diff, and
+//! answers what it found. E7 completes the plane.
 //!
 //! A batch is JSON lines, each a JSON object with a numeric `schema`. It
 //! carries an `Idempotency-Key`: the same key twice is stored once, so an
@@ -15,22 +17,28 @@
 //! removed, so a retry stores it whole rather than being taken for a repeat.
 //! [`original_line`] gives an uploaded line back.
 
+use crate::book::Book;
 use crate::clock::now_unix;
 use crate::fsutil::open_append;
 use crate::http::request::RequestHead;
 use crate::http::response::Response;
 use crate::http::server::{Request, text};
 use crate::json::{self, Value};
+use crate::policy::watch::{Reload, Watched};
 use crate::protocol::{PROTOCOL_VERSION, check_version_as};
 use crate::time::format_rfc3339;
 use std::collections::{HashSet, VecDeque};
 use std::fs::OpenOptions;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
-/// The one control-plane path.
+/// Where downstreams upload their audit logs.
 pub const AUDIT_LOG_PATH: &str = "/control/v1/audit-log";
+
+/// Where an operator asks the server to read its configuration files again
+/// (`sluis server reload`).
+pub const RELOAD_PATH: &str = "/control/v1/reload";
 
 /// The header that makes an upload safe to repeat.
 pub const IDEMPOTENCY_HEADER: &str = "Idempotency-Key";
@@ -52,6 +60,9 @@ pub struct ControlPlane {
     dir: PathBuf,
     protocol: u32,
     seen: Mutex<Seen>,
+    /// The policy file the gate enforces, and the book its reloads are
+    /// noted in: what `POST /control/v1/reload` reads again.
+    reload: Option<(Arc<Watched>, Arc<Book>)>,
 }
 
 #[derive(Debug, Default)]
@@ -89,7 +100,18 @@ impl ControlPlane {
             dir,
             protocol: PROTOCOL_VERSION,
             seen: Mutex::new(seen),
+            reload: None,
         })
+    }
+
+    /// The same plane, reloading `policy` on request and noting each reload
+    /// in `book`.
+    #[mvl::total]
+    pub fn with_reload(self, policy: Arc<Watched>, book: Arc<Book>) -> ControlPlane {
+        ControlPlane {
+            reload: Some((policy, book)),
+            ..self
+        }
     }
 
     /// The same plane, speaking another protocol version: for testing how
@@ -110,18 +132,19 @@ impl ControlPlane {
     #[mvl::partial]
     pub fn handle(&self, request: Request) -> Response {
         let Request { head, body } = request;
-        if head.path != AUDIT_LOG_PATH {
-            return json_status(404, "Not Found", "no such control-plane endpoint");
-        }
+        let endpoint = match head.path.as_str() {
+            AUDIT_LOG_PATH => "the audit-log endpoint",
+            RELOAD_PATH if self.reload.is_some() => "the reload endpoint",
+            _ => return json_status(404, "Not Found", "no such control-plane endpoint"),
+        };
         if head.method != "POST" {
-            return json_status(
-                405,
-                "Method Not Allowed",
-                "the audit-log endpoint takes POST",
-            );
+            return json_status(405, "Method Not Allowed", &format!("{endpoint} takes POST"));
         }
         if let Err(refusal) = check_version_as(&head, self.protocol) {
             return refusal;
+        }
+        if head.path == RELOAD_PATH {
+            return self.reload();
         }
         let Some(key) = valid_key(&head) else {
             return json_status(
@@ -135,6 +158,49 @@ impl ControlPlane {
             Err(message) => return json_status(400, "Bad Request", &message),
         };
         self.store(key, &lines)
+    }
+
+    /// Read the policy file again now, note what that found, and answer
+    /// it: `200` with the outcome (and the diff of a change that took), or
+    /// `422` with the line a broken file fails at, the policy in force
+    /// staying.
+    #[mvl::partial]
+    #[mvl::effect(Fs, Console)]
+    fn reload(&self) -> Response {
+        let Some((policy, book)) = &self.reload else {
+            return json_status(404, "Not Found", "no such control-plane endpoint");
+        };
+        let Some(reload) = policy.reload() else {
+            return json_status(
+                409,
+                "Conflict",
+                "this server's policy is not read from a file",
+            );
+        };
+        book.note_reload(&reload);
+        let (outcome, from, diff) = match &reload {
+            Reload::Loaded { from, diff } => ("loaded", from, diff.as_str()),
+            Reload::Unchanged(from) => ("unchanged", from, ""),
+            Reload::Refused(why) => {
+                return json_status(
+                    422,
+                    "Unprocessable Content",
+                    &format!("{why}; the policy in force stays"),
+                );
+            }
+        };
+        let mut response = text(
+            200,
+            "OK",
+            &format!(
+                "{{\"outcome\":{},\"from\":{},\"diff\":{}}}\n",
+                json::quote(outcome),
+                json::quote(from),
+                json::quote(diff)
+            ),
+        );
+        response.headers = vec![("Content-Type".to_string(), "application/json".to_string())];
+        response
     }
 
     /// Append a checked batch, once per key.

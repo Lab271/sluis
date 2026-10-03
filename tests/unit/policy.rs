@@ -229,3 +229,65 @@ fn a_cut_names_exactly_one_thing_and_why() {
         );
     }
 }
+
+mod reload {
+    use super::ok;
+    use sluis_core::policy::watch::{Reload, Watched, line_diff};
+    use std::fs;
+
+    #[test]
+    fn line_diff_shows_only_what_changed() {
+        assert_eq!(line_diff("a\nb\n", "a\nb\n"), "");
+        assert_eq!(line_diff("", "a\n"), "+a\n");
+        assert_eq!(line_diff("a\nb\nc\n", "a\nc\n"), "-b\n");
+        assert_eq!(line_diff("a\nb\nc\n", "a\nB\nc\n"), "-b\n+B\n");
+        assert_eq!(line_diff("a\n", "a\na\n"), "+a\n");
+    }
+
+    #[test]
+    fn reload_reads_an_edit_the_stamp_missed() {
+        let dir = crate::tmp::TempDir::new("policy-reload");
+        let file = dir.path().join("sluis-policy.toml");
+        ok(fs::write(&file, "delay_days = 1\n"));
+        let mtime = ok(ok(fs::metadata(&file)).modified());
+        let watched = ok(Watched::open(&file, true));
+
+        // Same size, same modification time: the stamp can't tell.
+        ok(fs::write(&file, "delay_days = 2\n"));
+        ok(ok(fs::File::options().write(true).open(&file)).set_modified(mtime));
+        assert_eq!(watched.current().1, None);
+        assert_eq!(watched.in_force().delay_days, 1);
+
+        assert_eq!(
+            watched.reload(),
+            Some(Reload::Loaded {
+                from: file.display().to_string(),
+                diff: "-delay_days = 1\n+delay_days = 2\n".to_string(),
+            })
+        );
+        assert_eq!(watched.in_force().delay_days, 2);
+        assert_eq!(watched.epoch(), 1);
+
+        // Again: nothing to change, and nothing comes into force.
+        assert_eq!(
+            watched.reload(),
+            Some(Reload::Unchanged(file.display().to_string()))
+        );
+        assert_eq!(watched.epoch(), 1);
+
+        // A broken file: refused with its line, the policy in force stays.
+        ok(fs::write(&file, "delay_dayz = 3\n"));
+        let Some(Reload::Refused(why)) = watched.reload() else {
+            unreachable!("a broken file was not refused")
+        };
+        assert!(why.contains("sluis-policy.toml:1:"), "{why}");
+        assert_eq!(watched.in_force().delay_days, 2);
+        assert_eq!(watched.epoch(), 1);
+    }
+
+    #[test]
+    fn a_fixed_policy_has_nothing_to_reload() {
+        let watched = Watched::fixed(sluis_core::policy::Policy::default());
+        assert_eq!(watched.reload(), None);
+    }
+}

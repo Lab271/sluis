@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `sluis server reload` (#138, E7-S2): the running server reads its policy
+  file (baseline, exclusions, kill switch) again at once, through a new
+  control-plane call (`POST /control/v1/reload`), and prints the diff. A file
+  that doesn't parse is refused with its line, and the policy in force stays.
+  Every reload goes to `decisions.jsonl` with its diff, and the next snapshot
+  carries the change. The reload also catches an edit that keeps the file's
+  size and modification time, which the check at the next request misses.
+  ADR-0008 and spec 002 (Req 15) are amended: reload is this control-plane
+  call, not `SIGHUP`, since signal handling needs `unsafe` or a new
+  dependency.
+
+### Added
+
 - Spike 006 (#168): a Go module proxy pass-through for the go command, with
   the checksum database proxied from sum.golang.org and `h1:` computed with
   sluis-core's zip reader; all 18 `go.sum` lines of the demo match. `go.sum`

@@ -95,7 +95,7 @@ sluis proxy --server http://127.0.0.1:7272    # layer 3, what cargo and npm talk
 sluis setup                                   # points cargo and npm at the proxy
 ```
 
-The server keeps a mirror of everything that is used and holds each new artifact in quarantine until it matches the hash its registry publishes. Every stored artifact has a signed CycloneDX record next to it (no database), metadata served downward lists only released versions, and three append-only JSON-lines logs (`upstream`, `served`, `decisions`) go under `$XDG_STATE_HOME/sluis/log`; a proxy uploads its own `served.jsonl` to the server's control plane. An administrator on the server's machine can `sluis server recall|block|release PACKAGE_URL --reason TEXT` an artifact, and `sluis server verify` re-hashes every stored artifact (a background job does it on the interval in `$XDG_CONFIG_HOME/sluis/server.toml`).
+The server keeps a mirror of everything that is used and holds each new artifact in quarantine until it matches the hash its registry publishes. Every stored artifact has a signed CycloneDX record next to it (no database), metadata served downward lists only released versions, and three append-only JSON-lines logs (`upstream`, `served`, `decisions`) go under `$XDG_STATE_HOME/sluis/log`; a proxy uploads its own `served.jsonl` to the server's control plane. An administrator on the server's machine can `sluis server recall|block|release PACKAGE_URL --reason TEXT` an artifact, `sluis server reload` makes the server read its policy file again now and prints the diff, and `sluis server verify` re-hashes every stored artifact (a background job does it on the interval in `$XDG_CONFIG_HOME/sluis/server.toml`).
 
 All keys of `server.toml` are optional:
 

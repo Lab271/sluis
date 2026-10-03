@@ -99,6 +99,9 @@ pub fn command(args: &[String]) -> i32 {
     {
         return super::records::command(action, args.get(1..).unwrap_or(&[]));
     }
+    if args.first().map(String::as_str) == Some("reload") {
+        return reload(args.get(1..).unwrap_or(&[]));
+    }
     let mut stderr = std::io::stderr();
     let options = match parse_options(args) {
         Ok(o) => o,
@@ -108,6 +111,87 @@ pub fn command(args: &[String]) -> i32 {
         Ok(()) => 0,
         Err(e) => fail(&mut stderr, "sluis server", &e, 1),
     }
+}
+
+/// `sluis server reload [--control HOST:PORT]`: ask the running server,
+/// through its control plane, to read its policy file again now (E7-S2,
+/// ADR-0008), and print the diff. Exit 0 when the file was read (changed or
+/// not), 1 when it was refused or the server couldn't be asked, 2 for bad
+/// arguments.
+#[mvl::partial]
+#[mvl::effect(Console)]
+fn reload(args: &[String]) -> i32 {
+    let mut stderr = std::io::stderr();
+    let control = match args {
+        [] => ("127.0.0.1".to_string(), 7273),
+        [flag, value] if flag == "--control" => match parse_listen("--control", value) {
+            Ok(control) => control,
+            Err(e) => return fail(&mut stderr, "sluis server reload", &e, 2),
+        },
+        _ => {
+            return fail(
+                &mut stderr,
+                "sluis server reload",
+                "usage: sluis server reload [--control HOST:PORT]",
+                2,
+            );
+        }
+    };
+    let token = match open_token() {
+        Ok(token) => token,
+        Err(e) => return fail(&mut stderr, "sluis server reload", &e, 1),
+    };
+    let headers = vec![
+        ("Authorization".to_string(), token),
+        (
+            sluis_core::protocol::PROTOCOL_HEADER.to_string(),
+            sluis_core::protocol::PROTOCOL_VERSION.to_string(),
+        ),
+    ];
+    let response = match sluis_core::http::client::post_plain(
+        &control.0,
+        control.1,
+        sluis_core::control::RELOAD_PATH,
+        &headers,
+        b"",
+        &Limits::standard(),
+    ) {
+        Ok(response) => response,
+        Err(e) => {
+            return fail(
+                &mut stderr,
+                "sluis server reload",
+                &format!(
+                    "cannot reach the control plane on {}:{} (is sluis server running?): {e:?}",
+                    control.0, control.1
+                ),
+                1,
+            );
+        }
+    };
+    let answer = sluis_core::json::parse(&response.body).ok();
+    let field = |name: &str| {
+        answer
+            .as_ref()
+            .and_then(|a| a.get(name))
+            .and_then(sluis_core::json::Value::as_str)
+            .unwrap_or("")
+            .to_string()
+    };
+    if response.status != 200 {
+        let why = match field("error") {
+            e if e.is_empty() => format!("the server answered {}", response.status),
+            e => e,
+        };
+        return fail(&mut stderr, "sluis server reload", &why, 1);
+    }
+    match field("outcome").as_str() {
+        "loaded" => print!("reloaded {}\n{}", field("from"), field("diff")),
+        // The gate also notices a changed file at its next request, so an
+        // edit can already be in force when the operator asks.
+        _ => println!("{} unchanged: what it says is in force", field("from")),
+    }
+    0
 }
 
 #[mvl::partial]
@@ -167,16 +251,20 @@ fn start(options: &Options) -> Result<(), String> {
         "  server: 2 on http://{}:{}, 1 on :{}",
         layer2_addr.host, layer2_addr.port, layer1_addr.port
     );
-    spawn_control_plane(control, token.clone(), plane);
     let book = spawn_layers_1_and_2(
         upstream,
-        token,
+        token.clone(),
         limits,
         std::sync::Arc::clone(&policy),
         std::sync::Arc::clone(&advisories),
         layer1,
         layer2,
     )?;
+    spawn_control_plane(
+        control,
+        token,
+        plane.with_reload(std::sync::Arc::clone(&policy), std::sync::Arc::clone(&book)),
+    );
     spawn_osv_refresh(advisories, std::sync::Arc::clone(&book), policy, config);
     spawn_reverify(book, config);
     exit_when_stdin_closes();
