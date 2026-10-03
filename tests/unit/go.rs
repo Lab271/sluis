@@ -184,3 +184,29 @@ fn a_wrong_or_missing_path_token_is_refused() {
         assert_eq!(refused.err().map(|r| r.status), Some(401), "{path}");
     }
 }
+
+#[test]
+fn the_go_command_percent_encodes_the_bang_and_nothing_else_is_decoded() {
+    assert_eq!(
+        route("/github.com/%21burnt%21sushi/toml/@v/v1.4.0.zip"),
+        Some(Route::Zip(
+            "github.com/BurntSushi/toml".to_string(),
+            "v1.4.0".to_string()
+        ))
+    );
+    assert_eq!(
+        artifact_target("/github.com/%21burnt%21sushi/toml/@v/v1.4.0.mod"),
+        Some((
+            "github.com/BurntSushi/toml".to_string(),
+            "v1.4.0.mod".to_string()
+        ))
+    );
+    for hostile in [
+        "/a.io/m%2f..%2fx/@v/list",
+        "/a.io/%2e%2e/m/@v/list",
+        "/a.io/m%00/@v/list",
+        "/a.io/m%25/@v/list",
+    ] {
+        assert_eq!(route(hostile), None, "{hostile}");
+    }
+}

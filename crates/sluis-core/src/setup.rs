@@ -1,5 +1,5 @@
-//! Editing cargo's `config.toml`, npm's `.npmrc`, uv's `uv.toml` and pip's
-//! `pip.conf` for `sluis setup` / `--undo` (spec 001, Req 2): merging a
+//! Editing cargo's `config.toml`, npm's `.npmrc`, uv's `uv.toml`, pip's
+//! `pip.conf` and Go's env file for `sluis setup` / `--undo` (spec 001, Req 2): merging a
 //! single `key = "value"` into an existing (or new) flat TOML table or the
 //! top of a TOML file, a `key = value` into an ini section, and a
 //! `key=value` into a flat ini file, precisely enough that undoing restores
@@ -240,4 +240,65 @@ pub fn revert_ini_key(content: &str, edit: &Edit) -> String {
         }
     }
     join(&lines, edit.had_trailing_newline)
+}
+
+/// The value of `key` in a flat `KEY=value` file (Go's env file), if set and
+/// not empty.
+#[mvl::total]
+fn flat_value(file: &str, key: &str) -> Option<String> {
+    file.lines()
+        .filter_map(|line| line.split_once('='))
+        .find(|(name, _)| name.trim() == key)
+        .map(|(_, value)| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+}
+
+/// What in a Go setup lets modules go around sluis, as sentences for
+/// `sluis setup` to print (ADR-0015, decision 5). `environment` has the
+/// `(name, value)` of the Go variables set in the environment; `file` is the
+/// go env file as it was before setup. The environment wins over the file,
+/// as it does for `go`.
+#[mvl::total]
+pub fn go_warnings(environment: &[(String, String)], file: &str) -> Vec<String> {
+    let from_environment = |name: &str| {
+        environment
+            .iter()
+            .find(|(n, v)| ![n == name, !v.is_empty()].contains(&false))
+            .map(|(_, v)| v.clone())
+    };
+    let value = |name: &str| from_environment(name).or_else(|| flat_value(file, name));
+    let mut out = Vec::new();
+    for (name, consequence) in [
+        (
+            "GOPRIVATE",
+            "modules matching it are fetched around sluis and not checked against the checksum database",
+        ),
+        ("GONOPROXY", "modules matching it are fetched around sluis"),
+        (
+            "GONOSUMDB",
+            "modules matching it are not checked against the checksum database",
+        ),
+    ] {
+        if let Some(value) = value(name) {
+            out.push(format!("{name} is set ({value}): {consequence}"));
+        }
+    }
+    if let Some(sumdb) = value("GOSUMDB") {
+        if ![
+            sumdb != "sum.golang.org",
+            !sumdb.starts_with("sum.golang.org+"),
+        ]
+        .contains(&false)
+        {
+            out.push(format!(
+                "GOSUMDB is {sumdb}: sluis serves only sum.golang.org, so go contacts it directly (or, for off, checks nothing)"
+            ));
+        }
+    }
+    if let Some(proxy) = from_environment("GOPROXY") {
+        out.push(format!(
+            "GOPROXY is set in the environment ({proxy}) and overrides the go env file; unset it for go to use sluis"
+        ));
+    }
+    out
 }

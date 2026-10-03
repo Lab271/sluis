@@ -6,7 +6,7 @@
 //! the proxy and a checksum database that signs with a key of its own
 //! (`--sumdb-key`).
 
-use crate::dev::{TEST_TOKEN, XdgSandbox};
+use crate::dev::{Spawned, TEST_TOKEN, XdgSandbox, ok, sluis_dev, spawn_dev};
 use crate::harness::{Dev, body, dev_with};
 use crate::sumdb_log::{Log, record};
 use crate::upstream_server::UpstreamServer;
@@ -16,6 +16,10 @@ use sluis_core::http::client::fetch_plain;
 use sluis_core::http::response::Response;
 use sluis_core::registry::go::h1;
 use sluis_core::registry::go::sumdb::Tile;
+use std::fs;
+use std::path::PathBuf;
+use std::process::{Command, Output};
+use std::sync::{Arc, Mutex};
 
 const ZIP: &[u8] = include_bytes!("../fixtures/registry/go/example.com-m@v1.0.0.zip");
 const MOD: &[u8] = include_bytes!("../fixtures/registry/go/example.com-m@v1.0.0.mod");
@@ -245,5 +249,223 @@ fn a_record_the_database_does_not_hold_leaves_the_module_unverifiable() {
         body(&zip).contains("no published hash") || body(&zip).contains("verif"),
         "{}",
         body(&zip)
+    );
+}
+
+// == real go, against the real proxy and checksum database (E6-S3, #161)
+
+/// The module every real-go test uses: small, no dependencies, and its
+/// `go.sum` lines are well known.
+const MODULE: &str = "github.com/pkg/errors";
+const VERSION: &str = "v0.9.1";
+const GO_SUM: &str = "github.com/pkg/errors v0.9.1 h1:FEBLx1zS214owpjy7qsBeixbURkuhQAwrK5UwLGTwt4=\ngithub.com/pkg/errors v0.9.1/go.mod h1:bwawxfHBFNV+L2hUp1rHADufV3IMtnDRdf1r5NINEl0=\n";
+
+/// A sandbox for sluis and for `go`, with a project directory.
+struct Golang {
+    xdg: XdgSandbox,
+    project: PathBuf,
+}
+
+impl Golang {
+    fn new(tag: &str) -> Golang {
+        let xdg = XdgSandbox::new(tag);
+        let project = xdg.root.join("project");
+        ok(fs::create_dir_all(&project));
+        // No delay: a Go version's publish time comes with E6-S4 (#162).
+        crate::harness::write(&xdg.root.join("policy.toml"), b"delay_days = 0\n");
+        ok(fs::write(
+            project.join("go.mod"),
+            format!("module example.test/app\n\ngo 1.20\n\nrequire {MODULE} {VERSION}\n"),
+        ));
+        crate::harness::write(
+            &project.join("main.go"),
+            format!(
+                "package main\n\nimport \"{MODULE}\"\n\nfunc main() {{ _ = errors.New(\"x\") }}\n"
+            )
+            .as_bytes(),
+        );
+        Golang { xdg, project }
+    }
+
+    /// `sluis dev` in this sandbox, against the real proxy and database.
+    fn sluis(&self) -> Spawned {
+        let policy = self.xdg.root.join("policy.toml");
+        let mut command = sluis_dev(&["--policy", &policy.to_string_lossy()]);
+        command.envs(self.xdg.env());
+        spawn_dev(command)
+    }
+
+    /// `sluis setup` in this sandbox: go's env file, where go will look.
+    fn setup(&self, port: u16) {
+        let root = &self.xdg.root;
+        // Setup edits every tool's config, and honours the variables that
+        // move them: all of them inside the sandbox, never the developer's.
+        let output = ok(Command::new(env!("CARGO_BIN_EXE_sluis"))
+            .args(["setup", "--port", &port.to_string()])
+            .envs(self.xdg.env())
+            .env("CARGO_HOME", root.join("cargo-home"))
+            .env("NPM_CONFIG_USERCONFIG", root.join("npmrc"))
+            .env_remove("npm_config_userconfig")
+            .env_remove("UV_CONFIG_FILE")
+            .env_remove("PIP_CONFIG_FILE")
+            .env_remove("GOENV")
+            .output());
+        assert!(output.status.success(), "setup failed: {output:?}");
+    }
+
+    /// `go <args>` in the project: its caches inside the sandbox, no
+    /// toolchain downloads, and HTTPS to anywhere sent to a closed port, so
+    /// anything that went around sluis (a module host, sum.golang.org)
+    /// fails. GOPROXY comes from the env file `sluis setup` wrote.
+    fn go(&self, args: &[&str]) -> Output {
+        let root = &self.xdg.root;
+        ok(Command::new("go")
+            .args(args)
+            .current_dir(&self.project)
+            .envs(self.xdg.env())
+            .env("GOMODCACHE", root.join("gomod"))
+            .env("GOCACHE", root.join("gocache"))
+            .env("GOPATH", root.join("gopath"))
+            .env("GOFLAGS", "-modcacherw")
+            .env("GOTOOLCHAIN", "local")
+            .env("GOTELEMETRY", "off")
+            .env("CGO_ENABLED", "0")
+            .env("HTTPS_PROXY", "http://127.0.0.1:1")
+            .env("https_proxy", "http://127.0.0.1:1")
+            .env_remove("GOENV")
+            .env_remove("GOPROXY")
+            .env_remove("GOSUMDB")
+            .env_remove("GONOSUMDB")
+            .env_remove("GONOPROXY")
+            .env_remove("GOPRIVATE")
+            .output())
+    }
+}
+
+fn drain(log: &Arc<Mutex<Vec<String>>>) -> Vec<String> {
+    log.lock()
+        .map(|mut l| std::mem::take(&mut *l))
+        .unwrap_or_default()
+}
+
+fn assert_ok(what: &str, out: &Output) {
+    assert!(
+        out.status.success(),
+        "{what} failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn download_with_sumdb_proxy() {
+    let go = Golang::new("e6-real");
+    let Spawned {
+        running: _sluis,
+        port,
+        log,
+    } = go.sluis();
+    go.setup(port);
+
+    let tidy = go.go(&["mod", "tidy"]);
+    assert_ok("go mod tidy", &tidy);
+    let build = go.go(&["build", "./..."]);
+    assert_ok("go build", &build);
+
+    // The module and the checksum database both came through sluis. Go
+    // would have failed on a request of its own: HTTPS goes to a closed port.
+    let lines = drain(&log);
+    let seen = |needle: &str| lines.iter().any(|l| l.contains(needle));
+    assert!(
+        seen(&format!("/go/{MODULE}/@v/{VERSION}.zip")),
+        "no zip through sluis:\n{}",
+        lines.join("\n")
+    );
+    assert!(
+        seen("/go/sumdb/sum.golang.org/supported"),
+        "go did not ask sluis for the checksum database:\n{}",
+        lines.join("\n")
+    );
+    assert!(
+        seen(&format!(
+            "/go/sumdb/sum.golang.org/lookup/{MODULE}@{VERSION}"
+        )),
+        "no lookup through sluis:\n{}",
+        lines.join("\n")
+    );
+    assert!(
+        seen("/go/sumdb/sum.golang.org/tile/8/"),
+        "no tile through sluis:\n{}",
+        lines.join("\n")
+    );
+    assert!(
+        !lines.iter().any(|l| l.contains(TEST_TOKEN)),
+        "the token reached sluis's log:\n{}",
+        lines.join("\n")
+    );
+
+    // go.sum is the portable form: contents hashes, no token, no address.
+    let sum = ok(fs::read_to_string(go.project.join("go.sum")));
+    assert_eq!(sum, GO_SUM);
+    assert!(
+        !sum.contains(TEST_TOKEN) && !sum.contains("127.0.0.1"),
+        "{sum}"
+    );
+}
+
+#[test]
+fn a_build_from_a_go_sum_fetches_and_verifies_through_sluis() {
+    let go = Golang::new("e6-gosum");
+    let Spawned {
+        running: _sluis,
+        port,
+        log,
+    } = go.sluis();
+    go.setup(port);
+    ok(fs::write(go.project.join("go.sum"), GO_SUM));
+
+    let build = go.go(&["build", "./..."]);
+    assert_ok("go build", &build);
+    let lines = drain(&log);
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.contains(&format!("/go/{MODULE}/@v/{VERSION}.zip")) && l.contains("200")),
+        "no zip through sluis:\n{}",
+        lines.join("\n")
+    );
+    // go.sum was enough for go. That sluis served the zip at all means it
+    // checked it against the database's proven record: layer 3 serves no
+    // artifact without a published hash (its own lookup is not in the log,
+    // which lists what package managers ask for).
+    assert_eq!(ok(fs::read_to_string(go.project.join("go.sum"))), GO_SUM);
+}
+
+#[test]
+fn a_module_with_capitals_in_its_path_comes_through_percent_encoded() {
+    let go = Golang::new("e6-caps");
+    let Spawned {
+        running: _sluis,
+        port,
+        log,
+    } = go.sluis();
+    go.setup(port);
+    ok(fs::write(
+        go.project.join("go.mod"),
+        "module example.test/app\n\ngo 1.20\n\nrequire github.com/BurntSushi/toml v1.4.0\n",
+    ));
+    ok(fs::write(
+        go.project.join("main.go"),
+        "package main\n\nimport _ \"github.com/BurntSushi/toml\"\n\nfunc main() {}\n",
+    ));
+    assert_ok("go mod tidy", &go.go(&["mod", "tidy"]));
+    assert_ok("go build", &go.go(&["build", "./..."]));
+    let lines = drain(&log);
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.contains("toml/@v/v1.4.0.zip") && l.contains("200")),
+        "{}",
+        lines.join("\n")
     );
 }

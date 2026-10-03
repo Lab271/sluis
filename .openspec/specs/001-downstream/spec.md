@@ -62,6 +62,14 @@ The downstream SHALL serve the cargo sparse index, the PyPI simple API (PEP 691 
 
 **Implementation:** `src/cli/setup.rs`
 
+#### Scenario: go is pointed at sluis without `direct`, and the bypasses are named
+
+- GIVEN a go env file with its own `GOFLAGS` and a `GOPROXY` ending in `,direct`, and `GOPRIVATE` set in the environment
+- WHEN `sluis setup` runs and then `sluis setup --undo`
+- THEN `GOPROXY` is `http://127.0.0.1:<port>/go/<token>` with no `direct` in a user-only file, `GOPRIVATE` is warned about, and the file is restored byte for byte
+
+**Tests:** `tests/integration/setup.rs::setup_points_go_at_sluis_without_direct_and_undo_restores_the_env_file`, `tests/integration/setup.rs::setup_warns_about_what_lets_go_modules_around_sluis`
+
 #### Scenario: setup and undo round-trip
 
 - GIVEN a home directory with existing tool configuration

@@ -114,6 +114,10 @@ pub fn valid_version(version: &str) -> bool {
 /// None.
 #[mvl::total]
 pub fn route(rest: &str) -> Option<Route> {
+    // The go command percent-encodes the `!` of an escaped capital
+    // (`%21burnt%21sushi`); that is the only escape it sends.
+    let decoded = rest.replace("%21", "!");
+    let rest = decoded.as_str();
     if let Some(sumdb) = sumdb::parse_path(rest) {
         return Some(Route::Sumdb(sumdb));
     }
