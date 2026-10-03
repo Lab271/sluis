@@ -1,6 +1,6 @@
 # 0008: A one-way data plane, a control plane, and a cascade of human access
 
-**Status:** Accepted · **Date:** 2026-09-26 · **Amended:** 2026-09-30 (layer 3 answers `npm audit`, #92)
+**Status:** Accepted · **Date:** 2026-09-26 · **Amended:** 2026-09-30 (layer 3 answers `npm audit`, #92); 2026-10-03 (reload by `sluis server reload`, not `SIGHUP`, #138)
 
 ## Context
 
@@ -37,12 +37,14 @@ Each deployment chooses a level. Every level includes the ones below it, and the
 
 | Level | Human access | Typical use |
 |---|---|---|
-| **0. Configuration files** | Always present. The security baseline, exclusion list, kill switch, local accounts, CI trust configuration and identity-provider settings are files on the server, kept in git. `sluis admin` works on the server itself. The server reloads on `SIGHUP` or restart. | Every deployment; the emergency route |
+| **0. Configuration files** | Always present. The security baseline, exclusion list, kill switch, local accounts, CI trust configuration and identity-provider settings are files on the server, kept in git. `sluis admin` works on the server itself. The server reloads on `sluis server reload` or restart. | Every deployment; the emergency route |
 | **1. No public web server** | Human access to the control plane is bound to loopback or a private network and reached over an SSH tunnel or VPN. Machine calls stay reachable. | Small or cautious organizations |
 | **2. Username and password, with a one-time code** | Local accounts, stored hashed in the configuration files (PBKDF2-HMAC-SHA256 from ring, with a high iteration count). A time-based one-time code (TOTP, RFC 6238) is required for admin roles and optional for others. Rate limiting and lockout. | Organizations without SSO, or a fallback next to SSO |
 | **3. SSO** | OIDC, **Okta first**: authorization code flow with PKCE in the browser, device authorization flow for the CLI. Other identity providers follow the same standard; SAML only if a customer requires it. | The target model |
 
 **The configuration files are the single source of truth at every level.** The admin API writes to the same files, so the web interface and the CLI are editors, not a second store. Every reload is logged with a diff and produces a new signed snapshot, so downstreams pick up a change within their poll interval. Restarting is always safe: downstreams keep building from their caches, and only new artifacts wait.
+
+**Reload is a control-plane call, not a signal.** `sluis server reload` asks the running server, on the management port, to read its configuration files again now; it answers with the diff, or with the line a broken file fails at. A signal handler needs `unsafe` (forbidden in this codebase) or a new runtime dependency (ADR-0001), and a reload is a state change, which belongs on the control plane anyway. A service manager's reload hook (systemd's `ExecReload`) runs the same command. The server also notices a changed file at its next request, so an edit pulled from git takes effect without either.
 
 **Enrollment follows the level.** At levels 0 to 2, an admin issues a one-time enrollment code (`sluis admin enroll --for <name>`), which a machine exchanges with `sluis login --code` for a short-lived client certificate. At level 3, `sluis login` runs the device flow against Okta. Either way the certificate is valid for days, not years, and the audit log records the person or name it was issued for.
 

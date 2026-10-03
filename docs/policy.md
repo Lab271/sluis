@@ -54,7 +54,9 @@ refreshes them). When a look-alike is the package you meant, allow it:
 A cut stops the server fetching from an upstream (spec 002, Req 8). What the
 mirror kept keeps resolving, so builds that only use what they used before
 keep working; anything else is refused with a body that names the cut and
-its reason. The server applies a change to the file at the next request.
+its reason. The server applies a change to the file at the next request, or at
+once with `sluis server reload`, which prints the diff (or the line a broken
+file fails at; the policy in force stays).
 
 | Key | Value |
 |---|---|

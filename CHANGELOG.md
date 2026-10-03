@@ -16,6 +16,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   is the commit time, which an author can backdate, so the delay rule needs
   index.golang.org's first-seen time; that choice goes to an ADR before E6.
 
+## [0.18.0] - 2026-10-03
+
+### Added
+
+- `sluis server reload` (#138, E7-S2): the running server reads its policy
+  file (baseline, exclusions, kill switch) again at once, through a new
+  control-plane call (`POST /control/v1/reload`), and prints the diff. A file
+  that doesn't parse is refused with its line, and the policy in force stays.
+  Every reload goes to `decisions.jsonl` with its diff, and the next snapshot
+  carries the change. The reload also catches an edit that keeps the file's
+  size and modification time, which the check at the next request misses.
+  ADR-0008 and spec 002 (Req 15) are amended: reload is this control-plane
+  call, not `SIGHUP`, since signal handling needs `unsafe` or a new
+  dependency.
+
 ## [0.17.0] - 2026-10-03
 
 ### Fixed

@@ -12,6 +12,7 @@ mod baseline;
 mod cache;
 mod cargo;
 mod cli;
+mod config_reload;
 mod dev;
 mod facts;
 mod gate;

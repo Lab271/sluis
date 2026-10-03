@@ -29,7 +29,7 @@ use crate::model::{InstallCode, NativeHash};
 use crate::osv::db::Advisories as AdvisoryData;
 use crate::policy::Policy;
 use crate::policy::baseline::{self, Advisories, Candidate, Verdict};
-use crate::policy::watch::{Reload, Watched};
+use crate::policy::watch::Watched;
 use crate::protocol::{
     ADVISORIES_PATH, LayerAddr, NATIVE_HEADER, PROTOCOL_VERSION, check_version_as,
     forward_headers_as, harden_data_plane, pass_back, require_read,
@@ -173,12 +173,8 @@ impl Gate {
     #[mvl::partial]
     fn policy(&self) -> Arc<Policy> {
         let (policy, reload) = self.policy.current();
-        match reload {
-            Some(Reload::Loaded(from)) => self.book.note_policy("loaded", &from),
-            Some(Reload::Refused(why)) => self
-                .book
-                .note_policy("refused, the policy in force stays", &why),
-            None => {}
+        if let Some(reload) = &reload {
+            self.book.note_reload(reload);
         }
         policy
     }

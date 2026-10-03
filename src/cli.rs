@@ -20,7 +20,8 @@ commands:
              --policy FILE, --offline to serve only the cache)
   server     run layers 1 and 2 (--listen 127.0.0.1:7272, --control 127.0.0.1:7273,
              --upstream REGISTRY=URL, --policy FILE); or change the records:
-             recall|block|release PACKAGE_URL [--reason TEXT], verify, rescan
+             recall|block|release PACKAGE_URL [--reason TEXT], verify, rescan;
+             or reload the policy file now (reload [--control HOST:PORT])
   proxy      run layer 3 in front of a server (--server http://127.0.0.1:7272,
              --control URL, --port 7271, --server-key HEX to pin the server's key,
              --offline to serve only the cache)

@@ -322,17 +322,25 @@ The server SHALL separate a **data plane** on a dedicated proxy port from a **co
 
 ### Requirement 15: Access cascade, enrollment and roles [MUST]
 
-The server SHALL support four levels of human access, chosen per deployment, each including the levels below it (ADR-0008): **(0)** configuration files on the server as the single source of truth, with `sluis admin` on the server itself and reload on `SIGHUP` or restart, logging a diff and publishing a new signed snapshot; **(1)** human access to the control plane bound to loopback or a private network only; **(2)** local accounts with password (PBKDF2-HMAC-SHA256) and a time-based one-time code, required for admin roles, with rate limiting and lockout; **(3)** SSO through OIDC, Okta first, with the authorization code flow with PKCE in the browser and the device flow for the CLI. Machine calls (enrollment, the OIDC exchange, audit-log upload) SHALL be available regardless of the level. Enrollment SHALL issue a short-lived client certificate, through a one-time enrollment code at levels 0 to 2 and through SSO at level 3. Roles (security admin, security analyst, team lead, auditor, developer and CI) SHALL come from the configuration files for local accounts and from identity-provider groups under SSO.
+The server SHALL support four levels of human access, chosen per deployment, each including the levels below it (ADR-0008): **(0)** configuration files on the server as the single source of truth, with `sluis admin` on the server itself and reload on `sluis server reload` (a control-plane call) or restart, logging a diff and publishing a new signed snapshot, and refusing a file that doesn't parse with its line while the configuration in force stays; **(1)** human access to the control plane bound to loopback or a private network only; **(2)** local accounts with password (PBKDF2-HMAC-SHA256) and a time-based one-time code, required for admin roles, with rate limiting and lockout; **(3)** SSO through OIDC, Okta first, with the authorization code flow with PKCE in the browser and the device flow for the CLI. Machine calls (enrollment, the OIDC exchange, audit-log upload) SHALL be available regardless of the level. Enrollment SHALL issue a short-lived client certificate, through a one-time enrollment code at levels 0 to 2 and through SSO at level 3. Roles (security admin, security analyst, team lead, auditor, developer and CI) SHALL come from the configuration files for local accounts and from identity-provider groups under SSO.
 
-**Implementation:** `src/server/config_reload.rs`, `src/identity/local.rs`, `src/identity/sso.rs`, `src/identity/enroll.rs`, `src/identity/roles.rs`
+**Implementation:** `crates/sluis-core/src/policy/watch.rs::Watched::reload`, `crates/sluis-core/src/control.rs::ControlPlane::reload`, `src/cli/server.rs::reload`, `src/identity/local.rs`, `src/identity/sso.rs`, `src/identity/enroll.rs`, `src/identity/roles.rs`
 
 #### Scenario: emergency change through the configuration files
 
 - GIVEN the identity provider is unreachable
-- WHEN an operator edits the kill-switch file on the server and sends `SIGHUP`
+- WHEN an operator edits the kill-switch file on the server and runs `sluis server reload`
 - THEN the upstream is cut, the reload is logged with a diff, and downstreams see the change in their next snapshot
 
 **Tests:** `tests/integration/config_reload.rs::kill_switch_by_file`
+
+#### Scenario: a broken file is refused with its line
+
+- GIVEN a server enforcing a kill switch from its policy file
+- WHEN an operator saves the file with a typo and runs `sluis server reload`
+- THEN the reload fails naming the file and line, the refusal is logged, and the kill switch in force stays
+
+**Tests:** `tests/integration/config_reload.rs::a_broken_file_is_refused_with_its_line`, `tests/unit/policy.rs::reload::reload_reads_an_edit_the_stamp_missed`
 
 #### Scenario: level 1 exposes no public login
 
