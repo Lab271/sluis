@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   is the commit time, which an author can backdate, so the delay rule needs
   index.golang.org's first-seen time; that choice goes to an ADR before E6.
 
+## [0.17.0] - 2026-10-03
+
 ### Fixed
 
 - The server's proxy port (the gate, layer 2) now holds the data plane's rules
