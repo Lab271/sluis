@@ -7,6 +7,7 @@
 //! nothing is rewritten.
 
 pub mod h1;
+pub mod index;
 pub mod sumdb;
 
 /// The registry's short name.
@@ -212,4 +213,87 @@ pub fn in_namespace(namespace: &str, module: &str) -> bool {
 #[mvl::total]
 pub fn valid_namespace(namespace: &str) -> bool {
     valid_module(namespace.trim_end_matches('/'))
+}
+
+/// The versions a `list` document names, one per line (anything after the
+/// first field of a line is not part of the version).
+#[mvl::total]
+fn list_versions(list: &str) -> Vec<(&str, &str)> {
+    list.lines()
+        .filter_map(|line| {
+            let line = line.trim();
+            let (version, rest) = line.split_once(' ').unwrap_or((line, ""));
+            valid_version(version).then_some((version, rest.trim()))
+        })
+        .collect()
+}
+
+/// A `list` with the time each version was first served, in unix seconds,
+/// after it: the document layer 1 gives layer 2, which strips the times
+/// again ([`filter_list`]). `published` says when a version was first served,
+/// if it is known; a version without a time is listed bare.
+#[mvl::total]
+pub fn augment_list(list: &str, published: impl Fn(&str) -> Option<i64>) -> String {
+    let mut out = String::new();
+    for (version, _) in list_versions(list) {
+        match published(version) {
+            Some(at) => out.push_str(&format!("{version} {at}\n")),
+            None => out.push_str(&format!("{version}\n")),
+        }
+    }
+    out
+}
+
+/// Each version of an augmented `list` and when it was first served.
+#[mvl::total]
+pub fn list_times(list: &[u8]) -> Vec<(String, Option<i64>)> {
+    let Ok(text) = std::str::from_utf8(list) else {
+        return Vec::new();
+    };
+    list_versions(text)
+        .into_iter()
+        .map(|(version, time)| (version.to_string(), time.parse::<i64>().ok()))
+        .collect()
+}
+
+/// An augmented `list` as go reads it: the times gone, and the `held`
+/// versions left out.
+#[mvl::total]
+pub fn filter_list(list: &[u8], held: &[String]) -> Vec<u8> {
+    let Ok(text) = std::str::from_utf8(list) else {
+        return Vec::new();
+    };
+    let mut out = String::new();
+    for (version, _) in list_versions(text) {
+        if !held.iter().any(|h| h == version) {
+            out.push_str(version);
+            out.push('\n');
+        }
+    }
+    out.into_bytes()
+}
+
+/// What `@latest` resolves to among `versions`: the highest release, or if
+/// there is none the highest pre-release (a pseudo-version is one). Go's own
+/// rule, for the versions a `list` names.
+#[mvl::total]
+pub fn latest_of(versions: &[String]) -> Option<String> {
+    use crate::osv::version::Version;
+    let mut best: Option<(bool, Version, &String)> = None;
+    for version in versions {
+        let Some(parsed) = Version::parse(version) else {
+            continue;
+        };
+        let release = !version.contains('-');
+        let better = match &best {
+            None => true,
+            Some((best_release, best_version, _)) => {
+                (release, &parsed) > (*best_release, best_version)
+            }
+        };
+        if better {
+            best = Some((release, parsed, version));
+        }
+    }
+    best.map(|(_, _, version)| version.clone())
 }

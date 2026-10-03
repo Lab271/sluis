@@ -172,7 +172,12 @@ pub fn spawn_layers_1_and_2(
     let (book, mirror) = open_book(false)?;
     let upstream = upstream
         .with_mirror(mirror)
-        .with_policy(std::sync::Arc::clone(&policy));
+        .with_policy(std::sync::Arc::clone(&policy))
+        .with_go_index(
+            sluis_core::dirs::state_dir()
+                .map(|dir| dir.join("go-index"))
+                .as_deref(),
+        );
     let guard = Guard::new(token.clone());
     let layer1_addr = local(&layer1)?;
     let layer1_guard = guard.clone();

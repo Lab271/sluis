@@ -13,6 +13,7 @@ mod dirs;
 mod filter;
 mod gate_views;
 mod go;
+mod goindex;
 mod guard;
 mod gzip_metadata;
 mod hash;

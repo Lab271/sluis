@@ -248,6 +248,18 @@ impl XdgSandbox {
         install_advisories(&self.root.join("xdg-cache"), cargo, npm);
     }
 
+    /// Install `zip` as this sandbox's Go advisory data, in place of the
+    /// fixture [`install_advisories`] puts there.
+    pub(crate) fn install_go_advisories(&self, zip: &[u8]) {
+        let root = self.root.join("xdg-cache/sluis/osv");
+        ok(sluis_core::osv::db::install(
+            &root,
+            sluis_core::registry::Registry::Go,
+            zip,
+            "",
+        ));
+    }
+
     /// Install `zip` as this sandbox's PyPI advisory data, in place of the
     /// fixture [`install_advisories`] puts there.
     pub(crate) fn install_pypi_advisories(&self, zip: &[u8]) {

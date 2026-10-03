@@ -115,7 +115,7 @@ pub fn package_url(registry: Registry, package: &str, version: &str) -> String {
         Some(rest) => format!("%40{rest}"),
         None => package.to_string(),
     };
-    format!("pkg:{}/{package}@{version}", registry.name())
+    format!("pkg:{}/{package}@{version}", registry.purl_type())
 }
 
 /// [`package_url`] for one artifact of a version: with the `file_name`
@@ -175,7 +175,7 @@ pub fn parse_package_url(text: &str) -> Option<(Registry, String, String, Option
         None => (rest, None),
     };
     let (registry, rest) = rest.split_once('/')?;
-    let registry = Registry::from_name(registry)?;
+    let registry = Registry::from_purl_type(registry)?;
     // The version follows the last `@` that isn't a scope's (`%40`).
     let (package, version) = rest.rsplit_once('@')?;
     let package = package.replace("%40", "@");

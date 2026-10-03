@@ -54,6 +54,25 @@ impl Registry {
         }
     }
 
+    /// The registry's type in a package URL: its name, but for Go, whose
+    /// purl type is `golang`.
+    #[mvl::total]
+    pub fn purl_type(self) -> &'static str {
+        match self {
+            Registry::Go => "golang",
+            Registry::Cargo | Registry::Npm | Registry::Pypi => self.name(),
+        }
+    }
+
+    /// The registry a package URL type names.
+    #[mvl::total]
+    pub fn from_purl_type(purl_type: &str) -> Option<Registry> {
+        Registry::ALL
+            .iter()
+            .find(|r| r.purl_type() == purl_type)
+            .copied()
+    }
+
     /// Whether two names are the same package in this registry.
     #[mvl::total]
     pub fn same_package(self, a: &str, b: &str) -> bool {

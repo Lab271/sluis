@@ -121,6 +121,9 @@ struct Shared {
     /// Bodies served instead of a fixture (or where there is none): a path's
     /// content type and bytes.
     bodies: Mutex<HashMap<String, (String, Vec<u8>)>>,
+    /// Go's index feed: module, version and when it was first served
+    /// (unix seconds), served at `/index?since=…&limit=…`.
+    index: Mutex<Vec<(String, String, i64)>>,
     stop: AtomicBool,
 }
 
@@ -175,6 +178,20 @@ impl UpstreamServer {
             .unwrap_or(0)
     }
 
+    /// How many requests had a path starting with `prefix` (a query counts).
+    pub fn requests_matching(&self, prefix: &str) -> usize {
+        self.shared
+            .requests
+            .lock()
+            .map(|r| {
+                r.iter()
+                    .filter(|(p, _)| p.starts_with(prefix))
+                    .map(|(_, n)| *n)
+                    .sum()
+            })
+            .unwrap_or(0)
+    }
+
     /// The loopback port it listens on.
     pub fn port(&self) -> u16 {
         self.port
@@ -191,6 +208,14 @@ impl UpstreamServer {
     pub fn set_body(&self, path: &str, content_type: &str, bytes: Vec<u8>) {
         if let Ok(mut b) = self.shared.bodies.lock() {
             b.insert(path.to_string(), (content_type.to_string(), bytes));
+        }
+    }
+
+    /// Serve these as Go's index feed: `(module, version, first served)`.
+    pub fn set_index(&self, entries: Vec<(String, String, i64)>) {
+        if let Ok(mut index) = self.shared.index.lock() {
+            *index = entries;
+            index.sort_by_key(|(_, _, at)| *at);
         }
     }
 
@@ -222,6 +247,10 @@ fn answer(mut stream: TcpStream, shared: &Shared) {
     if let Ok(mut r) = shared.requests.lock() {
         let count = r.entry(request.path.clone()).or_insert(0);
         *count = count.saturating_add(1);
+    }
+    if request.path.starts_with("/index?") {
+        answer_index(&mut stream, shared, &request.path);
+        return;
     }
     let stop = &shared.stop;
     let scenario = shared
@@ -306,4 +335,47 @@ fn write(
     {
         // The client went away; nothing left to do.
     }
+}
+
+/// Go's index: the entries first served at or after `since`, oldest first,
+/// at most `limit`, a JSON object a line.
+fn answer_index(stream: &mut TcpStream, shared: &Shared, path: &str) {
+    let query = path.split_once('?').map_or("", |(_, q)| q);
+    let value = |name: &str| {
+        query
+            .split('&')
+            .find_map(|pair| pair.strip_prefix(&format!("{name}=")))
+            .map(str::to_string)
+    };
+    let since = value("since")
+        .and_then(|s| sluis_core::time::parse_rfc3339(&s))
+        .unwrap_or(0);
+    let limit = value("limit")
+        .and_then(|l| l.parse::<usize>().ok())
+        .unwrap_or(2000)
+        .min(2000);
+    let body: String = shared
+        .index
+        .lock()
+        .map(|index| {
+            index
+                .iter()
+                .filter(|(_, _, at)| *at >= since)
+                .take(limit)
+                .map(|(module, version, at)| {
+                    format!(
+                        "{{\"Path\":\"{module}\",\"Version\":\"{version}\",\"Timestamp\":\"{}\"}}\n",
+                        sluis_core::time::format_rfc3339(*at)
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    write(
+        stream,
+        200,
+        "text/plain; charset=utf-8",
+        body.as_bytes(),
+        None,
+    );
 }

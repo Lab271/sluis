@@ -515,9 +515,241 @@ impl Gate {
                 Err(refusal) => refusal,
             };
         };
-        match artifact_key(registry, rest) {
-            Some(key) => self.artifact(registry, &key, &request),
-            None => self.metadata(registry, rest, &request),
+        match (artifact_key(registry, rest), registry == Registry::Go) {
+            (Some(key), _) => self.artifact(registry, &key, &request),
+            // Go's `list`, `.info` and `@latest` are judged by when the Go
+            // index says each version was first served (ADR-0016).
+            (None, true) => match go::route(rest) {
+                Some(
+                    route @ (go::Route::List(_) | go::Route::Info(_, _) | go::Route::Latest(_)),
+                ) => self.go_metadata(&route, rest, &request),
+                _ => self.metadata(registry, rest, &request),
+            },
+            (None, false) => self.metadata(registry, rest, &request),
+        }
+    }
+
+    /// The headers a request layer 2 makes of its own to layer 1 carries.
+    #[mvl::total]
+    fn internal_headers(&self, path: &str) -> Vec<(String, String)> {
+        forward_headers_as(&RequestHead::get(path), self.protocol)
+    }
+
+    /// When layer 1 says a Go version was first served, if it does.
+    #[mvl::total]
+    fn go_published(response: &Response) -> Option<i64> {
+        response
+            .header(crate::upstream::PUBLISHED_HEADER)
+            .and_then(|at| at.parse().ok())
+    }
+
+    /// Note when a Go version was first served, as the facts the delay rule
+    /// reads.
+    #[mvl::total]
+    fn go_note(&self, module: &str, version: &str, published_at: Option<i64>) {
+        let rest = format!("/{}/@v/{}.info", go::escape(module), go::escape(version));
+        let facts = facts::Facts {
+            published_at,
+            ..facts::Facts::default()
+        };
+        self.facts
+            .observe_versions(Registry::Go, &rest, &[(version.to_string(), facts)]);
+    }
+
+    /// The refusal for a Go version that is held: in quarantine, recalled or
+    /// blocked, or younger than the delay. `None` if it may be served.
+    #[mvl::partial]
+    fn go_withheld(
+        &self,
+        module: &str,
+        version: &str,
+        published_at: Option<i64>,
+        origin: Option<&str>,
+    ) -> Option<Response> {
+        let id = (Registry::Go, module.to_string(), version.to_string(), None);
+        let what = format!("{module} {version}");
+        self.book.refresh(std::slice::from_ref(&id));
+        if self
+            .book
+            .held(Registry::Go, module)
+            .iter()
+            .any(|v| v == version)
+        {
+            return Some(
+                Refusal::withheld(
+                    "sluis gate",
+                    &what,
+                    "held",
+                    "its record says it is not released",
+                )
+                .into_response_for(Some(Registry::Go)),
+            );
+        }
+        let now = (self.clock)();
+        let candidate = Candidate {
+            registry: Registry::Go,
+            package: module.to_string(),
+            version: version.to_string(),
+            published_at,
+            first_seen: self.first_seen(&id, published_at, now),
+            origin: origin.map(str::to_string),
+            advisories: Advisories::NotChecked,
+            lookalike: None,
+            install_code: InstallCode::default(),
+        };
+        match baseline::judge(&self.policy(), &candidate, now) {
+            Verdict::Release => None,
+            Verdict::Hold(held) => Some(
+                Refusal::withheld("sluis gate", &what, "quarantined", &held.reason)
+                    .into_response_for(Some(Registry::Go)),
+            ),
+            Verdict::Block(held) => Some(
+                Refusal::withheld("sluis gate", &what, "blocked", &held.reason)
+                    .into_response_for(Some(Registry::Go)),
+            ),
+        }
+    }
+
+    /// Go's `list`, `.info` and `@latest` for one module. A `list` comes from
+    /// layer 1 with the time each version was first served; the versions
+    /// the delay (or a recall) holds are left out, and the times with them.
+    /// An `.info` of a held version is refused, and a held `@latest` becomes
+    /// the highest version that is not held, so go resolves the one before.
+    #[mvl::partial]
+    fn go_metadata(&self, route: &go::Route, rest: &str, request: &RequestHead) -> Response {
+        let headers = self.forward(request);
+        let response = match self.fetch(&request.path, &headers) {
+            Ok(response) => response,
+            Err(refusal) => return refusal,
+        };
+        let origin = response.header(UPSTREAM_URL_HEADER).map(str::to_string);
+        let published_at = Self::go_published(&response);
+        if response.status != 200 {
+            return pass_back(response);
+        }
+        match route {
+            go::Route::List(module) => {
+                let versions: Vec<(String, facts::Facts)> = go::list_times(&response.body)
+                    .into_iter()
+                    .map(|(version, published_at)| {
+                        let facts = facts::Facts {
+                            published_at,
+                            ..facts::Facts::default()
+                        };
+                        (version, facts)
+                    })
+                    .collect();
+                self.facts.observe_versions(Registry::Go, rest, &versions);
+                let held = self.go_held(module, versions, origin.as_deref());
+                text_response(go::filter_list(&response.body, &held))
+            }
+            go::Route::Info(module, version) => {
+                self.go_note(module, version, published_at);
+                self.go_withheld(module, version, published_at, origin.as_deref())
+                    .unwrap_or_else(|| pass_back(response))
+            }
+            go::Route::Latest(module) => {
+                let version = crate::json::parse(&response.body).ok().and_then(|v| {
+                    v.get("Version")
+                        .and_then(|v| v.as_str().map(str::to_string))
+                });
+                let Some(version) = version else {
+                    return pass_back(response);
+                };
+                self.go_note(module, &version, published_at);
+                if self
+                    .go_withheld(module, &version, published_at, origin.as_deref())
+                    .is_none()
+                {
+                    return pass_back(response);
+                }
+                self.go_latest_not_held(module, request, origin.as_deref())
+            }
+            go::Route::Mod(_, _) | go::Route::Zip(_, _) | go::Route::Sumdb(_) => {
+                pass_back(response)
+            }
+        }
+    }
+
+    /// The versions of a Go module the book, the baseline or the delay hold.
+    #[mvl::partial]
+    fn go_held(
+        &self,
+        module: &str,
+        versions: Vec<(String, facts::Facts)>,
+        origin: Option<&str>,
+    ) -> Vec<String> {
+        let mut held = self.book.held(Registry::Go, module);
+        let (refused, _) = self.refused_by_baseline(Registry::Go, module, versions, origin);
+        held.extend(refused);
+        held.sort();
+        held.dedup();
+        held
+    }
+
+    /// `@latest` when the version layer 1 gave is held: the highest version
+    /// of the module's `list` that isn't, with its `.info`. Not found if every
+    /// version is held.
+    #[mvl::partial]
+    fn go_latest_not_held(
+        &self,
+        module: &str,
+        request: &RequestHead,
+        origin: Option<&str>,
+    ) -> Response {
+        let not_found = || {
+            Refusal::not_found(format!(
+                "sluis gate: every version of {module} is held, so there is no latest\n"
+            ))
+            .into_response_for(Some(Registry::Go))
+        };
+        let list_path = format!("/go/{}/@v/list", go::escape(module));
+        let list = match self.fetch(&list_path, &self.forward(request)) {
+            Ok(list) if list.status == 200 => list,
+            Ok(list) => return pass_back(list),
+            Err(refusal) => return refusal,
+        };
+        let versions: Vec<(String, facts::Facts)> = go::list_times(&list.body)
+            .into_iter()
+            .map(|(version, published_at)| {
+                let facts = facts::Facts {
+                    published_at,
+                    ..facts::Facts::default()
+                };
+                (version, facts)
+            })
+            .collect();
+        let held = self.go_held(module, versions.clone(), origin);
+        let free: Vec<String> = versions
+            .into_iter()
+            .map(|(version, _)| version)
+            .filter(|version| !held.contains(version))
+            .collect();
+        let Some(latest) = go::latest_of(&free) else {
+            return not_found();
+        };
+        let info_path = format!("/go/{}/@v/{}.info", go::escape(module), go::escape(&latest));
+        match self.fetch(&info_path, &self.forward(request)) {
+            Ok(info) => pass_back(info),
+            Err(refusal) => refusal,
+        }
+    }
+
+    /// Before a Go artifact is judged: when it was first served, which only
+    /// layer 1's `.info` answer says, if nothing has noted it yet.
+    #[mvl::partial]
+    fn go_facts_for(&self, key: &ArtifactKey) {
+        let Some(id) = artifact_id(key) else {
+            return;
+        };
+        if self.facts.get(&id).published_at.is_some() {
+            return;
+        }
+        let path = format!("/go/{}/@v/{}.info", go::escape(&id.1), go::escape(&id.2));
+        if let Ok(info) = self.fetch(&path, &self.internal_headers(&path)) {
+            if info.status == 200 {
+                self.go_note(&id.1, &id.2, Self::go_published(&info));
+            }
         }
     }
 
@@ -530,6 +762,9 @@ impl Gate {
     /// and released.
     #[mvl::partial]
     fn artifact(&self, registry: Registry, key: &ArtifactKey, request: &RequestHead) -> Response {
+        if registry == Registry::Go {
+            self.go_facts_for(key);
+        }
         let id = artifact_id(key);
         if let Some(id) = &id {
             self.book.refresh(std::slice::from_ref(id));
@@ -1270,4 +1505,24 @@ fn incident(refusal: Refusal, registry: Registry) -> Response {
         .headers
         .push((INCIDENT_HEADER.to_string(), message));
     response
+}
+
+/// A plain-text answer that a client never keeps (a Go `list`, which changes
+/// with time and with recalls).
+#[mvl::total]
+fn text_response(body: Vec<u8>) -> Response {
+    let etag = etag_for(&body);
+    Response {
+        status: 200,
+        reason: "OK".to_string(),
+        headers: vec![
+            (
+                "Content-Type".to_string(),
+                "text/plain; charset=utf-8".to_string(),
+            ),
+            ("ETag".to_string(), etag),
+            ("Cache-Control".to_string(), "no-cache".to_string()),
+        ],
+        body,
+    }
 }

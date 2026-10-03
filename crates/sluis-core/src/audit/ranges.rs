@@ -250,21 +250,60 @@ fn npm_alternative(alternative: &str) -> Option<Vec<Bound>> {
 pub fn readable(registry: Registry, range: &str) -> bool {
     match registry {
         Registry::Cargo => cargo_bounds(range).is_some(),
-        Registry::Npm => range.split("||").all(|a| npm_alternative(a).is_some()),
+        Registry::Npm => npm_readable(range),
         Registry::Pypi => pep440::specifier_readable(range),
-        // `go.mod` requires exact versions: there is no range to read.
-        Registry::Go => true,
+        // Go has no range syntax of its own: an exclusion is written as npm
+        // writes ranges, with or without the `v` Go puts before a version.
+        Registry::Go => npm_readable(&go_as_npm(range)),
     }
+}
+
+#[mvl::total]
+fn npm_readable(range: &str) -> bool {
+    range.split("||").all(|a| npm_alternative(a).is_some())
+}
+
+/// A Go range as npm writes it: the `v` before each version taken off
+/// (`>=v1.2.0 <v1.4.0` is `>=1.2.0 <1.4.0`), only where a digit follows and no
+/// letter or digit comes before it, so a pre-release such as `-dev` is left.
+#[mvl::total]
+fn go_as_npm(range: &str) -> String {
+    let chars: Vec<char> = range.chars().collect();
+    chars
+        .iter()
+        .enumerate()
+        .filter(|(at, c)| {
+            let digit_follows = chars
+                .get(at.saturating_add(1))
+                .is_some_and(char::is_ascii_digit);
+            let word_before = at
+                .checked_sub(1)
+                .and_then(|before| chars.get(before))
+                .is_some_and(char::is_ascii_alphanumeric);
+            !(**c == 'v' && digit_follows && !word_before)
+        })
+        .map(|(_, c)| *c)
+        .collect()
 }
 
 /// Whether `version` is in `range`, in `registry`'s syntax. A range or
 /// version this can't read matches (see the module doc).
 #[mvl::total]
 pub fn matches(registry: Registry, range: &str, version: &str) -> bool {
-    // PEP 440, not semver: `1.0a1` and `1!2.0` are PyPI versions.
-    if registry == Registry::Pypi {
-        return pep440::specifier_matches(range, version).unwrap_or(true);
+    match registry {
+        Registry::Go => semver_matches(Registry::Npm, &go_as_npm(range), version),
+        Registry::Pypi => {
+            // PEP 440, not semver: `1.0a1` and `1!2.0` are PyPI versions.
+            pep440::specifier_matches(range, version).unwrap_or(true)
+        }
+        Registry::Cargo | Registry::Npm => semver_matches(registry, range, version),
     }
+}
+
+/// [`matches`] for the semver ecosystems: cargo's requirements and npm's
+/// ranges.
+#[mvl::total]
+fn semver_matches(registry: Registry, range: &str, version: &str) -> bool {
     let Some(version) = Version::parse(version) else {
         return true;
     };
@@ -286,6 +325,7 @@ pub fn matches(registry: Registry, range: &str, version: &str) -> bool {
         }
         // Read above, as PEP 440.
         Registry::Pypi => true,
+        // Read above, as npm.
         Registry::Go => true,
     }
 }

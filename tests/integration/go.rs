@@ -84,13 +84,17 @@ fn serve(server: &UpstreamServer, log: &Log) {
     );
 }
 
-/// `sluis dev` against the test server, trusting the log's key. No delay: a
-/// Go version's publish time comes with E6-S4 (#162), until then it is the
-/// time sluis first saw it.
+/// `sluis dev` against the test server, trusting the log's key, with no
+/// delay.
 fn dev(server: &UpstreamServer, log: &Log, tag: &str) -> Dev {
+    dev_delayed(server, log, tag, 0)
+}
+
+/// [`dev`] with a delay of `days`.
+fn dev_delayed(server: &UpstreamServer, log: &Log, tag: &str, days: u32) -> Dev {
     let xdg = XdgSandbox::new(tag);
     let policy = xdg.root.join("policy.toml");
-    crate::harness::write(&policy, b"delay_days = 0\n");
+    crate::harness::write(&policy, format!("delay_days = {days}\n").as_bytes());
     dev_with(
         server,
         xdg,
@@ -468,4 +472,404 @@ fn a_module_with_capitals_in_its_path_comes_through_percent_encoded() {
         "{}",
         lines.join("\n")
     );
+}
+
+// == the delay rule, from the index feed (E6-S4, #162, ADR-0016)
+
+const M: &str = "example.com/m";
+
+fn now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| i64::try_from(d.as_secs()).unwrap_or(0))
+        .unwrap_or(0)
+}
+
+/// A module `example.com/m` with `v1.0.0` (old: not in the feed) and `v1.1.0`
+/// (first served an hour ago), both with the fixture's zip, and a feed of
+/// 2,500 other versions so that reading it takes more than one page.
+fn young_version(server: &UpstreamServer, tag: &str, delay_days: u32) -> Dev {
+    let zip = h1::of_zip(ZIP).unwrap_or_else(|| unreachable!("fixture zip"));
+    let gomod = h1::of_mod(MOD);
+    let mut records: Vec<Vec<u8>> = (0..6)
+        .map(|i| {
+            record(
+                &format!("example.com/other{i}"),
+                "v0.1.0",
+                &Sha256::of(b"z"),
+                &Sha256::of(b"m"),
+            )
+        })
+        .collect();
+    if let Some(slot) = records.get_mut(3) {
+        *slot = record(M, "v1.0.0", &zip, &gomod);
+    }
+    if let Some(slot) = records.get_mut(4) {
+        *slot = record(M, "v1.1.0", &zip, &gomod);
+    }
+    let log = Log::new(records);
+    for (version, id) in [("v1.0.0", 3), ("v1.1.0", 4)] {
+        server.set_body(
+            &format!("/lookup/{M}@{version}"),
+            "text/plain; charset=utf-8",
+            log.lookup(id, SIZE),
+        );
+        server.set_body(
+            &format!("/{M}/@v/{version}.zip"),
+            "application/zip",
+            ZIP.to_vec(),
+        );
+        server.set_body(
+            &format!("/{M}/@v/{version}.mod"),
+            "text/plain; charset=utf-8",
+            MOD.to_vec(),
+        );
+        let at = if version == "v1.1.0" {
+            "2026-10-03T00:00:00Z"
+        } else {
+            "2020-01-01T00:00:00Z"
+        };
+        server.set_body(
+            &format!("/{M}/@v/{version}.info"),
+            "application/json",
+            format!("{{\"Version\":\"{version}\",\"Time\":\"{at}\"}}").into_bytes(),
+        );
+    }
+    let tile = Tile {
+        level: 0,
+        index: 0,
+        width: u32::try_from(SIZE).unwrap_or(0),
+    };
+    server.set_body(
+        &format!("/{}", tile.path()),
+        "application/octet-stream",
+        log.tile(&tile),
+    );
+    server.set_body(
+        &format!("/{M}/@v/list"),
+        "text/plain; charset=utf-8",
+        b"v1.0.0\nv1.1.0\n".to_vec(),
+    );
+    // `.info` Time is the commit time: it says v1.1.0 is old. The feed knows
+    // better.
+    server.set_body(
+        &format!("/{M}/@latest"),
+        "application/json",
+        b"{\"Version\":\"v1.1.0\",\"Time\":\"2020-01-01T00:00:00Z\"}".to_vec(),
+    );
+    let mut feed: Vec<(String, String, i64)> = (0..2500)
+        .map(|i| {
+            (
+                format!("example.com/filler{i}"),
+                "v1.0.0".to_string(),
+                now().saturating_sub(2 * 86_400).saturating_add(i),
+            )
+        })
+        .collect();
+    feed.push((
+        M.to_string(),
+        "v1.1.0".to_string(),
+        now().saturating_sub(3600),
+    ));
+    server.set_index(feed);
+    dev_delayed(server, &log, tag, delay_days)
+}
+
+/// The module's `list` once sluis has read the feed (the first request starts
+/// it, and until it has caught up nothing is known and everything is held).
+fn list_when_known(port: u16, wanted: &str) -> String {
+    let mut last = String::new();
+    for _ in 0..50 {
+        let list = go_get(port, &tokened(&format!("/{M}/@v/list")));
+        last = body(&list);
+        if last == wanted {
+            return last;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    last
+}
+
+#[test]
+fn a_version_published_an_hour_ago_is_left_out_and_latest_is_the_one_before() {
+    let server = UpstreamServer::start();
+    let dev = young_version(&server, "e6-delay", 3);
+    // The feed says an hour ago, though `.info` says 2020: the list leaves it out.
+    assert_eq!(list_when_known(dev.port, "v1.0.0\n"), "v1.0.0\n");
+    let latest = go_get(dev.port, &tokened(&format!("/{M}/@latest")));
+    assert_eq!(latest.status, 200, "{}", body(&latest));
+    assert!(body(&latest).contains("\"v1.0.0\""), "{}", body(&latest));
+    // Asked for directly, the held version is refused, in every form.
+    for document in ["info", "mod", "zip"] {
+        let held = go_get(dev.port, &tokened(&format!("/{M}/@v/v1.1.0.{document}")));
+        assert_eq!(held.status, 403, "{document}: {}", body(&held));
+        assert!(body(&held).contains("delay"), "{document}: {}", body(&held));
+    }
+    // The old one is served.
+    let zip = go_get(dev.port, &tokened(&format!("/{M}/@v/v1.0.0.zip")));
+    assert_eq!(zip.status, 200, "{}", body(&zip));
+    assert_eq!(
+        go_get(dev.port, &tokened(&format!("/{M}/@v/v1.0.0.info"))).status,
+        200
+    );
+    // The feed was read in pages.
+    assert!(server.requests_matching("/index?") >= 2);
+}
+
+#[test]
+fn without_a_delay_the_feed_is_not_read_and_every_version_is_listed() {
+    let server = UpstreamServer::start();
+    let dev = young_version(&server, "e6-nodelay", 0);
+    let list = go_get(dev.port, &tokened(&format!("/{M}/@v/list")));
+    assert_eq!(body(&list), "v1.0.0\nv1.1.0\n");
+    let latest = go_get(dev.port, &tokened(&format!("/{M}/@latest")));
+    assert!(body(&latest).contains("\"v1.1.0\""), "{}", body(&latest));
+    assert_eq!(server.requests_matching("/index?"), 0);
+}
+
+#[test]
+fn listing_a_module_with_hundreds_of_versions_is_one_fast_request() {
+    let server = UpstreamServer::start();
+    let dev = young_version(&server, "e6-latency", 3);
+    let versions: String = (0..600).map(|i| format!("v0.{i}.0\n")).collect();
+    server.set_body(
+        &format!("/{M}/@v/list"),
+        "text/plain; charset=utf-8",
+        versions.clone().into_bytes(),
+    );
+    assert_eq!(list_when_known(dev.port, &versions), versions);
+    let started = std::time::Instant::now();
+    let list = go_get(dev.port, &tokened(&format!("/{M}/@v/list")));
+    assert_eq!(body(&list), versions);
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(2),
+        "{:?}",
+        started.elapsed()
+    );
+}
+
+// == advisories, exclusions and internal modules (E6-S5, #163)
+
+/// A log holding one record, for `module` at `version`, with the fixture's
+/// hashes, at position `ID` among fillers.
+fn module_log(module: &str, version: &str) -> Log {
+    let zip = h1::of_zip(ZIP).unwrap_or_else(|| unreachable!("fixture zip"));
+    let mut records: Vec<Vec<u8>> = (0..SIZE)
+        .map(|i| {
+            record(
+                &format!("example.com/other{i}"),
+                "v0.1.0",
+                &Sha256::of(b"z"),
+                &Sha256::of(b"m"),
+            )
+        })
+        .collect();
+    if let Some(slot) = records.get_mut(ID) {
+        *slot = record(module, version, &zip, &h1::of_mod(MOD));
+    }
+    Log::new(records)
+}
+
+/// `module` at `version` on the test server: its zip, `go.mod` and `.info`,
+/// and its record and tile in the database `log`.
+fn serve_module(server: &UpstreamServer, log: &Log, module: &str, version: &str) {
+    let escaped = sluis_core::registry::go::escape(module);
+    server.set_body(
+        &format!("/{escaped}/@v/{version}.zip"),
+        "application/zip",
+        ZIP.to_vec(),
+    );
+    server.set_body(
+        &format!("/{escaped}/@v/{version}.mod"),
+        "text/plain; charset=utf-8",
+        MOD.to_vec(),
+    );
+    server.set_body(
+        &format!("/{escaped}/@v/{version}.info"),
+        "application/json",
+        format!("{{\"Version\":\"{version}\",\"Time\":\"2020-01-01T00:00:00Z\"}}").into_bytes(),
+    );
+    server.set_body(
+        &format!("/lookup/{escaped}@{version}"),
+        "text/plain; charset=utf-8",
+        log.lookup(ID, SIZE),
+    );
+    let tile = Tile {
+        level: 0,
+        index: 0,
+        width: u32::try_from(SIZE).unwrap_or(0),
+    };
+    server.set_body(
+        &format!("/{}", tile.path()),
+        "application/octet-stream",
+        log.tile(&tile),
+    );
+}
+
+#[test]
+fn a_malware_advisory_refuses_a_module_version_at_fetch_time() {
+    let server = UpstreamServer::start();
+    let log = module_log("example.com/evil", "v0.1.0");
+    serve_module(&server, &log, "example.com/evil", "v0.1.0");
+    let dev = dev(&server, &log, "e6-malware");
+    let zip = go_get(dev.port, &tokened("/example.com/evil/@v/v0.1.0.zip"));
+    assert_eq!(zip.status, 403, "{}", body(&zip));
+    assert!(
+        body(&zip).contains("OSV advisory MAL-2026-0201 (malware)"),
+        "{}",
+        body(&zip)
+    );
+    // Another version of it, outside the advisory's versions, is not.
+    let log = module_log("example.com/evil", "v0.2.0");
+    serve_module(&server, &log, "example.com/evil", "v0.2.0");
+    assert_ne!(
+        go_get(dev.port, &tokened("/example.com/evil/@v/v0.1.0.zip")).status,
+        200
+    );
+}
+
+#[test]
+fn a_new_go_advisory_recalls_a_cached_module_version() {
+    use crate::record::{Stack, record_of, sluis, text};
+    let log = module_log(M, "v1.0.0");
+    let policy_dir = std::env::temp_dir().join(crate::dev::unique("e6-recall-policy"));
+    ok(fs::create_dir_all(&policy_dir));
+    let policy = policy_dir.join("policy.toml");
+    ok(fs::write(&policy, "delay_days = 0\n"));
+    let stack = Stack::start_with(
+        "e6-recall",
+        &[
+            "--sumdb-key".to_string(),
+            log.vkey(),
+            "--policy".to_string(),
+            policy.to_string_lossy().into_owned(),
+        ],
+    );
+    serve_module(&stack.upstream, &log, M, "v1.0.0");
+    let proxy = stack.proxy(0);
+    let purl = format!("pkg:golang/{M}@v1.0.0?file_name=v1.0.0.zip");
+    assert_eq!(
+        go_get(proxy.port, &tokened(&format!("/{M}/@v/v1.0.0.zip"))).status,
+        200
+    );
+    assert_eq!(
+        record_of(&stack.xdg, &purl).state,
+        sluis_core::record::State::Released
+    );
+
+    stack
+        .xdg
+        .install_go_advisories(include_bytes!("../fixtures/osv/Go/m-malware.zip"));
+    let out = sluis(&stack.xdg, &["server", "rescan"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    assert!(
+        text(&out).contains(&format!("RECALLED: {purl}")),
+        "{}",
+        text(&out)
+    );
+    assert_eq!(
+        record_of(&stack.xdg, &purl).state,
+        sluis_core::record::State::Recalled
+    );
+    let again = go_get(
+        stack.proxy(1).port,
+        &tokened(&format!("/{M}/@v/v1.0.0.zip")),
+    );
+    assert_eq!(again.status, 403, "{}", body(&again));
+    fs::remove_dir_all(&policy_dir).ok();
+}
+
+#[test]
+fn an_exclusion_range_reads_go_versions() {
+    let server = UpstreamServer::start();
+    let log = module_log(M, "v1.0.0");
+    serve_module(&server, &log, M, "v1.0.0");
+    let xdg = XdgSandbox::new("e6-exclude");
+    let policy = xdg.root.join("policy.toml");
+    crate::harness::write(
+        &policy,
+        b"delay_days = 0\n\n[[exclude]]\nregistry = \"go\"\nname = \"example.com/m\"\nversions = \">=v1.0.0 <v1.2.0\"\nreason = \"broken release\"\ndate = 2026-10-01\n",
+    );
+    let dev = dev_with(
+        &server,
+        xdg,
+        &[
+            "--sumdb-key",
+            &log.vkey(),
+            "--policy",
+            &policy.to_string_lossy(),
+        ],
+    );
+    let zip = go_get(dev.port, &tokened(&format!("/{M}/@v/v1.0.0.zip")));
+    assert_eq!(zip.status, 403, "{}", body(&zip));
+    assert!(body(&zip).contains("broken release"), "{}", body(&zip));
+}
+
+#[test]
+fn an_internal_module_path_never_reaches_the_public_proxy_or_database() {
+    let public = UpstreamServer::start();
+    let internal = UpstreamServer::start();
+    // The public proxy has the name too: that is the confusion.
+    let log = module_log("corp.example/tools", "v1.0.0");
+    serve_module(&public, &log, "corp.example/tools", "v1.0.0");
+    public.set_body(
+        "/corp.example/tools/@v/list",
+        "text/plain; charset=utf-8",
+        b"v1.0.0\n".to_vec(),
+    );
+    serve_module(&internal, &log, "corp.example/tools", "v1.0.0");
+    internal.set_body(
+        "/corp.example/tools/@v/list",
+        "text/plain; charset=utf-8",
+        b"v1.0.0\n".to_vec(),
+    );
+    let xdg = XdgSandbox::new("e6-internal");
+    let policy = xdg.root.join("policy.toml");
+    crate::harness::write(
+        &policy,
+        format!(
+            "delay_days = 0\n\n[[internal]]\nregistry = \"go\"\nnamespace = \"corp.example/\"\norigin = \"{}\"\n",
+            internal.origin()
+        )
+        .as_bytes(),
+    );
+    let dev = dev_with(
+        &public,
+        xdg,
+        &[
+            "--sumdb-key",
+            &log.vkey(),
+            "--policy",
+            &policy.to_string_lossy(),
+        ],
+    );
+    // The documents come from the internal registry.
+    let list = go_get(dev.port, &tokened("/corp.example/tools/@v/list"));
+    assert_eq!(body(&list), "v1.0.0\n");
+    assert!(internal.requests("/corp.example/tools/@v/list") >= 1);
+    assert_eq!(
+        go_get(dev.port, &tokened("/corp.example/tools/@v/v1.0.0.info")).status,
+        200
+    );
+    // A name the internal registry lacks is missing, not found publicly.
+    assert_eq!(
+        go_get(dev.port, &tokened("/corp.example/other/@v/list")).status,
+        404
+    );
+    // The public checksum database is not asked about it either.
+    let lookup = go_get(
+        dev.port,
+        &tokened("/sumdb/sum.golang.org/lookup/corp.example/tools@v1.0.0"),
+    );
+    assert_eq!(lookup.status, 404, "{}", body(&lookup));
+    assert_eq!(
+        public.total_requests(),
+        0,
+        "a namespaced module reached the public proxy or database"
+    );
+    // Its zip has no published hash to be checked against (ADR-0017), so it
+    // is refused rather than served unchecked.
+    let zip = go_get(dev.port, &tokened("/corp.example/tools/@v/v1.0.0.zip"));
+    assert_ne!(zip.status, 200, "{}", body(&zip));
+    assert_eq!(public.total_requests(), 0);
 }

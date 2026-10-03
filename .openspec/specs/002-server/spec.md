@@ -80,9 +80,9 @@ The gate SHALL enforce the security baseline, loaded from a policy file kept in 
 
 ### Requirement 4: Baseline gates [MUST]
 
-The baseline SHALL support these gates: the **delay rule** as the quarantine period (a version is released only when it's at least *N* days old, and metadata downward omits younger versions with a changed ETag; publish time from the registry's metadata, cargo's `pubtime` in the index and npm's `time` map in the full packument, falling back to the time the gate first saw the version where a registry doesn't provide one); an **exclusion list**, maintained through `sluis admin` and later the admin API (package, optional version range, reason, timestamp); **dependency confusion** (a name in an internal namespace never resolves from a public registry, only from the internal upstream, Req 20); **malware advisories** from OSV.dev (`MAL-`), always blocking; **vulnerabilities** from OSV.dev above a severity threshold; and a **typosquat score** (edit distance against the most popular names in that registry) above a threshold.
+The baseline SHALL support these gates: the **delay rule** as the quarantine period (a version is released only when it's at least *N* days old, and metadata downward omits younger versions with a changed ETag; publish time from the registry's metadata, cargo's `pubtime` in the index and npm's `time` map in the full packument, PyPI's file `upload-time`, and for Go the time index.golang.org first listed the version, not `.info`'s `Time`, which is the commit time an author can set; falling back to the time the gate first saw the version where a registry doesn't provide one, and for Go while the index is not yet read); an **exclusion list**, maintained through `sluis admin` and later the admin API (package, optional version range, reason, timestamp); **dependency confusion** (a name in an internal namespace never resolves from a public registry, only from the internal upstream, Req 20); **malware advisories** from OSV.dev (`MAL-`), always blocking; **vulnerabilities** from OSV.dev above a severity threshold; and a **typosquat score** (edit distance against the most popular names in that registry) above a threshold; Go has no such list (ADR-0017), and its exclusion ranges are written as npm writes them, with or without the `v`.
 
-**Implementation:** `crates/sluis-core/src/policy/baseline.rs`, `crates/sluis-core/src/gate.rs`, `src/cli/admin.rs`
+**Implementation:** `crates/sluis-core/src/policy/baseline.rs`, `crates/sluis-core/src/gate.rs`, `src/cli/admin.rs`, `crates/sluis-core/src/registry/go/index.rs` (Go's publish time, ADR-0016)
 
 #### Scenario: a version younger than the delay isn't visible
 
@@ -91,6 +91,14 @@ The baseline SHALL support these gates: the **delay rule** as the quarantine per
 - THEN it gets the newest version that is at least 3 days old
 
 **Tests:** `tests/integration/gates.rs::delay_hides_young_version`
+
+#### Scenario: a Go version the index says is young is left out, whatever `.info` says
+
+- GIVEN a module with `v1.0.0` (older than the feed) and `v1.1.0` first listed by the index an hour ago, whose `.info` `Time` is years ago, and a delay of 3 days
+- WHEN go asks for the module's `list` and `@latest`, and for `v1.1.0` directly
+- THEN `list` names only `v1.0.0`, `@latest` is `v1.0.0`, and the `.info`, `.mod` and `.zip` of `v1.1.0` are refused naming the delay, while those of `v1.0.0` are served
+
+**Tests:** `tests/integration/go.rs::a_version_published_an_hour_ago_is_left_out_and_latest_is_the_one_before`, `tests/integration/go.rs::listing_a_module_with_hundreds_of_versions_is_one_fast_request`, `tests/unit/goindex.rs::the_table_says_when_holds_it_and_nothing_until_it_is_complete`
 
 #### Scenario: dependency confusion is blocked
 
@@ -427,4 +435,12 @@ Layer 1 SHALL support internal registries as additional upstreams, each bound to
 - THEN it gets the internal crate, and the public one is never fetched
 
 **Tests:** `tests/integration/internal_upstream.rs::internal_namespace_wins`
+
+#### Scenario: an internal Go module path never reaches the public proxy or checksum database
+
+- GIVEN the internal namespace `corp.example/` for go, an internal registry that serves `corp.example/tools`, and the same path on the public test origin
+- WHEN go asks for the module's `list` and `.info`, for a path the internal registry lacks, and for the module's checksum-database lookup
+- THEN the documents come from the internal registry, the missing path is missing, the lookup is answered 404 by sluis, and the public origin gets no request (ADR-0017)
+
+**Tests:** `tests/integration/go.rs::an_internal_module_path_never_reaches_the_public_proxy_or_database`
 

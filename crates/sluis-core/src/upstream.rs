@@ -33,6 +33,7 @@ use crate::refusal::{Reason, Refusal};
 use crate::registry::Registry;
 use crate::registry::cargo;
 use crate::registry::go;
+use crate::registry::go::index::{self, Index as GoIndex, Published};
 use crate::registry::go::sumdb::{self, Verifier};
 use crate::registry::npm;
 use crate::registry::pypi;
@@ -73,6 +74,11 @@ pub const UPSTREAM_URL_HEADER: &str = "Sluis-Upstream-Url";
 /// serving the path: the status upstream answered with. Layer 1's log flags
 /// it for review (spec 002, Req 7).
 pub const REMOVED_HEADER: &str = "Sluis-Upstream-Removed";
+
+/// The header on a Go `.info` or `@latest` response from layer 1: when the
+/// version was first served, in unix seconds, if the Go index says. Never
+/// forwarded to a package manager.
+pub const PUBLISHED_HEADER: &str = "Sluis-Published";
 
 /// The header on a response from layer 1 that is the first news of an
 /// upstream removal (not a repeat), so the server logs it once.
@@ -201,7 +207,23 @@ pub struct Upstream {
     not_found: Arc<Mutex<HashMap<String, Instant>>>,
     /// Checks Go's checksum database lookups (ADR-0015, decision 3).
     sumdb: Verifier,
+    /// When each Go version was first served (ADR-0016); none until
+    /// [`Upstream::with_go_index`].
+    go_index: Option<GoIndex>,
+    /// When the Go index was last brought up to date for a miss.
+    go_refreshed: Arc<Mutex<Option<Instant>>>,
+    /// Whether the thread that follows the Go index has been started: by the
+    /// first Go request, so a machine that never uses Go never reads the feed.
+    go_following: Arc<std::sync::atomic::AtomicBool>,
 }
+
+/// How long a miss in the Go index trusts the last time it was brought up to
+/// date.
+const GO_INDEX_REFRESH: Duration = Duration::from_secs(10);
+/// How often the thread that follows the Go index reads the feed.
+const GO_INDEX_POLL: Duration = Duration::from_secs(30);
+/// How many entries a page of the feed holds at most.
+const GO_INDEX_PAGE: usize = 2000;
 
 /// How long a public registry's "no such package" is believed.
 pub const NOT_FOUND_TTL: Duration = Duration::from_secs(30);
@@ -230,6 +252,9 @@ impl Upstream {
             policy: None,
             not_found: Arc::default(),
             sumdb: Verifier::go(),
+            go_index: None,
+            go_refreshed: Arc::default(),
+            go_following: Arc::default(),
         }
     }
 
@@ -477,17 +502,205 @@ impl Upstream {
                         | go::Route::Info(_, _)
                         | go::Route::Sumdb(_) => Kind::Metadata,
                     };
-                    self.fetch_from(
+                    let response = self.fetch_from(
                         registry,
                         kind,
                         &metadata_origin,
                         &go::upstream_path(&route),
                         &request,
-                    )
+                    );
+                    match (kind, response.status) {
+                        (Kind::Metadata, 200) => self.go_stamped(&route, response),
+                        _ => response,
+                    }
                 }
                 None => Refusal::not_found("sluis upstream: not a Go path\n".to_string())
                     .into_response_for(Some(registry)),
             },
+        }
+    }
+
+    /// The same layer, keeping when each Go version was first served in the
+    /// table at `file` (or in memory), for the delay rule (ADR-0016).
+    #[mvl::partial]
+    pub fn with_go_index(self, file: Option<&std::path::Path>) -> Upstream {
+        Upstream {
+            go_index: Some(GoIndex::open(file)),
+            ..self
+        }
+    }
+
+    /// Follow the Go index in a thread of its own, for the life of the
+    /// process: backfilled once, then read every 30 s. Started once, by the
+    /// first Go request; does nothing without [`Upstream::with_go_index`].
+    #[mvl::partial]
+    #[mvl::effect(Fs)]
+    fn follow_go_index(&self) {
+        let started = self
+            .go_following
+            .swap(true, std::sync::atomic::Ordering::SeqCst);
+        if [self.go_index.is_none(), started].contains(&true) {
+            return;
+        }
+        let layer = self.clone();
+        std::thread::spawn(move || {
+            let mut pruned = Instant::now();
+            loop {
+                layer.read_go_index();
+                if pruned.elapsed() > Duration::from_secs(6 * 3600) {
+                    layer.prune_go_index();
+                    pruned = Instant::now();
+                }
+                std::thread::sleep(GO_INDEX_POLL);
+            }
+        });
+    }
+
+    /// The days the delay needs the Go index to cover: none without a delay.
+    #[mvl::total]
+    fn go_window_start(&self) -> Option<i64> {
+        let days = self
+            .policy
+            .as_ref()
+            .map_or(crate::policy::Policy::default().delay_days, |p| {
+                p.in_force().delay_days
+            });
+        (days > 0).then(|| {
+            crate::clock::now_unix()
+                .saturating_sub(i64::from(days.saturating_add(1)).saturating_mul(86_400))
+        })
+    }
+
+    #[mvl::partial]
+    fn prune_go_index(&self) {
+        if let (Some(index), Some(start)) = (&self.go_index, self.go_window_start()) {
+            index.prune(start);
+        }
+    }
+
+    /// Read the feed up to the present: pages from the last entry read (or
+    /// the start of the window), until one is short, which says the table
+    /// is complete from the start of the window.
+    #[mvl::partial]
+    fn read_go_index(&self) {
+        let (Some(index), Some(start)) = (&self.go_index, self.go_window_start()) else {
+            return;
+        };
+        let origin = self.go_index_origin();
+        loop {
+            let since = index.next_since(start);
+            let path = format!(
+                "/index?since={}&limit={GO_INDEX_PAGE}",
+                crate::time::format_rfc3339(since)
+            );
+            let Ok(response) = self.fetch_raw(Registry::Go, &origin, &path, &[], false) else {
+                return;
+            };
+            let entries = match (response.status, index::parse_page(&response.body)) {
+                (200, Some(entries)) => entries,
+                _ => return,
+            };
+            index.absorb(&entries);
+            if entries.len() < GO_INDEX_PAGE {
+                index.mark_covered(start);
+                return;
+            }
+            // A page that moved nothing would be read forever.
+            if index.next_since(start) <= since {
+                return;
+            }
+        }
+    }
+
+    /// Where the Go index is read from: index.golang.org, unless go was
+    /// pointed at another origin (a test server).
+    #[mvl::total]
+    fn go_index_origin(&self) -> Origin {
+        let origin = self.origin(Registry::Go);
+        if origin == Origin::default_for(Registry::Go) {
+            Origin {
+                tls: true,
+                host: "index.golang.org".to_string(),
+                port: 443,
+            }
+        } else {
+            origin
+        }
+    }
+
+    /// When `version` of `module` was first served, in unix seconds, as far as
+    /// the Go index tells: its time, or a time it is before. A version the
+    /// table doesn't hold gets one catch-up read first, since it may have been
+    /// first served a moment ago.
+    #[mvl::partial]
+    fn go_published(&self, module: &str, version: &str) -> Option<i64> {
+        let index = self.go_index.as_ref()?;
+        self.go_window_start()?;
+        let mut found = index.published(module, version);
+        let due = match found {
+            Published::Before(_) => self.go_refresh_due(),
+            Published::At(_) | Published::Unknown => false,
+        };
+        if due {
+            self.read_go_index();
+            found = index.published(module, version);
+        }
+        match found {
+            Published::At(at) | Published::Before(at) => Some(at),
+            Published::Unknown => None,
+        }
+    }
+
+    /// Whether the Go index may be read again for a miss: not more than every
+    /// ten seconds.
+    #[mvl::total]
+    fn go_refresh_due(&self) -> bool {
+        let Ok(mut last) = self.go_refreshed.lock() else {
+            return false;
+        };
+        let due = last.is_none_or(|at| at.elapsed() >= GO_INDEX_REFRESH);
+        if due {
+            *last = Some(Instant::now());
+        }
+        due
+    }
+
+    /// `response` (a 200 for Go's `list`, `.info` or `@latest`) with what the
+    /// Go index says of when it was first served: the `list` with the time
+    /// after each version, and `Sluis-Published` on the others (ADR-0016,
+    /// decision 5).
+    #[mvl::partial]
+    fn go_stamped(&self, route: &go::Route, mut response: Response) -> Response {
+        self.follow_go_index();
+        match route {
+            go::Route::List(module) => {
+                let text = String::from_utf8_lossy(&response.body).into_owned();
+                response.body =
+                    go::augment_list(&text, |v| self.go_published(module, v)).into_bytes();
+            }
+            go::Route::Info(module, version) => {
+                self.go_stamp_header(&mut response, module, version);
+            }
+            go::Route::Latest(module) => {
+                let version = crate::json::parse(&response.body).ok().and_then(|v| {
+                    v.get("Version")
+                        .and_then(|v| v.as_str().map(str::to_string))
+                });
+                if let Some(version) = version {
+                    self.go_stamp_header(&mut response, module, &version);
+                }
+            }
+            go::Route::Mod(_, _) | go::Route::Zip(_, _) | go::Route::Sumdb(_) => {}
+        }
+        response
+    }
+
+    #[mvl::partial]
+    fn go_stamp_header(&self, response: &mut Response, module: &str, version: &str) {
+        if let Some(at) = self.go_published(module, version) {
+            response
+                .headers
+                .push((PUBLISHED_HEADER.to_string(), at.to_string()));
         }
     }
 
@@ -508,6 +721,14 @@ impl Upstream {
         }
     }
 
+    /// Whether the policy names an internal registry for `package`.
+    #[mvl::total]
+    fn is_internal(&self, registry: Registry, package: &str) -> bool {
+        self.policy
+            .as_ref()
+            .is_some_and(|p| p.in_force().internal_for(registry, package).is_some())
+    }
+
     /// The checksum database through layer 1. A lookup is answered only once
     /// it is proven (signature, inclusion in the signed tree, consistency
     /// with the latest tree); tiles are immutable, so the mirror keeps them.
@@ -524,6 +745,14 @@ impl Upstream {
             .into_response_for(Some(registry)),
             sumdb::Route::Tile(_) => {
                 self.fetch_from(registry, Kind::Artifact, &origin, &path, request)
+            }
+            // The public database is never asked about a module of an internal
+            // namespace: it would learn the name, and could answer for it.
+            sumdb::Route::Lookup(module, _) if self.is_internal(Registry::Go, module) => {
+                Refusal::not_found(format!(
+                    "sluis upstream: {module} is in an internal namespace; sluis never asks the public checksum database about it\n"
+                ))
+                .into_response_for(Some(registry))
             }
             sumdb::Route::Lookup(module, version) => {
                 let response = self.fetch_from(registry, Kind::Metadata, &origin, &path, request);

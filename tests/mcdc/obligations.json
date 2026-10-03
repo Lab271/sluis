@@ -800,39 +800,39 @@
     "wildcard_risk": false
   },
   {
-    "id": "audit_ranges_readable_0e75efa5",
+    "id": "audit_ranges_readable_d190a76b",
     "file": "crates/sluis-core/src/audit/ranges.rs",
     "line": 251,
-    "decision": "match registry {\n        Registry::Cargo => cargo_bounds(range).is_some(),\n        Registry::Npm => range.split(\"||\").all(|a| npm_alternative(a).is_some()),\n        Registry::Pypi => pep440::specifier_readable(range),\n        // `go.mod` requires exact versions: there is no range to read.\n        Registry::Go => true,\n    }",
+    "decision": "match registry {\n        Registry::Cargo => cargo_bounds(range).is_some(),\n        Registry::Npm => npm_readable(range),\n        Registry::Pypi => pep440::specifier_readable(range),\n        // Go has no range syntax of its own: an exclusion is written as npm\n        // writes ranges, with or without the `v` Go puts before a version.\n        Registry::Go => npm_readable(&go_as_npm(range)),\n    }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
     "wildcard_risk": false
   },
   {
-    "id": "audit_ranges_matches_861c7430",
+    "id": "audit_ranges_matches_bc9460e2",
     "file": "crates/sluis-core/src/audit/ranges.rs",
-    "line": 265,
-    "decision": "registry == Registry::Pypi",
-    "conditions": 1,
-    "vectors_required": 2,
-    "compiler_void": false,
-    "wildcard_risk": false
-  },
-  {
-    "id": "audit_ranges_matches_0a5e2e21",
-    "file": "crates/sluis-core/src/audit/ranges.rs",
-    "line": 271,
-    "decision": "match registry {\n        Registry::Cargo => match cargo_bounds(range) {\n            Some(bounds) => holds(&bounds, &version),\n            None => true,\n        },\n        Registry::Npm => {\n            let mut readable = false;\n            for alternative in range.split(\"||\") {\n                match npm_alternative(alternative) {\n                    Some(bounds) if holds(&bounds, &version) => return true,\n                    Some(_) => readable = true,\n                    None => return true,\n                }\n            }\n            !readable\n        }\n        // Read above, as PEP 440.\n        Registry::Pypi => true,\n        Registry::Go => true,\n    }",
+    "line": 293,
+    "decision": "match registry {\n        Registry::Go => semver_matches(Registry::Npm, &go_as_npm(range), version),\n        Registry::Pypi => {\n            // PEP 440, not semver: `1.0a1` and `1!2.0` are PyPI versions.\n            pep440::specifier_matches(range, version).unwrap_or(true)\n        }\n        Registry::Cargo | Registry::Npm => semver_matches(registry, range, version),\n    }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
     "wildcard_risk": false
   },
   {
-    "id": "audit_ranges_matches_ee506477",
+    "id": "audit_ranges_semver_matches_5e6bb3a5",
     "file": "crates/sluis-core/src/audit/ranges.rs",
-    "line": 272,
+    "line": 310,
+    "decision": "match registry {\n        Registry::Cargo => match cargo_bounds(range) {\n            Some(bounds) => holds(&bounds, &version),\n            None => true,\n        },\n        Registry::Npm => {\n            let mut readable = false;\n            for alternative in range.split(\"||\") {\n                match npm_alternative(alternative) {\n                    Some(bounds) if holds(&bounds, &version) => return true,\n                    Some(_) => readable = true,\n                    None => return true,\n                }\n            }\n            !readable\n        }\n        // Read above, as PEP 440.\n        Registry::Pypi => true,\n        // Read above, as npm.\n        Registry::Go => true,\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "audit_ranges_semver_matches_ee506477",
+    "file": "crates/sluis-core/src/audit/ranges.rs",
+    "line": 311,
     "decision": "match cargo_bounds(range) {\n            Some(bounds) => holds(&bounds, &version),\n            None => true,\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -840,9 +840,9 @@
     "wildcard_risk": false
   },
   {
-    "id": "audit_ranges_matches_eedc4f10",
+    "id": "audit_ranges_semver_matches_eedc4f10",
     "file": "crates/sluis-core/src/audit/ranges.rs",
-    "line": 279,
+    "line": 318,
     "decision": "match npm_alternative(alternative) {\n                    Some(bounds) if holds(&bounds, &version) => return true,\n                    Some(_) => readable = true,\n                    None => return true,\n                }",
     "conditions": 0,
     "vectors_required": 0,
@@ -850,9 +850,9 @@
     "wildcard_risk": false
   },
   {
-    "id": "audit_ranges_matches_ae331997",
+    "id": "audit_ranges_semver_matches_ae331997",
     "file": "crates/sluis-core/src/audit/ranges.rs",
-    "line": 280,
+    "line": 319,
     "decision": "holds(&bounds, &version)",
     "conditions": 1,
     "vectors_required": 2,
@@ -2280,10 +2280,10 @@
     "wildcard_risk": false
   },
   {
-    "id": "filter_released_8231b950",
+    "id": "filter_released_2b47d212",
     "file": "crates/sluis-core/src/filter.rs",
     "line": 36,
-    "decision": "match registry {\n        Registry::Cargo => cargo::filter_index(body, held),\n        Registry::Npm => npm::filter_packument(body, held),\n        Registry::Pypi => pypi::filter_page(body, held),\n        // Leaving held versions out of `list` and `@latest` is E6-S4; until\n        // then a held version is never listed by guessing.\n        Registry::Go => Err(FilterError::Unparsable(\n            \"held versions of a Go module are left out of its list with E6-S4\".to_string(),\n        )),\n    }",
+    "decision": "match registry {\n        Registry::Cargo => cargo::filter_index(body, held),\n        Registry::Npm => npm::filter_packument(body, held),\n        Registry::Pypi => pypi::filter_page(body, held),\n        // Go's `list` is filtered by the gate itself (`go::filter_list`),\n        // which also strips the times layer 1 adds.\n        Registry::Go => Ok(body.to_vec()),\n    }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
@@ -2292,7 +2292,7 @@
   {
     "id": "filter_served_2a92ceee",
     "file": "crates/sluis-core/src/filter.rs",
-    "line": 59,
+    "line": 57,
     "decision": "match registry {\n        Registry::Pypi => {\n            let page = pypi::filter_page(body, held)?;\n            let page = match policy.sdists {\n                Permit::Refuse => pypi::wheels_only(&page)?,\n                Permit::Allow => page,\n            };\n            pypi::rewrite_page(&page, page_url)\n        }\n        Registry::Cargo | Registry::Npm | Registry::Go => {\n            if held.is_empty() {\n                Ok(body.to_vec())\n            } else {\n                released(registry, body, held)\n            }\n        }\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -2302,7 +2302,7 @@
   {
     "id": "filter_served_d3f4b978",
     "file": "crates/sluis-core/src/filter.rs",
-    "line": 62,
+    "line": 60,
     "decision": "match policy.sdists {\n                Permit::Refuse => pypi::wheels_only(&page)?,\n                Permit::Allow => page,\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -2312,7 +2312,7 @@
   {
     "id": "filter_served_35110432",
     "file": "crates/sluis-core/src/filter.rs",
-    "line": 69,
+    "line": 67,
     "decision": "held.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -2610,19 +2610,159 @@
     "wildcard_risk": false
   },
   {
-    "id": "gate_handle_808b0922",
+    "id": "gate_handle_4a555d93",
     "file": "crates/sluis-core/src/gate.rs",
     "line": 518,
-    "decision": "match artifact_key(registry, rest) {\n            Some(key) => self.artifact(registry, &key, &request),\n            None => self.metadata(registry, rest, &request),\n        }",
+    "decision": "match (artifact_key(registry, rest), registry == Registry::Go) {\n            (Some(key), _) => self.artifact(registry, &key, &request),\n            // Go's `list`, `.info` and `@latest` are judged by when the Go\n            // index says each version was first served (ADR-0016).\n            (None, true) => match go::route(rest) {\n                Some(\n                    route @ (go::Route::List(_) | go::Route::Info(_, _) | go::Route::Latest(_)),\n                ) => self.go_metadata(&route, rest, &request),\n                _ => self.metadata(registry, rest, &request),\n            },\n            (None, false) => self.metadata(registry, rest, &request),\n        }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
     "wildcard_risk": false
   },
   {
+    "id": "gate_handle_6f73351a",
+    "file": "crates/sluis-core/src/gate.rs",
+    "line": 522,
+    "decision": "match go::route(rest) {\n                Some(\n                    route @ (go::Route::List(_) | go::Route::Info(_, _) | go::Route::Latest(_)),\n                ) => self.go_metadata(&route, rest, &request),\n                _ => self.metadata(registry, rest, &request),\n            }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": true
+  },
+  {
+    "id": "gate_go_withheld_a3b17a24",
+    "file": "crates/sluis-core/src/gate.rs",
+    "line": 572,
+    "decision": "self\n            .book\n            .held(Registry::Go, module)\n            .iter()\n            .any(|v| v == version)",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "gate_go_withheld_498c7ad8",
+    "file": "crates/sluis-core/src/gate.rs",
+    "line": 600,
+    "decision": "match baseline::judge(&self.policy(), &candidate, now) {\n            Verdict::Release => None,\n            Verdict::Hold(held) => Some(\n                Refusal::withheld(\"sluis gate\", &what, \"quarantined\", &held.reason)\n                    .into_response_for(Some(Registry::Go)),\n            ),\n            Verdict::Block(held) => Some(\n                Refusal::withheld(\"sluis gate\", &what, \"blocked\", &held.reason)\n                    .into_response_for(Some(Registry::Go)),\n            ),\n        }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "gate_go_metadata_8025e0aa",
+    "file": "crates/sluis-core/src/gate.rs",
+    "line": 621,
+    "decision": "match self.fetch(&request.path, &headers) {\n            Ok(response) => response,\n            Err(refusal) => return refusal,\n        }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "gate_go_metadata_db3aba79",
+    "file": "crates/sluis-core/src/gate.rs",
+    "line": 627,
+    "decision": "response.status != 200",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "gate_go_metadata_b1f7e276",
+    "file": "crates/sluis-core/src/gate.rs",
+    "line": 630,
+    "decision": "match route {\n            go::Route::List(module) => {\n                let versions: Vec<(String, facts::Facts)> = go::list_times(&response.body)\n                    .into_iter()\n                    .map(|(version, published_at)| {\n                        let facts = facts::Facts {\n                            published_at,\n                            ..facts::Facts::default()\n                        };\n                        (version, facts)\n                    })\n                    .collect();\n                self.facts.observe_versions(Registry::Go, rest, &versions);\n                let held = self.go_held(module, versions, origin.as_deref());\n                text_response(go::filter_list(&response.body, &held))\n            }\n            go::Route::Info(module, version) => {\n                self.go_note(module, version, published_at);\n                self.go_withheld(module, version, published_at, origin.as_deref())\n                    .unwrap_or_else(|| pass_back(response))\n            }\n            go::Route::Latest(module) => {\n                let version = crate::json::parse(&response.body).ok().and_then(|v| {\n                    v.get(\"Version\")\n                        .and_then(|v| v.as_str().map(str::to_string))\n                });\n                let Some(version) = version else {\n                    return pass_back(response);\n                };\n                self.go_note(module, &version, published_at);\n                if self\n                    .go_withheld(module, &version, published_at, origin.as_deref())\n                    .is_none()\n                {\n                    return pass_back(response);\n                }\n                self.go_latest_not_held(module, request, origin.as_deref())\n            }\n            go::Route::Mod(_, _) | go::Route::Zip(_, _) | go::Route::Sumdb(_) => {\n                pass_back(response)\n            }\n        }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "gate_go_metadata_0a0b2051",
+    "file": "crates/sluis-core/src/gate.rs",
+    "line": 660,
+    "decision": "self\n                    .go_withheld(module, &version, published_at, origin.as_deref())\n                    .is_none()",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "gate_go_latest_not_held_4f23984c",
+    "file": "crates/sluis-core/src/gate.rs",
+    "line": 707,
+    "decision": "match self.fetch(&list_path, &self.forward(request)) {\n            Ok(list) if list.status == 200 => list,\n            Ok(list) => return pass_back(list),\n            Err(refusal) => return refusal,\n        }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "gate_go_latest_not_held_53fa11a7",
+    "file": "crates/sluis-core/src/gate.rs",
+    "line": 708,
+    "decision": "list.status == 200",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "gate_go_latest_not_held_a5b97a9f",
+    "file": "crates/sluis-core/src/gate.rs",
+    "line": 732,
+    "decision": "match self.fetch(&info_path, &self.forward(request)) {\n            Ok(info) => pass_back(info),\n            Err(refusal) => refusal,\n        }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "gate_go_facts_for_f95240de",
+    "file": "crates/sluis-core/src/gate.rs",
+    "line": 745,
+    "decision": "self.facts.get(&id).published_at.is_some()",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "gate_go_facts_for_b20a6eef",
+    "file": "crates/sluis-core/src/gate.rs",
+    "line": 749,
+    "decision": "let Ok(info) = self.fetch(&path, &self.internal_headers(&path))",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "gate_go_facts_for_2fa78423",
+    "file": "crates/sluis-core/src/gate.rs",
+    "line": 750,
+    "decision": "info.status == 200",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "gate_artifact_346d99d8",
+    "file": "crates/sluis-core/src/gate.rs",
+    "line": 765,
+    "decision": "registry == Registry::Go",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
     "id": "gate_artifact_cc3cf5dc",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 534,
+    "line": 769,
     "decision": "let Some(id) = &id",
     "conditions": 1,
     "vectors_required": 2,
@@ -2632,7 +2772,7 @@
   {
     "id": "gate_artifact_1e31f656",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 536,
+    "line": 771,
     "decision": "let Some(refusal) = self.withheld(registry, key, id)",
     "conditions": 1,
     "vectors_required": 2,
@@ -2642,7 +2782,7 @@
   {
     "id": "gate_artifact_cb9771a5",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 540,
+    "line": 775,
     "decision": "match self.fetch(&request.path, &self.forward(request)) {\n            Ok(response) => response,\n            Err(refusal) => return refusal,\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -2652,7 +2792,7 @@
   {
     "id": "gate_artifact_db3aba79",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 544,
+    "line": 779,
     "decision": "response.status != 200",
     "conditions": 1,
     "vectors_required": 2,
@@ -2662,7 +2802,7 @@
   {
     "id": "gate_unfetchable_ba7b342c",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 562,
+    "line": 797,
     "decision": "match held {\n            Some(record) if record.state == State::Quarantined => Refusal::withheld(\n                \"sluis gate\",\n                &describe(key),\n                \"held in quarantine\",\n                &format!(\n                    \"{}; and it can't be fetched again to check it (the registry answered {})\",\n                    record.reason, response.status\n                ),\n            )\n            .into_response_for(Some(registry)),\n            _ => pass_back(response),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -2672,7 +2812,7 @@
   {
     "id": "gate_unfetchable_1dceef2e",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 563,
+    "line": 798,
     "decision": "record.state == State::Quarantined",
     "conditions": 1,
     "vectors_required": 2,
@@ -2682,7 +2822,7 @@
   {
     "id": "gate_withheld_77bae4e8",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 580,
+    "line": 815,
     "decision": "match self.book.standing(id)? {\n            Standing::Trusted(record) => match record.state {\n                // A block the baseline made is judged again once the bytes\n                // are verified: the policy may no longer hold it.\n                State::Blocked if record.by_policy() => None,\n                State::Recalled | State::Blocked => Some(\n                    Refusal::withheld(\n                        \"sluis gate\",\n                        &describe(key),\n                        record.state.name(),\n                        &record.reason,\n                    )\n                    .into_response_for(Some(registry)),\n                ),\n                State::Quarantined | State::Released => None,\n            },\n            Standing::Untrusted(why) => Some(incident(\n                Refusal::withheld(\n                    \"sluis gate\",\n                    &describe(key),\n                    \"held\",\n                    &format!(\"its record can't be trusted: {why}\"),\n                ),\n                registry,\n            )),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -2692,7 +2832,7 @@
   {
     "id": "gate_withheld_96e6ca1d",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 581,
+    "line": 816,
     "decision": "match record.state {\n                // A block the baseline made is judged again once the bytes\n                // are verified: the policy may no longer hold it.\n                State::Blocked if record.by_policy() => None,\n                State::Recalled | State::Blocked => Some(\n                    Refusal::withheld(\n                        \"sluis gate\",\n                        &describe(key),\n                        record.state.name(),\n                        &record.reason,\n                    )\n                    .into_response_for(Some(registry)),\n                ),\n                State::Quarantined | State::Released => None,\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -2702,7 +2842,7 @@
   {
     "id": "gate_withheld_0e724860",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 584,
+    "line": 819,
     "decision": "record.by_policy()",
     "conditions": 1,
     "vectors_required": 2,
@@ -2712,7 +2852,7 @@
   {
     "id": "gate_verified_5db0c58b",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 653,
+    "line": 888,
     "decision": "self.book.blob_untrusted(&sluis_hash)",
     "conditions": 1,
     "vectors_required": 2,
@@ -2722,7 +2862,7 @@
   {
     "id": "gate_verified_16f15115",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 667,
+    "line": 902,
     "decision": "match registry {\n            Registry::Pypi => pypi::install_code(&key.artifact, &body),\n            // npm's lifecycle scripts and cargo's build.rs arrive with E10.\n            Registry::Cargo | Registry::Npm | Registry::Go => InstallCode::default(),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -2732,7 +2872,7 @@
   {
     "id": "gate_verified_ef52689e",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 672,
+    "line": 907,
     "decision": "match verify_artifact(\"sluis gate\", key, Some(&native), body) {\n            Ok(bytes) => {\n                let judged = self.judged(registry, key, &id, &native, &sluis_hash, &url, &install);\n                let advisories = match judged {\n                    Ok(advisories) => advisories,\n                    Err(refusal) => return refusal,\n                };\n                let headers = pass_back(Response {\n                    status,\n                    reason: reason.clone(),\n                    headers,\n                    body: Vec::new(),\n                })\n                .headers;\n                match self.release(\n                    registry,\n                    key,\n                    &id,\n                    &native,\n                    sluis_hash,\n                    &url,\n                    advisories,\n                    install.describe(),\n                    bytes,\n                ) {\n                    Ok(body) => Response {\n                        status,\n                        reason,\n                        headers,\n                        body,\n                    },\n                    Err(refusal) => refusal,\n                }\n            }\n            Err(rejected) => {\n                if let Some(mismatch) = &rejected.mismatch {\n                    let expected = mismatch.expected.describe();\n                    let actual = mismatch.actual.describe();\n                    self.quarantine(&id, &native, &url, &expected, &actual, &sluis_hash);\n                }\n                incident(rejected.refusal, registry)\n            }\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -2742,7 +2882,7 @@
   {
     "id": "gate_verified_11ffe20a",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 675,
+    "line": 910,
     "decision": "match judged {\n                    Ok(advisories) => advisories,\n                    Err(refusal) => return refusal,\n                }",
     "conditions": 0,
     "vectors_required": 0,
@@ -2752,7 +2892,7 @@
   {
     "id": "gate_verified_f1be990a",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 686,
+    "line": 921,
     "decision": "match self.release(\n                    registry,\n                    key,\n                    &id,\n                    &native,\n                    sluis_hash,\n                    &url,\n                    advisories,\n                    install.describe(),\n                    bytes,\n                ) {\n                    Ok(body) => Response {\n                        status,\n                        reason,\n                        headers,\n                        body,\n                    },\n                    Err(refusal) => refusal,\n                }",
     "conditions": 0,
     "vectors_required": 0,
@@ -2762,7 +2902,7 @@
   {
     "id": "gate_verified_3a6309ef",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 707,
+    "line": 942,
     "decision": "let Some(mismatch) = &rejected.mismatch",
     "conditions": 1,
     "vectors_required": 2,
@@ -2772,7 +2912,7 @@
   {
     "id": "gate_release_7d0e31a9",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 737,
+    "line": 972,
     "decision": "match self.book.record(id) {\n            Some(record) if record.state == State::Released => {\n                // What was released is what is being served again.\n                if record.sluis_sha256.as_ref() != Some(&sluis_hash) {\n                    self.book.note_incident(\n                        &format!(\"{what}: the bytes differ from the released record\"),\n                        \"refused\",\n                    );\n                    return Err(incident(\n                        Refusal::withheld(\n                            \"sluis gate\",\n                            &what,\n                            \"held\",\n                            \"its bytes differ from what its record released\",\n                        ),\n                        registry,\n                    ));\n                }\n                true\n            }\n            _ => false,\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -2782,7 +2922,7 @@
   {
     "id": "gate_release_2d689f8e",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 738,
+    "line": 973,
     "decision": "record.state == State::Released",
     "conditions": 1,
     "vectors_required": 2,
@@ -2792,7 +2932,7 @@
   {
     "id": "gate_release_c253c28b",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 740,
+    "line": 975,
     "decision": "record.sluis_sha256.as_ref() != Some(&sluis_hash)",
     "conditions": 1,
     "vectors_required": 2,
@@ -2802,7 +2942,7 @@
   {
     "id": "gate_release_2201af09",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 759,
+    "line": 994,
     "decision": "!released",
     "conditions": 1,
     "vectors_required": 2,
@@ -2812,7 +2952,7 @@
   {
     "id": "gate_release_e3bf636f",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 773,
+    "line": 1008,
     "decision": "let Err(e) = self.book.write(id, draft)",
     "conditions": 1,
     "vectors_required": 2,
@@ -2822,7 +2962,7 @@
   {
     "id": "gate_release_1e31f656",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 775,
+    "line": 1010,
     "decision": "let Some(refusal) = self.withheld(registry, key, id)",
     "conditions": 1,
     "vectors_required": 2,
@@ -2832,7 +2972,7 @@
   {
     "id": "gate_release_7ae027ae",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 787,
+    "line": 1022,
     "decision": "match self.book.permit(id) {\n            Some(permit) => Ok(into_response_body(release(bytes, &permit))),\n            None => Err(Refusal::withheld(\n                \"sluis gate\",\n                &what,\n                \"held\",\n                \"its record no longer says released\",\n            )\n            .into_response_for(Some(registry))),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -2842,7 +2982,7 @@
   {
     "id": "gate_judged_41a6d466",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 820,
+    "line": 1055,
     "decision": "match &advisories {\n            Advisories::Checked(found) => found.iter().map(|a| a.id.clone()).collect(),\n            Advisories::Unavailable(_) | Advisories::NotChecked => Vec::new(),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -2852,7 +2992,7 @@
   {
     "id": "gate_judged_5633d3c9",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 835,
+    "line": 1070,
     "decision": "match baseline::judge(&self.policy(), &candidate, now) {\n            Verdict::Release => return Ok(ids),\n            Verdict::Hold(held) => (State::Quarantined, held),\n            Verdict::Block(held) => (State::Blocked, held),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -2862,7 +3002,7 @@
   {
     "id": "gate_judged_b2113918",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 858,
+    "line": 1093,
     "decision": "!unchanged",
     "conditions": 1,
     "vectors_required": 2,
@@ -2872,7 +3012,7 @@
   {
     "id": "gate_judged_3ed7db7e",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 859,
+    "line": 1094,
     "decision": "match self.book.write(id, draft) {\n                Ok(_) | Err(_) => {}\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -2882,7 +3022,7 @@
   {
     "id": "gate_first_seen_e6ff3739",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 874,
+    "line": 1109,
     "decision": "let Some(record) = self.book.record(id)",
     "conditions": 1,
     "vectors_required": 2,
@@ -2892,7 +3032,7 @@
   {
     "id": "gate_first_seen_95ab6636",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 877,
+    "line": 1112,
     "decision": "published_at.is_some()",
     "conditions": 1,
     "vectors_required": 2,
@@ -2902,7 +3042,7 @@
   {
     "id": "gate_refused_by_baseline_848271ab",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 903,
+    "line": 1138,
     "decision": "match a {\n                Advisories::Unavailable(_) => Advisories::NotChecked,\n                checked => checked,\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -2912,7 +3052,7 @@
   {
     "id": "gate_refused_by_baseline_03948e62",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 926,
+    "line": 1161,
     "decision": "match baseline::judge(&policy, &candidate, now) {\n                Verdict::Release => {}\n                Verdict::Hold(held) if held.rule == \"delay\" => {\n                    let release = baseline::delay_until(&policy, &candidate, now);\n                    until = Some(until.map_or(release, |u| u.min(release)));\n                    refused.push(version);\n                }\n                Verdict::Hold(_) | Verdict::Block(_) => refused.push(version),\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -2922,7 +3062,7 @@
   {
     "id": "gate_refused_by_baseline_76e539a3",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 928,
+    "line": 1163,
     "decision": "held.rule == \"delay\"",
     "conditions": 1,
     "vectors_required": 2,
@@ -2932,7 +3072,7 @@
   {
     "id": "gate_quarantine_f6e4a983",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 951,
+    "line": 1186,
     "decision": "match self.book.discard(sluis_hash) {\n            Ok(()) | Err(_) => {}\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -2942,7 +3082,7 @@
   {
     "id": "gate_quarantine_049d6c15",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 971,
+    "line": 1206,
     "decision": "match self.book.write(id, draft) {\n            Ok(_) => \"quarantined, bytes dropped\",\n            Err(_) => \"bytes dropped (the record could not be written)\",\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -2952,7 +3092,7 @@
   {
     "id": "gate_recall_quarantined_278f9913",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 989,
+    "line": 1224,
     "decision": "mine.contains(&false)",
     "conditions": 1,
     "vectors_required": 2,
@@ -2962,7 +3102,7 @@
   {
     "id": "gate_recall_quarantined_049cfaaa",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 992,
+    "line": 1227,
     "decision": "self.book.record(&id).map(|r| r.state) != Some(State::Released)",
     "conditions": 1,
     "vectors_required": 2,
@@ -2972,7 +3112,7 @@
   {
     "id": "gate_recall_quarantined_6a55cb89",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 996,
+    "line": 1231,
     "decision": "match self.book.set_state(&id, State::Recalled, reason) {\n                Ok(record) => self\n                    .book\n                    .note_incident(&format!(\"{}: {reason}\", record.purl()), \"recalled\"),\n                Err(_) => self.book.note_incident(\n                    &format!(\"{} {}: {reason}\", id.1, id.2),\n                    \"could not be recalled\",\n                ),\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -2982,7 +3122,7 @@
   {
     "id": "gate_answer_from_2f46d49f",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 1034,
+    "line": 1269,
     "decision": "not_modified",
     "conditions": 1,
     "vectors_required": 2,
@@ -2992,7 +3132,7 @@
   {
     "id": "gate_keep_view_77118e05",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 1054,
+    "line": 1289,
     "decision": "view.body.len() > MAX_VIEW_BYTES",
     "conditions": 1,
     "vectors_required": 2,
@@ -3002,7 +3142,7 @@
   {
     "id": "gate_keep_view_19844f2a",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 1061,
+    "line": 1296,
     "decision": "held.saturating_add(view.body.len()) > MAX_VIEW_BYTES",
     "conditions": 1,
     "vectors_required": 2,
@@ -3012,7 +3152,7 @@
   {
     "id": "gate_metadata_801eb95c",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 1086,
+    "line": 1321,
     "decision": "match (&package, &inputs) {\n            (Some(package), Some(inputs)) => self\n                .views\n                .lock()\n                .ok()\n                .and_then(|views| views.get(&(registry, package.clone())).cloned())\n                .filter(|view| view.current(inputs)),\n            _ => None,\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -3022,7 +3162,7 @@
   {
     "id": "gate_metadata_7630abdf",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 1095,
+    "line": 1330,
     "decision": "let Some(view) = &kept",
     "conditions": 1,
     "vectors_required": 2,
@@ -3032,7 +3172,7 @@
   {
     "id": "gate_metadata_f157e28a",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 1098,
+    "line": 1333,
     "decision": "match self.fetch(&request.path, &headers) {\n            Ok(response) => {\n                let origin = response.header(UPSTREAM_URL_HEADER).map(str::to_string);\n                (pass_back(response), origin)\n            }\n            Err(refusal) => return refusal,\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -3042,7 +3182,7 @@
   {
     "id": "gate_metadata_a403f210",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 1105,
+    "line": 1340,
     "decision": "let (304, Some(view)) = (response.status, &kept)",
     "conditions": 1,
     "vectors_required": 2,
@@ -3052,7 +3192,7 @@
   {
     "id": "gate_metadata_db3aba79",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 1110,
+    "line": 1345,
     "decision": "response.status != 200",
     "conditions": 1,
     "vectors_required": 2,
@@ -3062,7 +3202,7 @@
   {
     "id": "gate_metadata_03a9ba41",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 1120,
+    "line": 1355,
     "decision": "let (Registry::Pypi, Some(\"quarantined\")) =\n            (registry, pypi::project_status(&response.body).as_deref())",
     "conditions": 1,
     "vectors_required": 2,
@@ -3072,7 +3212,7 @@
   {
     "id": "gate_metadata_cc2c38ec",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 1134,
+    "line": 1369,
     "decision": "match registry {\n                Registry::Cargo | Registry::Npm | Registry::Go => response,\n                // A PyPI page names its project; anything else is never\n                // passed on with its file URLs unrewritten.\n                Registry::Pypi => {\n                    Refusal::not_found(format!(\"sluis gate: {rest} is not a PyPI project page\\n\"))\n                        .into_response_for(Some(registry))\n                }\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -3082,7 +3222,7 @@
   {
     "id": "gate_metadata_e9065b3e",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 1151,
+    "line": 1386,
     "decision": "match served(\n            registry,\n            &response.body,\n            &held,\n            &self.policy(),\n            origin.as_deref(),\n        ) {\n            Ok(body) => body,\n            Err(e) => {\n                return Refusal::unreachable(\n                    \"sluis gate\",\n                    \"the metadata filter\",\n                    &package,\n                    &crate::http::client::FetchError::Io(format!(\"{e:?}\")),\n                )\n                .into_response_for(Some(registry));\n            }\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -3092,7 +3232,7 @@
   {
     "id": "gate_metadata_08023bb1",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 1197,
+    "line": 1432,
     "decision": "origin_etag.is_some()",
     "conditions": 1,
     "vectors_required": 2,
@@ -3102,7 +3242,7 @@
   {
     "id": "gate_package_of_61754d7c",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 1239,
+    "line": 1474,
     "decision": "match registry {\n        Registry::Cargo => match cargo::route(rest)? {\n            cargo::Route::Index(path) => Some(cargo::index_name(&path).to_string()),\n            cargo::Route::Config | cargo::Route::Download(_) => None,\n        },\n        Registry::Npm => npm::packument_name(rest),\n        Registry::Pypi => pypi::page_name(rest),\n        Registry::Go => go::module_name(rest),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -3112,7 +3252,7 @@
   {
     "id": "gate_package_of_518e04e5",
     "file": "crates/sluis-core/src/gate.rs",
-    "line": 1240,
+    "line": 1475,
     "decision": "match cargo::route(rest)? {\n            cargo::Route::Index(path) => Some(cargo::index_name(&path).to_string()),\n            cargo::Route::Config | cargo::Route::Download(_) => None,\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -6480,9 +6620,19 @@
     "wildcard_risk": false
   },
   {
+    "id": "registry_purl_type_694cb3ca",
+    "file": "crates/sluis-core/src/registry.rs",
+    "line": 61,
+    "decision": "match self {\n            Registry::Go => \"golang\",\n            Registry::Cargo | Registry::Npm | Registry::Pypi => self.name(),\n        }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
     "id": "registry_same_package_358e52d9",
     "file": "crates/sluis-core/src/registry.rs",
-    "line": 60,
+    "line": 79,
     "decision": "match self {\n            Registry::Cargo => cargo::same_name(a, b),\n            Registry::Npm => npm::same_name(a, b),\n            Registry::Pypi => pypi::same_name(a, b),\n            Registry::Go => go::same_name(a, b),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -6492,7 +6642,7 @@
   {
     "id": "registry_scope_of_247b4672",
     "file": "crates/sluis-core/src/registry.rs",
-    "line": 71,
+    "line": 90,
     "decision": "match self {\n            Registry::Cargo | Registry::Pypi | Registry::Go => None,\n            Registry::Npm => npm::scope(name),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -6502,7 +6652,7 @@
   {
     "id": "registry_namespace_holds_249e4fbd",
     "file": "crates/sluis-core/src/registry.rs",
-    "line": 80,
+    "line": 99,
     "decision": "match self {\n            Registry::Cargo => cargo::in_namespace(namespace, name),\n            Registry::Npm => npm::in_namespace(namespace, name),\n            Registry::Pypi => pypi::in_namespace(namespace, name),\n            Registry::Go => go::in_namespace(namespace, name),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -6512,7 +6662,7 @@
   {
     "id": "registry_namespace_is_valid_caf7fd0d",
     "file": "crates/sluis-core/src/registry.rs",
-    "line": 91,
+    "line": 110,
     "decision": "match self {\n            Registry::Cargo => cargo::valid_namespace(namespace),\n            Registry::Npm => npm::valid_namespace(namespace),\n            Registry::Pypi => pypi::valid_namespace(namespace),\n            Registry::Go => go::valid_namespace(namespace),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -6522,7 +6672,7 @@
   {
     "id": "registry_names_433b01ba",
     "file": "crates/sluis-core/src/registry.rs",
-    "line": 106,
+    "line": 125,
     "decision": "match quoted.split_last() {\n            Some((last, [])) => last.clone(),\n            Some((last, rest)) => format!(\"{} or {last}\", rest.join(\", \")),\n            None => String::new(),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -6822,7 +6972,7 @@
   {
     "id": "registry_go_escape_724f9a37",
     "file": "crates/sluis-core/src/registry/go.rs",
-    "line": 43,
+    "line": 44,
     "decision": "c.is_ascii_uppercase()",
     "conditions": 1,
     "vectors_required": 2,
@@ -6832,7 +6982,7 @@
   {
     "id": "registry_go_unescape_301b33c8",
     "file": "crates/sluis-core/src/registry/go.rs",
-    "line": 61,
+    "line": 62,
     "decision": "bang",
     "conditions": 1,
     "vectors_required": 2,
@@ -6842,7 +6992,7 @@
   {
     "id": "registry_go_unescape_b0e716c4",
     "file": "crates/sluis-core/src/registry/go.rs",
-    "line": 62,
+    "line": 63,
     "decision": "!c.is_ascii_lowercase()",
     "conditions": 1,
     "vectors_required": 2,
@@ -6852,7 +7002,7 @@
   {
     "id": "registry_go_unescape_7bbef0d0",
     "file": "crates/sluis-core/src/registry/go.rs",
-    "line": 67,
+    "line": 68,
     "decision": "c == '!'",
     "conditions": 1,
     "vectors_required": 2,
@@ -6862,7 +7012,7 @@
   {
     "id": "registry_go_unescape_724f9a37",
     "file": "crates/sluis-core/src/registry/go.rs",
-    "line": 69,
+    "line": 70,
     "decision": "c.is_ascii_uppercase()",
     "conditions": 1,
     "vectors_required": 2,
@@ -6872,7 +7022,7 @@
   {
     "id": "registry_go_route_f5994aab",
     "file": "crates/sluis-core/src/registry/go.rs",
-    "line": 121,
+    "line": 122,
     "decision": "let Some(sumdb) = sumdb::parse_path(rest)",
     "conditions": 1,
     "vectors_required": 2,
@@ -6882,7 +7032,7 @@
   {
     "id": "registry_go_route_a0f0b47e",
     "file": "crates/sluis-core/src/registry/go.rs",
-    "line": 125,
+    "line": 126,
     "decision": "let Some(escaped) = path.strip_suffix(\"/@latest\")",
     "conditions": 1,
     "vectors_required": 2,
@@ -6892,7 +7042,7 @@
   {
     "id": "registry_go_route_92cd0dbe",
     "file": "crates/sluis-core/src/registry/go.rs",
-    "line": 131,
+    "line": 132,
     "decision": "document == \"list\"",
     "conditions": 1,
     "vectors_required": 2,
@@ -6902,7 +7052,7 @@
   {
     "id": "registry_go_route_0603eb22",
     "file": "crates/sluis-core/src/registry/go.rs",
-    "line": 136,
+    "line": 137,
     "decision": "match kind {\n        \"info\" => Some(Route::Info(module, version)),\n        \"mod\" => Some(Route::Mod(module, version)),\n        \"zip\" => Some(Route::Zip(module, version)),\n        _ => None,\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -6912,7 +7062,7 @@
   {
     "id": "registry_go_upstream_path_010585be",
     "file": "crates/sluis-core/src/registry/go.rs",
-    "line": 148,
+    "line": 149,
     "decision": "match route {\n        Route::List(module) => format!(\"/{}/@v/list\", escape(module)),\n        Route::Latest(module) => format!(\"/{}/@latest\", escape(module)),\n        Route::Info(module, version) => {\n            format!(\"/{}/@v/{}.info\", escape(module), escape(version))\n        }\n        Route::Mod(module, version) => format!(\"/{}/@v/{}.mod\", escape(module), escape(version)),\n        Route::Zip(module, version) => format!(\"/{}/@v/{}.zip\", escape(module), escape(version)),\n        Route::Sumdb(route) => sumdb::origin_path(route),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -6922,7 +7072,7 @@
   {
     "id": "registry_go_module_name_cb68b76a",
     "file": "crates/sluis-core/src/registry/go.rs",
-    "line": 163,
+    "line": 164,
     "decision": "match route(rest)? {\n        Route::List(module)\n        | Route::Latest(module)\n        | Route::Info(module, _)\n        | Route::Mod(module, _)\n        | Route::Zip(module, _) => Some(module),\n        Route::Sumdb(_) => None,\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -6932,11 +7082,51 @@
   {
     "id": "registry_go_artifact_target_1d0442eb",
     "file": "crates/sluis-core/src/registry/go.rs",
-    "line": 178,
+    "line": 179,
     "decision": "match route(rest)? {\n        Route::Mod(module, version) => Some((module, format!(\"{version}.mod\"))),\n        Route::Zip(module, version) => Some((module, format!(\"{version}.zip\"))),\n        Route::List(_) | Route::Latest(_) | Route::Info(_, _) | Route::Sumdb(_) => None,\n    }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "registry_go_augment_list_b4866663",
+    "file": "crates/sluis-core/src/registry/go.rs",
+    "line": 239,
+    "decision": "match published(version) {\n            Some(at) => out.push_str(&format!(\"{version} {at}\\n\")),\n            None => out.push_str(&format!(\"{version}\\n\")),\n        }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "registry_go_filter_list_dce17f5a",
+    "file": "crates/sluis-core/src/registry/go.rs",
+    "line": 268,
+    "decision": "!held.iter().any(|h| h == version)",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "registry_go_latest_of_6d9defe0",
+    "file": "crates/sluis-core/src/registry/go.rs",
+    "line": 288,
+    "decision": "match &best {\n            None => true,\n            Some((best_release, best_version, _)) => {\n                (release, &parsed) > (*best_release, best_version)\n            }\n        }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "registry_go_latest_of_c6836d5c",
+    "file": "crates/sluis-core/src/registry/go.rs",
+    "line": 294,
+    "decision": "better",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
     "wildcard_risk": false
   },
   {
@@ -6954,6 +7144,126 @@
     "file": "crates/sluis-core/src/registry/go/h1.rs",
     "line": 42,
     "decision": "unpacked > MAX_UNPACKED",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "registry_go_index_open_7317b97b",
+    "file": "crates/sluis-core/src/registry/go/index.rs",
+    "line": 103,
+    "decision": "let Some(bytes) = file.and_then(read_all)",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "registry_go_index_open_e0c2dd70",
+    "file": "crates/sluis-core/src/registry/go/index.rs",
+    "line": 108,
+    "decision": "match key {\n                    CURSOR => state.cursor = at,\n                    COVERED => state.covered_since = (at != i64::MAX).then_some(at),\n                    key => {\n                        state.times.insert(key, at);\n                    }\n                }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "registry_go_index_published_0a443786",
+    "file": "crates/sluis-core/src/registry/go/index.rs",
+    "line": 129,
+    "decision": "match (state.times.get(&key(module, version)), state.covered_since) {\n            (Some(at), _) => Published::At(*at),\n            (None, Some(since)) => Published::Before(since),\n            (None, None) => Published::Unknown,\n        }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "registry_go_index_next_since_97b2639b",
+    "file": "crates/sluis-core/src/registry/go/index.rs",
+    "line": 141,
+    "decision": "self.covered_since().is_some_and(|since| since > start)",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "registry_go_index_absorb_8cb40f58",
+    "file": "crates/sluis-core/src/registry/go/index.rs",
+    "line": 165,
+    "decision": "state.times.insert(k, entry.at).is_none()",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "registry_go_index_prune_a8c409fd",
+    "file": "crates/sluis-core/src/registry/go/index.rs",
+    "line": 196,
+    "decision": "match crate::fsutil::write_atomic(file, &bytes) {\n            Ok(()) | Err(_) => {}\n        }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "registry_go_index_mark_covered_b5653a79",
+    "file": "crates/sluis-core/src/registry/go/index.rs",
+    "line": 207,
+    "decision": "state.covered_since.is_none_or(|c| c > since)",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "registry_go_index_forget_coverage_6ed753e5",
+    "file": "crates/sluis-core/src/registry/go/index.rs",
+    "line": 217,
+    "decision": "let Ok(mut state) = self.state.lock()",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "registry_go_index_append_8ccd4cb0",
+    "file": "crates/sluis-core/src/registry/go/index.rs",
+    "line": 235,
+    "decision": "let Some(parent) = file.parent()",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "registry_go_index_append_f7d5a9c5",
+    "file": "crates/sluis-core/src/registry/go/index.rs",
+    "line": 236,
+    "decision": "std::fs::create_dir_all(parent).is_err()",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "registry_go_index_append_39033dca",
+    "file": "crates/sluis-core/src/registry/go/index.rs",
+    "line": 242,
+    "decision": "let Ok(mut opened) = opened",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "registry_go_index_append_ab8214a0",
+    "file": "crates/sluis-core/src/registry/go/index.rs",
+    "line": 243,
+    "decision": "opened.write_all(&bytes).is_err()",
     "conditions": 1,
     "vectors_required": 2,
     "compiler_void": false,
@@ -10012,7 +10322,7 @@
   {
     "id": "upstream_parse_04033656",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 97,
+    "line": 103,
     "decision": "let Some(rest) = url.strip_prefix(\"https://\")",
     "conditions": 1,
     "vectors_required": 2,
@@ -10022,7 +10332,7 @@
   {
     "id": "upstream_parse_8c602229",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 99,
+    "line": 105,
     "decision": "let Some(rest) = url.strip_prefix(\"http://\")",
     "conditions": 1,
     "vectors_required": 2,
@@ -10032,7 +10342,7 @@
   {
     "id": "upstream_parse_ec753646",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 105,
+    "line": 111,
     "decision": "rest.is_empty() || rest.contains('/')",
     "conditions": 2,
     "vectors_required": 3,
@@ -10042,7 +10352,7 @@
   {
     "id": "upstream_parse_924e3bac",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 110,
+    "line": 116,
     "decision": "let Some(bracketed) = rest.strip_prefix('[')",
     "conditions": 1,
     "vectors_required": 2,
@@ -10052,7 +10362,7 @@
   {
     "id": "upstream_parse_fbb96be9",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 114,
+    "line": 120,
     "decision": "match after.strip_prefix(':') {\n                Some(port) => port\n                    .parse::<u16>()\n                    .map_err(|_| format!(\"invalid port in origin: {url}\"))?,\n                None if after.is_empty() => default_port,\n                None => return Err(format!(\"invalid origin: {url}\")),\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -10062,7 +10372,7 @@
   {
     "id": "upstream_parse_c5c183cd",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 118,
+    "line": 124,
     "decision": "after.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -10072,7 +10382,7 @@
   {
     "id": "upstream_parse_d84b62bb",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 123,
+    "line": 129,
     "decision": "match rest.rsplit_once(':') {\n                Some((host, port)) => (\n                    host,\n                    port.parse::<u16>()\n                        .map_err(|_| format!(\"invalid port in origin: {url}\"))?,\n                ),\n                None => (rest, default_port),\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -10082,7 +10392,7 @@
   {
     "id": "upstream_parse_bde4869f",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 132,
+    "line": 138,
     "decision": "host.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -10092,7 +10402,7 @@
   {
     "id": "upstream_default_for_b933ddfc",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 145,
+    "line": 151,
     "decision": "match registry {\n            Registry::Cargo => \"index.crates.io\",\n            Registry::Npm => \"registry.npmjs.org\",\n            Registry::Pypi => pypi::INDEX_HOST,\n            Registry::Go => go::PROXY_HOST,\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -10102,7 +10412,7 @@
   {
     "id": "upstream_url_c7fa036c",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 161,
+    "line": 167,
     "decision": "self.tls",
     "conditions": 1,
     "vectors_required": 2,
@@ -10112,7 +10422,7 @@
   {
     "id": "upstream_url_4160573d",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 162,
+    "line": 168,
     "decision": "self.host.contains(':')",
     "conditions": 1,
     "vectors_required": 2,
@@ -10122,7 +10432,7 @@
   {
     "id": "upstream_cargo_download_origin_d0871247",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 352,
+    "line": 377,
     "decision": "origin == Origin::default_for(Registry::Cargo)",
     "conditions": 1,
     "vectors_required": 2,
@@ -10132,7 +10442,7 @@
   {
     "id": "upstream_pypi_files_origin_6afe273f",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 369,
+    "line": 394,
     "decision": "origin == Origin::default_for(Registry::Pypi)",
     "conditions": 1,
     "vectors_required": 2,
@@ -10142,7 +10452,7 @@
   {
     "id": "upstream_handle_f1d9de42",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 383,
+    "line": 408,
     "decision": "let Err(refusal) =\n            require_get(&request).and_then(|()| check_version_as(&request, self.protocol))",
     "conditions": 1,
     "vectors_required": 2,
@@ -10152,7 +10462,7 @@
   {
     "id": "upstream_handle_371d0469",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 393,
+    "line": 418,
     "decision": "match self.internal_origin(registry, rest) {\n            Ok(internal) => internal,\n            Err(refusal) => return refusal,\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -10160,10 +10470,10 @@
     "wildcard_risk": false
   },
   {
-    "id": "upstream_handle_8b14cd8e",
+    "id": "upstream_handle_5b833a14",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 398,
-    "decision": "match registry {\n            Registry::Cargo => match cargo::route(rest) {\n                Some(cargo::Route::Index(path)) => {\n                    self.fetch_from(registry, Kind::Metadata, &metadata_origin, &path, &request)\n                }\n                Some(cargo::Route::Download(path)) => self.fetch_from(\n                    registry,\n                    Kind::Artifact,\n                    &internal.unwrap_or_else(|| self.cargo_download_origin()),\n                    &path,\n                    &request,\n                ),\n                // `config.json` is answered by the downstream layer, which\n                // knows its own address; it never reaches layer 1.\n                Some(cargo::Route::Config) | None => {\n                    Refusal::not_found(\"sluis upstream: not a cargo path\\n\".to_string())\n                        .into_response_for(Some(registry))\n                }\n            },\n            Registry::Npm => match npm::route(rest) {\n                Some(npm::Route::Packument(path)) => {\n                    self.fetch_from(registry, Kind::Metadata, &metadata_origin, &path, &request)\n                }\n                Some(npm::Route::Tarball(path)) => {\n                    self.fetch_from(registry, Kind::Artifact, &metadata_origin, &path, &request)\n                }\n                None => Refusal::not_found(\"sluis upstream: not an npm path\\n\".to_string())\n                    .into_response_for(Some(registry)),\n            },\n            Registry::Pypi => match pypi::route(rest) {\n                // Always the JSON page, whatever the client asked for: it is\n                // the only one sluis parses and rewrites, and one\n                // representation keeps one mirror copy (spike 004, finding 2).\n                Some(pypi::Route::Page(path)) => self.fetch_from(\n                    registry,\n                    Kind::Metadata,\n                    &metadata_origin,\n                    &path,\n                    &asking_for(request, pypi::PAGE_TYPE),\n                ),\n                Some(pypi::Route::File(path)) => self.fetch_from(\n                    registry,\n                    Kind::Artifact,\n                    &internal.unwrap_or_else(|| self.pypi_files_origin()),\n                    &path,\n                    &request,\n                ),\n                // An index that serves its own files: an internal one, or a\n                // pypi origin that is not pypi.org. pypi.org's files are on\n                // files.pythonhosted.org, never at a path a page chose.\n                Some(pypi::Route::OriginFile(path)) => {\n                    let own = internal.or_else(|| {\n                        let origin = self.origin(Registry::Pypi);\n                        (origin != Origin::default_for(Registry::Pypi)).then_some(origin)\n                    });\n                    match own {\n                        Some(origin) => {\n                            self.fetch_from(registry, Kind::Artifact, &origin, &path, &request)\n                        }\n                        None => Refusal::not_found(\n                            \"sluis upstream: pypi.org's files are not served from a path of its own\\n\"\n                                .to_string(),\n                        )\n                        .into_response_for(Some(registry)),\n                    }\n                }\n                None => Refusal::not_found(\"sluis upstream: not a PyPI path\\n\".to_string())\n                    .into_response_for(Some(registry)),\n            },\n            Registry::Go => match go::route(rest) {\n                Some(go::Route::Sumdb(route)) => self.sumdb(&request, &route),\n                Some(route) => {\n                    // The `.mod` and `.zip` are the verified artifacts; the\n                    // rest is metadata. The upstream path is rebuilt in its\n                    // canonical form from the parsed parts.\n                    let kind = match route {\n                        go::Route::Mod(_, _) | go::Route::Zip(_, _) => Kind::Artifact,\n                        go::Route::List(_)\n                        | go::Route::Latest(_)\n                        | go::Route::Info(_, _)\n                        | go::Route::Sumdb(_) => Kind::Metadata,\n                    };\n                    self.fetch_from(\n                        registry,\n                        kind,\n                        &metadata_origin,\n                        &go::upstream_path(&route),\n                        &request,\n                    )\n                }\n                None => Refusal::not_found(\"sluis upstream: not a Go path\\n\".to_string())\n                    .into_response_for(Some(registry)),\n            },\n        }",
+    "line": 423,
+    "decision": "match registry {\n            Registry::Cargo => match cargo::route(rest) {\n                Some(cargo::Route::Index(path)) => {\n                    self.fetch_from(registry, Kind::Metadata, &metadata_origin, &path, &request)\n                }\n                Some(cargo::Route::Download(path)) => self.fetch_from(\n                    registry,\n                    Kind::Artifact,\n                    &internal.unwrap_or_else(|| self.cargo_download_origin()),\n                    &path,\n                    &request,\n                ),\n                // `config.json` is answered by the downstream layer, which\n                // knows its own address; it never reaches layer 1.\n                Some(cargo::Route::Config) | None => {\n                    Refusal::not_found(\"sluis upstream: not a cargo path\\n\".to_string())\n                        .into_response_for(Some(registry))\n                }\n            },\n            Registry::Npm => match npm::route(rest) {\n                Some(npm::Route::Packument(path)) => {\n                    self.fetch_from(registry, Kind::Metadata, &metadata_origin, &path, &request)\n                }\n                Some(npm::Route::Tarball(path)) => {\n                    self.fetch_from(registry, Kind::Artifact, &metadata_origin, &path, &request)\n                }\n                None => Refusal::not_found(\"sluis upstream: not an npm path\\n\".to_string())\n                    .into_response_for(Some(registry)),\n            },\n            Registry::Pypi => match pypi::route(rest) {\n                // Always the JSON page, whatever the client asked for: it is\n                // the only one sluis parses and rewrites, and one\n                // representation keeps one mirror copy (spike 004, finding 2).\n                Some(pypi::Route::Page(path)) => self.fetch_from(\n                    registry,\n                    Kind::Metadata,\n                    &metadata_origin,\n                    &path,\n                    &asking_for(request, pypi::PAGE_TYPE),\n                ),\n                Some(pypi::Route::File(path)) => self.fetch_from(\n                    registry,\n                    Kind::Artifact,\n                    &internal.unwrap_or_else(|| self.pypi_files_origin()),\n                    &path,\n                    &request,\n                ),\n                // An index that serves its own files: an internal one, or a\n                // pypi origin that is not pypi.org. pypi.org's files are on\n                // files.pythonhosted.org, never at a path a page chose.\n                Some(pypi::Route::OriginFile(path)) => {\n                    let own = internal.or_else(|| {\n                        let origin = self.origin(Registry::Pypi);\n                        (origin != Origin::default_for(Registry::Pypi)).then_some(origin)\n                    });\n                    match own {\n                        Some(origin) => {\n                            self.fetch_from(registry, Kind::Artifact, &origin, &path, &request)\n                        }\n                        None => Refusal::not_found(\n                            \"sluis upstream: pypi.org's files are not served from a path of its own\\n\"\n                                .to_string(),\n                        )\n                        .into_response_for(Some(registry)),\n                    }\n                }\n                None => Refusal::not_found(\"sluis upstream: not a PyPI path\\n\".to_string())\n                    .into_response_for(Some(registry)),\n            },\n            Registry::Go => match go::route(rest) {\n                Some(go::Route::Sumdb(route)) => self.sumdb(&request, &route),\n                Some(route) => {\n                    // The `.mod` and `.zip` are the verified artifacts; the\n                    // rest is metadata. The upstream path is rebuilt in its\n                    // canonical form from the parsed parts.\n                    let kind = match route {\n                        go::Route::Mod(_, _) | go::Route::Zip(_, _) => Kind::Artifact,\n                        go::Route::List(_)\n                        | go::Route::Latest(_)\n                        | go::Route::Info(_, _)\n                        | go::Route::Sumdb(_) => Kind::Metadata,\n                    };\n                    let response = self.fetch_from(\n                        registry,\n                        kind,\n                        &metadata_origin,\n                        &go::upstream_path(&route),\n                        &request,\n                    );\n                    match (kind, response.status) {\n                        (Kind::Metadata, 200) => self.go_stamped(&route, response),\n                        _ => response,\n                    }\n                }\n                None => Refusal::not_found(\"sluis upstream: not a Go path\\n\".to_string())\n                    .into_response_for(Some(registry)),\n            },\n        }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
@@ -10172,7 +10482,7 @@
   {
     "id": "upstream_handle_291e4420",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 399,
+    "line": 424,
     "decision": "match cargo::route(rest) {\n                Some(cargo::Route::Index(path)) => {\n                    self.fetch_from(registry, Kind::Metadata, &metadata_origin, &path, &request)\n                }\n                Some(cargo::Route::Download(path)) => self.fetch_from(\n                    registry,\n                    Kind::Artifact,\n                    &internal.unwrap_or_else(|| self.cargo_download_origin()),\n                    &path,\n                    &request,\n                ),\n                // `config.json` is answered by the downstream layer, which\n                // knows its own address; it never reaches layer 1.\n                Some(cargo::Route::Config) | None => {\n                    Refusal::not_found(\"sluis upstream: not a cargo path\\n\".to_string())\n                        .into_response_for(Some(registry))\n                }\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -10182,7 +10492,7 @@
   {
     "id": "upstream_handle_8dff14d4",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 417,
+    "line": 442,
     "decision": "match npm::route(rest) {\n                Some(npm::Route::Packument(path)) => {\n                    self.fetch_from(registry, Kind::Metadata, &metadata_origin, &path, &request)\n                }\n                Some(npm::Route::Tarball(path)) => {\n                    self.fetch_from(registry, Kind::Artifact, &metadata_origin, &path, &request)\n                }\n                None => Refusal::not_found(\"sluis upstream: not an npm path\\n\".to_string())\n                    .into_response_for(Some(registry)),\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -10192,7 +10502,7 @@
   {
     "id": "upstream_handle_bc56728a",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 427,
+    "line": 452,
     "decision": "match pypi::route(rest) {\n                // Always the JSON page, whatever the client asked for: it is\n                // the only one sluis parses and rewrites, and one\n                // representation keeps one mirror copy (spike 004, finding 2).\n                Some(pypi::Route::Page(path)) => self.fetch_from(\n                    registry,\n                    Kind::Metadata,\n                    &metadata_origin,\n                    &path,\n                    &asking_for(request, pypi::PAGE_TYPE),\n                ),\n                Some(pypi::Route::File(path)) => self.fetch_from(\n                    registry,\n                    Kind::Artifact,\n                    &internal.unwrap_or_else(|| self.pypi_files_origin()),\n                    &path,\n                    &request,\n                ),\n                // An index that serves its own files: an internal one, or a\n                // pypi origin that is not pypi.org. pypi.org's files are on\n                // files.pythonhosted.org, never at a path a page chose.\n                Some(pypi::Route::OriginFile(path)) => {\n                    let own = internal.or_else(|| {\n                        let origin = self.origin(Registry::Pypi);\n                        (origin != Origin::default_for(Registry::Pypi)).then_some(origin)\n                    });\n                    match own {\n                        Some(origin) => {\n                            self.fetch_from(registry, Kind::Artifact, &origin, &path, &request)\n                        }\n                        None => Refusal::not_found(\n                            \"sluis upstream: pypi.org's files are not served from a path of its own\\n\"\n                                .to_string(),\n                        )\n                        .into_response_for(Some(registry)),\n                    }\n                }\n                None => Refusal::not_found(\"sluis upstream: not a PyPI path\\n\".to_string())\n                    .into_response_for(Some(registry)),\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -10202,7 +10512,7 @@
   {
     "id": "upstream_handle_b203b933",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 453,
+    "line": 478,
     "decision": "match own {\n                        Some(origin) => {\n                            self.fetch_from(registry, Kind::Artifact, &origin, &path, &request)\n                        }\n                        None => Refusal::not_found(\n                            \"sluis upstream: pypi.org's files are not served from a path of its own\\n\"\n                                .to_string(),\n                        )\n                        .into_response_for(Some(registry)),\n                    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -10210,10 +10520,10 @@
     "wildcard_risk": false
   },
   {
-    "id": "upstream_handle_b17eb700",
+    "id": "upstream_handle_e2b78856",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 467,
-    "decision": "match go::route(rest) {\n                Some(go::Route::Sumdb(route)) => self.sumdb(&request, &route),\n                Some(route) => {\n                    // The `.mod` and `.zip` are the verified artifacts; the\n                    // rest is metadata. The upstream path is rebuilt in its\n                    // canonical form from the parsed parts.\n                    let kind = match route {\n                        go::Route::Mod(_, _) | go::Route::Zip(_, _) => Kind::Artifact,\n                        go::Route::List(_)\n                        | go::Route::Latest(_)\n                        | go::Route::Info(_, _)\n                        | go::Route::Sumdb(_) => Kind::Metadata,\n                    };\n                    self.fetch_from(\n                        registry,\n                        kind,\n                        &metadata_origin,\n                        &go::upstream_path(&route),\n                        &request,\n                    )\n                }\n                None => Refusal::not_found(\"sluis upstream: not a Go path\\n\".to_string())\n                    .into_response_for(Some(registry)),\n            }",
+    "line": 492,
+    "decision": "match go::route(rest) {\n                Some(go::Route::Sumdb(route)) => self.sumdb(&request, &route),\n                Some(route) => {\n                    // The `.mod` and `.zip` are the verified artifacts; the\n                    // rest is metadata. The upstream path is rebuilt in its\n                    // canonical form from the parsed parts.\n                    let kind = match route {\n                        go::Route::Mod(_, _) | go::Route::Zip(_, _) => Kind::Artifact,\n                        go::Route::List(_)\n                        | go::Route::Latest(_)\n                        | go::Route::Info(_, _)\n                        | go::Route::Sumdb(_) => Kind::Metadata,\n                    };\n                    let response = self.fetch_from(\n                        registry,\n                        kind,\n                        &metadata_origin,\n                        &go::upstream_path(&route),\n                        &request,\n                    );\n                    match (kind, response.status) {\n                        (Kind::Metadata, 200) => self.go_stamped(&route, response),\n                        _ => response,\n                    }\n                }\n                None => Refusal::not_found(\"sluis upstream: not a Go path\\n\".to_string())\n                    .into_response_for(Some(registry)),\n            }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
@@ -10222,7 +10532,7 @@
   {
     "id": "upstream_handle_250fd6c0",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 473,
+    "line": 498,
     "decision": "match route {\n                        go::Route::Mod(_, _) | go::Route::Zip(_, _) => Kind::Artifact,\n                        go::Route::List(_)\n                        | go::Route::Latest(_)\n                        | go::Route::Info(_, _)\n                        | go::Route::Sumdb(_) => Kind::Metadata,\n                    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -10230,9 +10540,79 @@
     "wildcard_risk": false
   },
   {
-    "id": "upstream_sumdb_origin_3a29ab49",
+    "id": "upstream_handle_a28fb51e",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 500,
+    "line": 512,
+    "decision": "match (kind, response.status) {\n                        (Kind::Metadata, 200) => self.go_stamped(&route, response),\n                        _ => response,\n                    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": true
+  },
+  {
+    "id": "upstream_follow_go_index_c8935d97",
+    "file": "crates/sluis-core/src/upstream.rs",
+    "line": 542,
+    "decision": "[self.go_index.is_none(), started].contains(&true)",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "upstream_follow_go_index_74843814",
+    "file": "crates/sluis-core/src/upstream.rs",
+    "line": 550,
+    "decision": "pruned.elapsed() > Duration::from_secs(6 * 3600)",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "upstream_prune_go_index_ed1adc8b",
+    "file": "crates/sluis-core/src/upstream.rs",
+    "line": 576,
+    "decision": "let (Some(index), Some(start)) = (&self.go_index, self.go_window_start())",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "upstream_read_go_index_486c717b",
+    "file": "crates/sluis-core/src/upstream.rs",
+    "line": 599,
+    "decision": "match (response.status, index::parse_page(&response.body)) {\n                (200, Some(entries)) => entries,\n                _ => return,\n            }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": true
+  },
+  {
+    "id": "upstream_read_go_index_fa4ab123",
+    "file": "crates/sluis-core/src/upstream.rs",
+    "line": 604,
+    "decision": "entries.len() < GO_INDEX_PAGE",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "upstream_read_go_index_b2820bf6",
+    "file": "crates/sluis-core/src/upstream.rs",
+    "line": 609,
+    "decision": "index.next_since(start) <= since",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "upstream_go_index_origin_3a29ab49",
+    "file": "crates/sluis-core/src/upstream.rs",
+    "line": 620,
     "decision": "origin == Origin::default_for(Registry::Go)",
     "conditions": 1,
     "vectors_required": 2,
@@ -10240,19 +10620,109 @@
     "wildcard_risk": false
   },
   {
-    "id": "upstream_sumdb_8a912850",
+    "id": "upstream_go_published_6d38cdd5",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 519,
-    "decision": "match route {\n            // The downstream layer answers this itself.\n            sumdb::Route::Supported => Refusal::not_found(\n                \"sluis upstream: the downstream layer answers `supported`\\n\".to_string(),\n            )\n            .into_response_for(Some(registry)),\n            sumdb::Route::Tile(_) => {\n                self.fetch_from(registry, Kind::Artifact, &origin, &path, request)\n            }\n            sumdb::Route::Lookup(module, version) => {\n                let response = self.fetch_from(registry, Kind::Metadata, &origin, &path, request);\n                if response.status != 200 {\n                    return response;\n                }\n                let tile_path = |tile: &sumdb::Tile| {\n                    format!(\"/{}{}\", Registry::Go.name(), sumdb::tile_request_path(tile))\n                };\n                let fetch = |tile: &sumdb::Tile| {\n                    let asked = RequestHead {\n                        path: tile_path(tile),\n                        ..request.clone()\n                    };\n                    let upstream = format!(\"/{}\", tile.path());\n                    let tile =\n                        self.fetch_from(registry, Kind::Artifact, &origin, &upstream, &asked);\n                    match tile.status {\n                        200 => Ok(tile.body),\n                        status => Err(format!(\"status {status}\")),\n                    }\n                };\n                match self\n                    .sumdb\n                    .verify_lookup(module, version, &response.body, fetch)\n                {\n                    Ok(_) => response,\n                    Err(why) => Refusal::new(\n                        Reason::Integrity,\n                        format!(\n                            \"sluis upstream: {module} {version}: {}; refused, nothing stored\\n\",\n                            why.describe()\n                        ),\n                    )\n                    .into_response_for(Some(registry)),\n                }\n            }\n        }",
+    "line": 640,
+    "decision": "match found {\n            Published::Before(_) => self.go_refresh_due(),\n            Published::At(_) | Published::Unknown => false,\n        }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
     "wildcard_risk": false
   },
   {
+    "id": "upstream_go_published_3e50adcd",
+    "file": "crates/sluis-core/src/upstream.rs",
+    "line": 644,
+    "decision": "due",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "upstream_go_published_71f2f3f0",
+    "file": "crates/sluis-core/src/upstream.rs",
+    "line": 648,
+    "decision": "match found {\n            Published::At(at) | Published::Before(at) => Some(at),\n            Published::Unknown => None,\n        }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "upstream_go_refresh_due_3e50adcd",
+    "file": "crates/sluis-core/src/upstream.rs",
+    "line": 662,
+    "decision": "due",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "upstream_go_stamped_3a48c9a2",
+    "file": "crates/sluis-core/src/upstream.rs",
+    "line": 675,
+    "decision": "match route {\n            go::Route::List(module) => {\n                let text = String::from_utf8_lossy(&response.body).into_owned();\n                response.body =\n                    go::augment_list(&text, |v| self.go_published(module, v)).into_bytes();\n            }\n            go::Route::Info(module, version) => {\n                self.go_stamp_header(&mut response, module, version);\n            }\n            go::Route::Latest(module) => {\n                let version = crate::json::parse(&response.body).ok().and_then(|v| {\n                    v.get(\"Version\")\n                        .and_then(|v| v.as_str().map(str::to_string))\n                });\n                if let Some(version) = version {\n                    self.go_stamp_header(&mut response, module, &version);\n                }\n            }\n            go::Route::Mod(_, _) | go::Route::Zip(_, _) | go::Route::Sumdb(_) => {}\n        }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "upstream_go_stamped_549f8057",
+    "file": "crates/sluis-core/src/upstream.rs",
+    "line": 689,
+    "decision": "let Some(version) = version",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "upstream_go_stamp_header_be8e1ab0",
+    "file": "crates/sluis-core/src/upstream.rs",
+    "line": 700,
+    "decision": "let Some(at) = self.go_published(module, version)",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "upstream_sumdb_origin_3a29ab49",
+    "file": "crates/sluis-core/src/upstream.rs",
+    "line": 713,
+    "decision": "origin == Origin::default_for(Registry::Go)",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "upstream_sumdb_89913967",
+    "file": "crates/sluis-core/src/upstream.rs",
+    "line": 740,
+    "decision": "match route {\n            // The downstream layer answers this itself.\n            sumdb::Route::Supported => Refusal::not_found(\n                \"sluis upstream: the downstream layer answers `supported`\\n\".to_string(),\n            )\n            .into_response_for(Some(registry)),\n            sumdb::Route::Tile(_) => {\n                self.fetch_from(registry, Kind::Artifact, &origin, &path, request)\n            }\n            // The public database is never asked about a module of an internal\n            // namespace: it would learn the name, and could answer for it.\n            sumdb::Route::Lookup(module, _) if self.is_internal(Registry::Go, module) => {\n                Refusal::not_found(format!(\n                    \"sluis upstream: {module} is in an internal namespace; sluis never asks the public checksum database about it\\n\"\n                ))\n                .into_response_for(Some(registry))\n            }\n            sumdb::Route::Lookup(module, version) => {\n                let response = self.fetch_from(registry, Kind::Metadata, &origin, &path, request);\n                if response.status != 200 {\n                    return response;\n                }\n                let tile_path = |tile: &sumdb::Tile| {\n                    format!(\"/{}{}\", Registry::Go.name(), sumdb::tile_request_path(tile))\n                };\n                let fetch = |tile: &sumdb::Tile| {\n                    let asked = RequestHead {\n                        path: tile_path(tile),\n                        ..request.clone()\n                    };\n                    let upstream = format!(\"/{}\", tile.path());\n                    let tile =\n                        self.fetch_from(registry, Kind::Artifact, &origin, &upstream, &asked);\n                    match tile.status {\n                        200 => Ok(tile.body),\n                        status => Err(format!(\"status {status}\")),\n                    }\n                };\n                match self\n                    .sumdb\n                    .verify_lookup(module, version, &response.body, fetch)\n                {\n                    Ok(_) => response,\n                    Err(why) => Refusal::new(\n                        Reason::Integrity,\n                        format!(\n                            \"sluis upstream: {module} {version}: {}; refused, nothing stored\\n\",\n                            why.describe()\n                        ),\n                    )\n                    .into_response_for(Some(registry)),\n                }\n            }\n        }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "upstream_sumdb_2d1a18f8",
+    "file": "crates/sluis-core/src/upstream.rs",
+    "line": 751,
+    "decision": "self.is_internal(Registry::Go, module)",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
     "id": "upstream_sumdb_db3aba79",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 530,
+    "line": 759,
     "decision": "response.status != 200",
     "conditions": 1,
     "vectors_required": 2,
@@ -10262,7 +10732,7 @@
   {
     "id": "upstream_sumdb_cfb5be94",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 544,
+    "line": 773,
     "decision": "match tile.status {\n                        200 => Ok(tile.body),\n                        status => Err(format!(\"status {status}\")),\n                    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -10272,7 +10742,7 @@
   {
     "id": "upstream_sumdb_2ba46db7",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 549,
+    "line": 778,
     "decision": "match self\n                    .sumdb\n                    .verify_lookup(module, version, &response.body, fetch)\n                {\n                    Ok(_) => response,\n                    Err(why) => Refusal::new(\n                        Reason::Integrity,\n                        format!(\n                            \"sluis upstream: {module} {version}: {}; refused, nothing stored\\n\",\n                            why.describe()\n                        ),\n                    )\n                    .into_response_for(Some(registry)),\n                }",
     "conditions": 0,
     "vectors_required": 0,
@@ -10282,7 +10752,7 @@
   {
     "id": "upstream_fetch_from_cd17dde0",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 579,
+    "line": 808,
     "decision": "match self.fetch_raw(registry, origin, path, &registry_headers(request), false) {\n                Ok(response) => self.pass_on(response),\n                Err(refusal) => refusal,\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -10292,7 +10762,7 @@
   {
     "id": "upstream_fetch_from_8b5123b7",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 584,
+    "line": 813,
     "decision": "match kind {\n            Kind::Artifact => self.artifact(mirror, registry, origin, path, request),\n            Kind::Metadata => self.metadata(mirror, registry, origin, path, request),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -10302,7 +10772,7 @@
   {
     "id": "upstream_artifact_19c679be",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 607,
+    "line": 836,
     "decision": "let Some(entry) = mirror\n            .get(Kind::Artifact, registry, key)\n            .ok()\n            .flatten()\n            .filter(|e| self.may_stand_in(e, registry, origin))",
     "conditions": 1,
     "vectors_required": 2,
@@ -10312,7 +10782,7 @@
   {
     "id": "upstream_artifact_11c838c5",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 616,
+    "line": 845,
     "decision": "match self.fetch_raw(registry, origin, path, &registry_headers(request), false) {\n                Ok(response) => response,\n                Err(refusal) => return refusal,\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -10322,7 +10792,7 @@
   {
     "id": "upstream_artifact_db3aba79",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 620,
+    "line": 849,
     "decision": "response.status != 200",
     "conditions": 1,
     "vectors_required": 2,
@@ -10332,7 +10802,7 @@
   {
     "id": "upstream_artifact_e8fe82d4",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 624,
+    "line": 853,
     "decision": "match mirror.put(Kind::Artifact, registry, key, &entry) {\n            Ok(_) => self.answer_from_mirror(entry, \"miss\"),\n            // The bytes are good even if the disk isn't: serve them.\n            Err(_) => self.pass_on(response),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -10342,7 +10812,7 @@
   {
     "id": "upstream_metadata_63d43624",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 657,
+    "line": 886,
     "decision": "let (None, true) = (&kept, public)",
     "conditions": 1,
     "vectors_required": 2,
@@ -10352,7 +10822,7 @@
   {
     "id": "upstream_metadata_24ede603",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 658,
+    "line": 887,
     "decision": "self.recently_not_found(&key)",
     "conditions": 1,
     "vectors_required": 2,
@@ -10362,7 +10832,7 @@
   {
     "id": "upstream_metadata_2705dee6",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 670,
+    "line": 899,
     "decision": "let (Some(entry), true) = (&kept, self.is_current(&key))",
     "conditions": 1,
     "vectors_required": 2,
@@ -10372,7 +10842,7 @@
   {
     "id": "upstream_metadata_585aae69",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 673,
+    "line": 902,
     "decision": "!conditional",
     "conditions": 1,
     "vectors_required": 2,
@@ -10382,7 +10852,7 @@
   {
     "id": "upstream_metadata_ff57a235",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 674,
+    "line": 903,
     "decision": "let Some(entry) = &kept",
     "conditions": 1,
     "vectors_required": 2,
@@ -10392,7 +10862,7 @@
   {
     "id": "upstream_metadata_274ce424",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 675,
+    "line": 904,
     "decision": "let Some(etag) = &entry.etag",
     "conditions": 1,
     "vectors_required": 2,
@@ -10402,7 +10872,7 @@
   {
     "id": "upstream_metadata_edc5cf6c",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 677,
+    "line": 906,
     "decision": "let Some(modified) = &entry.last_modified",
     "conditions": 1,
     "vectors_required": 2,
@@ -10412,7 +10882,7 @@
   {
     "id": "upstream_metadata_669c7375",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 686,
+    "line": 915,
     "decision": "match self.fetch_raw(registry, origin, path, &headers, true) {\n            Ok(response) if response.status == 200 => {\n                let entry = entry_of(&response, format!(\"{}{path}\", origin.url()));\n                match mirror.put(Kind::Metadata, registry, &key, &entry) {\n                    Ok(_) => {\n                        self.confirm(&key);\n                        self.answer_from_mirror(entry, \"miss\")\n                    }\n                    Err(_) => self.pass_on(response),\n                }\n            }\n            Ok(response) if response.status == 304 => {\n                // The origin says the copy is still current: that counts as a\n                // confirmation, and starts the freshness clock again.\n                self.confirm(&key);\n                match (conditional, kept) {\n                    // The caller's own conditional: it has the current copy.\n                    (true, _) => self.pass_on(response),\n                    (false, Some(entry)) => self.answer_from_mirror(entry, \"revalidated\"),\n                    // A 304 nobody asked for.\n                    (false, None) => self.pass_on(response),\n                }\n            }\n            Ok(response) if matches!(response.status, 404 | 410) => match kept {\n                Some(entry) => {\n                    let news = mirror\n                        .note_removed(Kind::Metadata, registry, &key, response.status)\n                        .unwrap_or(false);\n                    let mut answer = self.answer_from_mirror(entry, \"removed\");\n                    answer\n                        .headers\n                        .push((REMOVED_HEADER.to_string(), response.status.to_string()));\n                    if news {\n                        answer\n                            .headers\n                            .push((REMOVED_NEW_HEADER.to_string(), path.to_string()));\n                    }\n                    answer\n                }\n                None => {\n                    // Only a public registry's answer is believed for a while:\n                    // an internal one's \"not yet\" may change any moment.\n                    if public {\n                        self.note_not_found(&key);\n                    }\n                    self.pass_on(response)\n                }\n            },\n            Ok(response) => self.pass_on(response),\n            Err(refusal) => match kept {\n                Some(entry) => self.answer_from_mirror(entry, \"stale\"),\n                None => refusal,\n            },\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -10422,7 +10892,7 @@
   {
     "id": "upstream_metadata_ca509812",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 687,
+    "line": 916,
     "decision": "response.status == 200",
     "conditions": 1,
     "vectors_required": 2,
@@ -10432,7 +10902,7 @@
   {
     "id": "upstream_metadata_c20658f1",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 697,
+    "line": 926,
     "decision": "response.status == 304",
     "conditions": 1,
     "vectors_required": 2,
@@ -10442,7 +10912,7 @@
   {
     "id": "upstream_metadata_164604f7",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 709,
+    "line": 938,
     "decision": "matches!(response.status, 404 | 410)",
     "conditions": 1,
     "vectors_required": 2,
@@ -10452,7 +10922,7 @@
   {
     "id": "upstream_metadata_cb762b6d",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 689,
+    "line": 918,
     "decision": "match mirror.put(Kind::Metadata, registry, &key, &entry) {\n                    Ok(_) => {\n                        self.confirm(&key);\n                        self.answer_from_mirror(entry, \"miss\")\n                    }\n                    Err(_) => self.pass_on(response),\n                }",
     "conditions": 0,
     "vectors_required": 0,
@@ -10462,7 +10932,7 @@
   {
     "id": "upstream_metadata_bd941585",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 701,
+    "line": 930,
     "decision": "match (conditional, kept) {\n                    // The caller's own conditional: it has the current copy.\n                    (true, _) => self.pass_on(response),\n                    (false, Some(entry)) => self.answer_from_mirror(entry, \"revalidated\"),\n                    // A 304 nobody asked for.\n                    (false, None) => self.pass_on(response),\n                }",
     "conditions": 0,
     "vectors_required": 0,
@@ -10472,7 +10942,7 @@
   {
     "id": "upstream_metadata_4780bcdc",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 709,
+    "line": 938,
     "decision": "match kept {\n                Some(entry) => {\n                    let news = mirror\n                        .note_removed(Kind::Metadata, registry, &key, response.status)\n                        .unwrap_or(false);\n                    let mut answer = self.answer_from_mirror(entry, \"removed\");\n                    answer\n                        .headers\n                        .push((REMOVED_HEADER.to_string(), response.status.to_string()));\n                    if news {\n                        answer\n                            .headers\n                            .push((REMOVED_NEW_HEADER.to_string(), path.to_string()));\n                    }\n                    answer\n                }\n                None => {\n                    // Only a public registry's answer is believed for a while:\n                    // an internal one's \"not yet\" may change any moment.\n                    if public {\n                        self.note_not_found(&key);\n                    }\n                    self.pass_on(response)\n                }\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -10482,7 +10952,7 @@
   {
     "id": "upstream_metadata_45733e9c",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 718,
+    "line": 947,
     "decision": "news",
     "conditions": 1,
     "vectors_required": 2,
@@ -10492,7 +10962,7 @@
   {
     "id": "upstream_metadata_02b87a05",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 728,
+    "line": 957,
     "decision": "public",
     "conditions": 1,
     "vectors_required": 2,
@@ -10502,7 +10972,7 @@
   {
     "id": "upstream_metadata_7c549c5f",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 735,
+    "line": 964,
     "decision": "match kept {\n                Some(entry) => self.answer_from_mirror(entry, \"stale\"),\n                None => refusal,\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -10512,7 +10982,7 @@
   {
     "id": "upstream_answer_current_740d9faf",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 772,
+    "line": 1001,
     "decision": "match (offered, &entry.etag) {\n            (Some(offered), Some(etag)) => offered.split(',').any(|o| o.trim() == etag),\n            _ => false,\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -10522,7 +10992,7 @@
   {
     "id": "upstream_answer_current_b6e8b143",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 776,
+    "line": 1005,
     "decision": "same",
     "conditions": 1,
     "vectors_required": 2,
@@ -10532,7 +11002,7 @@
   {
     "id": "upstream_answer_from_mirror_4cb1e1af",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 800,
+    "line": 1029,
     "decision": "let Some(value) = value",
     "conditions": 1,
     "vectors_required": 2,
@@ -10542,7 +11012,7 @@
   {
     "id": "upstream_answer_from_mirror_f7585ff0",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 804,
+    "line": 1033,
     "decision": "let Some(url) = &entry.upstream_url",
     "conditions": 1,
     "vectors_required": 2,
@@ -10552,7 +11022,7 @@
   {
     "id": "upstream_fetch_raw_b3fab501",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 838,
+    "line": 1067,
     "decision": "let Some(refusal) = self.cut_off(registry, origin)",
     "conditions": 1,
     "vectors_required": 2,
@@ -10562,7 +11032,7 @@
   {
     "id": "upstream_fetch_raw_924fa3ef",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 841,
+    "line": 1070,
     "decision": "let Some(wait) = self.down_for_another(origin)",
     "conditions": 1,
     "vectors_required": 2,
@@ -10572,7 +11042,7 @@
   {
     "id": "upstream_fetch_raw_a4ae7021",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 860,
+    "line": 1089,
     "decision": "match result {\n            Ok(response) if response.status >= 500 => Err(Refusal::upstream_error(\n                \"sluis upstream\",\n                &format!(\"the {} registry\", registry.name()),\n                &origin.url(),\n                response.status,\n                &response.reason,\n            )\n            .into_response_for(Some(registry))),\n            Ok(response) if gzip => self.decoded(registry, origin, response),\n            Ok(response) => Ok(response),\n            Err(e) => Err(Refusal::unreachable(\n                \"sluis upstream\",\n                &format!(\"the {} registry\", registry.name()),\n                &origin.url(),\n                &e,\n            )\n            .into_response_for(Some(registry))),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -10582,7 +11052,7 @@
   {
     "id": "upstream_fetch_raw_cad72daa",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 861,
+    "line": 1090,
     "decision": "response.status >= 500",
     "conditions": 1,
     "vectors_required": 2,
@@ -10592,7 +11062,7 @@
   {
     "id": "upstream_fetch_raw_556efa27",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 869,
+    "line": 1098,
     "decision": "gzip",
     "conditions": 1,
     "vectors_required": 2,
@@ -10602,7 +11072,7 @@
   {
     "id": "upstream_note_health_5c9cc1ff",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 899,
+    "line": 1128,
     "decision": "match result {\n            Ok(response) => (response.status >= 500, false),\n            Err(FetchError::Timeout | FetchError::Connect(_)) => (true, true),\n            Err(_) => (true, false),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -10612,7 +11082,7 @@
   {
     "id": "upstream_note_health_75cc6eab",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 904,
+    "line": 1133,
     "decision": "!failed",
     "conditions": 1,
     "vectors_required": 2,
@@ -10622,7 +11092,7 @@
   {
     "id": "upstream_note_health_20a404cf",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 909,
+    "line": 1138,
     "decision": "[at_once, entry.failures >= FAILURES_UNTIL_DOWN].contains(&true)",
     "conditions": 1,
     "vectors_required": 2,
@@ -10632,7 +11102,7 @@
   {
     "id": "upstream_log_fetch_20277b47",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 934,
+    "line": 1163,
     "decision": "match result {\n            Ok(response) => {\n                fields.push((\n                    \"status\".to_string(),\n                    Value::Number(f64::from(response.status)),\n                ));\n                fields.push((\n                    \"bytes\".to_string(),\n                    Value::Number(response.body.len() as f64),\n                ));\n                if response.status == 200 {\n                    fields.push((\n                        \"sha256\".to_string(),\n                        text(Sha256::of(&response.body).hex().to_string()),\n                    ));\n                }\n            }\n            Err(e) => fields.push((\"error\".to_string(), text(format!(\"{e:?}\")))),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -10642,7 +11112,7 @@
   {
     "id": "upstream_log_fetch_ca509812",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 944,
+    "line": 1173,
     "decision": "response.status == 200",
     "conditions": 1,
     "vectors_required": 2,
@@ -10652,7 +11122,7 @@
   {
     "id": "upstream_log_fetch_62dc134a",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 957,
+    "line": 1186,
     "decision": "match log.append(fields) {\n            Ok(()) | Err(_) => {}\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -10662,7 +11132,7 @@
   {
     "id": "upstream_decoded_7a5cdb51",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 986,
+    "line": 1215,
     "decision": "match coding.as_deref() {\n            None | Some(\"\" | \"identity\") => Ok(response),\n            Some(\"gzip\" | \"x-gzip\") => match gunzip(&response.body, self.limits.max_body_bytes) {\n                Ok(body) => {\n                    let headers = response\n                        .headers\n                        .into_iter()\n                        .filter(|(k, _)| !k.eq_ignore_ascii_case(\"content-encoding\"))\n                        .collect();\n                    Ok(Response {\n                        headers,\n                        body,\n                        ..response\n                    })\n                }\n                Err(InflateError::TooLarge) => {\n                    refuse(\"it sent a compressed document that expands past the size limit\")\n                }\n                Err(_) => refuse(\"it sent a compressed document that is not valid gzip\"),\n            },\n            Some(_) => refuse(\"it answered in a content coding nobody asked for\"),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -10672,7 +11142,7 @@
   {
     "id": "upstream_decoded_f98ce92e",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 988,
+    "line": 1217,
     "decision": "match gunzip(&response.body, self.limits.max_body_bytes) {\n                Ok(body) => {\n                    let headers = response\n                        .headers\n                        .into_iter()\n                        .filter(|(k, _)| !k.eq_ignore_ascii_case(\"content-encoding\"))\n                        .collect();\n                    Ok(Response {\n                        headers,\n                        body,\n                        ..response\n                    })\n                }\n                Err(InflateError::TooLarge) => {\n                    refuse(\"it sent a compressed document that expands past the size limit\")\n                }\n                Err(_) => refuse(\"it sent a compressed document that is not valid gzip\"),\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -10682,7 +11152,7 @@
   {
     "id": "upstream_cut_off_b413abdb",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 1034,
+    "line": 1263,
     "decision": "match registry {\n                Registry::Cargo => self.cargo_download_origin(),\n                Registry::Npm => self.origin(registry),\n                Registry::Pypi => self.pypi_files_origin(),\n                Registry::Go => self.origin(registry),\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -10692,7 +11162,7 @@
   {
     "id": "upstream_note_not_found_b688890a",
     "file": "crates/sluis-core/src/upstream.rs",
-    "line": 1070,
+    "line": 1299,
     "decision": "let Ok(mut seen) = self.not_found.lock()",
     "conditions": 1,
     "vectors_required": 2,
@@ -11442,7 +11912,7 @@
   {
     "id": "cli_layers_spawn_layers_1_and_2_3ed98968",
     "file": "src/cli/layers.rs",
-    "line": 181,
+    "line": 186,
     "decision": "match layer1_guard.check(&req, None) {\n                Ok(()) => {\n                    let response = upstream.handle(req);\n                    if let Some(path) = response.header(REMOVED_NEW_HEADER) {\n                        let status = response.header(REMOVED_HEADER).unwrap_or(\"404\");\n                        println!(\n                            \"UPSTREAM REMOVED: {path} now answers {status}; kept in the mirror, flagged for review\"\n                        );\n                    }\n                    response\n                }\n                Err(refusal) => refusal,\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -11452,7 +11922,7 @@
   {
     "id": "cli_layers_spawn_layers_1_and_2_168368a9",
     "file": "src/cli/layers.rs",
-    "line": 184,
+    "line": 189,
     "decision": "let Some(path) = response.header(REMOVED_NEW_HEADER)",
     "conditions": 1,
     "vectors_required": 2,
@@ -11462,7 +11932,7 @@
   {
     "id": "cli_layers_spawn_layers_1_and_2_f04c7299",
     "file": "src/cli/layers.rs",
-    "line": 204,
+    "line": 209,
     "decision": "let Err(refusal) = guard.check(&req, None)",
     "conditions": 1,
     "vectors_required": 2,
@@ -11472,7 +11942,7 @@
   {
     "id": "cli_layers_spawn_layers_1_and_2_705639a9",
     "file": "src/cli/layers.rs",
-    "line": 208,
+    "line": 213,
     "decision": "let Some(incident) = response.header(INCIDENT_HEADER)",
     "conditions": 1,
     "vectors_required": 2,
@@ -11482,7 +11952,7 @@
   {
     "id": "cli_layers_spawn_control_plane_cb06d1af",
     "file": "src/cli/layers.rs",
-    "line": 230,
+    "line": 235,
     "decision": "match guard.check(&req.head, None) {\n                Ok(()) => plane.handle(req),\n                Err(refusal) => refusal,\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -11492,7 +11962,7 @@
   {
     "id": "cli_layers_open_book_3fff63a9",
     "file": "src/cli/layers.rs",
-    "line": 268,
+    "line": 273,
     "decision": "admin",
     "conditions": 1,
     "vectors_required": 2,
@@ -11502,7 +11972,7 @@
   {
     "id": "cli_layers_load_policy_1daad952",
     "file": "src/cli/layers.rs",
-    "line": 297,
+    "line": 302,
     "decision": "match path {\n        Some(path) => (path.to_path_buf(), true),\n        None => (policy_path()?, false),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -11512,7 +11982,7 @@
   {
     "id": "cli_layers_describe_policy_361061b5",
     "file": "src/cli/layers.rs",
-    "line": 318,
+    "line": 323,
     "decision": "match policy.path() {\n        Some(path) if path.exists() => path.display().to_string(),\n        _ => \"the defaults\".to_string(),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -11522,7 +11992,7 @@
   {
     "id": "cli_layers_describe_policy_5062c324",
     "file": "src/cli/layers.rs",
-    "line": 319,
+    "line": 324,
     "decision": "path.exists()",
     "conditions": 1,
     "vectors_required": 2,
@@ -11532,7 +12002,7 @@
   {
     "id": "cli_layers_spawn_osv_refresh_746a3ccd",
     "file": "src/cli/layers.rs",
-    "line": 364,
+    "line": 369,
     "decision": "config.osv_refresh_secs == 0",
     "conditions": 1,
     "vectors_required": 2,
@@ -11542,7 +12012,7 @@
   {
     "id": "cli_layers_spawn_osv_refresh_d6e652c0",
     "file": "src/cli/layers.rs",
-    "line": 374,
+    "line": 379,
     "decision": "current",
     "conditions": 1,
     "vectors_required": 2,
@@ -11552,7 +12022,7 @@
   {
     "id": "cli_layers_spawn_osv_refresh_14cff97d",
     "file": "src/cli/layers.rs",
-    "line": 377,
+    "line": 382,
     "decision": "match db::update(advisories.root(), registry, &bulk_endpoint()) {\n                    Ok(report) => {\n                        println!(\n                            \"ADVISORIES: {} updated, {} advisories\",\n                            registry.name(),\n                            report.advisories\n                        );\n                        let scope: Option<Vec<(Registry, String)>> = report\n                            .changed\n                            .map(|names| names.into_iter().map(|n| (registry, n)).collect());\n                        rescan(&book, &advisories, &policy.in_force(), scope.as_deref());\n                    }\n                    Err(e) => println!(\n                        \"ADVISORIES: {} could not be updated ({e:?}); the data in force stays\",\n                        registry.name()\n                    ),\n                }",
     "conditions": 0,
     "vectors_required": 0,
@@ -11562,7 +12032,7 @@
   {
     "id": "cli_layers_rescan_d37ba642",
     "file": "src/cli/layers.rs",
-    "line": 410,
+    "line": 415,
     "decision": "match sluis_core::rescan::run(\n        book,\n        advisories,\n        policy,\n        scope,\n        sluis_core::clock::now_unix(),\n    ) {\n        Ok(report) => {\n            for (purl, reason) in &report.recalled {\n                println!(\"RECALLED: {purl}: {reason}\");\n            }\n            for purl in &report.lifted {\n                println!(\"RELEASED AGAIN: {purl}: its advisory no longer applies\");\n            }\n            for (purl, why) in &report.unchecked {\n                println!(\"RESCAN: {purl} couldn't be checked: {why}\");\n            }\n            println!(\n                \"RESCAN: {} artifacts checked, {} recalled, {} released again\",\n                report.checked,\n                report.recalled.len(),\n                report.lifted.len()\n            );\n            Some(report)\n        }\n        Err(e) => {\n            println!(\"RESCAN FAILED: {e}\");\n            None\n        }\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -11572,7 +12042,7 @@
   {
     "id": "cli_layers_spawn_reverify_4bcf4b8f",
     "file": "src/cli/layers.rs",
-    "line": 451,
+    "line": 456,
     "decision": "config.verify_interval_secs == 0",
     "conditions": 1,
     "vectors_required": 2,
@@ -11582,7 +12052,7 @@
   {
     "id": "cli_layers_spawn_reverify_b1889eb5",
     "file": "src/cli/layers.rs",
-    "line": 457,
+    "line": 462,
     "decision": "match sluis_core::reverify::run(&book, config.verify_rate_bytes_per_sec) {\n                Ok(report) => {\n                    for (purl, reason) in &report.failed {\n                        println!(\"INTEGRITY INCIDENT: {purl}: {reason}\");\n                    }\n                    println!(\n                        \"RE-VERIFICATION: {} artifacts checked, {} failed\",\n                        report.checked,\n                        report.failed.len()\n                    );\n                }\n                Err(e) => println!(\"RE-VERIFICATION FAILED: {e}\"),\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -11592,7 +12062,7 @@
   {
     "id": "cli_layers_spawn_snapshot_follower_7f53f744",
     "file": "src/cli/layers.rs",
-    "line": 531,
+    "line": 536,
     "decision": "match follow_once(&follower, &gate, &token) {\n                Ok(Some(snapshot)) => {\n                    println!(\n                        \"SNAPSHOT: sequence {} ({} withdrawn)\",\n                        snapshot.sequence,\n                        snapshot.withdrawn.len()\n                    );\n                    for line in retro_check(&snapshot) {\n                        if reported.insert(line.clone()) {\n                            println!(\"RETRO-CHECK: {line}\");\n                        }\n                    }\n                    complaint = None;\n                }\n                Ok(None) => complaint = None,\n                Err(why) => {\n                    if complaint.as_ref() != Some(&why) {\n                        println!(\"SNAPSHOT: {why}\");\n                        complaint = Some(why);\n                    }\n                }\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -11602,7 +12072,7 @@
   {
     "id": "cli_layers_spawn_snapshot_follower_7864b518",
     "file": "src/cli/layers.rs",
-    "line": 539,
+    "line": 544,
     "decision": "reported.insert(line.clone())",
     "conditions": 1,
     "vectors_required": 2,
@@ -11612,7 +12082,7 @@
   {
     "id": "cli_layers_spawn_snapshot_follower_6297b501",
     "file": "src/cli/layers.rs",
-    "line": 547,
+    "line": 552,
     "decision": "complaint.as_ref() != Some(&why)",
     "conditions": 1,
     "vectors_required": 2,
@@ -11622,7 +12092,7 @@
   {
     "id": "cli_layers_follow_once_e97a87cd",
     "file": "src/cli/layers.rs",
-    "line": 585,
+    "line": 590,
     "decision": "follower.key().is_none()",
     "conditions": 1,
     "vectors_required": 2,
@@ -11632,7 +12102,7 @@
   {
     "id": "cli_layers_follow_once_bc1b4cfc",
     "file": "src/cli/layers.rs",
-    "line": 587,
+    "line": 592,
     "decision": "key.status != 200",
     "conditions": 1,
     "vectors_required": 2,
@@ -11642,7 +12112,7 @@
   {
     "id": "cli_layers_follow_once_5259d76e",
     "file": "src/cli/layers.rs",
-    "line": 602,
+    "line": 607,
     "decision": "match response.status {\n        304 => {\n            follower.confirm();\n            Ok(None)\n        }\n        200 => match follower.accept(&String::from_utf8_lossy(&response.body)) {\n            Ok(Accepted::Newer(snapshot)) => Ok(Some(snapshot)),\n            Ok(Accepted::Same) => Ok(None),\n            Err(e) => Err(format!(\"REJECTED, the snapshot held stays in force: {e:?}\")),\n        },\n        other => Err(format!(\"the server answered {other} for the snapshot\")),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -11652,7 +12122,7 @@
   {
     "id": "cli_layers_follow_once_9aa87af0",
     "file": "src/cli/layers.rs",
-    "line": 607,
+    "line": 612,
     "decision": "match follower.accept(&String::from_utf8_lossy(&response.body)) {\n            Ok(Accepted::Newer(snapshot)) => Ok(Some(snapshot)),\n            Ok(Accepted::Same) => Ok(None),\n            Err(e) => Err(format!(\"REJECTED, the snapshot held stays in force: {e:?}\")),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -11662,7 +12132,7 @@
   {
     "id": "cli_layers_spawn_uplink_db04bc95",
     "file": "src/cli/layers.rs",
-    "line": 669,
+    "line": 674,
     "decision": "match result {\n                Ok(_) => {\n                    wait = interval;\n                    complained = false;\n                }\n                Err(e) => {\n                    if !complained {\n                        println!(\"AUDIT LOG UPLOAD: {e:?}; will keep trying from where it stopped\");\n                        complained = true;\n                    }\n                    wait = wait\n                        .saturating_mul(2)\n                        .min(std::time::Duration::from_secs(5));\n                }\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -11672,7 +12142,7 @@
   {
     "id": "cli_layers_spawn_uplink_f45ccc61",
     "file": "src/cli/layers.rs",
-    "line": 675,
+    "line": 680,
     "decision": "!complained",
     "conditions": 1,
     "vectors_required": 2,
