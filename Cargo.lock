@@ -291,6 +291,7 @@ version = "0.21.0"
 dependencies = [
  "mvl",
  "ring",
+ "rustls",
  "sluis-core",
 ]
 

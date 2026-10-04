@@ -22,7 +22,8 @@ use crate::control::{AUDIT_LOG_PATH, IDEMPOTENCY_HEADER};
 use crate::fsutil::write_atomic;
 use crate::guard::with_authorization;
 use crate::http::Limits;
-use crate::http::client::post_plain;
+use crate::http::client::post_via;
+use crate::http::tls::TlsClient;
 use crate::json::{self, Value};
 use crate::logs::read_complete_lines;
 use crate::protocol::{LayerAddr, PROTOCOL_HEADER, PROTOCOL_VERSION};
@@ -54,6 +55,9 @@ pub struct Uplink {
     dir: PathBuf,
     control: LayerAddr,
     token: String,
+    /// mTLS to a remote control plane (E8-S1), where the client
+    /// certificate replaces the token.
+    tls: Option<TlsClient>,
     limits: Limits,
     protocol: u32,
     id: String,
@@ -82,6 +86,7 @@ impl Uplink {
             dir: dir.to_path_buf(),
             control,
             token,
+            tls: None,
             limits: Limits::control(),
             protocol: PROTOCOL_VERSION,
             id: String::new(),
@@ -125,6 +130,15 @@ impl Uplink {
             uplink.save()?;
         }
         Ok(uplink)
+    }
+
+    /// The same uploader, reaching the control plane over mTLS (E8-S1).
+    #[mvl::total]
+    pub fn with_tls(self, tls: TlsClient) -> Uplink {
+        Uplink {
+            tls: Some(tls),
+            ..self
+        }
     }
 
     /// The same uploader, speaking another protocol version: for testing how
@@ -391,9 +405,10 @@ impl Uplink {
                 (PROTOCOL_HEADER.to_string(), self.protocol.to_string()),
                 (IDEMPOTENCY_HEADER.to_string(), key),
             ],
-            Some(&self.token),
+            self.tls.is_none().then_some(self.token.as_str()),
         );
-        post_plain(
+        post_via(
+            self.tls.as_ref(),
             &self.control.host,
             self.control.port,
             AUDIT_LOG_PATH,

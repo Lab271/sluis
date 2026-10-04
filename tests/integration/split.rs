@@ -115,7 +115,13 @@ fn server_and_proxy_reject_bad_arguments() {
         &["server", "--upstream", "rubygems=http://x"],
         &["server", "--bogus"],
         &["proxy"],
-        &["proxy", "--server", "https://127.0.0.1:1"],
+        &[
+            "proxy",
+            "--server",
+            "https://127.0.0.1:1",
+            "--control",
+            "http://127.0.0.1:2",
+        ],
         &["proxy", "--server", "http://server.example:7272"],
         &[
             "proxy",

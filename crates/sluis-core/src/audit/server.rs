@@ -9,8 +9,9 @@
 use super::Finding;
 use crate::guard::with_authorization;
 use crate::http::Limits;
-use crate::http::client::fetch_plain;
+use crate::http::client::fetch_via;
 use crate::http::request::RequestHead;
+use crate::http::tls::TlsClient;
 use crate::json::{self, Value};
 use crate::model::{LockSource, LockfileEntry};
 use crate::protocol::{PROTOCOL_VERSION, STATE_PATH, forward_headers_as};
@@ -19,12 +20,14 @@ use crate::registry::Registry;
 use crate::snapshot::{Accepted, Follower, KEY_PATH, SNAPSHOT_PATH, Snapshot};
 use std::collections::BTreeMap;
 
-/// A sluis server's gate, and the per-user token it requires (until E8).
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A sluis server's gate: on loopback with the per-user token it requires,
+/// or over mTLS, where the client certificate is the credential (E8-S1).
+#[derive(Debug, Clone)]
 pub struct Server {
     pub host: String,
     pub port: u16,
     pub token: String,
+    pub tls: Option<TlsClient>,
 }
 
 /// Why the server couldn't be asked, or its answer couldn't be trusted.
@@ -44,9 +47,17 @@ impl Server {
     #[mvl::partial]
     fn get(&self, path: &str) -> Result<Vec<u8>, ServerError> {
         let headers = forward_headers_as(&RequestHead::get(path), PROTOCOL_VERSION);
-        let headers = with_authorization(&headers, Some(&self.token));
-        let response = fetch_plain(&self.host, self.port, path, &headers, &Limits::standard())
-            .map_err(|e| ServerError::Network(format!("{e:?}")))?;
+        let token = self.tls.is_none().then_some(self.token.as_str());
+        let headers = with_authorization(&headers, token);
+        let response = fetch_via(
+            self.tls.as_ref(),
+            &self.host,
+            self.port,
+            path,
+            &headers,
+            &Limits::standard(),
+        )
+        .map_err(|e| ServerError::Network(format!("{e:?}")))?;
         if response.status != 200 {
             return Err(ServerError::Status {
                 path: path.to_string(),

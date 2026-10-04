@@ -72,6 +72,34 @@ pub fn fetch_plain(
     exchange(None, "GET", host, port, path, headers, &[], limits)
 }
 
+/// `GET` to another sluis layer: over mTLS with `tls` (a remote server,
+/// E8-S1), plain HTTP without (loopback).
+#[mvl::partial]
+pub fn fetch_via(
+    tls: Option<&TlsClient>,
+    host: &str,
+    port: u16,
+    path: &str,
+    headers: &[(String, String)],
+    limits: &Limits,
+) -> Result<Response, FetchError> {
+    exchange(tls, "GET", host, port, path, headers, &[], limits)
+}
+
+/// [`post_plain`], over mTLS when `tls` is given.
+#[mvl::partial]
+pub fn post_via(
+    tls: Option<&TlsClient>,
+    host: &str,
+    port: u16,
+    path: &str,
+    headers: &[(String, String)],
+    body: &[u8],
+    limits: &Limits,
+) -> Result<Response, FetchError> {
+    exchange(tls, "POST", host, port, path, headers, body, limits)
+}
+
 /// `POST https://{host}:{port}{path}` with a JSON body (E2b-S3: OSV's
 /// `querybatch`). `Content-Type` and `Content-Length` are set here.
 #[mvl::partial]

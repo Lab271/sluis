@@ -7,11 +7,12 @@
 //! run (a bad flag, an unreadable lockfile or policy, the network).
 //! `sluis audit update-db` fetches OSV's bulk data for `--offline` (E2b-S3).
 
-use super::layers::token_path;
+use super::layers::{client_files, token_path};
 use sluis_core::audit::lockfiles::{discover, read};
 use sluis_core::audit::metadata::Origin;
 use sluis_core::audit::{self, AuditError, OsvMode, report};
 use sluis_core::guard;
+use sluis_core::http::tls::TlsClient;
 use sluis_core::model::LockfileEntry;
 use sluis_core::osv::{Endpoint, OsvError, bulk_endpoint, db};
 use sluis_core::policy::{self, Policy};
@@ -35,10 +36,15 @@ options:
   --standalone       ask the registries directly, never a running sluis dev
                      (without it, a sluis dev on --port is trusted for metadata
                      and is sent the sluis token; use it in CI)
-  --server URL       audit against a sluis server (http://127.0.0.1:7272):
-                     fail on anything it recalled, blocked or holds, or never
-                     saw; its snapshot is verified first
+  --server URL       audit against a sluis server (https://HOST:7272 over
+                     mTLS, or http://127.0.0.1:7272): fail on anything it
+                     recalled, blocked or holds, or never saw; its snapshot
+                     is verified first
   --server-key HEX   the server's public key (else pinned on first use)
+  --server-ca FILE   with https://, the CA the server's certificate must chain
+                     to (default: server-ca.pem in ~/.local/share/sluis)
+  --client-cert FILE with https://, this machine's certificate (client.pem)
+  --client-key FILE  ...and its key (client.key)
   --policy FILE      the policy (default: ./sluis-policy.toml if it exists)
   --offline          read OSV's bulk data (`sluis audit update-db`) instead of
                      asking api.osv.dev, so the dependency list stays local
@@ -79,6 +85,9 @@ struct Options {
     sumdb_key: Option<String>,
     server: Option<Endpoint>,
     server_key: Option<String>,
+    server_ca: Option<PathBuf>,
+    client_cert: Option<PathBuf>,
+    client_key: Option<PathBuf>,
     paths: Vec<PathBuf>,
 }
 
@@ -120,15 +129,18 @@ fn take_value(options: &mut Options, flag: &str, value: &str) -> Result<(), Stri
         "--sumdb-key" => options.sumdb_key = Some(value.to_string()),
         "--server" => {
             let server = endpoint(value)?;
-            // The per-user token travels in the clear until E8 brings mTLS.
+            // Over plain HTTP the per-user token travels in the clear.
             let loopback = matches!(server.host.as_str(), "127.0.0.1" | "localhost" | "::1");
-            if [!server.tls, loopback].contains(&false) {
+            if ![server.tls, loopback].contains(&true) {
                 return Err(format!(
-                    "--server must be http:// on loopback until E8 brings mTLS: {value}"
+                    "--server off this machine is https:// (mTLS); http:// is for loopback: {value}"
                 ));
             }
             options.server = Some(server);
         }
+        "--server-ca" => options.server_ca = Some(PathBuf::from(value)),
+        "--client-cert" => options.client_cert = Some(PathBuf::from(value)),
+        "--client-key" => options.client_key = Some(PathBuf::from(value)),
         "--server-key" => {
             let valid = [
                 value.len() == 64,
@@ -180,6 +192,9 @@ fn parse(args: &[String]) -> Result<Parsed, String> {
         sumdb_key: None,
         server: None,
         server_key: None,
+        server_ca: None,
+        client_cert: None,
+        client_key: None,
         paths: Vec::new(),
     };
     // A flag that takes a value waits here for the next argument.
@@ -202,6 +217,9 @@ fn parse(args: &[String]) -> Result<Parsed, String> {
             "--upstream" => pending = Some("--upstream"),
             "--server" => pending = Some("--server"),
             "--server-key" => pending = Some("--server-key"),
+            "--server-ca" => pending = Some("--server-ca"),
+            "--client-cert" => pending = Some("--client-cert"),
+            "--client-key" => pending = Some("--client-key"),
             flag if flag.starts_with('-') => {
                 return Err(format!("unknown argument for audit: {flag}"));
             }
@@ -262,14 +280,28 @@ fn run(options: &Options) -> Result<i32, String> {
     }
     let locked: Vec<(Registry, LockfileEntry)> = read(&found)?;
     if let Some(endpoint) = &options.server {
-        let token = token_path()
-            .ok()
-            .and_then(|p| guard::read_token(&p).ok().flatten())
-            .ok_or("no sluis token on this machine: --server needs the server's per-user token until E8")?;
+        // Over mTLS the certificate is the credential; on loopback, the token.
+        let (token, tls) = if endpoint.tls {
+            let files = client_files(
+                options.server_ca.as_deref(),
+                options.client_cert.as_deref(),
+                options.client_key.as_deref(),
+            )?;
+            (String::new(), Some(TlsClient::with_pinned_ca(&files)?))
+        } else {
+            let token = token_path()
+                .ok()
+                .and_then(|p| guard::read_token(&p).ok().flatten())
+                .ok_or(
+                    "no sluis token on this machine: --server http:// needs the per-user token",
+                )?;
+            (token, None)
+        };
         let server = sluis_core::audit::server::Server {
             host: endpoint.host.clone(),
             port: endpoint.port,
             token,
+            tls,
         };
         let state = sluis_core::dirs::state_dir()
             .ok_or("cannot find a state directory: set HOME or XDG_STATE_HOME")?;

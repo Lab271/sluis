@@ -16,10 +16,11 @@
 use crate::guard::{Guard, with_authorization};
 use crate::hash::Sha256;
 use crate::http::Limits;
-use crate::http::client::fetch_plain;
+use crate::http::client::fetch_via;
 use crate::http::request::RequestHead;
 use crate::http::response::Response;
 use crate::http::server::Request;
+use crate::http::tls::TlsClient;
 use crate::json::{self, Value};
 use crate::model::NativeHash;
 use crate::protocol::{
@@ -57,6 +58,8 @@ const MAX_AUDIT_BYTES: usize = 64 * 1024 * 1024;
 #[derive(Debug, Clone)]
 pub struct Downstream {
     gate: LayerAddr,
+    /// mTLS to a remote gate (E8-S1); plain HTTP on loopback without.
+    gate_tls: Option<TlsClient>,
     /// This downstream's own address, for the cargo adapter's `config.json`.
     public: LayerAddr,
     limits: Limits,
@@ -89,6 +92,7 @@ impl Downstream {
     pub fn in_front_of(gate: LayerAddr, public: LayerAddr, limits: Limits) -> Downstream {
         Downstream {
             gate,
+            gate_tls: None,
             public,
             limits,
             store: None,
@@ -117,6 +121,17 @@ impl Downstream {
     pub fn with_served_log(self, served: ServedLog) -> Downstream {
         Downstream {
             served: Some(served),
+            ..self
+        }
+    }
+
+    /// The same downstream, reaching its gate over mTLS with `tls` (E8-S1).
+    /// The client certificate is the credential there, so the per-user
+    /// token stays on this machine.
+    #[mvl::total]
+    pub fn with_gate_tls(self, tls: TlsClient) -> Downstream {
+        Downstream {
+            gate_tls: Some(tls),
             ..self
         }
     }
@@ -626,10 +641,15 @@ impl Downstream {
         path: &str,
         headers: &[(String, String)],
     ) -> Response {
-        // The gate requires the same per-user token layer 3 does.
-        let token = self.guard.as_ref().map(Guard::token);
+        // A gate on loopback requires the same per-user token layer 3 does;
+        // one over mTLS takes the client certificate instead.
+        let token = match &self.gate_tls {
+            Some(_) => None,
+            None => self.guard.as_ref().map(Guard::token),
+        };
         let headers = with_authorization(headers, token);
-        match fetch_plain(
+        match fetch_via(
+            self.gate_tls.as_ref(),
             &self.gate.host,
             self.gate.port,
             path,

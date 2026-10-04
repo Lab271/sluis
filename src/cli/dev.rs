@@ -227,12 +227,19 @@ fn start(options: &Options) -> Result<(), String> {
             std::sync::Arc::clone(&advisories),
             layer1,
             layer2,
+            None,
         )?;
-        spawn_osv_refresh(advisories, std::sync::Arc::clone(&book), policy, config);
+        spawn_osv_refresh(
+            advisories,
+            std::sync::Arc::clone(&book),
+            policy,
+            config.clone(),
+        );
         spawn_reverify(book, config);
         spawn_snapshot_follower(
             std::sync::Arc::clone(&follower),
             layer2_addr.clone(),
+            None,
             token.clone(),
             options.snapshot_interval,
         );
