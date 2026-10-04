@@ -709,6 +709,42 @@ mod rules {
     }
 
     #[test]
+    fn judge_takes_the_first_rule_that_decides() {
+        use sluis_core::policy::baseline::{Candidate, Verdict, judge};
+        let rule = |verdict: Verdict| match verdict {
+            Verdict::Release => ("release", ""),
+            Verdict::Hold(h) => ("hold", h.rule),
+            Verdict::Block(h) => ("block", h.rule),
+        };
+        // Advisories that can't be checked hold before install code blocks.
+        let strict = ok(policy::parse(
+            "sdists = \"refuse\"\npth_files = \"refuse\"\n",
+        ));
+        let unchecked_sdist = Candidate {
+            advisories: Advisories::Unavailable("down".to_string()),
+            install_code: InstallCode {
+                build: true,
+                startup: Vec::new(),
+            },
+            ..candidate(Registry::Pypi, "a", "1.0")
+        };
+        assert_eq!(
+            rule(judge(&strict, &unchecked_sdist, NOW)),
+            ("hold", "advisories")
+        );
+        // An exclusion blocks before the delay holds.
+        let young_excluded = Candidate {
+            published_at: Some(ago(1)),
+            ..candidate(Registry::Cargo, "evil-crate", "0.1.0")
+        };
+        let p = Policy {
+            delay_days: 3,
+            ..example()
+        };
+        assert_eq!(rule(judge(&p, &young_excluded, NOW)), ("block", "excluded"));
+    }
+
+    #[test]
     fn only_an_advisory_block_recalls_and_only_the_delay_is_timed() {
         let held = |rule| Held {
             rule,

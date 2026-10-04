@@ -94,6 +94,8 @@ impl Held {
     }
 
     /// Whether only the delay holds it, so it is released at a known instant.
+    /// Tied to the one [`delay`] rule: a second rule ruling
+    /// [`Ruling::HoldUntil`] would need its instant carried on [`Verdict`].
     #[mvl::total]
     pub fn is_delay(&self) -> bool {
         self.rule == "delay"
@@ -172,7 +174,8 @@ pub enum Ruling {
 }
 
 /// A rule: the policy, the version's facts, its previous version's facts
-/// where known, and the time.
+/// where known, and the time. With no previous version (`None`, which is all
+/// [`judge`] passes today), a rule that compares against it doesn't apply.
 pub type Rule = fn(&Policy, &VersionFacts, Option<&VersionFacts>, i64) -> Option<Ruling>;
 
 /// The baseline, in order: blocking rules first, so a version both excluded
@@ -190,8 +193,12 @@ pub const RULES: [Rule; 7] = [
 /// Where the delay counts from, and why: the publish time the registry gives,
 /// else when the gate first saw the version, else `now`.
 #[mvl::total]
-fn delay_start(facts: &VersionFacts, now: i64) -> (i64, &'static str) {
-    match (facts.published_at, facts.first_seen) {
+fn delay_start(
+    published_at: Option<i64>,
+    first_seen: Option<i64>,
+    now: i64,
+) -> (i64, &'static str) {
+    match (published_at, first_seen) {
         (Some(published), _) => (published, "published"),
         (None, Some(seen)) => (seen, "first seen by this sluis server"),
         (None, None) => (now, "first seen by this sluis server"),
@@ -200,16 +207,17 @@ fn delay_start(facts: &VersionFacts, now: i64) -> (i64, &'static str) {
 
 /// The instant the delay stops holding a version (unix seconds).
 #[mvl::total]
-fn delay_end(policy: &Policy, facts: &VersionFacts, now: i64) -> i64 {
+fn delay_end(policy: &Policy, start: i64) -> i64 {
     let delay = i64::from(policy.delay_days).saturating_mul(86_400);
-    delay_start(facts, now).0.saturating_add(delay)
+    start.saturating_add(delay)
 }
 
 /// The instant the delay stops holding `candidate` (unix seconds): what a
 /// cached view of it is good until.
 #[mvl::total]
 pub fn delay_until(policy: &Policy, candidate: &Candidate, now: i64) -> i64 {
-    delay_end(policy, &VersionFacts::from(candidate), now)
+    let (start, _) = delay_start(candidate.published_at, candidate.first_seen, now);
+    delay_end(policy, start)
 }
 
 /// Every rule's ruling on a version, in [`RULES`] order.
@@ -234,9 +242,13 @@ pub fn rulings(
 /// publish time, so at least as strict), else from `now`.
 #[mvl::total]
 pub fn judge(policy: &Policy, candidate: &Candidate, now: i64) -> Verdict {
-    rulings(policy, &VersionFacts::from(candidate), None, now)
-        .into_iter()
-        .find_map(|ruling| match ruling {
+    let facts = VersionFacts::from(candidate);
+    // Rule by rule, stopping at the first that decides: judge runs for every
+    // version listed in served metadata.
+    RULES
+        .iter()
+        .find_map(|rule| match rule(policy, &facts, None, now)? {
+            // TODO(#185): carry the warning's reason to the record.
             Ruling::Warn(_) => None,
             Ruling::Hold(held) | Ruling::HoldUntil(_, held) | Ruling::HoldForReview(held) => {
                 Some(Verdict::Hold(held))
@@ -413,8 +425,8 @@ pub fn delay(
     _previous: Option<&VersionFacts>,
     now: i64,
 ) -> Option<Ruling> {
-    let (since, basis) = delay_start(facts, now);
-    let until = delay_end(policy, facts, now);
+    let (since, basis) = delay_start(facts.published_at, facts.first_seen, now);
+    let until = delay_end(policy, since);
     if now >= until {
         return None;
     }

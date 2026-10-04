@@ -6220,20 +6220,20 @@
     "wildcard_risk": false
   },
   {
-    "id": "policy_baseline_delay_start_3fa2ce54",
+    "id": "policy_baseline_delay_start_cd5ac6a6",
     "file": "crates/sluis-core/src/policy/baseline.rs",
-    "line": 194,
-    "decision": "match (facts.published_at, facts.first_seen) {\n        (Some(published), _) => (published, \"published\"),\n        (None, Some(seen)) => (seen, \"first seen by this sluis server\"),\n        (None, None) => (now, \"first seen by this sluis server\"),\n    }",
+    "line": 201,
+    "decision": "match (published_at, first_seen) {\n        (Some(published), _) => (published, \"published\"),\n        (None, Some(seen)) => (seen, \"first seen by this sluis server\"),\n        (None, None) => (now, \"first seen by this sluis server\"),\n    }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
     "wildcard_risk": false
   },
   {
-    "id": "policy_baseline_judge_070b954e",
+    "id": "policy_baseline_judge_4d20f442",
     "file": "crates/sluis-core/src/policy/baseline.rs",
-    "line": 239,
-    "decision": "match ruling {\n            Ruling::Warn(_) => None,\n            Ruling::Hold(held) | Ruling::HoldUntil(_, held) | Ruling::HoldForReview(held) => {\n                Some(Verdict::Hold(held))\n            }\n            Ruling::Block(held) => Some(Verdict::Block(held)),\n        }",
+    "line": 250,
+    "decision": "match rule(policy, &facts, None, now)? {\n            // TODO(#185): carry the warning's reason to the record.\n            Ruling::Warn(_) => None,\n            Ruling::Hold(held) | Ruling::HoldUntil(_, held) | Ruling::HoldForReview(held) => {\n                Some(Verdict::Hold(held))\n            }\n            Ruling::Block(held) => Some(Verdict::Block(held)),\n        }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
@@ -6242,7 +6242,7 @@
   {
     "id": "policy_baseline_internal_namespace_ad957951",
     "file": "crates/sluis-core/src/policy/baseline.rs",
-    "line": 261,
+    "line": 273,
     "decision": "origin_key(url) == origin_key(&internal.origin)",
     "conditions": 1,
     "vectors_required": 2,
@@ -6252,7 +6252,7 @@
   {
     "id": "policy_baseline_advisories_16fbfac2",
     "file": "crates/sluis-core/src/policy/baseline.rs",
-    "line": 303,
+    "line": 315,
     "decision": "match &facts.advisories {\n        Advisories::Checked(found) => found,\n        Advisories::Unavailable(why) => {\n            return Some(Ruling::Hold(Held {\n                rule: \"advisories\",\n                reason: format!(\"its advisories can't be checked: {why}\"),\n            }));\n        }\n        Advisories::NotChecked => return None,\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -6262,7 +6262,7 @@
   {
     "id": "policy_baseline_advisories_94aba88c",
     "file": "crates/sluis-core/src/policy/baseline.rs",
-    "line": 321,
+    "line": 333,
     "decision": "match advisory.severity {\n        Some(s) => format!(\"{s:?}\").to_lowercase(),\n        None => \"severity unknown\".to_string(),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -6272,7 +6272,7 @@
   {
     "id": "policy_baseline_advisories_34943148",
     "file": "crates/sluis-core/src/policy/baseline.rs",
-    "line": 326,
+    "line": 338,
     "decision": "malware",
     "conditions": 1,
     "vectors_required": 2,
@@ -6282,7 +6282,7 @@
   {
     "id": "policy_baseline_typosquat_b0098980",
     "file": "crates/sluis-core/src/policy/baseline.rs",
-    "line": 393,
+    "line": 405,
     "decision": "near.contains(&false)",
     "conditions": 1,
     "vectors_required": 2,
@@ -6292,7 +6292,7 @@
   {
     "id": "policy_baseline_delay_b555f693",
     "file": "crates/sluis-core/src/policy/baseline.rs",
-    "line": 418,
+    "line": 430,
     "decision": "now >= until",
     "conditions": 1,
     "vectors_required": 2,
