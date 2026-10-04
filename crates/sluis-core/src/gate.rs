@@ -1204,7 +1204,7 @@ impl Gate {
             };
             match baseline::judge(&policy, &candidate, now) {
                 Verdict::Release => {}
-                Verdict::Hold(held) if held.rule == "delay" => {
+                Verdict::Hold(held) if held.is_delay() => {
                     let release = baseline::delay_until(&policy, &candidate, now);
                     until = Some(until.map_or(release, |u| u.min(release)));
                     refused.push(version);

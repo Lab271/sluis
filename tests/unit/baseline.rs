@@ -510,3 +510,267 @@ fn the_policy_can_refuse_sdists_and_pth_files() {
     assert!(policy::parse("sdists = \"never\"\n").is_err());
     assert!(policy::parse("pth_files = 1\n").is_err());
 }
+
+// == the baseline as a list of rules (#204)
+
+mod rules {
+    use super::{NOW, ago, candidate, example, ok};
+    use sluis_core::model::InstallCode;
+    use sluis_core::osv::Advisory;
+    use sluis_core::policy::baseline::{
+        Advisories, Held, RULES, Rule, Ruling, VersionFacts, advisories, delay, delay_until,
+        exclusions, install_build, install_startup, internal_namespace, rulings, typosquat,
+    };
+    use sluis_core::policy::{self, Policy};
+    use sluis_core::registry::Registry;
+    use sluis_core::typosquat::Lookalike;
+
+    fn facts(registry: Registry, package: &str, version: &str) -> VersionFacts {
+        VersionFacts::from(&candidate(registry, package, version))
+    }
+
+    /// A rule, a policy and facts it applies to, and the ruling's kind and id.
+    type Case<'a> = (
+        &'a str,
+        Rule,
+        &'a Policy,
+        &'a VersionFacts,
+        (&'a str, &'a str),
+    );
+
+    /// The kind of a ruling and its rule id.
+    fn kind(ruling: &Ruling) -> (&'static str, &'static str) {
+        match ruling {
+            Ruling::Warn(h) => ("warn", h.rule),
+            Ruling::Hold(h) => ("hold", h.rule),
+            Ruling::HoldUntil(_, h) => ("hold-until", h.rule),
+            Ruling::HoldForReview(h) => ("hold-for-review", h.rule),
+            Ruling::Block(h) => ("block", h.rule),
+        }
+    }
+
+    #[test]
+    fn a_plain_old_version_gets_no_ruling_from_any_rule() {
+        let plain = facts(Registry::Cargo, "serde", "1.0.0");
+        for rule in RULES {
+            assert_eq!(rule(&example(), &plain, None, NOW), None);
+        }
+        assert_eq!(rulings(&example(), &plain, None, NOW), Vec::new());
+    }
+
+    #[test]
+    fn each_rule_rules_on_what_it_is_about_with_its_kind_of_hold() {
+        let internal = ok(policy::parse(
+            "[[internal]]\nregistry = \"npm\"\nnamespace = \"@acme\"\norigin = \"https://npm.acme.example\"\n",
+        ));
+        let strict = ok(policy::parse(
+            "sdists = \"refuse\"\npth_files = \"refuse\"\n",
+        ));
+        let confused = VersionFacts {
+            origin: Some("https://registry.npmjs.org/@acme/x".to_string()),
+            ..facts(Registry::Npm, "@acme/x", "1.0.0")
+        };
+        let malware = VersionFacts {
+            advisories: Advisories::Checked(vec![Advisory {
+                id: "MAL-1".to_string(),
+                severity: None,
+                withdrawn: false,
+                summary: "bad".to_string(),
+            }]),
+            ..facts(Registry::Npm, "ms", "2.1.3")
+        };
+        let unchecked = VersionFacts {
+            advisories: Advisories::Unavailable("down".to_string()),
+            ..facts(Registry::Npm, "ms", "2.1.3")
+        };
+        let sdist = VersionFacts {
+            install_code: InstallCode {
+                build: true,
+                startup: Vec::new(),
+            },
+            ..facts(Registry::Pypi, "a", "1.0")
+        };
+        let pth = VersionFacts {
+            install_code: InstallCode {
+                build: false,
+                startup: vec!["x.pth".to_string()],
+            },
+            ..facts(Registry::Pypi, "a", "1.0")
+        };
+        let lookalike = VersionFacts {
+            lookalike: Some(Lookalike {
+                popular: "cross-env".to_string(),
+                distance: 1,
+            }),
+            ..facts(Registry::Npm, "crossenv", "1.0.0")
+        };
+        let young = VersionFacts {
+            published_at: Some(ago(1)),
+            ..facts(Registry::Cargo, "serde", "1.0.0")
+        };
+        let default = Policy::default();
+        let cases: [Case; 8] = [
+            (
+                "internal",
+                internal_namespace,
+                &internal,
+                &confused,
+                ("block", "dependency-confusion"),
+            ),
+            (
+                "excluded",
+                exclusions,
+                &example(),
+                &facts(Registry::Cargo, "evil-crate", "0.1.0"),
+                ("block", "excluded"),
+            ),
+            (
+                "malware",
+                advisories,
+                &default,
+                &malware,
+                ("block", "malware"),
+            ),
+            (
+                "unchecked",
+                advisories,
+                &default,
+                &unchecked,
+                ("hold", "advisories"),
+            ),
+            (
+                "sdist",
+                install_build,
+                &strict,
+                &sdist,
+                ("block", "install-code"),
+            ),
+            (
+                "pth",
+                install_startup,
+                &strict,
+                &pth,
+                ("block", "install-code"),
+            ),
+            (
+                "lookalike",
+                typosquat,
+                &default,
+                &lookalike,
+                ("hold-for-review", "typosquat"),
+            ),
+            (
+                "young",
+                delay,
+                &Policy {
+                    delay_days: 3,
+                    ..Policy::default()
+                },
+                &young,
+                ("hold-until", "delay"),
+            ),
+        ];
+        for (name, rule, policy, facts, want) in cases {
+            let got = rule(policy, facts, None, NOW);
+            assert_eq!(got.as_ref().map(kind), Some(want), "{name}: {got:?}");
+        }
+    }
+
+    #[test]
+    fn the_delay_holds_until_the_instant_the_views_are_good_until() {
+        let c = sluis_core::policy::baseline::Candidate {
+            published_at: Some(ago(1)),
+            ..candidate(Registry::Cargo, "serde", "1.0.0")
+        };
+        let p = Policy {
+            delay_days: 3,
+            ..Policy::default()
+        };
+        let Some(Ruling::HoldUntil(until, _)) = delay(&p, &VersionFacts::from(&c), None, NOW)
+        else {
+            unreachable!("the delay holds a day-old version")
+        };
+        assert_eq!(until, delay_until(&p, &c, NOW));
+        assert_eq!(until, ago(1).saturating_add(3 * super::DAY));
+    }
+
+    #[test]
+    fn every_ruling_is_listed_in_rule_order() {
+        let both = VersionFacts {
+            published_at: Some(ago(1)),
+            ..facts(Registry::Cargo, "evil-crate", "0.1.0")
+        };
+        let p = Policy {
+            delay_days: 3,
+            ..example()
+        };
+        let got: Vec<_> = rulings(&p, &both, None, NOW).iter().map(kind).collect();
+        assert_eq!(got, [("block", "excluded"), ("hold-until", "delay")]);
+    }
+
+    #[test]
+    fn judge_takes_the_first_rule_that_decides() {
+        use sluis_core::policy::baseline::{Candidate, Verdict, judge};
+        let rule = |verdict: Verdict| match verdict {
+            Verdict::Release => ("release", ""),
+            Verdict::Hold(h) => ("hold", h.rule),
+            Verdict::Block(h) => ("block", h.rule),
+        };
+        // Advisories that can't be checked hold before install code blocks.
+        let strict = ok(policy::parse(
+            "sdists = \"refuse\"\npth_files = \"refuse\"\n",
+        ));
+        let unchecked_sdist = Candidate {
+            advisories: Advisories::Unavailable("down".to_string()),
+            install_code: InstallCode {
+                build: true,
+                startup: Vec::new(),
+            },
+            ..candidate(Registry::Pypi, "a", "1.0")
+        };
+        assert_eq!(
+            rule(judge(&strict, &unchecked_sdist, NOW)),
+            ("hold", "advisories")
+        );
+        // An exclusion blocks before the delay holds.
+        let young_excluded = Candidate {
+            published_at: Some(ago(1)),
+            ..candidate(Registry::Cargo, "evil-crate", "0.1.0")
+        };
+        let p = Policy {
+            delay_days: 3,
+            ..example()
+        };
+        assert_eq!(rule(judge(&p, &young_excluded, NOW)), ("block", "excluded"));
+    }
+
+    #[test]
+    fn only_an_advisory_block_recalls_and_only_the_delay_is_timed() {
+        let held = |rule| Held {
+            rule,
+            reason: String::new(),
+        };
+        assert!(held("malware").recalls());
+        assert!(held("advisory").recalls());
+        assert!(!held("excluded").recalls());
+        assert!(!held("advisories").recalls());
+        assert!(held("delay").is_delay());
+        assert!(!held("typosquat").is_delay());
+    }
+
+    #[test]
+    fn the_wider_facts_start_empty_from_a_candidate() {
+        let f = facts(Registry::Npm, "ms", "2.1.3");
+        assert_eq!(
+            (
+                &f.licence,
+                &f.yanked,
+                &f.deprecated,
+                &f.publisher,
+                &f.provenance,
+                f.dependencies.len()
+            ),
+            (&None, &None, &None, &None, &None, 0)
+        );
+    }
+}
