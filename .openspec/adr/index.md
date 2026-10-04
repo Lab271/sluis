@@ -19,3 +19,4 @@
 | [0015](0015-go-token-sumdb-and-no-direct.md) | Go: the token in the GOPROXY path; the checksum database through sluis and verified by sluis (inclusion proof); no `direct` | Accepted |
 | [0016](0016-go-publish-time-from-the-index.md) | Go: the publish time comes from index.golang.org (not `.info`, which an author can backdate), which layer 1 follows | Accepted |
 | [0017](0017-go-internal-modules-and-no-typosquat-list.md) | Go: an internal module never reaches the public proxy or checksum database; no typosquat list | Accepted |
+| [0020](0020-x509-in-tree.md) | X.509 certificates, CSRs and CRLs encoded in-tree for one key type (P-256) and three profiles; ring signs and verifies; the CSR gives only its key; outputs checked by webpki and openssl | Accepted |
