@@ -40,6 +40,7 @@ mod references;
 mod refusal;
 mod registry;
 mod rescan;
+mod review;
 mod serverconfig;
 mod setup;
 mod snapshot;

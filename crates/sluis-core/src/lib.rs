@@ -29,6 +29,7 @@ pub mod record;
 pub mod references;
 pub mod refusal;
 pub mod registry;
+pub mod review;
 pub mod serverconfig;
 pub mod setup;
 pub mod snapshot;

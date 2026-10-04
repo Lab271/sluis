@@ -371,7 +371,12 @@ fn start(options: &Options) -> Result<(), String> {
     spawn_control_plane(
         control,
         token,
-        plane.with_reload(std::sync::Arc::clone(&policy), std::sync::Arc::clone(&book)),
+        plane
+            .with_reload(std::sync::Arc::clone(&policy), std::sync::Arc::clone(&book))
+            .with_review(
+                std::sync::Arc::clone(&book),
+                std::sync::Arc::clone(&advisories),
+            ),
     );
     spawn_osv_refresh(advisories, std::sync::Arc::clone(&book), policy, config);
     spawn_reverify(book, config);

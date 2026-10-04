@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `sluis sbom check FILE` reviews a CycloneDX or SPDX SBOM against the sluis
+  server (#215): per component, whether it came through sluis, its state and
+  why, first seen, the advisories that applied when it was first fetched and
+  those that apply now, and how many users were served it. It fails on a
+  component that is recalled, blocked, never came through sluis, or has a
+  malware advisory now. The server answers on its control plane
+  (`POST /control/v1/sbom`; the control plane now takes up to 16 MiB, an audit-log batch still at most 1 MiB) from the records,
+  the offline advisory data and the proxies' uploaded served logs; no index
+  is needed yet (#214).
+
 ## [0.21.0] - 2026-10-04
 
 ### Added
