@@ -24,10 +24,13 @@ use crate::http::request::RequestHead;
 use crate::http::response::Response;
 use crate::http::server::{Request, text};
 use crate::json::{self, Value};
+use crate::osv::db::Advisories;
 use crate::policy::watch::{Reload, Watched};
 use crate::protocol::{PROTOCOL_VERSION, check_version_as};
+use crate::record::Record;
+use crate::review::{self, Assessment, Known, Now, Target};
 use crate::time::format_rfc3339;
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::OpenOptions;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::PathBuf;
@@ -40,6 +43,10 @@ pub const AUDIT_LOG_PATH: &str = "/control/v1/audit-log";
 /// (`sluis server reload`).
 pub const RELOAD_PATH: &str = "/control/v1/reload";
 
+/// Where a developer's SBOM is reviewed against what the server knows
+/// (`sluis sbom check`, E10 story 3).
+pub const SBOM_PATH: &str = "/control/v1/sbom";
+
 /// The header that makes an upload safe to repeat.
 pub const IDEMPOTENCY_HEADER: &str = "Idempotency-Key";
 
@@ -50,6 +57,10 @@ const KEY_WINDOW: usize = 10_000;
 /// How much of the end of `served.jsonl` is read at startup to find the
 /// batches already stored.
 const TAIL_BYTES: u64 = 16 * 1024 * 1024;
+
+/// The largest audit-log batch accepted. The listener takes more (an SBOM to
+/// review can be megabytes); a batch never needs to.
+const MAX_BATCH_BYTES: usize = 1024 * 1024;
 
 /// The longest idempotency key accepted.
 const MAX_KEY_LEN: usize = 128;
@@ -63,6 +74,9 @@ pub struct ControlPlane {
     /// The policy file the gate enforces, and the book its reloads are
     /// noted in: what `POST /control/v1/reload` reads again.
     reload: Option<(Arc<Watched>, Arc<Book>)>,
+    /// The book and the advisory data an SBOM is reviewed against: what
+    /// `POST /control/v1/sbom` reads.
+    review: Option<(Arc<Book>, Arc<Advisories>)>,
 }
 
 #[derive(Debug, Default)]
@@ -101,6 +115,7 @@ impl ControlPlane {
             protocol: PROTOCOL_VERSION,
             seen: Mutex::new(seen),
             reload: None,
+            review: None,
         })
     }
 
@@ -110,6 +125,15 @@ impl ControlPlane {
     pub fn with_reload(self, policy: Arc<Watched>, book: Arc<Book>) -> ControlPlane {
         ControlPlane {
             reload: Some((policy, book)),
+            ..self
+        }
+    }
+
+    /// The same plane, reviewing SBOMs against `book` and `advisories`.
+    #[mvl::total]
+    pub fn with_review(self, book: Arc<Book>, advisories: Arc<Advisories>) -> ControlPlane {
+        ControlPlane {
+            review: Some((book, advisories)),
             ..self
         }
     }
@@ -135,6 +159,7 @@ impl ControlPlane {
         let endpoint = match head.path.as_str() {
             AUDIT_LOG_PATH => "the audit-log endpoint",
             RELOAD_PATH if self.reload.is_some() => "the reload endpoint",
+            SBOM_PATH if self.review.is_some() => "the SBOM review endpoint",
             _ => return json_status(404, "Not Found", "no such control-plane endpoint"),
         };
         if head.method != "POST" {
@@ -145,6 +170,16 @@ impl ControlPlane {
         }
         if head.path == RELOAD_PATH {
             return self.reload();
+        }
+        if head.path == SBOM_PATH {
+            return self.review(&body);
+        }
+        if body.len() > MAX_BATCH_BYTES {
+            return json_status(
+                413,
+                "Content Too Large",
+                "an audit-log batch is at most 1 MiB; send it in smaller batches",
+            );
         }
         let Some(key) = valid_key(&head) else {
             return json_status(
@@ -199,6 +234,66 @@ impl ControlPlane {
                 json::quote(diff)
             ),
         );
+        response.headers = vec![("Content-Type".to_string(), "application/json".to_string())];
+        response
+    }
+
+    /// Review an SBOM: each component's package URL looked up in the book
+    /// (every record of its version), its advisories now from the offline
+    /// data, and how many users the proxies' uploaded logs say were served
+    /// it. `400` for a document that isn't a CycloneDX or SPDX SBOM.
+    #[mvl::partial]
+    #[mvl::effect(Fs)]
+    fn review(&self, body: &[u8]) -> Response {
+        let Some((book, advisories)) = &self.review else {
+            return json_status(404, "Not Found", "no such control-plane endpoint");
+        };
+        let purls = match review::purls(body) {
+            Ok(purls) => purls,
+            Err(why) => return json_status(400, "Bad Request", &format!("not an SBOM: {why}")),
+        };
+        let users = served_users(&self.received_path());
+        let mut assessments = Vec::new();
+        for purl in purls {
+            let target = review::target(&purl);
+            let (known, now, served) = match &target {
+                Target::Package {
+                    registry,
+                    name,
+                    version,
+                } => {
+                    book.refresh_package(*registry, name);
+                    let records: Vec<Record> = book
+                        .artifacts_of(&(*registry, name.clone(), version.clone(), None))
+                        .iter()
+                        .filter_map(|id| book.record(id))
+                        .collect();
+                    let served: HashSet<&String> = records
+                        .iter()
+                        .filter_map(|r| users.get(&r.purl()))
+                        .flatten()
+                        .collect();
+                    let now = match advisories.affecting(
+                        *registry,
+                        name,
+                        std::slice::from_ref(version),
+                    ) {
+                        Ok(mut found) => Now::Checked(found.pop().unwrap_or_default()),
+                        Err(e) => Now::Unavailable(format!("{e:?}")),
+                    };
+                    (known(&records), Some(now), served.len())
+                }
+                Target::Other(_) | Target::Unreadable => (None, None, 0),
+            };
+            assessments.push(Assessment {
+                purl,
+                target,
+                known,
+                now,
+                users: served,
+            });
+        }
+        let mut response = text(200, "OK", &review::answer(&assessments).to_json());
         response.headers = vec![("Content-Type".to_string(), "application/json".to_string())];
         response
     }
@@ -412,4 +507,50 @@ fn json_status(status: u16, reason: &str, message: &str) -> Response {
     let mut response = text(status, reason, &format!("{{\"error\":\"{escaped}\"}}\n"));
     response.headers = vec![("Content-Type".to_string(), "application/json".to_string())];
     response
+}
+
+/// What the records of one version say together: the worst state (and its
+/// reason), the earliest first-seen, and every advisory they noted. `None`
+/// without records.
+#[mvl::partial]
+fn known(records: &[Record]) -> Option<Known> {
+    let worst = records.iter().max_by_key(|r| review::rank(r.state))?;
+    let mut advisories_then: Vec<String> = records
+        .iter()
+        .flat_map(|r| r.advisories.iter().cloned())
+        .collect();
+    advisories_then.sort();
+    advisories_then.dedup();
+    Some(Known {
+        state: worst.state,
+        reason: worst.reason.clone(),
+        first_seen: records
+            .iter()
+            .map(|r| r.first_seen)
+            .min()
+            .unwrap_or(worst.first_seen),
+        advisories_then,
+        files: records.len(),
+    })
+}
+
+/// Who was served each artifact, by its package URL, from the uploaded
+/// `served.jsonl` (missing or unreadable lines count as nothing served).
+#[mvl::partial]
+#[mvl::effect(Fs)]
+fn served_users(path: &std::path::Path) -> HashMap<String, HashSet<String>> {
+    let mut users: HashMap<String, HashSet<String>> = HashMap::new();
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return users;
+    };
+    for line in text.lines() {
+        let Ok(doc) = json::parse(line.as_bytes()) else {
+            continue;
+        };
+        let field = |name: &str| doc.get(name).and_then(Value::as_str).map(str::to_string);
+        if let (Some(purl), Some(who)) = (field("purl"), field("who")) {
+            users.entry(purl).or_default().insert(who);
+        }
+    }
+    users
 }

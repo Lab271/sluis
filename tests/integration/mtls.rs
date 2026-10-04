@@ -87,11 +87,10 @@ fn a_proxy_resolves_through_a_server_over_mtls() {
     let server_xdg = tls_server_sandbox("mtls-server");
     let (listen, control) = (free_port(), free_port());
     let server = spawn_server_at(&server_xdg, listen, control, &upstream_args(&upstream));
-    let announced = server.log.lock().map(|l| l.join("\n")).unwrap_or_default();
-    assert!(
-        announced.contains(&format!("gate:     https://127.0.0.1:{listen}")),
-        "{announced}"
-    );
+    // The spawn returns once it has the port; the log may still be a line behind.
+    let gate = format!("gate:     https://127.0.0.1:{listen}");
+    let announced = || server.log.lock().map(|l| l.join("\n")).unwrap_or_default();
+    wait_until("the gate's https line", || announced().contains(&gate));
     let proxy_xdg = XdgSandbox::new("mtls-proxy");
     let proxy = spawn_proxy(&proxy_xdg, listen, &over_mtls(listen, control, "client"));
 

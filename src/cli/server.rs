@@ -466,7 +466,12 @@ fn start(options: &Options, config: ServerConfig) -> Result<(), String> {
     spawn_control_plane(
         control,
         token,
-        plane.with_reload(std::sync::Arc::clone(&policy), std::sync::Arc::clone(&book)),
+        plane
+            .with_reload(std::sync::Arc::clone(&policy), std::sync::Arc::clone(&book))
+            .with_review(
+                std::sync::Arc::clone(&book),
+                std::sync::Arc::clone(&advisories),
+            ),
         listen_tls,
     );
     spawn_osv_refresh(

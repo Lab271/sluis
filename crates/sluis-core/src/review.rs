@@ -1,0 +1,425 @@
+//! Reviewing an SBOM against what the server knows (E10 story 3, #215): for
+//! each component of a CycloneDX or SPDX document, whether it came through
+//! sluis, its state, the advisories that applied when it was first fetched
+//! and those that apply now, and how many users were served it.
+//!
+//! This module is the pure part: reading the SBOM, reading package URLs,
+//! and judging what was found. The control plane gathers the facts from the
+//! book, the advisory data and the uploaded served logs.
+
+use crate::json::{self, Value};
+use crate::osv::Advisory;
+use crate::record::State;
+use crate::registry::{Registry, pypi};
+use crate::time::format_rfc3339;
+
+/// What a component's package URL names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Target {
+    /// A package of a registry sluis serves, by the name its records use.
+    Package {
+        registry: Registry,
+        name: String,
+        version: String,
+    },
+    /// A package of another type (`maven`, `deb`, …): not served by sluis.
+    Other(String),
+    /// Not a package URL this reads.
+    Unreadable,
+}
+
+/// The package URLs an SBOM lists: CycloneDX `components[].purl` (nested
+/// components too), or SPDX `packages[].externalRefs[]` of type `purl`.
+/// Components without one are left out.
+#[mvl::partial]
+pub fn purls(sbom: &[u8]) -> Result<Vec<String>, String> {
+    let doc = json::parse(sbom).map_err(|e| format!("not JSON: {e:?}"))?;
+    let mut out = Vec::new();
+    if doc.get("bomFormat").and_then(Value::as_str) == Some("CycloneDX") {
+        cyclonedx(doc.get("components"), &mut out);
+    } else if doc.get("spdxVersion").is_some() {
+        if let Some(Value::Array(packages)) = doc.get("packages") {
+            for package in packages {
+                let Some(Value::Array(refs)) = package.get("externalRefs") else {
+                    continue;
+                };
+                for reference in refs {
+                    let is_purl =
+                        reference.get("referenceType").and_then(Value::as_str) == Some("purl");
+                    let locator = reference.get("referenceLocator").and_then(Value::as_str);
+                    if let (true, Some(purl)) = (is_purl, locator) {
+                        out.push(purl.to_string());
+                    }
+                }
+            }
+        }
+    } else {
+        return Err(
+            "neither a CycloneDX (`bomFormat`) nor an SPDX (`spdxVersion`) document".to_string(),
+        );
+    }
+    out.sort();
+    out.dedup();
+    Ok(out)
+}
+
+/// The purls of CycloneDX `components`, and of the components nested in them.
+#[mvl::partial]
+fn cyclonedx(components: Option<&Value>, out: &mut Vec<String>) {
+    let Some(Value::Array(components)) = components else {
+        return;
+    };
+    for component in components {
+        if let Some(purl) = component.get("purl").and_then(Value::as_str) {
+            out.push(purl.to_string());
+        }
+        cyclonedx(component.get("components"), out);
+    }
+}
+
+/// `%XX` escapes decoded; none for a malformed one.
+#[mvl::partial]
+fn decode(text: &str) -> Option<String> {
+    let mut bytes = Vec::with_capacity(text.len());
+    let mut rest = text.as_bytes();
+    while let Some((first, tail)) = rest.split_first() {
+        if *first == b'%' {
+            let hex = std::str::from_utf8(tail.get(..2)?).ok()?;
+            bytes.push(u8::from_str_radix(hex, 16).ok()?);
+            rest = tail.get(2..)?;
+        } else {
+            bytes.push(*first);
+            rest = tail;
+        }
+    }
+    String::from_utf8(bytes).ok()
+}
+
+/// What a package URL names (`pkg:TYPE/NAMESPACE/NAME@VERSION?…#…`), with
+/// the name as sluis's records write it: cargo's lower-cased, an npm scope
+/// with its `@`, PyPI's normalised, a Go module path whole.
+#[mvl::partial]
+pub fn target(purl: &str) -> Target {
+    let Some(rest) = purl.strip_prefix("pkg:") else {
+        return Target::Unreadable;
+    };
+    let rest = rest.split('#').next().unwrap_or("");
+    let rest = rest.split('?').next().unwrap_or("");
+    let Some((kind, path)) = rest.split_once('/') else {
+        return Target::Unreadable;
+    };
+    let Some((name, version)) = path.rsplit_once('@') else {
+        return Target::Unreadable;
+    };
+    let (Some(name), Some(version)) = (decode(name), decode(version)) else {
+        return Target::Unreadable;
+    };
+    if [name.is_empty(), version.is_empty()].contains(&true) {
+        return Target::Unreadable;
+    }
+    let (registry, name) = match kind.to_ascii_lowercase().as_str() {
+        "cargo" => (Registry::Cargo, Some(name.to_ascii_lowercase())),
+        "npm" => (Registry::Npm, Some(name)),
+        "pypi" => (Registry::Pypi, pypi::normalize(&name)),
+        "golang" => (Registry::Go, Some(name)),
+        other => return Target::Other(other.to_string()),
+    };
+    match name {
+        Some(name) => Target::Package {
+            registry,
+            name,
+            version: version.to_string(),
+        },
+        None => Target::Unreadable,
+    }
+}
+
+/// What the server's records say of a version.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Known {
+    /// The worst state among the version's records (blocked, recalled,
+    /// quarantined, released).
+    pub state: State,
+    pub reason: String,
+    /// Unix seconds, the earliest of its records.
+    pub first_seen: i64,
+    /// The advisory IDs its records noted when they were written.
+    pub advisories_then: Vec<String>,
+    /// How many records (files) it has: one for cargo and npm, one per file
+    /// for PyPI and Go.
+    pub files: usize,
+}
+
+/// The advisories that apply to a version now.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Now {
+    Checked(Vec<Advisory>),
+    /// No current advisory data for its registry.
+    Unavailable(String),
+}
+
+/// One component, with what was found about it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Assessment {
+    pub purl: String,
+    pub target: Target,
+    /// `None`: no record, so it never came through this server.
+    pub known: Option<Known>,
+    /// `None` for a component that isn't a package of a registry sluis serves.
+    pub now: Option<Now>,
+    /// How many users were served it, from the proxies' uploaded logs.
+    pub users: usize,
+}
+
+/// One thing to report about a component.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Finding {
+    pub rule: &'static str,
+    pub fails: bool,
+    pub detail: String,
+}
+
+/// How bad a state is, for the worst of a version's records.
+#[mvl::total]
+pub fn rank(state: State) -> u8 {
+    match state {
+        State::Blocked => 4,
+        State::Recalled => 3,
+        State::Quarantined => 2,
+        State::Released => 1,
+    }
+}
+
+/// What to report about one component. Fails: not known to sluis,
+/// recalled, blocked, or a malware advisory now. Warns: held, an advisory now
+/// (new since its first fetch, or not), no advisory data, a package type sluis
+/// doesn't serve.
+#[mvl::partial]
+pub fn findings(assessment: &Assessment) -> Vec<Finding> {
+    let finding = |rule: &'static str, fails: bool, detail: String| Finding {
+        rule,
+        fails,
+        detail,
+    };
+    let Target::Package { registry, .. } = &assessment.target else {
+        let detail = match &assessment.target {
+            Target::Other(kind) => format!("a {kind} package: not a registry sluis serves"),
+            _ => "not a package URL sluis reads".to_string(),
+        };
+        return vec![finding("not-checked", false, detail)];
+    };
+    let Some(known) = &assessment.known else {
+        return vec![finding(
+            "unknown",
+            true,
+            format!(
+                "not known to the sluis server: it never came through it (resolve {} packages through sluis)",
+                registry.name()
+            ),
+        )];
+    };
+    let mut out = Vec::new();
+    match known.state {
+        State::Blocked => out.push(finding("blocked", true, known.reason.clone())),
+        State::Recalled => out.push(finding("recalled", true, known.reason.clone())),
+        State::Quarantined => out.push(finding("held", false, known.reason.clone())),
+        State::Released => {}
+    }
+    match &assessment.now {
+        Some(Now::Checked(advisories)) => {
+            for advisory in advisories {
+                let malware = advisory.id.starts_with("MAL-");
+                let severity = advisory
+                    .severity
+                    .map_or("severity unknown".to_string(), |s| {
+                        format!("{s:?}").to_lowercase()
+                    });
+                let new = if known.advisories_then.contains(&advisory.id) {
+                    ""
+                } else {
+                    ", new since it was first fetched"
+                };
+                out.push(finding(
+                    if malware { "malware" } else { "advisory" },
+                    malware,
+                    format!("{} ({severity}{new}): {}", advisory.id, advisory.summary),
+                ));
+            }
+        }
+        Some(Now::Unavailable(why)) => {
+            out.push(finding(
+                "not-checked",
+                false,
+                format!("advisories now: {why}"),
+            ));
+        }
+        None => {}
+    }
+    out
+}
+
+/// The answer for a reviewed SBOM: each component with its facts and
+/// findings, and a summary.
+#[mvl::partial]
+pub fn answer(assessments: &[Assessment]) -> Value {
+    let text = |s: &str| Value::String(s.to_string());
+    let number = |n: usize| Value::Number(n as f64);
+    let mut through = 0usize;
+    let mut failures = 0usize;
+    let mut warnings = 0usize;
+    let mut components = Vec::new();
+    for a in assessments {
+        let found = findings(a);
+        failures = failures.saturating_add(found.iter().filter(|f| f.fails).count());
+        warnings = warnings.saturating_add(found.iter().filter(|f| !f.fails).count());
+        let mut fields = vec![("purl".to_string(), text(&a.purl))];
+        if let Target::Package {
+            registry,
+            name,
+            version,
+        } = &a.target
+        {
+            fields.push(("registry".to_string(), text(registry.name())));
+            fields.push(("name".to_string(), text(name)));
+            fields.push(("version".to_string(), text(version)));
+        }
+        fields.push(("through_sluis".to_string(), Value::Bool(a.known.is_some())));
+        if let Some(known) = &a.known {
+            through = through.saturating_add(1);
+            fields.push(("state".to_string(), text(known.state.name())));
+            fields.push(("reason".to_string(), text(&known.reason)));
+            fields.push((
+                "first_seen".to_string(),
+                text(&format_rfc3339(known.first_seen)),
+            ));
+            fields.push(("files".to_string(), number(known.files)));
+            fields.push((
+                "advisories_then".to_string(),
+                Value::Array(known.advisories_then.iter().map(|id| text(id)).collect()),
+            ));
+        }
+        match &a.now {
+            Some(Now::Checked(advisories)) => fields.push((
+                "advisories_now".to_string(),
+                Value::Array(advisories.iter().map(|adv| text(&adv.id)).collect()),
+            )),
+            Some(Now::Unavailable(why)) => {
+                fields.push(("advisories_now_unavailable".to_string(), text(why)));
+            }
+            None => {}
+        }
+        fields.push(("users".to_string(), number(a.users)));
+        fields.push((
+            "findings".to_string(),
+            Value::Array(
+                found
+                    .iter()
+                    .map(|f| {
+                        Value::Object(vec![
+                            ("rule".to_string(), text(f.rule)),
+                            ("fails".to_string(), Value::Bool(f.fails)),
+                            ("detail".to_string(), text(&f.detail)),
+                        ])
+                    })
+                    .collect(),
+            ),
+        ));
+        components.push(Value::Object(fields));
+    }
+    Value::Object(vec![
+        ("components".to_string(), Value::Array(components)),
+        (
+            "summary".to_string(),
+            Value::Object(vec![
+                ("components".to_string(), number(assessments.len())),
+                ("through_sluis".to_string(), number(through)),
+                ("failures".to_string(), number(failures)),
+                ("warnings".to_string(), number(warnings)),
+            ]),
+        ),
+    ])
+}
+
+/// The base of a package URL: without qualifiers and subpath, so a PyPI or Go
+/// file's record (`…?file_name=…`) counts for its version.
+#[mvl::total]
+pub fn base_purl(purl: &str) -> &str {
+    let purl = purl.split('#').next().unwrap_or(purl);
+    purl.split('?').next().unwrap_or(purl)
+}
+
+/// The text report of a review answer ([`answer`]), as `sluis audit` writes
+/// its own: one line per failure, one per warning unless `quiet`, and a
+/// summary line (always when something fails).
+#[mvl::partial]
+pub fn text(answer: &Value, quiet: bool) -> String {
+    let field = |v: &Value, name: &str| {
+        v.get(name)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string()
+    };
+    let count = |name: &str| {
+        answer
+            .get("summary")
+            .and_then(|s| s.get(name))
+            .and_then(|n| match n {
+                Value::Number(n) => Some(*n as u64),
+                _ => None,
+            })
+            .unwrap_or(0)
+    };
+    let mut out = String::new();
+    if let Some(Value::Array(components)) = answer.get("components") {
+        for component in components {
+            let subject = match field(component, "registry") {
+                r if r.is_empty() => field(component, "purl"),
+                r => format!(
+                    "{r}:{}@{}",
+                    field(component, "name"),
+                    field(component, "version")
+                ),
+            };
+            let Some(Value::Array(found)) = component.get("findings") else {
+                continue;
+            };
+            for f in found {
+                let fails = matches!(f.get("fails"), Some(Value::Bool(true)));
+                if fails {
+                    out.push_str(&format!(
+                        "FAIL {subject} {}: {}\n",
+                        field(f, "rule"),
+                        field(f, "detail")
+                    ));
+                } else if !quiet {
+                    out.push_str(&format!(
+                        "warn {subject} {}: {}\n",
+                        field(f, "rule"),
+                        field(f, "detail")
+                    ));
+                }
+            }
+        }
+    }
+    let head = format!(
+        "sluis sbom: {} components · {} through sluis · ",
+        count("components"),
+        count("through_sluis")
+    );
+    match (count("failures"), count("warnings")) {
+        (0, _) if quiet => {}
+        (0, 0) => out.push_str(&format!("{head}ok\n")),
+        (0, w) => out.push_str(&format!("{head}ok ({w} warnings)\n")),
+        (f, _) => out.push_str(&format!("{head}FAILED ({f} findings)\n")),
+    }
+    out
+}
+
+/// Whether a review answer has a failing finding.
+#[mvl::partial]
+pub fn failed(answer: &Value) -> bool {
+    !matches!(
+        answer.get("summary").and_then(|s| s.get("failures")),
+        Some(Value::Number(n)) if *n == 0.0
+    )
+}

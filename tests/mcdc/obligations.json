@@ -1782,7 +1782,7 @@
   {
     "id": "control_remember_3c6a22e1",
     "file": "crates/sluis-core/src/control.rs",
-    "line": 77,
+    "line": 91,
     "decision": "self.recent.len() >= KEY_WINDOW",
     "conditions": 1,
     "vectors_required": 2,
@@ -1792,7 +1792,7 @@
   {
     "id": "control_remember_2c660719",
     "file": "crates/sluis-core/src/control.rs",
-    "line": 78,
+    "line": 92,
     "decision": "let Some(oldest) = self.recent.pop_front()",
     "conditions": 1,
     "vectors_required": 2,
@@ -1800,10 +1800,10 @@
     "wildcard_risk": false
   },
   {
-    "id": "control_handle_72dbd074",
+    "id": "control_handle_dcc10d76",
     "file": "crates/sluis-core/src/control.rs",
-    "line": 135,
-    "decision": "match head.path.as_str() {\n            AUDIT_LOG_PATH => \"the audit-log endpoint\",\n            RELOAD_PATH if self.reload.is_some() => \"the reload endpoint\",\n            _ => return json_status(404, \"Not Found\", \"no such control-plane endpoint\"),\n        }",
+    "line": 159,
+    "decision": "match head.path.as_str() {\n            AUDIT_LOG_PATH => \"the audit-log endpoint\",\n            RELOAD_PATH if self.reload.is_some() => \"the reload endpoint\",\n            SBOM_PATH if self.review.is_some() => \"the SBOM review endpoint\",\n            _ => return json_status(404, \"Not Found\", \"no such control-plane endpoint\"),\n        }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
@@ -1812,8 +1812,18 @@
   {
     "id": "control_handle_913426eb",
     "file": "crates/sluis-core/src/control.rs",
-    "line": 137,
+    "line": 161,
     "decision": "self.reload.is_some()",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "control_handle_ba3d1c92",
+    "file": "crates/sluis-core/src/control.rs",
+    "line": 162,
+    "decision": "self.review.is_some()",
     "conditions": 1,
     "vectors_required": 2,
     "compiler_void": false,
@@ -1822,7 +1832,7 @@
   {
     "id": "control_handle_990b277e",
     "file": "crates/sluis-core/src/control.rs",
-    "line": 140,
+    "line": 165,
     "decision": "head.method != \"POST\"",
     "conditions": 1,
     "vectors_required": 2,
@@ -1832,7 +1842,7 @@
   {
     "id": "control_handle_cf4e1e38",
     "file": "crates/sluis-core/src/control.rs",
-    "line": 143,
+    "line": 168,
     "decision": "let Err(refusal) = check_version_as(&head, self.protocol)",
     "conditions": 1,
     "vectors_required": 2,
@@ -1842,8 +1852,28 @@
   {
     "id": "control_handle_e4b80bec",
     "file": "crates/sluis-core/src/control.rs",
-    "line": 146,
+    "line": 171,
     "decision": "head.path == RELOAD_PATH",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "control_handle_392c2a7e",
+    "file": "crates/sluis-core/src/control.rs",
+    "line": 174,
+    "decision": "head.path == SBOM_PATH",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "control_handle_319067eb",
+    "file": "crates/sluis-core/src/control.rs",
+    "line": 177,
+    "decision": "body.len() > MAX_BATCH_BYTES",
     "conditions": 1,
     "vectors_required": 2,
     "compiler_void": false,
@@ -1852,7 +1882,7 @@
   {
     "id": "control_handle_a6806aed",
     "file": "crates/sluis-core/src/control.rs",
-    "line": 156,
+    "line": 191,
     "decision": "match batch_lines(&body) {\n            Ok(lines) => lines,\n            Err(message) => return json_status(400, \"Bad Request\", &message),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -1862,8 +1892,38 @@
   {
     "id": "control_reload_f65e1eb1",
     "file": "crates/sluis-core/src/control.rs",
-    "line": 181,
+    "line": 216,
     "decision": "match &reload {\n            Reload::Loaded { from, diff } => (\"loaded\", from, diff.as_str()),\n            Reload::Unchanged(from) => (\"unchanged\", from, \"\"),\n            Reload::Refused(why) => {\n                return json_status(\n                    422,\n                    \"Unprocessable Content\",\n                    &format!(\"{why}; the policy in force stays\"),\n                );\n            }\n        }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "control_review_0bf5bf14",
+    "file": "crates/sluis-core/src/control.rs",
+    "line": 251,
+    "decision": "match review::purls(body) {\n            Ok(purls) => purls,\n            Err(why) => return json_status(400, \"Bad Request\", &format!(\"not an SBOM: {why}\")),\n        }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "control_review_22810d3e",
+    "file": "crates/sluis-core/src/control.rs",
+    "line": 259,
+    "decision": "match &target {\n                Target::Package {\n                    registry,\n                    name,\n                    version,\n                } => {\n                    book.refresh_package(*registry, name);\n                    let records: Vec<Record> = book\n                        .artifacts_of(&(*registry, name.clone(), version.clone(), None))\n                        .iter()\n                        .filter_map(|id| book.record(id))\n                        .collect();\n                    let served: HashSet<&String> = records\n                        .iter()\n                        .filter_map(|r| users.get(&r.purl()))\n                        .flatten()\n                        .collect();\n                    let now = match advisories.affecting(\n                        *registry,\n                        name,\n                        std::slice::from_ref(version),\n                    ) {\n                        Ok(mut found) => Now::Checked(found.pop().unwrap_or_default()),\n                        Err(e) => Now::Unavailable(format!(\"{e:?}\")),\n                    };\n                    (known(&records), Some(now), served.len())\n                }\n                Target::Other(_) | Target::Unreadable => (None, None, 0),\n            }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "control_review_1f9414fa",
+    "file": "crates/sluis-core/src/control.rs",
+    "line": 276,
+    "decision": "match advisories.affecting(\n                        *registry,\n                        name,\n                        std::slice::from_ref(version),\n                    ) {\n                        Ok(mut found) => Now::Checked(found.pop().unwrap_or_default()),\n                        Err(e) => Now::Unavailable(format!(\"{e:?}\")),\n                    }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
@@ -1872,7 +1932,7 @@
   {
     "id": "control_store_52a48874",
     "file": "crates/sluis-core/src/control.rs",
-    "line": 217,
+    "line": 312,
     "decision": "seen.set.contains(&key)",
     "conditions": 1,
     "vectors_required": 2,
@@ -1882,7 +1942,7 @@
   {
     "id": "control_store_9e313208",
     "file": "crates/sluis-core/src/control.rs",
-    "line": 220,
+    "line": 315,
     "decision": "match self.append(&key, lines) {\n            Ok(()) => {\n                seen.remember(key);\n                accepted(lines.len(), false)\n            }\n            Err(e) => json_status(\n                500,\n                \"Internal Server Error\",\n                &format!(\"the batch was not stored: {e}\"),\n            ),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -1892,7 +1952,7 @@
   {
     "id": "control_append_f4aa5220",
     "file": "crates/sluis-core/src/control.rs",
-    "line": 253,
+    "line": 348,
     "decision": "written.is_err()",
     "conditions": 1,
     "vectors_required": 2,
@@ -1902,7 +1962,7 @@
   {
     "id": "control_append_28e734a3",
     "file": "crates/sluis-core/src/control.rs",
-    "line": 256,
+    "line": 351,
     "decision": "match log.set_len(before) {\n                Ok(()) | Err(_) => {}\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -1912,7 +1972,7 @@
   {
     "id": "control_original_line_61150801",
     "file": "crates/sluis-core/src/control.rs",
-    "line": 268,
+    "line": 363,
     "decision": "match stored.rfind(\",\\\"upload\\\":{\") {\n        Some(index) => format!(\"{}}}\", stored.get(..index).unwrap_or(\"\")),\n        None => stored.to_string(),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -1922,7 +1982,7 @@
   {
     "id": "control_recover_10b7fafb",
     "file": "crates/sluis-core/src/control.rs",
-    "line": 281,
+    "line": 376,
     "decision": "match OpenOptions::new().read(true).write(true).open(path) {\n        Ok(f) => f,\n        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),\n        Err(e) => return Err(e),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -1932,7 +1992,7 @@
   {
     "id": "control_recover_20fc5e15",
     "file": "crates/sluis-core/src/control.rs",
-    "line": 283,
+    "line": 378,
     "decision": "e.kind() == io::ErrorKind::NotFound",
     "conditions": 1,
     "vectors_required": 2,
@@ -1942,7 +2002,7 @@
   {
     "id": "control_recover_9ed5f925",
     "file": "crates/sluis-core/src/control.rs",
-    "line": 296,
+    "line": 391,
     "decision": "start > 0",
     "conditions": 1,
     "vectors_required": 2,
@@ -1952,7 +2012,7 @@
   {
     "id": "control_recover_6e8955a2",
     "file": "crates/sluis-core/src/control.rs",
-    "line": 309,
+    "line": 404,
     "decision": "let Ok(value) = json::parse(line.as_bytes())",
     "conditions": 1,
     "vectors_required": 2,
@@ -1962,7 +2022,7 @@
   {
     "id": "control_recover_1e73eab0",
     "file": "crates/sluis-core/src/control.rs",
-    "line": 312,
+    "line": 407,
     "decision": "match upload.and_then(|u| u.get(\"of\")) {\n                Some(Value::Number(n)) => *n as u64,\n                _ => 0,\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -1972,7 +2032,7 @@
   {
     "id": "control_recover_e50cef1b",
     "file": "crates/sluis-core/src/control.rs",
-    "line": 316,
+    "line": 411,
     "decision": "let Some(key) = key",
     "conditions": 1,
     "vectors_required": 2,
@@ -1982,7 +2042,7 @@
   {
     "id": "control_recover_fbe4fe8e",
     "file": "crates/sluis-core/src/control.rs",
-    "line": 317,
+    "line": 412,
     "decision": "match batches.last_mut() {\n                    Some((last, seen, _, _)) if last == key => *seen = seen.saturating_add(1),\n                    _ => batches.push((key.to_string(), 1, of, offset)),\n                }",
     "conditions": 0,
     "vectors_required": 0,
@@ -1992,7 +2052,7 @@
   {
     "id": "control_recover_4383d791",
     "file": "crates/sluis-core/src/control.rs",
-    "line": 318,
+    "line": 413,
     "decision": "last == key",
     "conditions": 1,
     "vectors_required": 2,
@@ -2002,7 +2062,7 @@
   {
     "id": "control_recover_26a3884d",
     "file": "crates/sluis-core/src/control.rs",
-    "line": 325,
+    "line": 420,
     "decision": "end < tail.len()",
     "conditions": 1,
     "vectors_required": 2,
@@ -2012,7 +2072,7 @@
   {
     "id": "control_recover_69f66d3e",
     "file": "crates/sluis-core/src/control.rs",
-    "line": 332,
+    "line": 427,
     "decision": "match (unfinished, cut) {\n        (Some((_, _, _, first)), _) => Some(*first),\n        (None, cut) => cut,\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -2022,7 +2082,7 @@
   {
     "id": "control_recover_07aaa343",
     "file": "crates/sluis-core/src/control.rs",
-    "line": 336,
+    "line": 431,
     "decision": "let Some(at) = truncate_to",
     "conditions": 1,
     "vectors_required": 2,
@@ -2032,7 +2092,7 @@
   {
     "id": "control_batch_lines_1f61db20",
     "file": "crates/sluis-core/src/control.rs",
-    "line": 366,
+    "line": 461,
     "decision": "lines.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -2042,7 +2102,7 @@
   {
     "id": "control_batch_lines_8e19ed40",
     "file": "crates/sluis-core/src/control.rs",
-    "line": 371,
+    "line": 466,
     "decision": "match json::parse(line.as_bytes()) {\n            Ok(value @ Value::Object(_)) => {\n                if !matches!(value.get(\"schema\"), Some(Value::Number(_))) {\n                    return Err(format!(\"line {number} has no numeric \\\"schema\\\" field\"));\n                }\n                if value.get(\"upload\").is_some() {\n                    return Err(format!(\n                        \"line {number} has an \\\"upload\\\" member, which the server adds\"\n                    ));\n                }\n            }\n            Ok(_) => return Err(format!(\"line {number} is not a JSON object\")),\n            Err(e) => return Err(format!(\"line {number} is not JSON: {e:?}\")),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -2052,7 +2112,7 @@
   {
     "id": "control_batch_lines_9130b2ce",
     "file": "crates/sluis-core/src/control.rs",
-    "line": 373,
+    "line": 468,
     "decision": "!matches!(value.get(\"schema\"), Some(Value::Number(_)))",
     "conditions": 1,
     "vectors_required": 2,
@@ -2062,7 +2122,7 @@
   {
     "id": "control_batch_lines_e32b317a",
     "file": "crates/sluis-core/src/control.rs",
-    "line": 376,
+    "line": 471,
     "decision": "value.get(\"upload\").is_some()",
     "conditions": 1,
     "vectors_required": 2,
@@ -2072,7 +2132,7 @@
   {
     "id": "control_json_status_b65fdd0a",
     "file": "crates/sluis-core/src/control.rs",
-    "line": 405,
+    "line": 500,
     "decision": "match c {\n            '\"' => vec!['\\\\', '\"'],\n            '\\\\' => vec!['\\\\', '\\\\'],\n            c if c.is_control() => vec![' '],\n            c => vec![c],\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -2082,8 +2142,18 @@
   {
     "id": "control_json_status_72ff525c",
     "file": "crates/sluis-core/src/control.rs",
-    "line": 408,
+    "line": 503,
     "decision": "c.is_control()",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "control_served_users_8b3f7d30",
+    "file": "crates/sluis-core/src/control.rs",
+    "line": 551,
+    "decision": "let (Some(purl), Some(who)) = (field(\"purl\"), field(\"who\"))",
     "conditions": 1,
     "vectors_required": 2,
     "compiler_void": false,
@@ -9720,6 +9790,276 @@
     "wildcard_risk": false
   },
   {
+    "id": "review_purls_642b872d",
+    "file": "crates/sluis-core/src/review.rs",
+    "line": 38,
+    "decision": "doc.get(\"bomFormat\").and_then(Value::as_str) == Some(\"CycloneDX\")",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "review_purls_c1c24314",
+    "file": "crates/sluis-core/src/review.rs",
+    "line": 40,
+    "decision": "doc.get(\"spdxVersion\").is_some()",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "review_purls_953ffeb2",
+    "file": "crates/sluis-core/src/review.rs",
+    "line": 41,
+    "decision": "let Some(Value::Array(packages)) = doc.get(\"packages\")",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "review_purls_76262330",
+    "file": "crates/sluis-core/src/review.rs",
+    "line": 50,
+    "decision": "let (true, Some(purl)) = (is_purl, locator)",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "review_cyclonedx_b5c687b2",
+    "file": "crates/sluis-core/src/review.rs",
+    "line": 73,
+    "decision": "let Some(purl) = component.get(\"purl\").and_then(Value::as_str)",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "review_decode_26317958",
+    "file": "crates/sluis-core/src/review.rs",
+    "line": 85,
+    "decision": "let Some((first, tail)) = rest.split_first()",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "review_decode_e9dc3a20",
+    "file": "crates/sluis-core/src/review.rs",
+    "line": 86,
+    "decision": "*first == b'%'",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "review_target_f48c9ad4",
+    "file": "crates/sluis-core/src/review.rs",
+    "line": 117,
+    "decision": "[name.is_empty(), version.is_empty()].contains(&true)",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "review_target_74ed9886",
+    "file": "crates/sluis-core/src/review.rs",
+    "line": 120,
+    "decision": "match kind.to_ascii_lowercase().as_str() {\n        \"cargo\" => (Registry::Cargo, Some(name.to_ascii_lowercase())),\n        \"npm\" => (Registry::Npm, Some(name)),\n        \"pypi\" => (Registry::Pypi, pypi::normalize(&name)),\n        \"golang\" => (Registry::Go, Some(name)),\n        other => return Target::Other(other.to_string()),\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "review_target_4eec5639",
+    "file": "crates/sluis-core/src/review.rs",
+    "line": 127,
+    "decision": "match name {\n        Some(name) => Target::Package {\n            registry,\n            name,\n            version: version.to_string(),\n        },\n        None => Target::Unreadable,\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "review_rank_d9b70595",
+    "file": "crates/sluis-core/src/review.rs",
+    "line": 185,
+    "decision": "match state {\n        State::Blocked => 4,\n        State::Recalled => 3,\n        State::Quarantined => 2,\n        State::Released => 1,\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "review_findings_0da063c1",
+    "file": "crates/sluis-core/src/review.rs",
+    "line": 205,
+    "decision": "match &assessment.target {\n            Target::Other(kind) => format!(\"a {kind} package: not a registry sluis serves\"),\n            _ => \"not a package URL sluis reads\".to_string(),\n        }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": true
+  },
+  {
+    "id": "review_findings_21736809",
+    "file": "crates/sluis-core/src/review.rs",
+    "line": 222,
+    "decision": "match known.state {\n        State::Blocked => out.push(finding(\"blocked\", true, known.reason.clone())),\n        State::Recalled => out.push(finding(\"recalled\", true, known.reason.clone())),\n        State::Quarantined => out.push(finding(\"held\", false, known.reason.clone())),\n        State::Released => {}\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "review_findings_2a01879e",
+    "file": "crates/sluis-core/src/review.rs",
+    "line": 228,
+    "decision": "match &assessment.now {\n        Some(Now::Checked(advisories)) => {\n            for advisory in advisories {\n                let malware = advisory.id.starts_with(\"MAL-\");\n                let severity = advisory\n                    .severity\n                    .map_or(\"severity unknown\".to_string(), |s| {\n                        format!(\"{s:?}\").to_lowercase()\n                    });\n                let new = if known.advisories_then.contains(&advisory.id) {\n                    \"\"\n                } else {\n                    \", new since it was first fetched\"\n                };\n                out.push(finding(\n                    if malware { \"malware\" } else { \"advisory\" },\n                    malware,\n                    format!(\"{} ({severity}{new}): {}\", advisory.id, advisory.summary),\n                ));\n            }\n        }\n        Some(Now::Unavailable(why)) => {\n            out.push(finding(\n                \"not-checked\",\n                false,\n                format!(\"advisories now: {why}\"),\n            ));\n        }\n        None => {}\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "review_findings_b31e6887",
+    "file": "crates/sluis-core/src/review.rs",
+    "line": 237,
+    "decision": "known.advisories_then.contains(&advisory.id)",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "review_findings_34943148",
+    "file": "crates/sluis-core/src/review.rs",
+    "line": 243,
+    "decision": "malware",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "review_answer_09a06b6a",
+    "file": "crates/sluis-core/src/review.rs",
+    "line": 276,
+    "decision": "let Target::Package {\n            registry,\n            name,\n            version,\n        } = &a.target",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "review_answer_896d800d",
+    "file": "crates/sluis-core/src/review.rs",
+    "line": 287,
+    "decision": "let Some(known) = &a.known",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "review_answer_413626fc",
+    "file": "crates/sluis-core/src/review.rs",
+    "line": 301,
+    "decision": "match &a.now {\n            Some(Now::Checked(advisories)) => fields.push((\n                \"advisories_now\".to_string(),\n                Value::Array(advisories.iter().map(|adv| text(&adv.id)).collect()),\n            )),\n            Some(Now::Unavailable(why)) => {\n                fields.push((\"advisories_now_unavailable\".to_string(), text(why)));\n            }\n            None => {}\n        }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "review_text_57f56d6b",
+    "file": "crates/sluis-core/src/review.rs",
+    "line": 366,
+    "decision": "match n {\n                Value::Number(n) => Some(*n as u64),\n                _ => None,\n            }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": true
+  },
+  {
+    "id": "review_text_b2cdf68d",
+    "file": "crates/sluis-core/src/review.rs",
+    "line": 373,
+    "decision": "let Some(Value::Array(components)) = answer.get(\"components\")",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "review_text_830518de",
+    "file": "crates/sluis-core/src/review.rs",
+    "line": 375,
+    "decision": "match field(component, \"registry\") {\n                r if r.is_empty() => field(component, \"purl\"),\n                r => format!(\n                    \"{r}:{}@{}\",\n                    field(component, \"name\"),\n                    field(component, \"version\")\n                ),\n            }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "review_text_62ca1ea1",
+    "file": "crates/sluis-core/src/review.rs",
+    "line": 376,
+    "decision": "r.is_empty()",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "review_text_a818c77b",
+    "file": "crates/sluis-core/src/review.rs",
+    "line": 388,
+    "decision": "fails",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "review_text_f259a5f6",
+    "file": "crates/sluis-core/src/review.rs",
+    "line": 394,
+    "decision": "!quiet",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "review_text_ff640772",
+    "file": "crates/sluis-core/src/review.rs",
+    "line": 409,
+    "decision": "match (count(\"failures\"), count(\"warnings\")) {\n        (0, _) if quiet => {}\n        (0, 0) => out.push_str(&format!(\"{head}ok\\n\")),\n        (0, w) => out.push_str(&format!(\"{head}ok ({w} warnings)\\n\")),\n        (f, _) => out.push_str(&format!(\"{head}FAILED ({f} findings)\\n\")),\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "review_text_783888c3",
+    "file": "crates/sluis-core/src/review.rs",
+    "line": 410,
+    "decision": "quiet",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
     "id": "servedlog_record_cfd97079",
     "file": "crates/sluis-core/src/servedlog.rs",
     "line": 57,
@@ -11940,10 +12280,10 @@
     "wildcard_risk": false
   },
   {
-    "id": "cli_run_f95ea30c",
+    "id": "cli_run_cbceb7c0",
     "file": "src/cli.rs",
-    "line": 47,
-    "decision": "match args.first().map(String::as_str) {\n        None | Some(\"help\" | \"--help\" | \"-h\") => {\n            print!(\"{USAGE}\");\n            0\n        }\n        Some(\"admin\") => admin::command(args.get(1..).unwrap_or(&[])),\n        Some(\"audit\") => audit::command(args.get(1..).unwrap_or(&[])),\n        Some(\"dev\") => dev::command(args.get(1..).unwrap_or(&[])),\n        Some(\"proxy\") => proxy::command(args.get(1..).unwrap_or(&[])),\n        Some(\"server\") => server::command(args.get(1..).unwrap_or(&[])),\n        Some(\"prefetch\") => prefetch::command(args.get(1..).unwrap_or(&[])),\n        Some(\"setup\") => setup::command(args.get(1..).unwrap_or(&[])),\n        Some(\"version\" | \"--version\" | \"-V\") => {\n            println!(\"sluis {}\", sluis_core::VERSION);\n            0\n        }\n        Some(other) => {\n            // `eprintln!` is outside rust-limit's allowlist; `writeln!` isn't.\n            // Exit code 2 either way, whether or not stderr accepted the text.\n            let mut stderr = std::io::stderr();\n            if writeln!(stderr, \"sluis: unknown command `{other}`\\n\\n{USAGE}\").is_err() {\n                return 2;\n            }\n            2\n        }\n    }",
+    "line": 50,
+    "decision": "match args.first().map(String::as_str) {\n        None | Some(\"help\" | \"--help\" | \"-h\") => {\n            print!(\"{USAGE}\");\n            0\n        }\n        Some(\"admin\") => admin::command(args.get(1..).unwrap_or(&[])),\n        Some(\"audit\") => audit::command(args.get(1..).unwrap_or(&[])),\n        Some(\"dev\") => dev::command(args.get(1..).unwrap_or(&[])),\n        Some(\"proxy\") => proxy::command(args.get(1..).unwrap_or(&[])),\n        Some(\"server\") => server::command(args.get(1..).unwrap_or(&[])),\n        Some(\"prefetch\") => prefetch::command(args.get(1..).unwrap_or(&[])),\n        Some(\"sbom\") => sbom::command(args.get(1..).unwrap_or(&[])),\n        Some(\"setup\") => setup::command(args.get(1..).unwrap_or(&[])),\n        Some(\"version\" | \"--version\" | \"-V\") => {\n            println!(\"sluis {}\", sluis_core::VERSION);\n            0\n        }\n        Some(other) => {\n            // `eprintln!` is outside rust-limit's allowlist; `writeln!` isn't.\n            // Exit code 2 either way, whether or not stderr accepted the text.\n            let mut stderr = std::io::stderr();\n            if writeln!(stderr, \"sluis: unknown command `{other}`\\n\\n{USAGE}\").is_err() {\n                return 2;\n            }\n            2\n        }\n    }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
@@ -11952,7 +12292,7 @@
   {
     "id": "cli_run_46981a77",
     "file": "src/cli.rs",
-    "line": 67,
+    "line": 71,
     "decision": "writeln!(stderr, \"sluis: unknown command `{other}`\\n\\n{USAGE}\").is_err()",
     "conditions": 1,
     "vectors_required": 2,
@@ -13424,6 +13764,116 @@
     "file": "src/cli/records.rs",
     "line": 159,
     "decision": "let Some(arg) = args.first()",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_sbom_parse_args_1452ac5a",
+    "file": "src/cli/sbom.rs",
+    "line": 33,
+    "decision": "command != \"check\"",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_sbom_parse_args_765cd7cf",
+    "file": "src/cli/sbom.rs",
+    "line": 42,
+    "decision": "match (awaiting.take(), arg.as_str()) {\n            (Some(\"--control\"), value) => {\n                let origin = Origin::parse(value).map_err(|e| format!(\"--control: {e}\"))?;\n                // The per-user token travels in the clear until E8 brings mTLS.\n                let loopback = matches!(origin.host.as_str(), \"127.0.0.1\" | \"localhost\" | \"::1\");\n                if [origin.tls, !loopback].contains(&true) {\n                    return Err(format!(\n                        \"--control must be http:// on loopback until E8 brings mTLS: {value}\"\n                    ));\n                }\n                control = (origin.host, origin.port);\n            }\n            (Some(_), value) => {\n                json = match value {\n                    \"json\" => true,\n                    \"text\" => false,\n                    other => {\n                        return Err(format!(\"unknown format `{other}`; expected text or json\"));\n                    }\n                };\n            }\n            (None, flag @ (\"--control\" | \"--format\")) => awaiting = Some(flag),\n            (None, \"-q\" | \"--quiet\") => quiet = true,\n            (None, flag) if flag.starts_with('-') => {\n                return Err(format!(\"unknown argument: {flag}\"));\n            }\n            (None, path) => match file {\n                None => file = Some(PathBuf::from(path)),\n                Some(_) => return Err(USAGE.to_string()),\n            },\n        }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_sbom_parse_args_b59caa69",
+    "file": "src/cli/sbom.rs",
+    "line": 65,
+    "decision": "flag.starts_with('-')",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_sbom_parse_args_f96e96d9",
+    "file": "src/cli/sbom.rs",
+    "line": 47,
+    "decision": "[origin.tls, !loopback].contains(&true)",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_sbom_parse_args_ed7c8a71",
+    "file": "src/cli/sbom.rs",
+    "line": 55,
+    "decision": "match value {\n                    \"json\" => true,\n                    \"text\" => false,\n                    other => {\n                        return Err(format!(\"unknown format `{other}`; expected text or json\"));\n                    }\n                }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_sbom_parse_args_c718c664",
+    "file": "src/cli/sbom.rs",
+    "line": 68,
+    "decision": "match file {\n                None => file = Some(PathBuf::from(path)),\n                Some(_) => return Err(USAGE.to_string()),\n            }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_sbom_parse_args_f2470780",
+    "file": "src/cli/sbom.rs",
+    "line": 74,
+    "decision": "let Some(flag) = awaiting",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_sbom_command_101ed5ea",
+    "file": "src/cli/sbom.rs",
+    "line": 90,
+    "decision": "match parse_args(args) {\n        Ok(options) => options,\n        Err(e) => return fail(&mut stderr, \"sluis sbom\", &e, 2),\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_sbom_command_1ef77fcf",
+    "file": "src/cli/sbom.rs",
+    "line": 94,
+    "decision": "match run(&options) {\n        Ok(code) => code,\n        Err(e) => fail(&mut stderr, \"sluis sbom\", &e, 2),\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_sbom_run_db3aba79",
+    "file": "src/cli/sbom.rs",
+    "line": 124,
+    "decision": "response.status != 200",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_sbom_run_c40737d1",
+    "file": "src/cli/sbom.rs",
+    "line": 136,
+    "decision": "options.json",
     "conditions": 1,
     "vectors_required": 2,
     "compiler_void": false,

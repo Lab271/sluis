@@ -192,6 +192,26 @@ sluis's own CI runs the real-`go` suite (`tests/integration/go.rs`) in the
 The same job in Forgejo Actions differs only in `runs-on` and the checkout
 action's mirror, pinned by SHA, as above.
 
+## Reviewing an SBOM
+
+`sluis audit` judges lockfiles; `sluis sbom check` judges what a build
+actually contains, from its SBOM (CycloneDX or SPDX JSON, as Syft or cdxgen
+write it), against the sluis server:
+
+```sh
+syft dir:. -o cyclonedx-json > sbom.json
+sluis sbom check sbom.json --control http://127.0.0.1:7273
+```
+
+Per component it says whether it came through sluis, its state on the
+server and why, when it was first seen, the advisories that applied when it
+was first fetched and those that apply now, and how many users were served
+it. It fails (exit 1) on a component that is recalled, blocked, never came
+through sluis, or has a malware advisory now; a held version, a CVE (marked
+when it is new since the first fetch) and a package type sluis doesn't serve
+(Maven, Debian, …) are warnings. `--format json` gives the server's answer
+whole. It needs `sluis server` (the control plane), not `sluis dev`.
+
 ## What a failure means
 
 Each failure is one line: the package, the rule, why, and what to do.

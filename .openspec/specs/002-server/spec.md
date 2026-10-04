@@ -230,7 +230,7 @@ The gate SHOULD support an expedite request that, after approval by the security
 
 From the audit logs and artifact records, the server SHOULD answer which machines, CI jobs and builds fetched a given artifact version and when, and whether it was already known to be bad when it was cached. It SHOULD offer an **SBOM enrichment** API that takes a build-time SBOM (Syft, cdxgen) and returns, per component, whether it came through sluis and with which facts; and it SHOULD feed Dependency-Track with those enriched SBOMs, so new advisories are correlated with deployed applications there rather than in sluis.
 
-**Implementation:** `src/blast.rs`, `src/sbom_enrich.rs`
+**Implementation:** `crates/sluis-core/src/review.rs` (reading SBOMs and package URLs, the findings), `crates/sluis-core/src/control.rs` (`POST /control/v1/sbom`), `src/cli/sbom.rs` (`sluis sbom check`); the blast-radius query is planned (#216)
 
 #### Scenario: find every consumer of a compromised version
 
@@ -246,7 +246,15 @@ From the audit logs and artifact records, the server SHOULD answer which machine
 - WHEN it's submitted for enrichment
 - THEN that component is marked as not having come through sluis
 
-**Tests:** `tests/integration/sbom.rs::bypass_detected`
+**Tests:** `tests/integration/sbom.rs::an_sbom_is_reviewed_against_what_the_server_knows`, `tests/unit/review.rs::what_fails_and_what_warns`
+
+#### Scenario: a developer's SBOM is reviewed
+
+- GIVEN a server that released one package and recalled another, both fetched through a proxy that uploaded its served log
+- WHEN a developer runs `sluis sbom check` on a CycloneDX SBOM listing those two, a package that never came through sluis and a Maven package
+- THEN the recalled package and the unknown one fail (exit 1) naming why, the Maven package is reported as not checked, and the released one shows its state, first-seen time, the advisories then and now, and its one user
+
+**Tests:** `tests/integration/sbom.rs::an_sbom_is_reviewed_against_what_the_server_knows`, `tests/integration/sbom.rs::an_sbom_that_came_entirely_through_sluis_passes`
 
 ### Requirement 11: Wider mirror scope [MAY]
 

@@ -10,6 +10,7 @@ mod layers;
 mod prefetch;
 mod proxy;
 mod records;
+mod sbom;
 mod server;
 mod setup;
 
@@ -34,6 +35,8 @@ commands:
              [--versions RANGE] [--reason TEXT], exclusions (--policy FILE)
   audit      check locked dependencies against a policy, OSV and the registries
              (--standalone, --policy FILE, --offline, --format json, -q; update-db)
+  sbom       review an SBOM against the sluis server: check FILE (CycloneDX or SPDX JSON;
+             --control URL, --format json, -q)
   setup      point cargo and npm at sluis dev or sluis proxy (--undo, --port 7271)
   help       show this help
   version    show the version
@@ -55,6 +58,7 @@ pub fn run(args: &[String]) -> i32 {
         Some("proxy") => proxy::command(args.get(1..).unwrap_or(&[])),
         Some("server") => server::command(args.get(1..).unwrap_or(&[])),
         Some("prefetch") => prefetch::command(args.get(1..).unwrap_or(&[])),
+        Some("sbom") => sbom::command(args.get(1..).unwrap_or(&[])),
         Some("setup") => setup::command(args.get(1..).unwrap_or(&[])),
         Some("version" | "--version" | "-V") => {
             println!("sluis {}", sluis_core::VERSION);
