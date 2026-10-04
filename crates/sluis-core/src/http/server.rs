@@ -10,7 +10,7 @@ use super::request::{
     BodyError, HeadError, RequestHead, parse_request_head, read_request_body, read_request_head,
 };
 use super::response::{Response, write_response, write_response_as};
-use super::tls::{Refresh, TlsServer, TlsServerStream};
+use super::tls::{Refresh, TlsNote, TlsServer, TlsServerStream};
 use std::io::{self, BufReader, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::Arc;
@@ -64,9 +64,10 @@ where
 /// Like [`serve_requests`] (or [`serve`], with `with_body` false), over
 /// mTLS: a connection whose client presents no valid certificate fails the
 /// handshake and reaches no handler (ADR-0007). The TLS files are read again
-/// when one changes, before the next connection is accepted; `note` hears
-/// what came of it. Listeners that share `tls` share its reloads: the one
-/// that notices a change reports it.
+/// when one changes, before the next connection is accepted. `note` hears
+/// what came of that, and of every refused handshake, at most once per peer
+/// per report interval (#221). Listeners that share `tls` share its reloads:
+/// the one that notices a change reports it.
 #[mvl::partial]
 pub fn serve_tls<F, N>(
     listener: TcpListener,
@@ -77,13 +78,37 @@ pub fn serve_tls<F, N>(
     handler: F,
 ) where
     F: Fn(Request) -> Response + Send + Sync + 'static,
-    N: Fn(Refresh),
+    N: Fn(TlsNote) + Send + Sync + 'static,
 {
-    accept_loop(listener, limits, Some((tls, note)), move |stream, tls| {
-        if let Some(Ok(stream)) = tls.map(|tls| tls.accept(stream, limits.io_timeout)) {
-            handle(stream, &limits, with_body, &handler);
-        }
-    });
+    let note = Arc::new(note);
+    let files_note = Arc::clone(&note);
+    let on_files = move |refresh| files_note(TlsNote::Files(refresh));
+    accept_loop(
+        listener,
+        limits,
+        Some((tls, on_files)),
+        move |stream, tls| {
+            let Some(tls) = tls else {
+                return;
+            };
+            let peer = stream.peer_addr().ok();
+            match tls.accept(stream, limits.io_timeout) {
+                Ok(stream) => handle(stream, &limits, with_body, &handler),
+                Err(reason) => {
+                    let Some(peer) = peer else {
+                        return;
+                    };
+                    if let Some(left_out) = tls.refused(peer.ip()) {
+                        note(TlsNote::Handshake {
+                            peer: peer.to_string(),
+                            reason,
+                            left_out,
+                        });
+                    }
+                }
+            }
+        },
+    );
 }
 
 #[mvl::partial]

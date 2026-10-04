@@ -6,7 +6,7 @@ use sluis_core::dirs;
 use sluis_core::downstream::{CACHE_HEADER, Downstream, STORE_ERROR_HEADER};
 use sluis_core::http::Limits;
 use sluis_core::http::server::{Request, serve, serve_requests, serve_tls};
-use sluis_core::http::tls::{ClientFiles, Refresh, TlsClient, TlsServer};
+use sluis_core::http::tls::{ClientFiles, Refresh, TlsClient, TlsNote, TlsServer};
 use sluis_core::protocol::LayerAddr;
 use sluis_core::upstream::Origin;
 use std::io::Write;
@@ -275,16 +275,26 @@ fn serve_server_listener<F>(
     }
 }
 
-/// Report a change to the server's TLS files.
+/// Report a change to the server's TLS files, or a refused handshake.
 #[mvl::partial]
 #[mvl::effect(Console)]
-fn note_tls(refresh: Refresh) {
-    match refresh {
-        Refresh::Unchanged => {}
-        Refresh::Loaded => println!("TLS: a certificate, key or CRL changed; now in force"),
-        Refresh::Refused(why) => {
+fn note_tls(note: TlsNote) {
+    match note {
+        TlsNote::Files(Refresh::Unchanged) => {}
+        TlsNote::Files(Refresh::Loaded) => {
+            println!("TLS: a certificate, key or CRL changed; now in force")
+        }
+        TlsNote::Files(Refresh::Refused(why)) => {
             println!("TLS: CHANGE REFUSED, the configuration in force stays: {why}")
         }
+        TlsNote::Handshake {
+            peer,
+            reason,
+            left_out,
+        } => match left_out {
+            0 => println!("TLS: refused {peer}: {reason}"),
+            n => println!("TLS: refused {peer}: {reason} (and {n} more since the last report)"),
+        },
     }
 }
 

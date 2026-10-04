@@ -4310,10 +4310,20 @@
     "wildcard_risk": false
   },
   {
-    "id": "http_server_serve_tls_2a640bb0",
+    "id": "http_server_serve_tls_b2bda3f1",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 83,
-    "decision": "let Some(Ok(stream)) = tls.map(|tls| tls.accept(stream, limits.io_timeout))",
+    "line": 95,
+    "decision": "match tls.accept(stream, limits.io_timeout) {\n                Ok(stream) => handle(stream, &limits, with_body, &handler),\n                Err(reason) => {\n                    let Some(peer) = peer else {\n                        return;\n                    };\n                    if let Some(left_out) = tls.refused(peer.ip()) {\n                        note(TlsNote::Handshake {\n                            peer: peer.to_string(),\n                            reason,\n                            left_out,\n                        });\n                    }\n                }\n            }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "http_server_serve_tls_16c9c359",
+    "file": "crates/sluis-core/src/http/server.rs",
+    "line": 101,
+    "decision": "let Some(left_out) = tls.refused(peer.ip())",
     "conditions": 1,
     "vectors_required": 2,
     "compiler_void": false,
@@ -4322,7 +4332,7 @@
   {
     "id": "http_server_accept_loop_0c193f5f",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 117,
+    "line": 142,
     "decision": "let Some((tls, note)) = &tls",
     "conditions": 1,
     "vectors_required": 2,
@@ -4332,7 +4342,7 @@
   {
     "id": "http_server_accept_loop_1c27d6d9",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 118,
+    "line": 143,
     "decision": "match tls.refresh() {\n                Refresh::Unchanged => {}\n                other => note(other),\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -4342,7 +4352,7 @@
   {
     "id": "http_server_accept_loop_03be81d8",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 123,
+    "line": 148,
     "decision": "active.fetch_add(1, Ordering::SeqCst) >= limits.max_connections",
     "conditions": 1,
     "vectors_required": 2,
@@ -4352,7 +4362,7 @@
   {
     "id": "http_server_accept_loop_081e5273",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 126,
+    "line": 151,
     "decision": "tls.is_none()",
     "conditions": 1,
     "vectors_required": 2,
@@ -4362,7 +4372,7 @@
   {
     "id": "http_server_accept_loop_095e1017",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 135,
+    "line": 160,
     "decision": "prepare(&stream, &limits).is_ok()",
     "conditions": 1,
     "vectors_required": 2,
@@ -4372,7 +4382,7 @@
   {
     "id": "http_server_refuse_busy_3d1763cb",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 189,
+    "line": 214,
     "decision": "stream\n        .set_write_timeout(Some(Duration::from_secs(1)))\n        .is_err()",
     "conditions": 1,
     "vectors_required": 2,
@@ -4382,7 +4392,7 @@
   {
     "id": "http_server_refuse_busy_12f11912",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 200,
+    "line": 225,
     "decision": "write_response(stream, &busy).is_err()",
     "conditions": 1,
     "vectors_required": 2,
@@ -4392,7 +4402,7 @@
   {
     "id": "http_server_handle_ecc45326",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 217,
+    "line": 242,
     "decision": "match read_request_head(&mut reader, limits).and_then(|h| parse_request_head(&h, limits)) {\n            Ok(head) => {\n                head_only = head.method == \"HEAD\";\n                let body = if with_body {\n                    read_request_body(&mut reader, &head, limits)\n                } else {\n                    Ok(Vec::new())\n                };\n                match body {\n                    Ok(body) => handler(Request { head, body }),\n                    Err(e) => body_refusal(&e),\n                }\n            }\n            Err(HeadError::TooLarge | HeadError::TooManyHeaders) => text(\n                431,\n                \"Request Header Fields Too Large\",\n                \"request head too large\\n\",\n            ),\n            Err(HeadError::Closed | HeadError::Io(_)) => return,\n            Err(e) => text(400, \"Bad Request\", &format!(\"bad request: {e:?}\\n\")),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -4402,7 +4412,7 @@
   {
     "id": "http_server_handle_34dda443",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 220,
+    "line": 245,
     "decision": "with_body",
     "conditions": 1,
     "vectors_required": 2,
@@ -4412,7 +4422,7 @@
   {
     "id": "http_server_handle_fd6cbf82",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 225,
+    "line": 250,
     "decision": "match body {\n                    Ok(body) => handler(Request { head, body }),\n                    Err(e) => body_refusal(&e),\n                }",
     "conditions": 0,
     "vectors_required": 0,
@@ -4422,7 +4432,7 @@
   {
     "id": "http_server_handle_89d6f4df",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 239,
+    "line": 264,
     "decision": "write_response_as(&mut stream, &response, !head_only).is_err()",
     "conditions": 1,
     "vectors_required": 2,
@@ -4432,7 +4442,7 @@
   {
     "id": "http_server_linger_493c084b",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 256,
+    "line": 281,
     "decision": "stream.finish_writing().is_err()",
     "conditions": 1,
     "vectors_required": 2,
@@ -4442,7 +4452,7 @@
   {
     "id": "http_server_linger_8e8ef804",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 259,
+    "line": 284,
     "decision": "stream\n        .socket()\n        .set_read_timeout(Some(Duration::from_millis(200)))\n        .is_err()",
     "conditions": 1,
     "vectors_required": 2,
@@ -4452,7 +4462,7 @@
   {
     "id": "http_server_linger_2eba4a46",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 277,
+    "line": 302,
     "decision": "Instant::now() >= deadline",
     "conditions": 1,
     "vectors_required": 2,
@@ -4462,7 +4472,7 @@
   {
     "id": "http_server_linger_9fcfb9f5",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 280,
+    "line": 305,
     "decision": "match stream.read(&mut chunk) {\n            Ok(0) | Err(_) => return,\n            Ok(_) => {}\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -4472,7 +4482,7 @@
   {
     "id": "http_server_body_refusal_cfaee3db",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 290,
+    "line": 315,
     "decision": "match error {\n        BodyError::LengthRequired => text(\n            411,\n            \"Length Required\",\n            \"sluis: a request with a body needs Content-Length\\n\",\n        ),\n        BodyError::BadLength(value) => text(\n            400,\n            \"Bad Request\",\n            &format!(\"sluis: Content-Length is not a number: {value}\\n\"),\n        ),\n        BodyError::TooLarge => text(\n            413,\n            \"Content Too Large\",\n            \"sluis: the request body is larger than this listener accepts\\n\",\n        ),\n        BodyError::ChunkedUnsupported => text(\n            501,\n            \"Not Implemented\",\n            \"sluis: chunked request bodies are not accepted; send Content-Length\\n\",\n        ),\n        BodyError::Io(_) => text(\n            400,\n            \"Bad Request\",\n            \"sluis: the request body did not arrive\\n\",\n        ),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -4480,29 +4490,89 @@
     "wildcard_risk": false
   },
   {
-    "id": "http_tls_refresh_676271e0",
+    "id": "http_tls_refresh_a5da69e2",
     "file": "crates/sluis-core/src/http/tls.rs",
-    "line": 185,
-    "decision": "now == state.0",
+    "line": 242,
+    "decision": "now == state.stamps",
     "conditions": 1,
     "vectors_required": 2,
     "compiler_void": false,
     "wildcard_risk": false
   },
   {
-    "id": "http_tls_refresh_09d2f46d",
+    "id": "http_tls_refresh_2e0db9d9",
     "file": "crates/sluis-core/src/http/tls.rs",
-    "line": 189,
-    "decision": "match server_config(&self.files) {\n            Ok(config) => {\n                state.1 = config;\n                Refresh::Loaded\n            }\n            Err(e) => Refresh::Refused(e),\n        }",
+    "line": 243,
+    "decision": "match &mut state.refused {\n                Some((why, reported)) if reported.elapsed() >= self.report_every => {\n                    *reported = Instant::now();\n                    Refresh::Refused(why.clone())\n                }\n                _ => Refresh::Unchanged,\n            }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": true
+  },
+  {
+    "id": "http_tls_refresh_f1ef6a9e",
+    "file": "crates/sluis-core/src/http/tls.rs",
+    "line": 244,
+    "decision": "reported.elapsed() >= self.report_every",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "http_tls_refresh_1fb8a6c3",
+    "file": "crates/sluis-core/src/http/tls.rs",
+    "line": 252,
+    "decision": "match server_config(&self.files) {\n            Ok(config) => {\n                state.config = config;\n                state.refused = None;\n                Refresh::Loaded\n            }\n            Err(e) => {\n                state.refused = Some((e.clone(), Instant::now()));\n                Refresh::Refused(e)\n            }\n        }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
     "wildcard_risk": false
   },
   {
+    "id": "http_tls_refused_032bf05f",
+    "file": "crates/sluis-core/src/http/tls.rs",
+    "line": 271,
+    "decision": "let Some((reported, left_out)) = seen.get_mut(&peer)",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "http_tls_refused_39f51f06",
+    "file": "crates/sluis-core/src/http/tls.rs",
+    "line": 272,
+    "decision": "reported.elapsed() < self.report_every",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "http_tls_refused_b4d71f11",
+    "file": "crates/sluis-core/src/http/tls.rs",
+    "line": 281,
+    "decision": "seen.len() >= MAX_PEERS",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "http_tls_refused_b4d71f11_2",
+    "file": "crates/sluis-core/src/http/tls.rs",
+    "line": 284,
+    "decision": "seen.len() >= MAX_PEERS",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
     "id": "http_tls_accept_deac22b4",
     "file": "crates/sluis-core/src/http/tls.rs",
-    "line": 223,
+    "line": 317,
     "decision": "!conn.is_handshaking()",
     "conditions": 1,
     "vectors_required": 2,
@@ -4510,9 +4580,29 @@
     "wildcard_risk": false
   },
   {
+    "id": "http_tls_why_refused_75376d8f",
+    "file": "crates/sluis-core/src/http/tls.rs",
+    "line": 409,
+    "decision": "match error\n        .get_ref()\n        .and_then(|inner| inner.downcast_ref::<Error>())\n    {\n        Some(Error::NoCertificatesPresented) => \"no certificate\".to_string(),\n        Some(Error::InvalidCertificate(CertificateError::Revoked)) => \"revoked\".to_string(),\n        Some(Error::InvalidCertificate(CertificateError::UnknownIssuer)) => {\n            \"unknown CA\".to_string()\n        }\n        Some(Error::InvalidCertificate(\n            CertificateError::Expired | CertificateError::ExpiredContext { .. },\n        )) => \"expired\".to_string(),\n        Some(other) => other.to_string(),\n        None => match error.kind() {\n            io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock => \"timeout\".to_string(),\n            io::ErrorKind::UnexpectedEof\n            | io::ErrorKind::ConnectionReset\n            | io::ErrorKind::BrokenPipe => \"closed during the handshake\".to_string(),\n            _ => error.to_string(),\n        },\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "http_tls_why_refused_45d4689e",
+    "file": "crates/sluis-core/src/http/tls.rs",
+    "line": 422,
+    "decision": "match error.kind() {\n            io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock => \"timeout\".to_string(),\n            io::ErrorKind::UnexpectedEof\n            | io::ErrorKind::ConnectionReset\n            | io::ErrorKind::BrokenPipe => \"closed during the handshake\".to_string(),\n            _ => error.to_string(),\n        }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": true
+  },
+  {
     "id": "http_tls_read_certs_89b12372",
     "file": "crates/sluis-core/src/http/tls.rs",
-    "line": 352,
+    "line": 476,
     "decision": "certs.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -4522,7 +4612,7 @@
   {
     "id": "http_tls_read_crls_0b97e4b2",
     "file": "crates/sluis-core/src/http/tls.rs",
-    "line": 386,
+    "line": 510,
     "decision": "crls.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -12530,10 +12620,20 @@
     "wildcard_risk": false
   },
   {
-    "id": "cli_layers_note_tls_18ef2405",
+    "id": "cli_layers_note_tls_9b27b4b4",
     "file": "src/cli/layers.rs",
     "line": 282,
-    "decision": "match refresh {\n        Refresh::Unchanged => {}\n        Refresh::Loaded => println!(\"TLS: a certificate, key or CRL changed; now in force\"),\n        Refresh::Refused(why) => {\n            println!(\"TLS: CHANGE REFUSED, the configuration in force stays: {why}\")\n        }\n    }",
+    "decision": "match note {\n        TlsNote::Files(Refresh::Unchanged) => {}\n        TlsNote::Files(Refresh::Loaded) => {\n            println!(\"TLS: a certificate, key or CRL changed; now in force\")\n        }\n        TlsNote::Files(Refresh::Refused(why)) => {\n            println!(\"TLS: CHANGE REFUSED, the configuration in force stays: {why}\")\n        }\n        TlsNote::Handshake {\n            peer,\n            reason,\n            left_out,\n        } => match left_out {\n            0 => println!(\"TLS: refused {peer}: {reason}\"),\n            n => println!(\"TLS: refused {peer}: {reason} (and {n} more since the last report)\"),\n        },\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_layers_note_tls_d1f191aa",
+    "file": "src/cli/layers.rs",
+    "line": 294,
+    "decision": "match left_out {\n            0 => println!(\"TLS: refused {peer}: {reason}\"),\n            n => println!(\"TLS: refused {peer}: {reason} (and {n} more since the last report)\"),\n        }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
@@ -12542,7 +12642,7 @@
   {
     "id": "cli_layers_open_book_3fff63a9",
     "file": "src/cli/layers.rs",
-    "line": 340,
+    "line": 350,
     "decision": "admin",
     "conditions": 1,
     "vectors_required": 2,
@@ -12552,7 +12652,7 @@
   {
     "id": "cli_layers_load_policy_1daad952",
     "file": "src/cli/layers.rs",
-    "line": 369,
+    "line": 379,
     "decision": "match path {\n        Some(path) => (path.to_path_buf(), true),\n        None => (policy_path()?, false),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12562,7 +12662,7 @@
   {
     "id": "cli_layers_describe_policy_18074b4f",
     "file": "src/cli/layers.rs",
-    "line": 390,
+    "line": 400,
     "decision": "match policy.path() {\n        Some(path) if path.exists() => path.display().to_string(),\n        Some(path) => format!(\"{} (absent: the defaults)\", path.display()),\n        None => \"the defaults\".to_string(),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12572,7 +12672,7 @@
   {
     "id": "cli_layers_describe_policy_5062c324",
     "file": "src/cli/layers.rs",
-    "line": 391,
+    "line": 401,
     "decision": "path.exists()",
     "conditions": 1,
     "vectors_required": 2,
@@ -12582,7 +12682,7 @@
   {
     "id": "cli_layers_config_path_555a5ff8",
     "file": "src/cli/layers.rs",
-    "line": 407,
+    "line": 417,
     "decision": "match given {\n        Some(path) => Ok(path.to_path_buf()),\n        None => dirs::config_dir()\n            .map(|d| d.join(\"server.toml\"))\n            .ok_or_else(|| \"$HOME is not set; no place for the configuration\".to_string()),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12592,7 +12692,7 @@
   {
     "id": "cli_layers_describe_places_9b0cd4ba",
     "file": "src/cli/layers.rs",
-    "line": 425,
+    "line": 435,
     "decision": "match &config {\n        Some(path) if path.exists() => \"\",\n        _ => \" (absent: the defaults)\",\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12602,7 +12702,7 @@
   {
     "id": "cli_layers_describe_places_5062c324",
     "file": "src/cli/layers.rs",
-    "line": 426,
+    "line": 436,
     "decision": "path.exists()",
     "conditions": 1,
     "vectors_required": 2,
@@ -12612,7 +12712,7 @@
   {
     "id": "cli_layers_load_config_8f81fa26",
     "file": "src/cli/layers.rs",
-    "line": 453,
+    "line": 463,
     "decision": "![given.is_some(), !path.exists()].contains(&false)",
     "conditions": 1,
     "vectors_required": 2,
@@ -12622,7 +12722,7 @@
   {
     "id": "cli_layers_spawn_osv_refresh_746a3ccd",
     "file": "src/cli/layers.rs",
-    "line": 484,
+    "line": 494,
     "decision": "config.osv_refresh_secs == 0",
     "conditions": 1,
     "vectors_required": 2,
@@ -12632,7 +12732,7 @@
   {
     "id": "cli_layers_spawn_osv_refresh_d6e652c0",
     "file": "src/cli/layers.rs",
-    "line": 494,
+    "line": 504,
     "decision": "current",
     "conditions": 1,
     "vectors_required": 2,
@@ -12642,7 +12742,7 @@
   {
     "id": "cli_layers_spawn_osv_refresh_14cff97d",
     "file": "src/cli/layers.rs",
-    "line": 497,
+    "line": 507,
     "decision": "match db::update(advisories.root(), registry, &bulk_endpoint()) {\n                    Ok(report) => {\n                        println!(\n                            \"ADVISORIES: {} updated, {} advisories\",\n                            registry.name(),\n                            report.advisories\n                        );\n                        let scope: Option<Vec<(Registry, String)>> = report\n                            .changed\n                            .map(|names| names.into_iter().map(|n| (registry, n)).collect());\n                        rescan(&book, &advisories, &policy.in_force(), scope.as_deref());\n                    }\n                    Err(e) => println!(\n                        \"ADVISORIES: {} could not be updated ({e:?}); the data in force stays\",\n                        registry.name()\n                    ),\n                }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12652,7 +12752,7 @@
   {
     "id": "cli_layers_rescan_d37ba642",
     "file": "src/cli/layers.rs",
-    "line": 530,
+    "line": 540,
     "decision": "match sluis_core::rescan::run(\n        book,\n        advisories,\n        policy,\n        scope,\n        sluis_core::clock::now_unix(),\n    ) {\n        Ok(report) => {\n            for (purl, reason) in &report.recalled {\n                println!(\"RECALLED: {purl}: {reason}\");\n            }\n            for purl in &report.lifted {\n                println!(\"RELEASED AGAIN: {purl}: its advisory no longer applies\");\n            }\n            for (purl, why) in &report.unchecked {\n                println!(\"RESCAN: {purl} couldn't be checked: {why}\");\n            }\n            println!(\n                \"RESCAN: {} artifacts checked, {} recalled, {} released again\",\n                report.checked,\n                report.recalled.len(),\n                report.lifted.len()\n            );\n            Some(report)\n        }\n        Err(e) => {\n            println!(\"RESCAN FAILED: {e}\");\n            None\n        }\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12662,7 +12762,7 @@
   {
     "id": "cli_layers_spawn_reverify_4bcf4b8f",
     "file": "src/cli/layers.rs",
-    "line": 571,
+    "line": 581,
     "decision": "config.verify_interval_secs == 0",
     "conditions": 1,
     "vectors_required": 2,
@@ -12672,7 +12772,7 @@
   {
     "id": "cli_layers_spawn_reverify_b1889eb5",
     "file": "src/cli/layers.rs",
-    "line": 577,
+    "line": 587,
     "decision": "match sluis_core::reverify::run(&book, config.verify_rate_bytes_per_sec) {\n                Ok(report) => {\n                    for (purl, reason) in &report.failed {\n                        println!(\"INTEGRITY INCIDENT: {purl}: {reason}\");\n                    }\n                    println!(\n                        \"RE-VERIFICATION: {} artifacts checked, {} failed\",\n                        report.checked,\n                        report.failed.len()\n                    );\n                }\n                Err(e) => println!(\"RE-VERIFICATION FAILED: {e}\"),\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12682,7 +12782,7 @@
   {
     "id": "cli_layers_spawn_snapshot_follower_7d9bf059",
     "file": "src/cli/layers.rs",
-    "line": 652,
+    "line": 662,
     "decision": "match follow_once(&follower, &gate, tls.as_ref(), &token) {\n                Ok(Some(snapshot)) => {\n                    println!(\n                        \"SNAPSHOT: sequence {} ({} withdrawn)\",\n                        snapshot.sequence,\n                        snapshot.withdrawn.len()\n                    );\n                    for line in retro_check(&snapshot) {\n                        if reported.insert(line.clone()) {\n                            println!(\"RETRO-CHECK: {line}\");\n                        }\n                    }\n                    complaint = None;\n                }\n                Ok(None) => complaint = None,\n                Err(why) => {\n                    if complaint.as_ref() != Some(&why) {\n                        println!(\"SNAPSHOT: {why}\");\n                        complaint = Some(why);\n                    }\n                }\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12692,7 +12792,7 @@
   {
     "id": "cli_layers_spawn_snapshot_follower_7864b518",
     "file": "src/cli/layers.rs",
-    "line": 660,
+    "line": 670,
     "decision": "reported.insert(line.clone())",
     "conditions": 1,
     "vectors_required": 2,
@@ -12702,7 +12802,7 @@
   {
     "id": "cli_layers_spawn_snapshot_follower_6297b501",
     "file": "src/cli/layers.rs",
-    "line": 668,
+    "line": 678,
     "decision": "complaint.as_ref() != Some(&why)",
     "conditions": 1,
     "vectors_required": 2,
@@ -12712,7 +12812,7 @@
   {
     "id": "cli_layers_follow_once_e97a87cd",
     "file": "src/cli/layers.rs",
-    "line": 710,
+    "line": 720,
     "decision": "follower.key().is_none()",
     "conditions": 1,
     "vectors_required": 2,
@@ -12722,7 +12822,7 @@
   {
     "id": "cli_layers_follow_once_bc1b4cfc",
     "file": "src/cli/layers.rs",
-    "line": 712,
+    "line": 722,
     "decision": "key.status != 200",
     "conditions": 1,
     "vectors_required": 2,
@@ -12732,7 +12832,7 @@
   {
     "id": "cli_layers_follow_once_5259d76e",
     "file": "src/cli/layers.rs",
-    "line": 727,
+    "line": 737,
     "decision": "match response.status {\n        304 => {\n            follower.confirm();\n            Ok(None)\n        }\n        200 => match follower.accept(&String::from_utf8_lossy(&response.body)) {\n            Ok(Accepted::Newer(snapshot)) => Ok(Some(snapshot)),\n            Ok(Accepted::Same) => Ok(None),\n            Err(e) => Err(format!(\"REJECTED, the snapshot held stays in force: {e:?}\")),\n        },\n        other => Err(format!(\"the server answered {other} for the snapshot\")),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12742,7 +12842,7 @@
   {
     "id": "cli_layers_follow_once_9aa87af0",
     "file": "src/cli/layers.rs",
-    "line": 732,
+    "line": 742,
     "decision": "match follower.accept(&String::from_utf8_lossy(&response.body)) {\n            Ok(Accepted::Newer(snapshot)) => Ok(Some(snapshot)),\n            Ok(Accepted::Same) => Ok(None),\n            Err(e) => Err(format!(\"REJECTED, the snapshot held stays in force: {e:?}\")),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12752,7 +12852,7 @@
   {
     "id": "cli_layers_spawn_uplink_b29d7788",
     "file": "src/cli/layers.rs",
-    "line": 787,
+    "line": 797,
     "decision": "match tls {\n        Some(tls) => uplink.with_tls(tls),\n        None => uplink,\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12762,7 +12862,7 @@
   {
     "id": "cli_layers_spawn_uplink_db04bc95",
     "file": "src/cli/layers.rs",
-    "line": 799,
+    "line": 809,
     "decision": "match result {\n                Ok(_) => {\n                    wait = interval;\n                    complained = false;\n                }\n                Err(e) => {\n                    if !complained {\n                        println!(\"AUDIT LOG UPLOAD: {e:?}; will keep trying from where it stopped\");\n                        complained = true;\n                    }\n                    wait = wait\n                        .saturating_mul(2)\n                        .min(std::time::Duration::from_secs(5));\n                }\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12772,7 +12872,7 @@
   {
     "id": "cli_layers_spawn_uplink_f45ccc61",
     "file": "src/cli/layers.rs",
-    "line": 805,
+    "line": 815,
     "decision": "!complained",
     "conditions": 1,
     "vectors_required": 2,
