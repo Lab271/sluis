@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.24.0] - 2026-10-04
+
 ### Added
 
 - The server logs every refused TLS handshake with the client's address and
