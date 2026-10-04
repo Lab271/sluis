@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-10-04
+
 ### Added
 
 - `sluis sbom check FILE` reviews a CycloneDX or SPDX SBOM against the sluis
