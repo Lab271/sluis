@@ -1,15 +1,17 @@
 //! `sluis proxy`: layer 3 alone (ADR-0006, E3-S1). It talks to package
 //! managers on loopback and to one `sluis server`, and to nothing else
-//! (spec 001, Req 6): it holds no TLS client and no registry address.
+//! (spec 001, Req 6): it holds no registry address, and its only TLS client
+//! is for that server, over mTLS with sluis's CA pinned (E8-S1).
 
 use super::layers::{
-    describe_places, exit_when_stdin_closes, fail, listen, load_config, local, local_user,
-    open_follower, open_log, open_token, references_path, serve_layer3, spawn_snapshot_follower,
-    spawn_uplink,
+    client_files, describe_places, exit_when_stdin_closes, fail, listen, load_config, local,
+    local_user, open_follower, open_log, open_token, references_path, serve_layer3,
+    spawn_snapshot_follower, spawn_uplink,
 };
 use sluis_core::downstream::Downstream;
 use sluis_core::guard::Guard;
 use sluis_core::http::Limits;
+use sluis_core::http::tls::TlsClient;
 use sluis_core::logs::SyncPolicy;
 use sluis_core::protocol::LayerAddr;
 use sluis_core::references::References;
@@ -26,6 +28,14 @@ pub struct Options {
     pub port: u16,
     /// The server this proxy sits in front of.
     pub server: LayerAddr,
+    /// Whether the server (and its control plane) is reached over mTLS
+    /// (`https://`), or plain HTTP on loopback.
+    pub tls: bool,
+    /// `--server-ca`, `--client-cert`, `--client-key`: the mTLS files, when
+    /// not in their default places.
+    pub server_ca: Option<std::path::PathBuf>,
+    pub client_cert: Option<std::path::PathBuf>,
+    pub client_key: Option<std::path::PathBuf>,
     /// Serve only the cache; contact no server at all.
     pub offline: bool,
     /// The server's control plane, where `served.jsonl` is uploaded.
@@ -43,33 +53,36 @@ pub struct Options {
     pub config: Option<std::path::PathBuf>,
 }
 
-/// `--server` takes `http://HOST:PORT`, plain HTTP on loopback until E8.
+/// `--server` takes `https://HOST:PORT` (mTLS, E8-S1), or `http://HOST:PORT`
+/// on loopback, and says which.
 #[mvl::total]
-fn parse_server(flag: &str, value: &str) -> Result<LayerAddr, String> {
+fn parse_server(flag: &str, value: &str) -> Result<(LayerAddr, bool), String> {
     let origin = Origin::parse(value).map_err(|e| format!("{flag}: {e}"))?;
-    if origin.tls {
+    // Over plain HTTP the per-user token travels in the clear.
+    let loopback = matches!(origin.host.as_str(), "127.0.0.1" | "localhost" | "::1");
+    if ![origin.tls, loopback].contains(&true) {
         return Err(format!(
-            "{flag}: https:// arrives with mTLS in E8; use http:// on loopback: {value}"
+            "{flag}: a server off this machine is https:// (mTLS); http:// is for loopback: {value}"
         ));
     }
-    // The per-user token travels in the clear until E8 brings mTLS.
-    if !matches!(origin.host.as_str(), "127.0.0.1" | "localhost" | "::1") {
-        return Err(format!(
-            "{flag}: must be a loopback address until E8 brings mTLS: {value}"
-        ));
-    }
-    Ok(LayerAddr {
-        host: origin.host,
-        port: origin.port,
-    })
+    Ok((
+        LayerAddr {
+            host: origin.host,
+            port: origin.port,
+        },
+        origin.tls,
+    ))
 }
 
 /// Parse `sluis proxy` arguments.
 #[mvl::total]
 pub fn parse_options(args: &[String]) -> Result<Options, String> {
     let mut port = 7271;
-    let mut server: Option<LayerAddr> = None;
-    let mut control: Option<LayerAddr> = None;
+    let mut server: Option<(LayerAddr, bool)> = None;
+    let mut control: Option<(LayerAddr, bool)> = None;
+    let mut server_ca = None;
+    let mut client_cert = None;
+    let mut client_key = None;
     let mut upload_interval = Duration::from_secs(5);
     let mut snapshot_interval = Duration::from_secs(30);
     let mut snapshot_max_age = sluis_core::snapshot::MAX_AGE_SECS;
@@ -94,6 +107,9 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
                     .map_err(|_| format!("invalid --snapshot-max-age-secs: {arg}"))?;
             }
             Some("--config") => config = Some(std::path::PathBuf::from(arg)),
+            Some("--server-ca") => server_ca = Some(std::path::PathBuf::from(arg)),
+            Some("--client-cert") => client_cert = Some(std::path::PathBuf::from(arg)),
+            Some("--client-key") => client_key = Some(std::path::PathBuf::from(arg)),
             Some("--server-key") => {
                 let valid = [arg.len() == 64, arg.chars().all(|c| c.is_ascii_hexdigit())];
                 if valid.contains(&false) {
@@ -117,7 +133,10 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
                 | "--snapshot-interval-ms"
                 | "--snapshot-max-age-secs"
                 | "--config"
-                | "--server-key") => {
+                | "--server-key"
+                | "--server-ca"
+                | "--client-cert"
+                | "--client-key") => {
                     awaiting = Some(flag);
                 }
                 "--offline" => offline = true,
@@ -131,21 +150,37 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
     let server = match (server, offline) {
         (Some(server), _) => server,
         // Offline never contacts the server, so none is needed.
-        (None, true) => LayerAddr {
-            host: "127.0.0.1".to_string(),
-            port: 0,
-        },
+        (None, true) => (
+            LayerAddr {
+                host: "127.0.0.1".to_string(),
+                port: 0,
+            },
+            false,
+        ),
         (None, false) => return Err("--server URL is required (or --offline)".to_string()),
     };
     // The server's control plane listens next to its data plane by default
     // (7272 and 7273).
-    let control = control.unwrap_or_else(|| LayerAddr {
-        host: server.host.clone(),
-        port: server.port.saturating_add(1),
-    });
+    let (server, tls) = server;
+    let control = match control {
+        Some((control, same)) if same == tls => control,
+        Some(_) => {
+            return Err(
+                "--server and --control are both https:// (mTLS) or both http://".to_string(),
+            );
+        }
+        None => LayerAddr {
+            host: server.host.clone(),
+            port: server.port.saturating_add(1),
+        },
+    };
     Ok(Options {
         port,
         server,
+        tls,
+        server_ca,
+        client_cert,
+        client_key,
         offline,
         control,
         upload_interval,
@@ -205,12 +240,25 @@ fn start(options: &Options) -> Result<(), String> {
         local_user(),
     );
     let follower = open_follower(options.server_key.clone(), options.snapshot_max_age)?;
+    // Read before anything is served: a proxy whose certificate is missing
+    // or broken fails at startup, not at its first request.
+    let tls = match (options.tls, options.offline) {
+        (true, false) => Some(TlsClient::with_pinned_ca(&client_files(
+            options.server_ca.as_deref(),
+            options.client_cert.as_deref(),
+            options.client_key.as_deref(),
+        )?)?),
+        _ => None,
+    };
     let mut downstream =
         Downstream::in_front_of(options.server.clone(), public, limits.in_front().in_front())
             .with_store(store)
             .with_guard(Guard::new(token.clone()))
             .with_served_log(served)
             .with_follower(std::sync::Arc::clone(&follower));
+    if let Some(tls) = &tls {
+        downstream = downstream.with_gate_tls(tls.clone());
+    }
     if options.offline {
         let path = references_path()?;
         let references =
@@ -228,8 +276,9 @@ fn start(options: &Options) -> Result<(), String> {
         for line in describe_places(options.config.as_deref()) {
             println!("{line}");
         }
+        let scheme = if options.tls { "https" } else { "http" };
         println!(
-            "  server:   http://{}:{} (its gate), control http://{}:{}",
+            "  server:   {scheme}://{}:{} (its gate), control {scheme}://{}:{}",
             options.server.host, options.server.port, options.control.host, options.control.port
         );
         println!(
@@ -238,10 +287,11 @@ fn start(options: &Options) -> Result<(), String> {
         spawn_snapshot_follower(
             follower,
             options.server.clone(),
+            tls.clone(),
             token.clone(),
             options.snapshot_interval,
         );
-        spawn_uplink(options.control.clone(), token, options.upload_interval)?;
+        spawn_uplink(options.control.clone(), tls, token, options.upload_interval)?;
     }
     let mode = if options.offline { " (offline)" } else { "" };
     exit_when_stdin_closes();

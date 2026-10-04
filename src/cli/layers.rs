@@ -5,7 +5,8 @@
 use sluis_core::dirs;
 use sluis_core::downstream::{CACHE_HEADER, Downstream, STORE_ERROR_HEADER};
 use sluis_core::http::Limits;
-use sluis_core::http::server::{serve, serve_requests};
+use sluis_core::http::server::{Request, serve, serve_requests, serve_tls};
+use sluis_core::http::tls::{ClientFiles, Refresh, TlsClient, TlsServer};
 use sluis_core::protocol::LayerAddr;
 use sluis_core::upstream::Origin;
 use std::io::Write;
@@ -36,6 +37,26 @@ pub fn token_path() -> Result<PathBuf, String> {
     dirs::credentials_dir()
         .map(|d| d.join("token"))
         .ok_or_else(|| "$HOME is not set; no place for sluis's token".to_string())
+}
+
+/// The files a downstream reaches a sluis server over mTLS with (E8-S1):
+/// the ones given, else `server-ca.pem`, `client.pem` and `client.key` next
+/// to the per-user token, under `$XDG_DATA_HOME/sluis`.
+#[mvl::total]
+pub fn client_files(
+    server_ca: Option<&Path>,
+    cert: Option<&Path>,
+    key: Option<&Path>,
+) -> Result<ClientFiles, String> {
+    let dir = dirs::credentials_dir()
+        .ok_or_else(|| "$HOME is not set; no place for sluis's credentials".to_string())?;
+    let or_default =
+        |given: Option<&Path>, name: &str| given.map_or_else(|| dir.join(name), Path::to_path_buf);
+    Ok(ClientFiles {
+        server_ca: or_default(server_ca, "server-ca.pem"),
+        cert: or_default(cert, "client.pem"),
+        key: or_default(key, "client.key"),
+    })
 }
 
 /// Where `sluis prefetch` keeps lockfile references: the state directory,
@@ -154,9 +175,10 @@ pub fn warn_plaintext(command: &str, origins: &[(sluis_core::registry::Registry,
 }
 
 /// Start layers 1 and 2 on `layer1` and `layer2`, each in its own thread,
-/// both requiring the per-user token.
+/// both requiring the per-user token; or layer 2 over mTLS, with `tls`.
 #[mvl::partial]
 #[mvl::effect(Console, Fs)]
+#[allow(clippy::too_many_arguments)]
 pub fn spawn_layers_1_and_2(
     upstream: sluis_core::upstream::Upstream,
     token: String,
@@ -165,6 +187,7 @@ pub fn spawn_layers_1_and_2(
     advisories: std::sync::Arc<sluis_core::osv::db::Advisories>,
     layer1: TcpListener,
     layer2: TcpListener,
+    tls: Option<std::sync::Arc<TlsServer>>,
 ) -> Result<std::sync::Arc<sluis_core::book::Book>, String> {
     use sluis_core::gate::{Gate, INCIDENT_HEADER};
     use sluis_core::guard::Guard;
@@ -205,11 +228,8 @@ pub fn spawn_layers_1_and_2(
         .with_watched_policy(policy)
         .with_advisories(advisories);
     std::thread::spawn(move || {
-        serve(layer2, limits, move |req| {
-            if let Err(refusal) = guard.check(&req, None) {
-                return refusal;
-            }
-            let response = gate.handle(req);
+        serve_server_listener(layer2, limits, false, tls, guard, move |req| {
+            let response = gate.handle(req.head);
             if let Some(incident) = response.header(INCIDENT_HEADER) {
                 println!("INTEGRITY INCIDENT: {incident}");
             }
@@ -219,23 +239,70 @@ pub fn spawn_layers_1_and_2(
     Ok(book)
 }
 
+/// Serve one of the server's own listeners (the gate, the control plane).
+/// With `tls`, over mTLS: the client certificate is the credential, so
+/// there is no token to present and the `Host` is the server's own name
+/// (E8-S1, ADR-0007). Without, plain HTTP on loopback behind `guard`.
+#[mvl::partial]
+#[mvl::effect(Console)]
+fn serve_server_listener<F>(
+    listener: TcpListener,
+    limits: Limits,
+    with_body: bool,
+    tls: Option<std::sync::Arc<TlsServer>>,
+    guard: sluis_core::guard::Guard,
+    handler: F,
+) where
+    F: Fn(Request) -> sluis_core::http::response::Response + Send + Sync + 'static,
+{
+    if let Some(tls) = tls {
+        serve_tls(listener, limits, with_body, tls, note_tls, handler);
+        return;
+    }
+    let guarded = move |req: Request| match guard.check(&req.head, None) {
+        Ok(()) => handler(req),
+        Err(refusal) => refusal,
+    };
+    if with_body {
+        serve_requests(listener, limits, guarded);
+    } else {
+        serve(listener, limits, move |head| {
+            guarded(Request {
+                head,
+                body: Vec::new(),
+            })
+        });
+    }
+}
+
+/// Report a change to the server's TLS files.
+#[mvl::partial]
+#[mvl::effect(Console)]
+fn note_tls(refresh: Refresh) {
+    match refresh {
+        Refresh::Unchanged => {}
+        Refresh::Loaded => println!("TLS: a certificate, key or CRL changed; now in force"),
+        Refresh::Refused(why) => {
+            println!("TLS: CHANGE REFUSED, the configuration in force stays: {why}")
+        }
+    }
+}
+
 /// Serve the control plane on `listener`: machine calls only, with its own
 /// limits and its own threads (ADR-0008), behind the same token and Host
-/// check as every layer.
+/// check as every layer, or mTLS when `tls` is given.
 #[mvl::partial]
 #[mvl::effect(Console)]
 pub fn spawn_control_plane(
     listener: TcpListener,
     token: String,
     plane: sluis_core::control::ControlPlane,
+    tls: Option<std::sync::Arc<TlsServer>>,
 ) {
     let guard = sluis_core::guard::Guard::new(token);
     std::thread::spawn(move || {
-        serve_requests(listener, Limits::control(), move |req| {
-            match guard.check(&req.head, None) {
-                Ok(()) => plane.handle(req),
-                Err(refusal) => refusal,
-            }
+        serve_server_listener(listener, Limits::control(), true, tls, guard, move |req| {
+            plane.handle(req)
         })
     });
 }
@@ -574,6 +641,7 @@ pub fn open_follower(
 pub fn spawn_snapshot_follower(
     follower: std::sync::Arc<sluis_core::snapshot::Follower>,
     gate: LayerAddr,
+    tls: Option<TlsClient>,
     token: String,
     interval: std::time::Duration,
 ) {
@@ -581,7 +649,7 @@ pub fn spawn_snapshot_follower(
         let mut complaint: Option<String> = None;
         let mut reported: std::collections::HashSet<String> = std::collections::HashSet::new();
         loop {
-            match follow_once(&follower, &gate, &token) {
+            match follow_once(&follower, &gate, tls.as_ref(), &token) {
                 Ok(Some(snapshot)) => {
                     println!(
                         "SNAPSHOT: sequence {} ({} withdrawn)",
@@ -615,6 +683,7 @@ pub fn spawn_snapshot_follower(
 fn follow_once(
     follower: &sluis_core::snapshot::Follower,
     gate: &LayerAddr,
+    tls: Option<&TlsClient>,
     token: &str,
 ) -> Result<Option<sluis_core::snapshot::Snapshot>, String> {
     use sluis_core::http::request::RequestHead;
@@ -623,8 +692,11 @@ fn follow_once(
     let get = |path: &str, extra: Vec<(String, String)>| {
         let mut headers = forward_headers_as(&RequestHead::get(path), PROTOCOL_VERSION);
         headers.extend(extra);
-        let headers = sluis_core::guard::with_authorization(&headers, Some(token));
-        sluis_core::http::client::fetch_plain(
+        // Over mTLS the certificate is the credential: the token stays here.
+        let headers =
+            sluis_core::guard::with_authorization(&headers, tls.is_none().then_some(token));
+        sluis_core::http::client::fetch_via(
+            tls,
             &gate.host,
             gate.port,
             path,
@@ -704,13 +776,18 @@ fn retro_check(snapshot: &sluis_core::snapshot::Snapshot) -> Vec<String> {
 #[mvl::effect(Console, Fs, Net)]
 pub fn spawn_uplink(
     control: LayerAddr,
+    tls: Option<TlsClient>,
     token: String,
     interval: std::time::Duration,
 ) -> Result<(), String> {
     let dir =
         dirs::log_dir().ok_or_else(|| "$HOME is not set; no place for the logs".to_string())?;
-    let mut uplink = sluis_core::uplink::Uplink::open(&dir, control, token)
+    let uplink = sluis_core::uplink::Uplink::open(&dir, control, token)
         .map_err(|e| format!("cannot start the audit-log upload: {e}"))?;
+    let mut uplink = match tls {
+        Some(tls) => uplink.with_tls(tls),
+        None => uplink,
+    };
     std::thread::spawn(move || {
         let mut wait = interval;
         let mut complained = false;

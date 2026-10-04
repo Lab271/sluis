@@ -3,13 +3,15 @@
 //! serves at most `Limits::max_connections` connections at once; further ones
 //! get a quick `503`, so a flood on one listener can't starve another
 //! (ADR-0008: the data plane and the control plane are separate listeners).
+//! A listener of a sluis server can require mTLS ([`serve_tls`], E8-S1).
 
 use super::Limits;
 use super::request::{
     BodyError, HeadError, RequestHead, parse_request_head, read_request_body, read_request_head,
 };
 use super::response::{Response, write_response, write_response_as};
-use std::io::{BufReader, Read};
+use super::tls::{Refresh, TlsServer, TlsServerStream};
+use std::io::{self, BufReader, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -59,26 +61,126 @@ where
     serve_with(listener, limits, true, handler);
 }
 
+/// Like [`serve_requests`] (or [`serve`], with `with_body` false), over
+/// mTLS: a connection whose client presents no valid certificate fails the
+/// handshake and reaches no handler (ADR-0007). The TLS files are read again
+/// when one changes, before the next connection is accepted; `note` hears
+/// what came of it. Listeners that share `tls` share its reloads: the one
+/// that notices a change reports it.
+#[mvl::partial]
+pub fn serve_tls<F, N>(
+    listener: TcpListener,
+    limits: Limits,
+    with_body: bool,
+    tls: Arc<TlsServer>,
+    note: N,
+    handler: F,
+) where
+    F: Fn(Request) -> Response + Send + Sync + 'static,
+    N: Fn(Refresh),
+{
+    accept_loop(listener, limits, Some((tls, note)), move |stream, tls| {
+        if let Some(Ok(stream)) = tls.map(|tls| tls.accept(stream, limits.io_timeout)) {
+            handle(stream, &limits, with_body, &handler);
+        }
+    });
+}
+
 #[mvl::partial]
 fn serve_with<F>(listener: TcpListener, limits: Limits, with_body: bool, handler: F)
 where
     F: Fn(Request) -> Response + Send + Sync + 'static,
 {
-    let handler = Arc::new(handler);
+    accept_loop(
+        listener,
+        limits,
+        None::<(Arc<TlsServer>, fn(Refresh))>,
+        move |stream, _| handle(stream, &limits, with_body, &handler),
+    );
+}
+
+/// Accept connections forever, each in a thread of its own with its
+/// timeouts set, up to `limits.max_connections` at once.
+#[mvl::partial]
+fn accept_loop<C, N>(
+    listener: TcpListener,
+    limits: Limits,
+    tls: Option<(Arc<TlsServer>, N)>,
+    connection: C,
+) where
+    C: Fn(TcpStream, Option<&TlsServer>) + Send + Sync + 'static,
+    N: Fn(Refresh),
+{
+    let connection = Arc::new(connection);
     let active = Arc::new(AtomicUsize::new(0));
     for mut stream in listener.incoming().flatten() {
+        if let Some((tls, note)) = &tls {
+            match tls.refresh() {
+                Refresh::Unchanged => {}
+                other => note(other),
+            }
+        }
         if active.fetch_add(1, Ordering::SeqCst) >= limits.max_connections {
             active.fetch_sub(1, Ordering::SeqCst);
-            refuse_busy(&mut stream);
+            // A TLS client can't read a plain answer: it is only closed.
+            if tls.is_none() {
+                refuse_busy(&mut stream);
+            }
             continue;
         }
-        let handler = Arc::clone(&handler);
+        let connection = Arc::clone(&connection);
         let active = Arc::clone(&active);
+        let tls = tls.as_ref().map(|(tls, _)| Arc::clone(tls));
         std::thread::spawn(move || {
-            handle(stream, &limits, with_body, handler.as_ref());
+            if prepare(&stream, &limits).is_ok() {
+                connection(stream, tls.as_deref());
+            }
             active.fetch_sub(1, Ordering::SeqCst);
         });
     }
+}
+
+/// A connection the server loop answers on: a plain socket, or TLS over one.
+pub trait Connection: Read + Write {
+    /// The socket underneath, for its timeouts.
+    fn socket(&self) -> &TcpStream;
+    /// Signal the end of the answer.
+    fn finish_writing(&mut self) -> io::Result<()>;
+}
+
+impl Connection for TcpStream {
+    #[mvl::total]
+    fn socket(&self) -> &TcpStream {
+        self
+    }
+
+    #[mvl::partial]
+    fn finish_writing(&mut self) -> io::Result<()> {
+        self.shutdown(Shutdown::Write)
+    }
+}
+
+impl Connection for TlsServerStream {
+    #[mvl::total]
+    fn socket(&self) -> &TcpStream {
+        self.tcp()
+    }
+
+    #[mvl::partial]
+    fn finish_writing(&mut self) -> io::Result<()> {
+        self.close_write()
+    }
+}
+
+/// Set a fresh connection's options and timeouts, which bound the TLS
+/// handshake as much as the request.
+#[mvl::partial]
+fn prepare(stream: &TcpStream, limits: &Limits) -> io::Result<()> {
+    // The answer is written as a head and a body: don't hold the body back
+    // for the head's acknowledgement.
+    stream.set_nodelay(true)?;
+    stream.set_read_timeout(Some(limits.io_timeout))?;
+    stream.set_write_timeout(Some(limits.io_timeout))
 }
 
 /// Tell a client that the listener is at its connection limit.
@@ -104,24 +206,14 @@ fn refuse_busy(stream: &mut TcpStream) {
 /// listener takes one), call the handler, write the response. A malformed or
 /// oversized head gets a 400 or 431, a bad or oversized body a 4xx.
 #[mvl::partial]
-fn handle<F>(mut stream: TcpStream, limits: &Limits, with_body: bool, handler: &F)
+fn handle<S, F>(mut stream: S, limits: &Limits, with_body: bool, handler: &F)
 where
+    S: Connection,
     F: Fn(Request) -> Response,
 {
-    // The answer is written as a head and a body: don't hold the body back
-    // for the head's acknowledgement.
-    if stream.set_nodelay(true).is_err() {
-        return;
-    }
-    if stream.set_read_timeout(Some(limits.io_timeout)).is_err() {
-        return;
-    }
-    if stream.set_write_timeout(Some(limits.io_timeout)).is_err() {
-        return;
-    }
     let mut head_only = false;
     let response = {
-        let mut reader = BufReader::new(&stream);
+        let mut reader = BufReader::new(&mut stream);
         match read_request_head(&mut reader, limits).and_then(|h| parse_request_head(&h, limits)) {
             Ok(head) => {
                 head_only = head.method == "HEAD";
@@ -160,11 +252,12 @@ const LINGER: Duration = Duration::from_secs(1);
 /// destroy the answer (a `413` to a client still uploading) before the
 /// client reads it.
 #[mvl::partial]
-fn linger(stream: &mut TcpStream, limits: &Limits) {
-    if stream.shutdown(Shutdown::Write).is_err() {
+fn linger<S: Connection>(stream: &mut S, limits: &Limits) {
+    if stream.finish_writing().is_err() {
         return;
     }
     if stream
+        .socket()
         .set_read_timeout(Some(Duration::from_millis(200)))
         .is_err()
     {

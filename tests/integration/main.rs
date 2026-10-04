@@ -23,6 +23,7 @@ mod harness;
 mod internal_upstream;
 mod killswitch;
 mod listeners;
+mod mtls;
 mod npm;
 mod offline;
 mod protocol;

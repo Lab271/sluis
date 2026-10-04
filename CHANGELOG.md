@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-10-04
+
+### Added
+
+- mTLS between `sluis proxy` and `sluis server` (E8-S1, #141). With
+  `tls-cert`, `tls-key`, `client-ca` and `client-crl` in `server.toml`, the
+  gate and the control plane listen on any address and require a client
+  certificate from sluis's CA. A missing, foreign or revoked certificate fails
+  the TLS handshake, before any HTTP is read, metadata included. A new CRL
+  takes effect at the next connection, without a restart. `sluis proxy`,
+  `sluis audit` and `sluis server reload` take `--server https://HOST:PORT`.
+  They pin sluis's CA and present a client certificate (`--server-ca`,
+  `--client-cert` and `--client-key`, by default in `~/.local/share/sluis`).
+  Over mTLS the per-user token stays on the machine. `sluis server check`
+  loads the TLS files too. Certificates are issued by hand for now
+  (`docs/mtls.md`); `tools/mtls-fixtures.sh` makes the test set.
+
+### Changed
+
+- `http://` to a server is now refused for anything but loopback, with a
+  message pointing at `https://`. Before, every remote server was refused
+  "until E8".
+
 ## [0.21.0] - 2026-10-04
 
 ### Added

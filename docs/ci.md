@@ -89,9 +89,11 @@ release state of every locked version. It fails on anything the server
 recalled, blocked or holds, a version it never saw (resolved without sluis,
 by a dependency bot say), and a locked hash that differs from the one it
 released. The checks that need only the lockfile (sources, dependency
-confusion, look-alikes) still run. Until E8 brings mTLS it runs where the
-server's per-user token is, and the server's key is pinned with
-`--server-key`, else on first use.
+confusion, look-alikes) still run. Against a remote server it is
+`--server https://HOST:7272` over mTLS, with a client certificate
+([mtls.md](mtls.md)); `http://` is for a server on the same machine, where it
+presents the per-user token. The server's key is pinned with `--server-key`,
+else on first use.
 
 sluis's own CI runs it in the `audit-server` job: it starts `sluis server` and
 `sluis proxy` in the job, resolves `Cargo.lock` through them into an empty
