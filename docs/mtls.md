@@ -115,3 +115,67 @@ Issue a new certificate from a new CSR before the old one expires, and
 replace `client.pem` (and `client.key`, if the key is new). Restart
 `sluis proxy` to pick it up. The server's certificate is renewed the same
 way, and the server picks it up at the next connection.
+
+## Dogfooding: one box and a few laptops
+
+Before a server is shared across the organization, run it for a small
+group on one Linux machine (#178). It finds what breaks on a real host,
+with real latency and a server that keeps running, and gives a first
+measure of what the shared mirror saves.
+
+**The box.** Build sluis there (`cargo install --locked --path .`), make
+the CA and the server certificate as in steps 1 and 2, with the box's DNS
+name in the certificate. Let only the group's network reach ports 7272 and
+7273. mTLS keeps everyone else out, but there's no reason to offer them a
+handshake. Then run the server under the service manager:
+
+```ini
+# /etc/systemd/system/sluis.service
+[Service]
+User=sluis
+ExecStart=/usr/local/bin/sluis server --listen 0.0.0.0:7272 --control 0.0.0.0:7273
+# reload asks the control plane, with a client certificate of the sluis user's own
+ExecReload=/usr/local/bin/sluis server reload --control https://127.0.0.1:7273
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Issue the `sluis` user its own client certificate (step 3) for
+`ExecReload`. Then `sluis server check` should print `tls: ok`.
+
+**Each laptop.** Issue it a certificate, then follow
+[onboarding](onboarding.md#2-point-cargo-npm-uv-pip-and-go-at-sluis) with
+`--server https://BOX:7272`.
+
+**What to look at, for about a week:**
+
+- A package the second person resolves costs the registry nothing: it has
+  no new line in the box's `upstream.jsonl`.
+- `sluis server recall PACKAGE_URL --reason …` on the box reaches every
+  laptop through the snapshot, cached copies included (`SNAPSHOT:` and
+  `RETRO-CHECK:` lines in the proxy's output).
+- After a restart, the book, mirror, Go index table and keys are all still
+  there. Proxies ride out a server restart, and a revoked laptop is refused
+  at the next connection.
+- Disk growth of the mirror and of `~/.local/state/sluis/log`, and the
+  server's startup time as the book grows.
+- Latency for cargo, npm, uv/pip and go, compared with direct access.
+
+File what breaks as issues.
+
+**The value signal**, measured once at the end: how many artifacts the
+proxies got from the server, against how many the server had to fetch.
+Run this on the box, in `~/.local/state/sluis/log`:
+
+```sh
+# artifacts the proxies took from the server (not from their own cache)
+cat received/served*.jsonl | jq -s '[.[] | select(.cache == "miss")] | length'
+# artifacts the server fetched from a registry
+cat upstream*.jsonl | jq -s '[.[] | select(.event == "fetch" and .sha256 != null and (.url | test("\\.crate$|\\.tgz$|\\.whl$|\\.tar\\.gz$|\\.zip$")))] | length'
+```
+
+The difference is what the shared mirror saved the registries. The globs
+include the rotated files (`upstream-YYYY-MM-DD.jsonl`), which are kept for
+`log-retention-days`.
