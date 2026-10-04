@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-10-04
+
 ### Added
 
 - mTLS between `sluis proxy` and `sluis server` (E8-S1, #141). With
