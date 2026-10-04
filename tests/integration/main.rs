@@ -32,6 +32,7 @@ mod quarantine;
 mod recall;
 mod record;
 mod retention;
+mod sbom;
 mod setup;
 mod snapshot;
 mod split;
