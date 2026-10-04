@@ -28,11 +28,14 @@ sluis setup            # edits ~/.cargo/config.toml, your npmrc, uv.toml, pip.co
 In front of a team's sluis server, run the proxy instead:
 
 ```sh
-sluis proxy --server http://127.0.0.1:7272 --server-key <the server's key> &
+sluis proxy --server https://sluis.example.org:7272 --server-key <the server's key> &
 sluis setup
 ```
 
-Ask whoever runs the server for its key (`cat $XDG_DATA_HOME/sluis/keys/server.pub`
+The proxy reaches the server over mTLS. Whoever runs the server gives you
+three files for `~/.local/share/sluis`: `server-ca.pem`, and `client.pem` for
+the key you made yourself, `client.key` (see [mtls.md](mtls.md#3-each-machine)).
+Ask them for the server's key too (`cat $XDG_DATA_HOME/sluis/keys/server.pub`
 on the server). Without `--server-key` the proxy trusts the key it sees first
 and refuses any other afterwards.
 
