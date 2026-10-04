@@ -10,8 +10,10 @@
 
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, CertificateRevocationListDer, PrivateKeyDer};
+use std::collections::HashMap;
 use std::fs;
 use std::io::{self, Read, Write};
+use std::net::IpAddr;
 use std::net::{Shutdown, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -141,8 +143,31 @@ type Stamp = Option<(SystemTime, u64)>;
 #[derive(Debug)]
 pub struct TlsServer {
     files: ServerFiles,
-    state: Mutex<(Vec<Stamp>, Arc<rustls::ServerConfig>)>,
+    state: Mutex<State>,
+    /// How often one peer's refused handshakes, or a refused change to the
+    /// files, are reported at most.
+    report_every: Duration,
+    /// Per peer address: when its refusal was last reported, and how many
+    /// have been left out since.
+    refusals: Mutex<HashMap<IpAddr, (Instant, u64)>>,
 }
+
+/// The configuration in force, the stamps of the files it was read from,
+/// and a change that was refused (why, and when it was last reported).
+#[derive(Debug)]
+struct State {
+    stamps: Vec<Stamp>,
+    config: Arc<rustls::ServerConfig>,
+    refused: Option<(String, Instant)>,
+}
+
+/// How often a refusal is reported at most, unless set otherwise.
+const REPORT_EVERY: Duration = Duration::from_secs(60);
+
+/// The most peers whose refusals are counted at once: past that, a refusal
+/// from a new peer goes unreported, so a flood from many addresses can't
+/// grow the table or the log without bound.
+const MAX_PEERS: usize = 4096;
 
 /// What [`TlsServer::refresh`] found.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -157,6 +182,21 @@ pub enum Refresh {
     Refused(String),
 }
 
+/// What a TLS listener has to report.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TlsNote {
+    /// A change to the files, from [`TlsServer::refresh`].
+    Files(Refresh),
+    /// A client was refused in the handshake: its address, why (`revoked`,
+    /// `unknown CA`, `no certificate`, `timeout`, …), and how many refusals
+    /// from that address were left out since the last one reported.
+    Handshake {
+        peer: String,
+        reason: String,
+        left_out: u64,
+    },
+}
+
 impl TlsServer {
     /// Read the files. Any that's missing or unusable is an error: a server
     /// configured for TLS never starts without it.
@@ -167,14 +207,31 @@ impl TlsServer {
         let config = server_config(&files)?;
         Ok(TlsServer {
             files,
-            state: Mutex::new((stamps, config)),
+            state: Mutex::new(State {
+                stamps,
+                config,
+                refused: None,
+            }),
+            report_every: REPORT_EVERY,
+            refusals: Mutex::new(HashMap::new()),
         })
+    }
+
+    /// The same server, reporting a refusal at most every `every`.
+    #[mvl::total]
+    pub fn with_report_interval(self, every: Duration) -> TlsServer {
+        TlsServer {
+            report_every: every,
+            ..self
+        }
     }
 
     /// Read the files again if one changed since they were last read: a new
     /// CRL takes effect at the next connection, without a restart, the way
     /// the policy file does (ADR-0008). A change that doesn't load leaves the
-    /// configuration in force, and is reported once.
+    /// configuration in force, and is reported again at most every report
+    /// interval until the files change: a CRL that didn't take is a
+    /// revocation that isn't in force, and one missed line mustn't hide that.
     #[mvl::partial]
     #[mvl::effect(Fs)]
     pub fn refresh(&self) -> Refresh {
@@ -182,17 +239,54 @@ impl TlsServer {
         let Ok(mut state) = self.state.lock() else {
             return Refresh::Refused("the TLS configuration lock was poisoned".to_string());
         };
-        if now == state.0 {
-            return Refresh::Unchanged;
+        if now == state.stamps {
+            return match &mut state.refused {
+                Some((why, reported)) if reported.elapsed() >= self.report_every => {
+                    *reported = Instant::now();
+                    Refresh::Refused(why.clone())
+                }
+                _ => Refresh::Unchanged,
+            };
         }
-        state.0 = now;
+        state.stamps = now;
         match server_config(&self.files) {
             Ok(config) => {
-                state.1 = config;
+                state.config = config;
+                state.refused = None;
                 Refresh::Loaded
             }
-            Err(e) => Refresh::Refused(e),
+            Err(e) => {
+                state.refused = Some((e.clone(), Instant::now()));
+                Refresh::Refused(e)
+            }
         }
+    }
+
+    /// Note a refused handshake from `peer`: the number of refusals left out
+    /// since its last report when this one is to be reported, `None` when it
+    /// is left out (one report per peer per interval).
+    #[mvl::partial]
+    pub fn refused(&self, peer: IpAddr) -> Option<u64> {
+        let mut seen = self.refusals.lock().ok()?;
+        if let Some((reported, left_out)) = seen.get_mut(&peer) {
+            if reported.elapsed() < self.report_every {
+                *left_out = left_out.saturating_add(1);
+                return None;
+            }
+            let earlier = *left_out;
+            *reported = Instant::now();
+            *left_out = 0;
+            return Some(earlier);
+        }
+        if seen.len() >= MAX_PEERS {
+            let every = self.report_every;
+            seen.retain(|_, (reported, _)| reported.elapsed() < every);
+            if seen.len() >= MAX_PEERS {
+                return None;
+            }
+        }
+        seen.insert(peer, (Instant::now(), 0));
+        Some(0)
     }
 
     /// The handshake on an accepted socket, finished within `within` in
@@ -204,7 +298,7 @@ impl TlsServer {
         let config = self
             .state
             .lock()
-            .map(|state| Arc::clone(&state.1))
+            .map(|state| Arc::clone(&state.config))
             .map_err(|_| "the TLS configuration lock was poisoned".to_string())?;
         let mut conn = rustls::ServerConnection::new(config).map_err(|e| e.to_string())?;
         let deadline = Instant::now()
@@ -227,7 +321,8 @@ impl TlsServer {
                     inner: rustls::StreamOwned::new(conn, sock),
                 });
             }
-            conn.complete_io(&mut bounded).map_err(|e| e.to_string())?;
+            conn.complete_io(&mut bounded)
+                .map_err(|e| why_refused(&e))?;
         }
         Err("the TLS handshake did not finish".to_string())
     }
@@ -302,6 +397,35 @@ impl Write for TlsServerStream {
     #[mvl::partial]
     fn flush(&mut self) -> io::Result<()> {
         self.inner.flush()
+    }
+}
+
+/// Why a handshake failed, in the words an operator looks for: a refused
+/// certificate by its reason, a stalled or vanished client by what it did,
+/// anything else as rustls or the socket put it.
+#[mvl::total]
+fn why_refused(error: &io::Error) -> String {
+    use rustls::{CertificateError, Error};
+    match error
+        .get_ref()
+        .and_then(|inner| inner.downcast_ref::<Error>())
+    {
+        Some(Error::NoCertificatesPresented) => "no certificate".to_string(),
+        Some(Error::InvalidCertificate(CertificateError::Revoked)) => "revoked".to_string(),
+        Some(Error::InvalidCertificate(CertificateError::UnknownIssuer)) => {
+            "unknown CA".to_string()
+        }
+        Some(Error::InvalidCertificate(
+            CertificateError::Expired | CertificateError::ExpiredContext { .. },
+        )) => "expired".to_string(),
+        Some(other) => other.to_string(),
+        None => match error.kind() {
+            io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock => "timeout".to_string(),
+            io::ErrorKind::UnexpectedEof
+            | io::ErrorKind::ConnectionReset
+            | io::ErrorKind::BrokenPipe => "closed during the handshake".to_string(),
+            _ => error.to_string(),
+        },
     }
 }
 

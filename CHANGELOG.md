@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.24.0] - 2026-10-04
+
+### Added
+
+- The server logs every refused TLS handshake with the client's address and
+  the reason (`revoked`, `unknown CA`, `no certificate`, `expired`, `timeout`).
+  That's one line per address per minute; the next line says how many were
+  left out. A change to the TLS files that doesn't load is reported again
+  every minute until it's fixed, so a revocation that didn't take doesn't
+  hide behind one missed line (#221).
+
 ## [0.23.0] - 2026-10-04
 
 ### Added

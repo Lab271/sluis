@@ -102,8 +102,15 @@ scp ca.crl server:~/.config/sluis/tls/ca.crl
 The server notices the new CRL at its next connection and refuses the
 certificate from then on, without a restart. It prints `TLS: a certificate,
 key or CRL changed; now in force`. A CRL that doesn't load is refused, and
-the one already in force stays (`TLS: CHANGE REFUSED …`). A revoked machine
-keeps building from its own cache, but gets nothing new.
+the one already in force stays. `TLS: CHANGE REFUSED …` is printed again
+every minute, at the next connection, until the file is fixed. A revoked
+machine keeps building from its own cache, but gets nothing new.
+
+Every refused handshake is logged with the client's address and the reason:
+`TLS: refused 192.0.2.7:51234: revoked`, or `unknown CA`, `no certificate`,
+`expired`, `timeout`. That's one line per address per minute. The next line
+says how many were left out, so a client retrying in a loop or a flood can't
+fill the log.
 
 Connections that are already open finish normally. `openssl ca -gencrl`
 writes a `nextUpdate` date, but sluis doesn't refuse a CRL that has passed

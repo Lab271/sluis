@@ -6,7 +6,7 @@
 use sluis_core::http::Limits;
 use sluis_core::http::client::{FetchError, fetch_plain, fetch_via, post_via};
 use sluis_core::http::server::{serve_tls, text};
-use sluis_core::http::tls::{ClientFiles, Refresh, ServerFiles, TlsClient, TlsServer};
+use sluis_core::http::tls::{ClientFiles, Refresh, ServerFiles, TlsClient, TlsNote, TlsServer};
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
@@ -45,15 +45,65 @@ fn client(name: &str) -> TlsClient {
 }
 
 /// A listener on a free port that answers everything `200 hello` and counts
-/// the requests that reached it, with what each reload note said.
+/// the requests that reached it, with every note it made.
 struct Listener {
     port: u16,
     handled: Arc<AtomicUsize>,
-    notes: Arc<Mutex<Vec<Refresh>>>,
+    notes: Arc<Mutex<Vec<TlsNote>>>,
+}
+
+impl Listener {
+    /// The notes about the TLS files.
+    fn file_notes(&self) -> Vec<Refresh> {
+        ok(self.notes.lock())
+            .iter()
+            .filter_map(|n| match n {
+                TlsNote::Files(r) => Some(r.clone()),
+                TlsNote::Handshake { .. } => None,
+            })
+            .collect()
+    }
+
+    /// The refused handshakes reported: reason and how many were left out.
+    fn refusals(&self) -> Vec<(String, u64)> {
+        ok(self.notes.lock())
+            .iter()
+            .filter_map(|n| match n {
+                TlsNote::Handshake {
+                    peer,
+                    reason,
+                    left_out,
+                } => {
+                    assert!(peer.starts_with("127.0.0.1:"), "{peer}");
+                    Some((reason.clone(), *left_out))
+                }
+                TlsNote::Files(_) => None,
+            })
+            .collect()
+    }
+
+    /// Wait until `count` refusals have been reported (the note comes from
+    /// the connection's thread, after the client saw the refusal).
+    fn await_refusals(&self, count: usize) -> Vec<(String, u64)> {
+        let started = std::time::Instant::now();
+        while self.refusals().len() < count {
+            assert!(
+                started.elapsed() < std::time::Duration::from_secs(5),
+                "{:?}",
+                self.refusals()
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        self.refusals()
+    }
 }
 
 fn listener(crl: &Path) -> Listener {
-    let tls = Arc::new(ok(TlsServer::load(server_files(crl))));
+    listener_reporting_every(crl, std::time::Duration::from_secs(60))
+}
+
+fn listener_reporting_every(crl: &Path, every: std::time::Duration) -> Listener {
+    let tls = Arc::new(ok(TlsServer::load(server_files(crl))).with_report_interval(every));
     let socket = ok(TcpListener::bind("127.0.0.1:0"));
     let port = ok(socket.local_addr()).port();
     let handled = Arc::new(AtomicUsize::new(0));
@@ -211,7 +261,7 @@ fn a_new_crl_takes_effect_without_a_restart() {
     // A CRL that doesn't load leaves the one in force, and says so.
     ok(std::fs::write(&crl, "not a CRL\n"));
     assert!(get(&client("revoked"), server.port, "/npm/ms").is_err());
-    let notes = ok(server.notes.lock()).clone();
+    let notes = server.file_notes();
     assert_eq!(notes.first(), Some(&Refresh::Loaded));
     assert!(
         matches!(notes.get(1), Some(Refresh::Refused(why)) if why.contains("no CRL")),
@@ -266,4 +316,85 @@ fn a_trickled_handshake_is_cut_off_in_time() {
         }
     }
     assert!(closed, "the server kept a trickled handshake open for 3 s");
+}
+
+#[test]
+fn a_refused_handshake_is_reported_with_its_reason() {
+    let server = listener(&fixture("ca.crl"));
+    assert!(get(&client("revoked"), server.port, "/npm/ms").is_err());
+    assert_eq!(server.await_refusals(1), vec![("revoked".to_string(), 0)]);
+
+    let other = listener(&fixture("ca.crl"));
+    let stranger = ok(TlsClient::with_pinned_ca(&ClientFiles {
+        server_ca: fixture("ca.pem"),
+        cert: fixture("stranger.pem"),
+        key: fixture("stranger.key"),
+    }));
+    assert!(get(&stranger, other.port, "/npm/ms").is_err());
+    assert_eq!(other.await_refusals(1), vec![("unknown CA".to_string(), 0)]);
+}
+
+#[test]
+fn a_flood_of_refusals_from_one_peer_is_reported_once_per_interval() {
+    let every = std::time::Duration::from_millis(500);
+    let server = listener_reporting_every(&fixture("ca.crl"), every);
+    let started = std::time::Instant::now();
+    for _ in 0..200 {
+        assert!(get(&client("revoked"), server.port, "/npm/ms").is_err());
+    }
+    // However long the flood took, at most one line per interval, plus the first.
+    let windows = started.elapsed().as_millis() / every.as_millis() + 1;
+    let reported = server.await_refusals(1);
+    assert!(
+        reported.len() as u128 <= windows,
+        "{} lines",
+        reported.len()
+    );
+    // After the interval, the next one says how many were left out: every
+    // refusal is either reported or counted in a later report.
+    std::thread::sleep(every);
+    assert!(get(&client("revoked"), server.port, "/npm/ms").is_err());
+    let accounted = || {
+        let all = server.refusals();
+        all.len() + all.iter().map(|(_, n)| *n as usize).sum::<usize>()
+    };
+    let waiting = std::time::Instant::now();
+    while accounted() < 201 && waiting.elapsed() < std::time::Duration::from_secs(5) {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(accounted(), 201, "{:?}", server.refusals());
+}
+
+#[test]
+fn a_refused_crl_is_reported_again_until_it_is_fixed() {
+    let dir = std::env::temp_dir().join(format!("sluis-mtls-rereport-{}", std::process::id()));
+    ok(std::fs::create_dir_all(&dir));
+    let crl = dir.join("client.crl");
+    ok(std::fs::copy(fixture("ca.crl"), &crl));
+    let every = std::time::Duration::from_millis(300);
+    let server = listener_reporting_every(&crl, every);
+    ok(std::fs::write(&crl, "not a CRL\n"));
+    let refused = |server: &Listener| {
+        server
+            .file_notes()
+            .iter()
+            .filter(|n| matches!(n, Refresh::Refused(_)))
+            .count()
+    };
+    assert_eq!(ok(get(&client("client"), server.port, "/npm/ms")), 200);
+    // Within the interval: reported once.
+    assert_eq!(ok(get(&client("client"), server.port, "/npm/ms")), 200);
+    assert_eq!(refused(&server), 1);
+    // After it: again, while the file is still broken.
+    std::thread::sleep(every);
+    assert_eq!(ok(get(&client("client"), server.port, "/npm/ms")), 200);
+    assert_eq!(refused(&server), 2);
+    // Fixed: loaded, and no more reports.
+    ok(std::fs::copy(fixture("empty.crl"), &crl));
+    assert_eq!(ok(get(&client("client"), server.port, "/npm/ms")), 200);
+    std::thread::sleep(every);
+    assert_eq!(ok(get(&client("client"), server.port, "/npm/ms")), 200);
+    assert_eq!(refused(&server), 2);
+    assert_eq!(server.file_notes().last(), Some(&Refresh::Loaded));
+    ok(std::fs::remove_dir_all(&dir));
 }
