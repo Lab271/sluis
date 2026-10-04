@@ -93,9 +93,7 @@ pub fn run(
         // Only the advisory rules recall: the delay and the rest decide at
         // release, not afterwards.
         let recall = match baseline::judge(policy, &candidate, now) {
-            Verdict::Block(held) if matches!(held.rule, "malware" | "advisory") => {
-                Some(held.reason)
-            }
+            Verdict::Block(held) if held.recalls() => Some(held.reason),
             _ => None,
         };
         let (state, reason) = match (&recall, record.state) {

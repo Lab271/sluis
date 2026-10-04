@@ -6,6 +6,11 @@
 //! The same judgement applies to an artifact the gate is about to release
 //! and to every version listed in the metadata it serves: a version the
 //! baseline doesn't release is neither served nor listed.
+//!
+//! The baseline is a list of rules ([`RULES`], #204): each takes the facts of
+//! a version (and of its previous version, where known) and returns a
+//! [`Ruling`] with its reason, or nothing. A new rule is one function and one
+//! entry in the list.
 
 // Imported under another name: the totality check counts a call to a
 // function named `judge` from `judge` as recursion.
@@ -64,7 +69,9 @@ pub enum Verdict {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Held {
     /// A stable rule id: `dependency-confusion`, `excluded`, `malware`,
-    /// `advisory`, `advisories` (couldn't be checked), `typosquat`, `delay`.
+    /// `advisory`, `advisories` (couldn't be checked), `install-code`,
+    /// `typosquat`, `delay`. Records keep it in their reason; rescan and
+    /// the metadata views act on it ([`Held::recalls`], [`Held::is_delay`]).
     pub rule: &'static str,
     /// Why, in words, for the refusal and the record.
     pub reason: String,
@@ -78,136 +85,354 @@ impl Verdict {
     }
 }
 
+impl Held {
+    /// Whether an advisory blocks it, the one kind of block that also
+    /// recalls a version already released (E4-S6).
+    #[mvl::total]
+    pub fn recalls(&self) -> bool {
+        matches!(self.rule, "malware" | "advisory")
+    }
+
+    /// Whether only the delay holds it, so it is released at a known instant.
+    /// Tied to the one [`delay`] rule: a second rule ruling
+    /// [`Ruling::HoldUntil`] would need its instant carried on [`Verdict`].
+    #[mvl::total]
+    pub fn is_delay(&self) -> bool {
+        self.rule == "delay"
+    }
+}
+
+/// Everything the rules may read about one version. Each registry's adapter
+/// fills what its metadata says; a fact it doesn't know stays `None` or
+/// empty, and a rule over it then doesn't apply.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VersionFacts {
+    pub registry: Registry,
+    pub package: String,
+    pub version: String,
+    /// Unix seconds, when the registry says it was published.
+    pub published_at: Option<i64>,
+    /// Unix seconds, when the gate first saw it.
+    pub first_seen: Option<i64>,
+    /// The URL it (or the metadata listing it) was fetched from.
+    pub origin: Option<String>,
+    pub advisories: Advisories,
+    pub lookalike: Option<Lookalike>,
+    pub install_code: InstallCode,
+    /// The licence, as the registry gives it (an SPDX expression for most).
+    pub licence: Option<String>,
+    /// The registry withdrew it, and why if it says.
+    pub yanked: Option<String>,
+    /// The registry marks it deprecated (npm) or retracted (Go): the message.
+    pub deprecated: Option<String>,
+    /// Who published it, as the registry names them.
+    pub publisher: Option<String>,
+    /// Where an attestation says it was built (the source repository and
+    /// workflow), when there is one.
+    pub provenance: Option<String>,
+    /// The names of the packages it depends on.
+    pub dependencies: Vec<String>,
+}
+
+impl From<&Candidate> for VersionFacts {
+    #[mvl::total]
+    fn from(candidate: &Candidate) -> VersionFacts {
+        VersionFacts {
+            registry: candidate.registry,
+            package: candidate.package.clone(),
+            version: candidate.version.clone(),
+            published_at: candidate.published_at,
+            first_seen: candidate.first_seen,
+            origin: candidate.origin.clone(),
+            advisories: candidate.advisories.clone(),
+            lookalike: candidate.lookalike.clone(),
+            install_code: candidate.install_code.clone(),
+            licence: None,
+            yanked: None,
+            deprecated: None,
+            publisher: None,
+            provenance: None,
+            dependencies: Vec::new(),
+        }
+    }
+}
+
+/// What one rule decides about a version it applies to; a rule that doesn't
+/// apply returns nothing, and a version no rule holds is released.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Ruling {
+    /// Released, with a note for the record and the audit.
+    Warn(Held),
+    /// Held until the facts change (its advisories can be checked again).
+    Hold(Held),
+    /// Held until this instant (unix seconds), then released.
+    HoldUntil(i64, Held),
+    /// Held until a person decides: a policy change lets it through.
+    HoldForReview(Held),
+    /// Refused by policy.
+    Block(Held),
+}
+
+/// A rule: the policy, the version's facts, its previous version's facts
+/// where known, and the time. With no previous version (`None`, which is all
+/// [`judge`] passes today), a rule that compares against it doesn't apply.
+pub type Rule = fn(&Policy, &VersionFacts, Option<&VersionFacts>, i64) -> Option<Ruling>;
+
+/// The baseline, in order: blocking rules first, so a version both excluded
+/// and too young is reported as excluded.
+pub const RULES: [Rule; 7] = [
+    internal_namespace,
+    exclusions,
+    advisories,
+    install_build,
+    install_startup,
+    typosquat,
+    delay,
+];
+
 /// Where the delay counts from, and why: the publish time the registry gives,
 /// else when the gate first saw the version, else `now`.
 #[mvl::total]
-fn delay_start(candidate: &Candidate, now: i64) -> (i64, &'static str) {
-    match (candidate.published_at, candidate.first_seen) {
+fn delay_start(
+    published_at: Option<i64>,
+    first_seen: Option<i64>,
+    now: i64,
+) -> (i64, &'static str) {
+    match (published_at, first_seen) {
         (Some(published), _) => (published, "published"),
         (None, Some(seen)) => (seen, "first seen by this sluis server"),
         (None, None) => (now, "first seen by this sluis server"),
     }
 }
 
+/// The instant the delay stops holding a version (unix seconds).
+#[mvl::total]
+fn delay_end(policy: &Policy, start: i64) -> i64 {
+    let delay = i64::from(policy.delay_days).saturating_mul(86_400);
+    start.saturating_add(delay)
+}
+
 /// The instant the delay stops holding `candidate` (unix seconds): what a
 /// cached view of it is good until.
 #[mvl::total]
 pub fn delay_until(policy: &Policy, candidate: &Candidate, now: i64) -> i64 {
-    let delay = i64::from(policy.delay_days).saturating_mul(86_400);
-    delay_start(candidate, now).0.saturating_add(delay)
+    let (start, _) = delay_start(candidate.published_at, candidate.first_seen, now);
+    delay_end(policy, start)
 }
 
-/// Judge one version against the baseline. Blocking rules come first: a
-/// version both excluded and too young is reported as excluded.
+/// Every rule's ruling on a version, in [`RULES`] order.
+#[mvl::total]
+pub fn rulings(
+    policy: &Policy,
+    facts: &VersionFacts,
+    previous: Option<&VersionFacts>,
+    now: i64,
+) -> Vec<Ruling> {
+    RULES
+        .iter()
+        .filter_map(|rule| rule(policy, facts, previous, now))
+        .collect()
+}
+
+/// Judge one version against the baseline: the first ruling that doesn't
+/// release it decides; a warning releases it.
 ///
 /// The delay (spec 002, Req 4) counts from the publish time the registry
 /// gives, else from when the gate first saw the version (at or after the
 /// publish time, so at least as strict), else from `now`.
 #[mvl::total]
 pub fn judge(policy: &Policy, candidate: &Candidate, now: i64) -> Verdict {
-    // A name in an internal namespace only ever comes from its internal
-    // registry (spec 002, Req 4 and 20). Layer 1 routes it there; this
-    // catches anything that arrived another way.
-    if let Some(internal) = policy.internal_for(candidate.registry, &candidate.package) {
-        if let Some(url) = &candidate.origin {
-            if origin_key(url) != origin_key(&internal.origin) {
-                return Verdict::Block(Held {
-                    rule: "dependency-confusion",
-                    reason: format!(
-                        "{} is in the internal namespace {}, but came from {url}, not the internal registry {}",
-                        candidate.package, internal.namespace, internal.origin
-                    ),
-                });
+    let facts = VersionFacts::from(candidate);
+    // Rule by rule, stopping at the first that decides: judge runs for every
+    // version listed in served metadata.
+    RULES
+        .iter()
+        .find_map(|rule| match rule(policy, &facts, None, now)? {
+            // TODO(#185): carry the warning's reason to the record.
+            Ruling::Warn(_) => None,
+            Ruling::Hold(held) | Ruling::HoldUntil(_, held) | Ruling::HoldForReview(held) => {
+                Some(Verdict::Hold(held))
             }
-        }
+            Ruling::Block(held) => Some(Verdict::Block(held)),
+        })
+        .unwrap_or(Verdict::Release)
+}
+
+/// A name in an internal namespace only ever comes from its internal
+/// registry (spec 002, Req 4 and 20). Layer 1 routes it there; this catches
+/// anything that arrived another way.
+#[mvl::total]
+pub fn internal_namespace(
+    policy: &Policy,
+    facts: &VersionFacts,
+    _previous: Option<&VersionFacts>,
+    _now: i64,
+) -> Option<Ruling> {
+    let internal = policy.internal_for(facts.registry, &facts.package)?;
+    let url = facts.origin.as_ref()?;
+    if origin_key(url) == origin_key(&internal.origin) {
+        return None;
     }
-    if let Some(excluded) = policy
+    Some(Ruling::Block(Held {
+        rule: "dependency-confusion",
+        reason: format!(
+            "{} is in the internal namespace {}, but came from {url}, not the internal registry {}",
+            facts.package, internal.namespace, internal.origin
+        ),
+    }))
+}
+
+/// A version on the exclusion list.
+#[mvl::total]
+pub fn exclusions(
+    policy: &Policy,
+    facts: &VersionFacts,
+    _previous: Option<&VersionFacts>,
+    _now: i64,
+) -> Option<Ruling> {
+    let excluded = policy
         .exclusions
         .iter()
-        .find(|e| e.covers(candidate.registry, &candidate.package, &candidate.version))
-    {
-        return Verdict::Block(Held {
-            rule: "excluded",
-            reason: format!(
-                "on the exclusion list since {}: {}",
-                excluded.date, excluded.reason
-            ),
-        });
-    }
-    match &candidate.advisories {
-        Advisories::Checked(found) => {
-            // Malware first: it is the one that must never be missed.
-            let mut failing: Vec<&Advisory> = found
-                .iter()
-                .filter(|a| advisory_verdict(a, policy.cve_threshold) == AdvisoryVerdict::Fails)
-                .collect();
-            failing.sort_by_key(|a| (!a.id.starts_with("MAL-"), a.id.clone()));
-            if let Some(advisory) = failing.first() {
-                let malware = advisory.id.starts_with("MAL-");
-                let severity = match advisory.severity {
-                    Some(s) => format!("{s:?}").to_lowercase(),
-                    None => "severity unknown".to_string(),
-                };
-                return Verdict::Block(Held {
-                    rule: if malware { "malware" } else { "advisory" },
-                    reason: format!(
-                        "OSV advisory {} ({}): {}",
-                        advisory.id,
-                        if malware {
-                            "malware"
-                        } else {
-                            severity.as_str()
-                        },
-                        advisory.summary
-                    ),
-                });
-            }
-        }
+        .find(|e| e.covers(facts.registry, &facts.package, &facts.version))?;
+    Some(Ruling::Block(Held {
+        rule: "excluded",
+        reason: format!(
+            "on the exclusion list since {}: {}",
+            excluded.date, excluded.reason
+        ),
+    }))
+}
+
+/// Malware, and advisories at or above the policy's threshold, block; a
+/// version whose advisories can't be checked waits until they can.
+#[mvl::total]
+pub fn advisories(
+    policy: &Policy,
+    facts: &VersionFacts,
+    _previous: Option<&VersionFacts>,
+    _now: i64,
+) -> Option<Ruling> {
+    let found = match &facts.advisories {
+        Advisories::Checked(found) => found,
         Advisories::Unavailable(why) => {
-            return Verdict::Hold(Held {
+            return Some(Ruling::Hold(Held {
                 rule: "advisories",
                 reason: format!("its advisories can't be checked: {why}"),
-            });
+            }));
         }
-        Advisories::NotChecked => {}
+        Advisories::NotChecked => return None,
+    };
+    // Malware first: it is the one that must never be missed.
+    let mut failing: Vec<&Advisory> = found
+        .iter()
+        .filter(|a| advisory_verdict(a, policy.cve_threshold) == AdvisoryVerdict::Fails)
+        .collect();
+    failing.sort_by_key(|a| (!a.id.starts_with("MAL-"), a.id.clone()));
+    let advisory = failing.first()?;
+    let malware = advisory.id.starts_with("MAL-");
+    let severity = match advisory.severity {
+        Some(s) => format!("{s:?}").to_lowercase(),
+        None => "severity unknown".to_string(),
+    };
+    Some(Ruling::Block(Held {
+        rule: if malware { "malware" } else { "advisory" },
+        reason: format!(
+            "OSV advisory {} ({}): {}",
+            advisory.id,
+            if malware {
+                "malware"
+            } else {
+                severity.as_str()
+            },
+            advisory.summary
+        ),
+    }))
+}
+
+/// An artifact that builds from source on install, when the policy refuses
+/// sdists.
+#[mvl::total]
+pub fn install_build(
+    policy: &Policy,
+    facts: &VersionFacts,
+    _previous: Option<&VersionFacts>,
+    _now: i64,
+) -> Option<Ruling> {
+    let (true, Permit::Refuse) = (facts.install_code.build, policy.sdists) else {
+        return None;
+    };
+    Some(Ruling::Block(Held {
+        rule: "install-code",
+        reason: "it builds from source on install, and the policy refuses sdists (sdists = \"refuse\"): use a wheel".to_string(),
+    }))
+}
+
+/// An artifact that runs code at interpreter start, when the policy refuses
+/// `.pth` files.
+#[mvl::total]
+pub fn install_startup(
+    policy: &Policy,
+    facts: &VersionFacts,
+    _previous: Option<&VersionFacts>,
+    _now: i64,
+) -> Option<Ruling> {
+    let (false, Permit::Refuse) = (facts.install_code.startup.is_empty(), policy.pth_files) else {
+        return None;
+    };
+    Some(Ruling::Block(Held {
+        rule: "install-code",
+        reason: format!(
+            "it runs code at interpreter start ({}), and the policy refuses .pth files (pth_files = \"refuse\")",
+            facts.install_code.startup.join(", ")
+        ),
+    }))
+}
+
+/// A name close to a popular one, unless the policy allows it: held until
+/// someone says it is what they meant.
+#[mvl::total]
+pub fn typosquat(
+    policy: &Policy,
+    facts: &VersionFacts,
+    _previous: Option<&VersionFacts>,
+    _now: i64,
+) -> Option<Ruling> {
+    let lookalike = facts.lookalike.as_ref()?;
+    let near = [
+        lookalike.distance <= policy.typosquat_distance,
+        !policy.name_allowed(facts.registry, &facts.package),
+    ];
+    if near.contains(&false) {
+        return None;
     }
-    if let (true, Permit::Refuse) = (candidate.install_code.build, policy.sdists) {
-        return Verdict::Block(Held {
-            rule: "install-code",
-            reason: "it builds from source on install, and the policy refuses sdists (sdists = \"refuse\"): use a wheel".to_string(),
-        });
+    Some(Ruling::HoldForReview(Held {
+        rule: "typosquat",
+        reason: format!(
+            "{} looks like the popular {} ({} edit{} away); if it is what you meant, allow it with [[allow_name]] in the policy",
+            facts.package,
+            lookalike.popular,
+            lookalike.distance,
+            if lookalike.distance == 1 { "" } else { "s" }
+        ),
+    }))
+}
+
+/// A version younger than the policy's delay, held until it is old enough.
+#[mvl::total]
+pub fn delay(
+    policy: &Policy,
+    facts: &VersionFacts,
+    _previous: Option<&VersionFacts>,
+    now: i64,
+) -> Option<Ruling> {
+    let (since, basis) = delay_start(facts.published_at, facts.first_seen, now);
+    let until = delay_end(policy, since);
+    if now >= until {
+        return None;
     }
-    if let (false, Permit::Refuse) = (candidate.install_code.startup.is_empty(), policy.pth_files) {
-        return Verdict::Block(Held {
-            rule: "install-code",
-            reason: format!(
-                "it runs code at interpreter start ({}), and the policy refuses .pth files (pth_files = \"refuse\")",
-                candidate.install_code.startup.join(", ")
-            ),
-        });
-    }
-    if let Some(lookalike) = &candidate.lookalike {
-        let near = [
-            lookalike.distance <= policy.typosquat_distance,
-            !policy.name_allowed(candidate.registry, &candidate.package),
-        ];
-        if !near.contains(&false) {
-            return Verdict::Hold(Held {
-                rule: "typosquat",
-                reason: format!(
-                    "{} looks like the popular {} ({} edit{} away); if it is what you meant, allow it with [[allow_name]] in the policy",
-                    candidate.package,
-                    lookalike.popular,
-                    lookalike.distance,
-                    if lookalike.distance == 1 { "" } else { "s" }
-                ),
-            });
-        }
-    }
-    let (since, basis) = delay_start(candidate, now);
-    let until = delay_until(policy, candidate, now);
-    if now < until {
-        return Verdict::Hold(Held {
+    Some(Ruling::HoldUntil(
+        until,
+        Held {
             rule: "delay",
             reason: format!(
                 "{basis} {}, younger than the {}-day delay; it is released from {}",
@@ -215,7 +440,6 @@ pub fn judge(policy: &Policy, candidate: &Candidate, now: i64) -> Verdict {
                 policy.delay_days,
                 format_rfc3339(until)
             ),
-        });
-    }
-    Verdict::Release
+        },
+    ))
 }

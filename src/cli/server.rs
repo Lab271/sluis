@@ -1,19 +1,21 @@
 //! `sluis server`: layers 1 and 2 in one process (ADR-0006, E3-S1). Layer 2,
 //! the gate, listens on `--listen` for `sluis proxy` (and any other layer 3);
-//! layer 1 listens on a free loopback port only the gate uses. Plain HTTP
-//! over loopback until E8.
+//! layer 1 listens on a free loopback port only the gate uses. The gate and
+//! the control plane speak plain HTTP on loopback, or mTLS on any address
+//! when `server.toml` configures it (E8-S1).
 
 use super::layers::{
-    config_path, describe_places, describe_policy, exit_when_stdin_closes, fail, listen,
-    load_config, load_policy, local, open_advisories, open_log, open_token, policy_path,
+    client_files, config_path, describe_places, describe_policy, exit_when_stdin_closes, fail,
+    listen, load_config, load_policy, local, open_advisories, open_log, open_token, policy_path,
     spawn_control_plane, spawn_layers_1_and_2, spawn_osv_refresh, spawn_reverify, warn_plaintext,
 };
 use sluis_core::control::ControlPlane;
 use sluis_core::dirs;
 use sluis_core::http::Limits;
-use sluis_core::http::tls::TlsClient;
+use sluis_core::http::tls::{TlsClient, TlsServer};
 use sluis_core::logs::SyncPolicy;
 use sluis_core::registry::Registry;
+use sluis_core::serverconfig::ServerConfig;
 use sluis_core::upstream::{Origin, Upstream};
 use std::io::Write;
 use std::time::Duration;
@@ -21,9 +23,10 @@ use std::time::Duration;
 /// Options for `sluis server`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Options {
-    /// The loopback address the gate listens on (the data plane).
+    /// The address the gate listens on (the data plane): loopback unless
+    /// mTLS is configured.
     pub listen: (String, u16),
-    /// The loopback address of the control plane (ADR-0008).
+    /// The address of the control plane (ADR-0008), likewise.
     pub control: (String, u16),
     /// Registries pointed at another origin (`--upstream cargo=http://...`).
     pub origins: Vec<(Registry, Origin)>,
@@ -44,12 +47,45 @@ fn parse_listen(flag: &str, value: &str) -> Result<(String, u16), String> {
     let port = port
         .parse::<u16>()
         .map_err(|_| format!("invalid port in {flag}: {value}"))?;
-    match host {
-        "127.0.0.1" | "localhost" => Ok((host.to_string(), port)),
-        _ => Err(format!(
-            "{flag} must be a loopback address until E8 brings mTLS: {value}"
-        )),
+    Ok((host.to_string(), port))
+}
+
+/// `--control` for `reload`: `https://HOST:PORT` (mTLS), or `HOST:PORT` or
+/// `http://HOST:PORT` on loopback; and whether it is mTLS.
+#[mvl::total]
+fn parse_control(value: &str) -> Result<((String, u16), bool), String> {
+    let (host, port, tls) = if value.contains("://") {
+        let origin = Origin::parse(value).map_err(|e| format!("--control: {e}"))?;
+        (origin.host, origin.port, origin.tls)
+    } else {
+        let (host, port) = parse_listen("--control", value)?;
+        (host, port, false)
+    };
+    let loopback = matches!(host.as_str(), "127.0.0.1" | "localhost");
+    if ![tls, loopback].contains(&true) {
+        return Err(format!(
+            "--control off this machine is https:// (mTLS); plain HTTP is for loopback: {value}"
+        ));
     }
+    Ok(((host, port), tls))
+}
+
+/// Without mTLS both listeners stay on loopback: the per-user token would
+/// travel in the clear, and anyone who can reach the port could use it.
+#[mvl::total]
+fn check_exposure(options: &Options, tls: bool) -> Result<(), String> {
+    for (flag, (host, port)) in [
+        ("--listen", &options.listen),
+        ("--control", &options.control),
+    ] {
+        let loopback = matches!(host.as_str(), "127.0.0.1" | "localhost");
+        if ![tls, loopback].contains(&true) {
+            return Err(format!(
+                "{flag} must be a loopback address unless server.toml configures mTLS (tls-cert, tls-key, client-ca, client-crl): {host}:{port}"
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Parse `sluis server` arguments.
@@ -114,7 +150,14 @@ pub fn command(args: &[String]) -> i32 {
         Ok(o) => o,
         Err(e) => return fail(&mut stderr, "sluis server", &e, 2),
     };
-    match start(&options) {
+    let config = match load_config(options.config.as_deref()) {
+        Ok(config) => config,
+        Err(e) => return fail(&mut stderr, "sluis server", &e, 1),
+    };
+    if let Err(e) = check_exposure(&options, config.tls.is_some()) {
+        return fail(&mut stderr, "sluis server", &e, 2);
+    }
+    match start(&options, config) {
         Ok(()) => 0,
         Err(e) => fail(&mut stderr, "sluis server", &e, 1),
     }
@@ -122,7 +165,8 @@ pub fn command(args: &[String]) -> i32 {
 
 /// `sluis server check [--policy FILE] [--config FILE]`: read the policy and
 /// `server.toml` as the server would, without starting anything, and say for
-/// each whether it is valid (E8 hardening, #205). Exit 0 when both are (an
+/// each whether it is valid (E8 hardening, #205), and the TLS files it names
+/// (E8-S1). Exit 0 when both are (an
 /// absent default file is: the defaults apply), 1 when one isn't, 2 for bad
 /// arguments. Each parser stops at its first error, which is the one named.
 #[mvl::partial]
@@ -165,10 +209,38 @@ fn check(args: &[String]) -> i32 {
             .map(|_| "ok".to_string())
             .map_err(|e| e.strip_prefix("line ").unwrap_or(&e).to_string())
     });
-    if [policy_ok, config_ok].contains(&false) {
+    let tls_ok = !config_ok || check_tls(&config_file);
+    if [policy_ok, config_ok, tls_ok].contains(&false) {
         1
     } else {
         0
+    }
+}
+
+/// For `check`: when `server.toml` configures mTLS, load its certificates,
+/// key and CRL as the server would, and say whether they are usable.
+#[mvl::partial]
+#[mvl::effect(Console, Fs)]
+fn check_tls(config_file: &std::path::Path) -> bool {
+    let Ok(ServerConfig {
+        tls: Some(files), ..
+    }) = ServerConfig::load(config_file)
+    else {
+        return true;
+    };
+    match TlsServer::load(files.clone()) {
+        Ok(_) => {
+            println!(
+                "tls: ok, client certificates from {}, revoked per {}",
+                files.client_ca.display(),
+                files.client_crl.display()
+            );
+            true
+        }
+        Err(e) => {
+            say_error(&format!("tls: {e}"));
+            false
+        }
     }
 }
 
@@ -214,44 +286,59 @@ fn say_error(line: &str) {
     }
 }
 
-/// `sluis server reload [--control HOST:PORT]`: ask the running server,
+/// `sluis server reload [--control HOST:PORT | https://HOST:PORT] [--server-ca
+/// FILE] [--client-cert FILE] [--client-key FILE]`: ask the running server,
 /// through its control plane, to read its policy file again now (E7-S2,
-/// ADR-0008), and print the diff. Exit 0 when the file was read (changed or
-/// not), 1 when it was refused or the server couldn't be asked, 2 for bad
-/// arguments.
+/// ADR-0008), and print the diff. A control plane on mTLS (E8-S1) is asked
+/// with a client certificate, from the default places unless given. Exit 0
+/// when the file was read (changed or not), 1 when it was refused or the
+/// server couldn't be asked, 2 for bad arguments.
 #[mvl::partial]
-#[mvl::effect(Console)]
+#[mvl::effect(Console, Fs, Env)]
 fn reload(args: &[String]) -> i32 {
     let mut stderr = std::io::stderr();
-    let control = match args {
-        [] => ("127.0.0.1".to_string(), 7273),
-        [flag, value] if flag == "--control" => match parse_listen("--control", value) {
-            Ok(control) => control,
-            Err(e) => return fail(&mut stderr, "sluis server reload", &e, 2),
-        },
-        _ => {
-            return fail(
-                &mut stderr,
-                "sluis server reload",
-                "usage: sluis server reload [--control HOST:PORT]",
-                2,
-            );
+    let usage = "usage: sluis server reload [--control HOST:PORT | https://HOST:PORT] [--server-ca FILE] [--client-cert FILE] [--client-key FILE]";
+    let mut control = (("127.0.0.1".to_string(), 7273), false);
+    let mut files: [Option<std::path::PathBuf>; 3] = Default::default();
+    for pair in args.chunks(2) {
+        match pair {
+            [flag, value] if flag == "--control" => match parse_control(value) {
+                Ok(parsed) => control = parsed,
+                Err(e) => return fail(&mut stderr, "sluis server reload", &e, 2),
+            },
+            [flag, value] if flag == "--server-ca" => files[0] = Some(value.into()),
+            [flag, value] if flag == "--client-cert" => files[1] = Some(value.into()),
+            [flag, value] if flag == "--client-key" => files[2] = Some(value.into()),
+            _ => return fail(&mut stderr, "sluis server reload", usage, 2),
+        }
+    }
+    let ((host, port), over_tls) = control;
+    // Over mTLS the certificate is the credential; on loopback, the token.
+    let (token, tls) = if over_tls {
+        let [server_ca, cert, key] = &files;
+        let tls = client_files(server_ca.as_deref(), cert.as_deref(), key.as_deref())
+            .and_then(|files| TlsClient::with_pinned_ca(&files));
+        match tls {
+            Ok(tls) => (None, Some(tls)),
+            Err(e) => return fail(&mut stderr, "sluis server reload", &e, 1),
+        }
+    } else {
+        match open_token() {
+            Ok(token) => (Some(token), None),
+            Err(e) => return fail(&mut stderr, "sluis server reload", &e, 1),
         }
     };
-    let token = match open_token() {
-        Ok(token) => token,
-        Err(e) => return fail(&mut stderr, "sluis server reload", &e, 1),
-    };
-    let headers = vec![
-        ("Authorization".to_string(), token),
-        (
+    let headers = sluis_core::guard::with_authorization(
+        &[(
             sluis_core::protocol::PROTOCOL_HEADER.to_string(),
             sluis_core::protocol::PROTOCOL_VERSION.to_string(),
-        ),
-    ];
-    let response = match sluis_core::http::client::post_plain(
-        &control.0,
-        control.1,
+        )],
+        token.as_deref(),
+    );
+    let response = match sluis_core::http::client::post_via(
+        tls.as_ref(),
+        &host,
+        port,
         sluis_core::control::RELOAD_PATH,
         &headers,
         b"",
@@ -263,8 +350,7 @@ fn reload(args: &[String]) -> i32 {
                 &mut stderr,
                 "sluis server reload",
                 &format!(
-                    "cannot reach the control plane on {}:{} (is sluis server running?): {e:?}",
-                    control.0, control.1
+                    "cannot reach the control plane on {host}:{port} (is sluis server running?): {e:?}"
                 ),
                 1,
             );
@@ -297,9 +383,17 @@ fn reload(args: &[String]) -> i32 {
 
 #[mvl::partial]
 #[mvl::effect(Console)]
-fn start(options: &Options) -> Result<(), String> {
+fn start(options: &Options, config: ServerConfig) -> Result<(), String> {
     warn_plaintext("sluis server", &options.origins);
-    let config = load_config(options.config.as_deref())?;
+    let listen_tls = match &config.tls {
+        Some(files) => Some(std::sync::Arc::new(TlsServer::load(files.clone())?)),
+        None => None,
+    };
+    let scheme = if listen_tls.is_some() {
+        "https"
+    } else {
+        "http"
+    };
     let policy = load_policy(options.policy.as_deref())?;
     let advisories = open_advisories()?;
     let limits = Limits::standard();
@@ -348,7 +442,7 @@ fn start(options: &Options) -> Result<(), String> {
     }
     // The gate's line comes last: tests wait for it, and read these too.
     println!(
-        "  control:  http://{}:{} (management: reload, uploads from proxies)",
+        "  control:  {scheme}://{}:{} (management: reload, uploads from proxies)",
         control_addr.host, control_addr.port
     );
     println!(
@@ -356,7 +450,7 @@ fn start(options: &Options) -> Result<(), String> {
         layer1_addr.host, layer1_addr.port
     );
     println!(
-        "  gate:     http://{}:{} (layer 2: point sluis proxy and sluis audit --server here)",
+        "  gate:     {scheme}://{}:{} (layer 2: point sluis proxy and sluis audit --server here)",
         layer2_addr.host, layer2_addr.port
     );
     let book = spawn_layers_1_and_2(
@@ -367,6 +461,7 @@ fn start(options: &Options) -> Result<(), String> {
         std::sync::Arc::clone(&advisories),
         layer1,
         layer2,
+        listen_tls.clone(),
     )?;
     spawn_control_plane(
         control,
@@ -377,8 +472,14 @@ fn start(options: &Options) -> Result<(), String> {
                 std::sync::Arc::clone(&book),
                 std::sync::Arc::clone(&advisories),
             ),
+        listen_tls,
     );
-    spawn_osv_refresh(advisories, std::sync::Arc::clone(&book), policy, config);
+    spawn_osv_refresh(
+        advisories,
+        std::sync::Arc::clone(&book),
+        policy,
+        config.clone(),
+    );
     spawn_reverify(book, config);
     exit_when_stdin_closes();
     // The layers run in their own threads; this one only keeps the process up.

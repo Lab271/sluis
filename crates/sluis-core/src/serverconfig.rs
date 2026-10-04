@@ -9,15 +9,27 @@
 //! log-retention-days = 30               # rotated log files older than this are deleted
 //! metadata-ttl-secs = 30                # index files and packuments confirmed this recently are current (0: always ask)
 //! osv-refresh-secs = 86400              # fetch OSV's advisory data this often (0: never)
+//!
+//! # mTLS on both listeners (E8-S1): all four, or none for plain loopback
+//! tls-cert = "tls/server.pem"           # the server's certificate chain
+//! tls-key = "tls/server.key"            # ...and its key
+//! client-ca = "tls/ca.pem"              # client certificates must chain to this CA
+//! client-crl = "tls/ca.crl"             # ...and not be revoked by this CRL
 //! ```
+//!
+//! A relative path is relative to the directory `server.toml` is in.
 
+use crate::http::tls::ServerFiles;
 use crate::toml::{self, Value};
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+/// The keys that configure mTLS, in the order of [`ServerFiles`]' fields.
+const TLS_KEYS: [&str; 4] = ["tls-cert", "tls-key", "client-ca", "client-crl"];
 
 /// What the server reads from `server.toml`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServerConfig {
     /// How often the background job re-hashes every stored artifact (0: never).
     pub verify_interval_secs: u64,
@@ -31,6 +43,9 @@ pub struct ServerConfig {
     /// How often the server fetches OSV's advisory data (0: never, for a
     /// server that gets it by `sluis audit update-db` elsewhere).
     pub osv_refresh_secs: u64,
+    /// The files both listeners take mTLS from; `None` is plain HTTP, and
+    /// then the listeners stay on loopback.
+    pub tls: Option<ServerFiles>,
 }
 
 impl Default for ServerConfig {
@@ -42,6 +57,7 @@ impl Default for ServerConfig {
             log_retention_days: 30,
             metadata_ttl_secs: 30,
             osv_refresh_secs: 86_400,
+            tls: None,
         }
     }
 }
@@ -52,7 +68,9 @@ impl ServerConfig {
     #[mvl::effect(Fs)]
     pub fn load(path: &Path) -> Result<ServerConfig, String> {
         match fs::read_to_string(path) {
-            Ok(text) => ServerConfig::parse(&text).map_err(|e| format!("{}: {e}", path.display())),
+            Ok(text) => ServerConfig::parse(&text)
+                .map(|config| config.relative_to(path.parent().unwrap_or(Path::new(""))))
+                .map_err(|e| format!("{}: {e}", path.display())),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(ServerConfig::default()),
             Err(e) => Err(format!("cannot read {}: {e}", path.display())),
         }
@@ -63,6 +81,7 @@ impl ServerConfig {
     pub fn parse(text: &str) -> Result<ServerConfig, String> {
         let tables = toml::read(text).map_err(|e| format!("line {}: {}", e.line, e.what))?;
         let mut config = ServerConfig::default();
+        let mut tls: [Option<PathBuf>; 4] = Default::default();
         for table in &tables {
             if !table.name.is_empty() {
                 return Err(format!(
@@ -71,6 +90,17 @@ impl ServerConfig {
                 ));
             }
             for field in &table.fields {
+                if let Some(slot) = TLS_KEYS
+                    .iter()
+                    .position(|k| *k == field.key)
+                    .and_then(|i| tls.get_mut(i))
+                {
+                    let Value::Str(file) = &field.value else {
+                        return Err(format!("line {}: {} takes a path", field.line, field.key));
+                    };
+                    *slot = Some(PathBuf::from(file));
+                    continue;
+                }
                 let Value::Int(number) = &field.value else {
                     return Err(format!("line {}: {} takes a number", field.line, field.key));
                 };
@@ -98,6 +128,40 @@ impl ServerConfig {
                 }
             }
         }
+        config.tls = match tls {
+            [Some(cert), Some(key), Some(client_ca), Some(client_crl)] => Some(ServerFiles {
+                cert,
+                key,
+                client_ca,
+                client_crl,
+            }),
+            [None, None, None, None] => None,
+            given => {
+                let missing: Vec<&str> = TLS_KEYS
+                    .iter()
+                    .zip(given.iter())
+                    .filter(|(_, file)| file.is_none())
+                    .map(|(key, _)| *key)
+                    .collect();
+                return Err(format!(
+                    "{} go together; missing {}",
+                    TLS_KEYS.join(", "),
+                    missing.join(", ")
+                ));
+            }
+        };
         Ok(config)
+    }
+
+    /// The same configuration, with relative TLS paths taken from `dir`.
+    #[mvl::total]
+    pub fn relative_to(self, dir: &Path) -> ServerConfig {
+        let tls = self.tls.map(|files| ServerFiles {
+            cert: dir.join(files.cert),
+            key: dir.join(files.key),
+            client_ca: dir.join(files.client_ca),
+            client_crl: dir.join(files.client_crl),
+        });
+        ServerConfig { tls, ..self }
     }
 }

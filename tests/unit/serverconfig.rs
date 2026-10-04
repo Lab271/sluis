@@ -1,11 +1,13 @@
 //! `server.toml`: every key optional, anything unknown an error with its line.
 
+use sluis_core::http::tls::ServerFiles;
 use sluis_core::serverconfig::ServerConfig;
+use std::path::{Path, PathBuf};
 
 #[test]
 fn no_file_means_the_defaults_and_keys_override_them() {
     let defaults = ServerConfig::default();
-    assert_eq!(ServerConfig::parse(""), Ok(defaults));
+    assert_eq!(ServerConfig::parse(""), Ok(defaults.clone()));
     assert_eq!(
         (defaults.metadata_ttl_secs, defaults.log_retention_days),
         (30, 30)
@@ -19,8 +21,35 @@ fn no_file_means_the_defaults_and_keys_override_them() {
             log_retention_days: 7,
             metadata_ttl_secs: 0,
             osv_refresh_secs: 0,
+            tls: None,
         })
     );
+}
+
+#[test]
+fn tls_takes_four_paths_together_relative_to_the_file() {
+    let text = "tls-cert = \"tls/server.pem\"\ntls-key = \"tls/server.key\"\nclient-ca = \"/etc/sluis/ca.pem\"\nclient-crl = \"tls/ca.crl\"\n";
+    let config = ServerConfig::parse(text).map(|c| c.relative_to(Path::new("/srv/sluis")));
+    assert_eq!(
+        config.map(|c| c.tls),
+        Ok(Some(ServerFiles {
+            cert: PathBuf::from("/srv/sluis/tls/server.pem"),
+            key: PathBuf::from("/srv/sluis/tls/server.key"),
+            client_ca: PathBuf::from("/etc/sluis/ca.pem"),
+            client_crl: PathBuf::from("/srv/sluis/tls/ca.crl"),
+        }))
+    );
+    let Err(partial) = ServerConfig::parse("tls-cert = \"a\"\nclient-ca = \"b\"\n") else {
+        unreachable!("half a TLS configuration should be refused");
+    };
+    assert!(
+        partial.ends_with("missing tls-key, client-crl"),
+        "{partial}"
+    );
+    let Err(number) = ServerConfig::parse("client-crl = 1\n") else {
+        unreachable!("a number is not a path");
+    };
+    assert!(number.contains("line 1"), "{number}");
 }
 
 #[test]

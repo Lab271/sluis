@@ -165,7 +165,7 @@ The control plane from E3 gets what a shared server needs (ADR-0008), managed th
 
 *Stories:*
 
-1. **mTLS on the proxy port** for laptops, persistent CI runners and team deployments, with certificates enrolled through E7 (one-time code) or E9 (Okta), and revocation. No anonymous access, metadata included (ADR-0007).
+1. **mTLS on the proxy port** for laptops, persistent CI runners and team deployments, with certificates enrolled through E7 (one-time code) or E9 (Okta), and revocation. No anonymous access, metadata included (ADR-0007). *Done (v0.22.0) with certificates issued by hand* (docs/mtls.md, ADR-0008): both listeners, a CRL noticed without a restart, the proxy pinning sluis's CA. Enrollment issues the same certificates later; a public server certificate is #208, a key in a keystore #209.
 2. **On the organization's own network first**, then public: the same server, exposure as configuration.
 3. **Hardened for the internet.** Early rejection, rate limits per identity, slow-client protection, a fuzz target per parser, and a **security review of both listeners** before the first public exposure (the human surface is reviewed in E9).
 4. **Backup and restore** of the store, the artifact records, the configuration and the keys, with a tested restore: retention is only a promise if it survives the loss of a server.

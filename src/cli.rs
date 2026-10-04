@@ -20,12 +20,15 @@ commands:
   dev        run all three layers in one process (--port 7271, --upstream REGISTRY=URL,
              --policy FILE, --offline to serve only the cache)
   server     run layers 1 and 2 (--listen 127.0.0.1:7272, --control 127.0.0.1:7273,
-             --upstream REGISTRY=URL, --policy FILE); or change the records:
-             recall|block|release PACKAGE_URL [--reason TEXT], verify, rescan;
-             or reload the policy file now (reload [--control HOST:PORT])
-  proxy      run layer 3 in front of a server (--server http://127.0.0.1:7272,
-             --control URL, --port 7271, --server-key HEX to pin the server's key,
-             --offline to serve only the cache)
+             --upstream REGISTRY=URL, --policy FILE; mTLS on any address when
+             server.toml has tls-cert, tls-key, client-ca, client-crl); or change
+             the records: recall|block|release PACKAGE_URL [--reason TEXT], verify,
+             rescan; or reload the policy file now (reload [--control HOST:PORT
+             | https://HOST:PORT]); or check the configuration (check)
+  proxy      run layer 3 in front of a server (--server https://HOST:7272 over
+             mTLS with --server-ca, --client-cert, --client-key FILE, or
+             http://127.0.0.1:7272; --control URL, --port 7271, --server-key HEX
+             to pin the server's key, --offline to serve only the cache)
   prefetch   cache a project's locked artifacts through sluis dev, for offline builds
              (--port 7271, DIR)
   admin      change the server's policy: exclude|unexclude REGISTRY NAME

@@ -1,6 +1,6 @@
 # 0008: A one-way data plane, a control plane, and a cascade of human access
 
-**Status:** Accepted · **Date:** 2026-09-26 · **Amended:** 2026-09-30 (layer 3 answers `npm audit`, #92); 2026-10-03 (reload by `sluis server reload`, not `SIGHUP`, #138)
+**Status:** Accepted · **Date:** 2026-09-26 · **Amended:** 2026-09-30 (layer 3 answers `npm audit`, #92); 2026-10-03 (reload by `sluis server reload`, not `SIGHUP`, #138); 2026-10-04 (client certificates by hand until enrollment exists, #141)
 
 ## Context
 
@@ -47,6 +47,8 @@ Each deployment chooses a level. Every level includes the ones below it, and the
 **Reload is a control-plane call, not a signal.** `sluis server reload` asks the running server, on the management port, to read its configuration files again now; it answers with the diff, or with the line a broken file fails at. A signal handler needs `unsafe` (forbidden in this codebase) or a new runtime dependency (ADR-0001), and a reload is a state change, which belongs on the control plane anyway. A service manager's reload hook (systemd's `ExecReload`) runs the same command. The server also notices a changed file at its next request, so an edit pulled from git takes effect without either.
 
 **Enrollment follows the level.** At levels 0 to 2, an admin issues a one-time enrollment code (`sluis admin enroll --for <name>`), which a machine exchanges with `sluis login --code` for a short-lived client certificate. At level 3, `sluis login` runs the device flow against Okta. Either way the certificate is valid for days, not years, and the audit log records the person or name it was issued for.
+
+**Until enrollment exists, by hand.** mTLS (E8-S1) comes before enrollment (E7-S3), so that a shared server can run first. Until then, an operator issues certificates from sluis's CA with `openssl` (docs/mtls.md): ECDSA P-256, a lifetime of 30 days at most, and revocation by a CRL file that the server notices at the next connection. The server and the proxy don't change when enrollment arrives: it issues the same certificates, in code (#210).
 
 **Roles** are assigned in the configuration files for local accounts, and derived from identity-provider groups under SSO:
 

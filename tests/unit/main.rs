@@ -20,6 +20,7 @@ mod gzip_metadata;
 mod hash;
 mod health;
 mod http;
+mod identity;
 mod inflate;
 mod json;
 mod layers;
