@@ -98,3 +98,42 @@ fn changed_packages_are_those_whose_advisories_differ() {
     );
     assert!(sluis_core::osv::db::changed_packages(new, new).is_empty());
 }
+
+/// A fresh manifest over a deleted archive is neither usable nor described
+/// as current (#225): the refresh fetches it again, the banner says so.
+#[test]
+fn data_missing_its_archive_is_unusable_and_described_so() {
+    use crate::tmp::TempDir;
+    use sluis_core::osv::db::{self, Advisories};
+    use sluis_core::registry::Registry;
+    let dir = TempDir::new("osv-incomplete");
+    ok(db::install(
+        dir.path(),
+        Registry::Npm,
+        include_bytes!("../fixtures/osv/npm/all.zip"),
+        "",
+    ));
+    let advisories = Advisories::at(dir.path().to_path_buf());
+    assert!(advisories.check(Registry::Npm).is_ok());
+    assert_eq!(advisories.describe(Registry::Npm), Ok(0));
+    assert_eq!(
+        advisories.describe(Registry::Cargo),
+        Err("missing".to_string())
+    );
+    assert!(advisories.check(Registry::Cargo).is_err());
+
+    ok(std::fs::remove_file(
+        db::ecosystem_dir(dir.path(), Registry::Npm).join("all.zip"),
+    ));
+    // A second Advisories: the first keeps its archive open, as a running
+    // gate does until its next restart.
+    let reopened = Advisories::at(dir.path().to_path_buf());
+    assert!(matches!(
+        reopened.check(Registry::Npm),
+        Err(OsvError::Database(_) | OsvError::NoDatabase(_))
+    ));
+    assert_eq!(
+        reopened.describe(Registry::Npm),
+        Err("incomplete (no all.zip)".to_string())
+    );
+}

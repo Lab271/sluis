@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.24.1] - 2026-10-09
+
+### Fixed
+
+- Advisory data whose `all.zip` or `index` went missing under a fresh
+  manifest is fetched again on the next refresh, not kept until the manifest
+  ages out. Until then every `npm audit` got a 503. `sluis dev` and
+  `sluis server` show each registry's advisory data at startup, and say when
+  one is missing, incomplete or stale (#225).
+
 ## [0.24.0] - 2026-10-04
 
 ### Added
