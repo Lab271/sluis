@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.24.1] - 2026-10-09
+
 ### Fixed
 
 - Advisory data whose `all.zip` or `index` went missing under a fresh
