@@ -3,10 +3,10 @@
 //! they use across machines; layer 3 listens on `--port` for package managers.
 
 use super::layers::{
-    describe_places, describe_policy, exit_when_stdin_closes, fail, listen, load_config,
-    load_policy, local, local_user, open_advisories, open_follower, open_log, open_token,
-    references_path, serve_layer3, spawn_layers_1_and_2, spawn_osv_refresh, spawn_reverify,
-    spawn_snapshot_follower, warn_plaintext,
+    describe_advisories, describe_places, describe_policy, exit_when_stdin_closes, fail, listen,
+    load_config, load_policy, local, local_user, open_advisories, open_follower, open_log,
+    open_token, references_path, serve_layer3, spawn_layers_1_and_2, spawn_osv_refresh,
+    spawn_reverify, spawn_snapshot_follower, warn_plaintext,
 };
 use sluis_core::dirs;
 use sluis_core::downstream::Downstream;
@@ -205,6 +205,7 @@ fn start(options: &Options) -> Result<(), String> {
         let policy = load_policy(options.policy.as_deref())?;
         let advisories = open_advisories()?;
         println!("{}", describe_policy(&policy));
+        println!("{}", describe_advisories(&advisories));
         for line in describe_places(options.config.as_deref()) {
             println!("{line}");
         }

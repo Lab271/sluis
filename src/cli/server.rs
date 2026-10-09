@@ -5,9 +5,10 @@
 //! when `server.toml` configures it (E8-S1).
 
 use super::layers::{
-    client_files, config_path, describe_places, describe_policy, exit_when_stdin_closes, fail,
-    listen, load_config, load_policy, local, open_advisories, open_log, open_token, policy_path,
-    spawn_control_plane, spawn_layers_1_and_2, spawn_osv_refresh, spawn_reverify, warn_plaintext,
+    client_files, config_path, describe_advisories, describe_places, describe_policy,
+    exit_when_stdin_closes, fail, listen, load_config, load_policy, local, open_advisories,
+    open_log, open_token, policy_path, spawn_control_plane, spawn_layers_1_and_2,
+    spawn_osv_refresh, spawn_reverify, warn_plaintext,
 };
 use sluis_core::control::ControlPlane;
 use sluis_core::dirs;
@@ -437,6 +438,7 @@ fn start(options: &Options, config: ServerConfig) -> Result<(), String> {
         );
     }
     println!("{}", describe_policy(&policy));
+    println!("{}", describe_advisories(&advisories));
     for line in describe_places(options.config.as_deref()) {
         println!("{line}");
     }

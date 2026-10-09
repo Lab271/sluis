@@ -217,6 +217,34 @@ impl Advisories {
         &self.root
     }
 
+    /// Whether `registry`'s data opens and matches its manifest: a fresh
+    /// manifest alone doesn't say the archive and index are still there
+    /// (#225). Opened once per manifest, so asking again is cheap.
+    #[mvl::partial]
+    pub fn check(&self, registry: Registry) -> Result<(), OsvError> {
+        self.db(registry).map(|_| ())
+    }
+
+    /// `registry`'s data as the startup banner shows it, from the files
+    /// alone (nothing is hashed): its age in days, or what's wrong with it.
+    #[mvl::partial]
+    pub fn describe(&self, registry: Registry) -> Result<u64, String> {
+        let dir = ecosystem_dir(&self.root, registry);
+        let stamp = fetched_at(&self.root, registry).ok_or_else(|| "missing".to_string())?;
+        let absent: Vec<&str> = ["all.zip", "index"]
+            .into_iter()
+            .filter(|f| !dir.join(f).is_file())
+            .collect();
+        if !absent.is_empty() {
+            return Err(format!("incomplete (no {})", absent.join(", ")));
+        }
+        let days = stamp.elapsed().map_or(0, |age| age.as_secs() / 86_400);
+        if days > MAX_AGE.as_secs() / 86_400 {
+            return Err(format!("stale ({days}d)"));
+        }
+        Ok(days)
+    }
+
     /// Every advisory (withdrawn ones left out) that affects each of
     /// `versions` of `name`, in order; an error when there is no trusted,
     /// current data for the registry, never an empty answer for it.

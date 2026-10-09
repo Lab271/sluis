@@ -409,6 +409,32 @@ pub fn describe_policy(policy: &sluis_core::policy::watch::Watched) -> String {
     )
 }
 
+/// The startup banner's line for the advisory data: each registry's age, or
+/// what's wrong with it, so missing data shows before a request needs it
+/// (#225).
+#[mvl::partial]
+#[mvl::effect(Fs)]
+pub fn describe_advisories(advisories: &sluis_core::osv::db::Advisories) -> String {
+    use sluis_core::registry::Registry;
+    let states: Vec<(Registry, Result<u64, String>)> = Registry::ALL
+        .into_iter()
+        .map(|r| (r, advisories.describe(r)))
+        .collect();
+    let hint = if states.iter().all(|(_, s)| s.is_ok()) {
+        ""
+    } else {
+        "; run `sluis audit update-db`"
+    };
+    let listed: Vec<String> = states
+        .iter()
+        .map(|(r, s)| match s {
+            Ok(days) => format!("{} {days}d", r.name()),
+            Err(why) => format!("{} {why}", r.name()),
+        })
+        .collect();
+    format!("  advisories: {}{hint}", listed.join(", "))
+}
+
 /// Where `server.toml` is: `--config` if given, else
 /// `$XDG_CONFIG_HOME/sluis/server.toml`.
 #[mvl::total]
@@ -498,11 +524,19 @@ pub fn spawn_osv_refresh(
     std::thread::spawn(move || {
         loop {
             for registry in Registry::ALL {
-                let current = db::fetched_at(advisories.root(), registry)
+                let recent = db::fetched_at(advisories.root(), registry)
                     .and_then(|at| at.elapsed().ok())
                     .is_some_and(|age| age < interval);
-                if current {
-                    continue;
+                // A recent manifest over a missing or damaged archive is
+                // fetched again, not kept until it ages out (#225).
+                if recent {
+                    match advisories.check(registry) {
+                        Ok(()) => continue,
+                        Err(e) => println!(
+                            "ADVISORIES: {} data unusable ({e:?}); fetching it again",
+                            registry.name()
+                        ),
+                    }
                 }
                 match db::update(advisories.root(), registry, &bulk_endpoint()) {
                     Ok(report) => {

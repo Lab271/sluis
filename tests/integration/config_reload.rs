@@ -235,6 +235,39 @@ fn check_names_the_file_and_line_of_what_is_wrong() {
     assert_eq!(check(&xdg, &["--bogus"]).status.code(), Some(2));
 }
 
+/// Advisory data missing its archive shows in the banner, before a request
+/// needs it (#225). Refresh is off, so the test fetches nothing.
+#[test]
+fn the_banner_names_advisory_data_that_cannot_be_used() {
+    let xdg = XdgSandbox::new("banner-advisories");
+    ok(fs::remove_file(
+        xdg.root.join("xdg-cache/sluis/osv/npm/all.zip"),
+    ));
+    let config = xdg.root.join("no-refresh.toml");
+    ok(fs::write(
+        &config,
+        "metadata-ttl-secs = 0\nosv-refresh-secs = 0\n",
+    ));
+    let server = crate::dev::spawn_server(
+        &xdg,
+        &[
+            "--config".to_string(),
+            config.to_string_lossy().into_owned(),
+        ],
+    );
+    let banner = ok(server.log.lock().map(|l| l.join("\n")));
+    let line = banner
+        .lines()
+        .find(|l| l.trim_start().starts_with("advisories:"))
+        .unwrap_or_default();
+    assert_eq!(
+        line.trim(),
+        "advisories: cargo 0d, npm incomplete (no all.zip), pypi 0d, go 0d; \
+         run `sluis audit update-db`",
+        "{banner}"
+    );
+}
+
 #[test]
 fn the_server_reads_the_config_it_is_given() {
     let xdg = XdgSandbox::new("check-config-flag");
