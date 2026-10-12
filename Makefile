@@ -6,7 +6,7 @@
 
 .DEFAULT_GOAL := help
 
-.PHONY: help check test test-unit test-integration test-split test-slow lint fmt version stop clean deny vet mvl-check tools mcdc-obligations check-mcdc-fresh test-mcdc coverage popular-names
+.PHONY: help build serve check test test-unit test-integration test-split test-slow lint fmt version stop clean deny vet mvl-check tools mcdc-obligations check-mcdc-fresh test-mcdc coverage popular-names
 
 # mvl-rust tools are not on crates.io: installed from the commit Cargo.toml pins.
 MVL_RUST_REV := $(shell sed -n 's/.*mvl-rust", rev = "\([0-9a-f]*\)".*/\1/p' Cargo.toml)
@@ -20,6 +20,13 @@ MVL_FILES    := $(shell find src crates -name '*.rs' | LC_ALL=C sort)
 
 ##@ Everyday
 
+build: ## Build the release binary
+	cargo build --locked --release
+# All three layers in one process (`sluis dev`) on 127.0.0.1:7271, which is
+# where `sluis setup` points cargo and npm. Pass flags with ARGS, e.g.
+# ARGS=--offline or ARGS='--port 7281'.
+serve: build ## Run sluis dev
+	./target/release/sluis dev $(ARGS)
 check: lint deny vet mvl-check test ## Run all CI gates
 fmt: ## Format the code
 	cargo fmt
