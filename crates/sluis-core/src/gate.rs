@@ -26,6 +26,7 @@ use crate::http::client::fetch_plain;
 use crate::http::request::RequestHead;
 use crate::http::response::Response;
 use crate::model::{InstallCode, NativeHash};
+use crate::osv::Advisory;
 use crate::osv::db::Advisories as AdvisoryData;
 use crate::policy::Policy;
 use crate::policy::baseline::{self, Advisories, Candidate, Verdict};
@@ -130,6 +131,14 @@ struct Inputs {
     now: i64,
 }
 
+/// What the baseline lets through with an artifact it releases.
+struct Judged {
+    /// The advisories to record with it.
+    advisories: Vec<String>,
+    /// Why it was released before the delay, for its record (#190).
+    early: Option<String>,
+}
+
 impl Gate {
     /// A gate in front of layer 1 at `upstream`, releasing and holding
     /// artifacts as `book` records.
@@ -199,11 +208,30 @@ impl Gate {
         package: &str,
         versions: &[String],
     ) -> Vec<Advisories> {
+        self.advisories_and_fixes_for(registry, package, versions)
+            .into_iter()
+            .map(|(advisories, _)| advisories)
+            .collect()
+    }
+
+    /// [`Gate::advisories_for`], and for each version the advisories that
+    /// name it as their fix (#190): none when the data can't be read, so a
+    /// fix then waits the full delay.
+    #[mvl::partial]
+    fn advisories_and_fixes_for(
+        &self,
+        registry: Registry,
+        package: &str,
+        versions: &[String],
+    ) -> Vec<(Advisories, Vec<Advisory>)> {
         let Some(data) = &self.advisories else {
-            return vec![Advisories::NotChecked; versions.len()];
+            return vec![(Advisories::NotChecked, Vec::new()); versions.len()];
         };
-        match data.affecting(registry, package, versions) {
-            Ok(found) => found.into_iter().map(Advisories::Checked).collect(),
+        match data.bearing_on(registry, package, versions) {
+            Ok(found) => found
+                .into_iter()
+                .map(|b| (Advisories::Checked(b.affecting), b.fixed))
+                .collect(),
             Err(e) => {
                 let why = match e {
                     crate::osv::OsvError::NoDatabase(why) | crate::osv::OsvError::Database(why) => {
@@ -211,9 +239,23 @@ impl Gate {
                     }
                     other => format!("{other:?}"),
                 };
-                vec![Advisories::Unavailable(why); versions.len()]
+                vec![(Advisories::Unavailable(why), Vec::new()); versions.len()]
             }
         }
+    }
+
+    /// The advisories that name `version` as their fix, when the policy has
+    /// `[security_fixes]`; none otherwise, or when the data can't be read.
+    #[mvl::partial]
+    fn fixes_for(&self, registry: Registry, package: &str, version: &str) -> Vec<Advisory> {
+        if self.policy().security_fixes.is_none() {
+            return Vec::new();
+        }
+        self.advisories_and_fixes_for(registry, package, &[version.to_string()])
+            .into_iter()
+            .next()
+            .map(|(_, fixes)| fixes)
+            .unwrap_or_default()
     }
 
     /// The release state of versions of a package, as JSON (ADR-0013):
@@ -602,6 +644,9 @@ impl Gate {
             first_seen: self.first_seen(&id, published_at, now),
             origin: origin.map(str::to_string),
             advisories: Advisories::NotChecked,
+            // Only looked up when a fix may wait less (#190): `.info` and
+            // `@latest` don't wait for the advisory data otherwise.
+            fixes: self.fixes_for(Registry::Go, module, version),
             lookalike: None,
             install_code: InstallCode::default(),
         };
@@ -918,8 +963,8 @@ impl Gate {
         match verify_artifact("sluis gate", key, Some(&native), body) {
             Ok(bytes) => {
                 let judged = self.judged(registry, key, &id, &native, &sluis_hash, &url, &install);
-                let advisories = match judged {
-                    Ok(advisories) => advisories,
+                let judged = match judged {
+                    Ok(judged) => judged,
                     Err(refusal) => return refusal,
                 };
                 let headers = pass_back(Response {
@@ -936,7 +981,7 @@ impl Gate {
                     &native,
                     sluis_hash,
                     &url,
-                    advisories,
+                    judged,
                     install.describe(),
                     bytes,
                 ) {
@@ -1006,7 +1051,7 @@ impl Gate {
         native: &NativeHash,
         sluis_hash: Sha256,
         url: &str,
-        advisories: Vec<String>,
+        judged: Judged,
         install_code: Option<String>,
         bytes: VerifiedBytes,
     ) -> Result<Vec<u8>, Response> {
@@ -1045,9 +1090,16 @@ impl Gate {
                 licence: facts.licence,
                 yanked: facts.yanked,
                 install_code,
-                advisories,
+                advisories: judged.advisories,
                 state: State::Released,
-                reason: "integrity checked against the hash the registry publishes".to_string(),
+                reason: match judged.early {
+                    Some(early) => {
+                        format!(
+                            "integrity checked against the hash the registry publishes; {early}"
+                        )
+                    }
+                    None => "integrity checked against the hash the registry publishes".to_string(),
+                },
             };
             if let Err(e) = self.book.write(id, draft) {
                 // Recalled or blocked while these bytes were being fetched.
@@ -1089,13 +1141,13 @@ impl Gate {
         sluis_hash: &Sha256,
         url: &str,
         install: &InstallCode,
-    ) -> Result<Vec<String>, Response> {
+    ) -> Result<Judged, Response> {
         let facts = self.facts.get(id);
         let now = (self.clock)();
-        let advisories = self
-            .advisories_for(registry, &id.1, std::slice::from_ref(&id.2))
+        let (advisories, fixes) = self
+            .advisories_and_fixes_for(registry, &id.1, std::slice::from_ref(&id.2))
             .pop()
-            .unwrap_or(Advisories::NotChecked);
+            .unwrap_or((Advisories::NotChecked, Vec::new()));
         let ids: Vec<String> = match &advisories {
             Advisories::Checked(found) => found.iter().map(|a| a.id.clone()).collect(),
             Advisories::Unavailable(_) | Advisories::NotChecked => Vec::new(),
@@ -1108,11 +1160,18 @@ impl Gate {
             first_seen: self.first_seen(id, facts.published_at, now),
             origin: Some(url.to_string()),
             advisories,
+            fixes,
             lookalike: crate::typosquat::lookalike(registry, &id.1),
             install_code: install.clone(),
         };
-        let (state, held) = match baseline::judge(&self.policy(), &candidate, now) {
-            Verdict::Release => return Ok(ids),
+        let policy = self.policy();
+        let (state, held) = match baseline::judge(&policy, &candidate, now) {
+            Verdict::Release => {
+                return Ok(Judged {
+                    advisories: ids,
+                    early: baseline::released_early(&policy, &candidate, now),
+                });
+            }
             Verdict::Hold(held) => (State::Quarantined, held),
             Verdict::Block(held) => (State::Blocked, held),
         };
@@ -1176,17 +1235,17 @@ impl Gate {
         let names: Vec<String> = versions.iter().map(|(v, _)| v.clone()).collect();
         // Listing doesn't wait for data that isn't there: the artifact is
         // held when it is asked for.
-        let advisories: Vec<Advisories> = self
-            .advisories_for(registry, package, &names)
+        let advisories: Vec<(Advisories, Vec<Advisory>)> = self
+            .advisories_and_fixes_for(registry, package, &names)
             .into_iter()
-            .map(|a| match a {
-                Advisories::Unavailable(_) => Advisories::NotChecked,
-                checked => checked,
+            .map(|(a, fixes)| match a {
+                Advisories::Unavailable(_) => (Advisories::NotChecked, fixes),
+                checked => (checked, fixes),
             })
             .collect();
         let mut refused = Vec::new();
         let mut until: Option<i64> = None;
-        for ((version, facts), advisories) in versions.into_iter().zip(advisories) {
+        for ((version, facts), (advisories, fixes)) in versions.into_iter().zip(advisories) {
             let id = (registry, package.to_string(), version.clone(), None);
             let candidate = Candidate {
                 registry,
@@ -1196,6 +1255,7 @@ impl Gate {
                 first_seen: self.first_seen(&id, facts.published_at, now),
                 origin: origin.map(str::to_string),
                 advisories,
+                fixes,
                 // Checked when the artifact is asked for, which explains
                 // the hold; listing a look-alike isn't refused.
                 lookalike: None,

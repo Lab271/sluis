@@ -54,6 +54,7 @@ fn the_delay_is_exclusive_of_its_own_boundary() {
             &e,
             Some(&facts(Some(NOW - age), Some(hash(&a())), false)),
             &policy,
+            &[],
             NOW,
         )
     };
@@ -76,6 +77,7 @@ fn the_delay_is_exclusive_of_its_own_boundary() {
             &e,
             Some(&facts(Some(NOW), Some(hash(&a())), false)),
             &none,
+            &[],
             NOW
         ),
         []
@@ -90,6 +92,7 @@ fn hashes_are_compared_only_when_both_sides_have_one() {
         &entry(Some(hash(&a()))),
         Some(&facts(old, Some(hash(&a())), false)),
         &policy,
+        &[],
         NOW,
     );
     assert_eq!(same, []);
@@ -97,6 +100,7 @@ fn hashes_are_compared_only_when_both_sides_have_one() {
         &entry(Some(hash(&a()))),
         Some(&facts(old, Some(hash(&b())), false)),
         &policy,
+        &[],
         NOW,
     );
     assert_eq!(
@@ -113,6 +117,7 @@ fn hashes_are_compared_only_when_both_sides_have_one() {
         &entry(Some(hash(&a()))),
         Some(&facts(old, None, false)),
         &policy,
+        &[],
         NOW,
     );
     assert_eq!(unverifiable, [(Issue::NoRegistryHash, false)]);
@@ -120,6 +125,7 @@ fn hashes_are_compared_only_when_both_sides_have_one() {
         &entry(None),
         Some(&facts(old, Some(hash(&b())), false)),
         &policy,
+        &[],
         NOW,
     );
     assert_eq!(
@@ -138,6 +144,7 @@ fn missing_facts_are_reported_never_passed_silently() {
             &e,
             Some(&facts(None, Some(hash(&a())), false)),
             &policy,
+            &[],
             NOW
         ),
         [(Issue::NoPublishTime, false)]
@@ -147,17 +154,18 @@ fn missing_facts_are_reported_never_passed_silently() {
         ..Policy::default()
     };
     assert_eq!(
-        evaluate(&e, None, &policy, NOW),
+        evaluate(&e, None, &policy, &[], NOW),
         [(Issue::GoneUpstream { yanked: false }, false)]
     );
     assert_eq!(
-        evaluate(&e, None, &strict, NOW),
+        evaluate(&e, None, &strict, &[], NOW),
         [(Issue::GoneUpstream { yanked: false }, true)]
     );
     let yanked = evaluate(
         &e,
         Some(&facts(Some(NOW - 30 * DAY), Some(hash(&a())), true)),
         &strict,
+        &[],
         NOW,
     );
     assert_eq!(yanked, [(Issue::GoneUpstream { yanked: true }, true)]);
@@ -188,4 +196,63 @@ fn adapters_read_what_the_registry_says() {
     assert_eq!(found.published_at, Some(1_607_435_675));
     assert!(found.native_hash.is_some() && !found.yanked);
     assert_eq!(npm::version_facts(&doc, "9.9.9"), Ok(None));
+}
+
+/// The audit applies `[security_fixes]` as the gate does (#190): a fix waits
+/// its hours, then passes with a note; the same choice of advisory.
+#[test]
+fn a_fix_waits_hours_in_the_audit_too() {
+    use sluis_core::osv::Advisory;
+    use sluis_core::policy::{SecurityFixes, Severity};
+    let policy = Policy {
+        security_fixes: Some(SecurityFixes {
+            delay_hours: 24,
+            min_severity: Severity::High,
+        }),
+        ..Policy::default()
+    };
+    let fixes = [Advisory {
+        id: "RUSTSEC-2026-0348".to_string(),
+        severity: Some(Severity::High),
+        withdrawn: false,
+        summary: String::new(),
+    }];
+    let e = entry(Some(hash(&a())));
+    let at = |hours: i64, fixes: &[Advisory]| {
+        evaluate(
+            &e,
+            Some(&facts(
+                Some(NOW.saturating_sub(hours.saturating_mul(3_600))),
+                Some(hash(&a())),
+                false,
+            )),
+            &policy,
+            fixes,
+            NOW,
+        )
+    };
+    assert!(
+        matches!(
+            at(5, &fixes).as_slice(),
+            [(Issue::TooYoung { fix: Some((id, 24)), .. }, true)] if id == "RUSTSEC-2026-0348"
+        ),
+        "{:?}",
+        at(5, &fixes)
+    );
+    assert_eq!(
+        at(30, &fixes),
+        [(
+            Issue::ReleasedEarly {
+                advisory: "RUSTSEC-2026-0348".to_string(),
+                hours: 24
+            },
+            false
+        )]
+    );
+    assert_eq!(at(80, &fixes), []);
+    // Not a fix: the full delay.
+    assert!(matches!(
+        at(30, &[]).as_slice(),
+        [(Issue::TooYoung { fix: None, .. }, true)]
+    ));
 }

@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `[security_fixes]` in the policy: a version that an OSV advisory of the
+  same package names exactly as its fix, with a known severity at or above
+  `min_severity` (default `high`), waits `delay_hours` (default 24) instead
+  of the delay. Every other rule still applies, and the record of a version
+  released early names the advisory. `sluis audit` applies it with offline
+  data and in server mode; online, a fix waits the full delay. The policy
+  file now also reads `[table]` sections (#190).
+
 ## [0.24.1] - 2026-10-09
 
 ### Fixed

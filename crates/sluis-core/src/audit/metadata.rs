@@ -20,7 +20,7 @@ use crate::http::tls::TlsClient;
 use crate::json::{self, Value};
 use crate::model::{GoDocument, GoSum, NativeHash};
 use crate::model::{LockSource, LockfileEntry, RegistryFacts};
-use crate::osv::Endpoint;
+use crate::osv::{Advisory, Endpoint};
 use crate::policy::{OnYanked, Policy};
 use crate::registry::go::sumdb::{self, Record, Verifier};
 use crate::registry::{Registry, cargo, go, npm, pypi};
@@ -89,7 +89,13 @@ pub enum Issue {
         published_at: i64,
         age_seconds: i64,
         delay_days: u32,
+        /// It fixes this advisory, so it waits these hours instead
+        /// (`[security_fixes]`, #190).
+        fix: Option<(String, u32)>,
     },
+    /// Younger than the delay, but it fixes this advisory and is older than
+    /// the hours `[security_fixes]` makes it wait (#190). Passes, reported.
+    ReleasedEarly { advisory: String, hours: u32 },
     /// The locked hash isn't the registry's. Fails.
     HashMismatch { locked: String, registry: String },
     /// The registry no longer lists the version, or has yanked it. Fails only
@@ -122,13 +128,19 @@ pub struct MetaFinding {
     pub fails: bool,
 }
 
+/// The advisories that name a locked version as their fix, by registry
+/// name, package and version (#190).
+pub type Fixes = BTreeMap<(&'static str, String, String), Vec<Advisory>>;
+
 /// Judge one locked entry against what its registry says (`None`: the
-/// registry doesn't list the version). Pure: `now` is Unix seconds.
+/// registry doesn't list the version), with the advisories that name it as
+/// their fix. Pure: `now` is Unix seconds.
 #[mvl::total]
 pub fn evaluate(
     entry: &LockfileEntry,
     facts: Option<&RegistryFacts>,
     policy: &Policy,
+    fixes: &[Advisory],
     now: i64,
 ) -> Vec<(Issue, bool)> {
     let Some(facts) = facts else {
@@ -147,15 +159,27 @@ pub fn evaluate(
     match facts.published_at {
         Some(published_at) => {
             let age_seconds = now.saturating_sub(published_at);
-            if age_seconds < i64::from(policy.delay_days).saturating_mul(DAY) {
-                issues.push((
+            let full = i64::from(policy.delay_days).saturating_mul(DAY);
+            // The gate's own choice of advisory and wait, so the two agree.
+            let fix =
+                crate::policy::baseline::shortening_fix(policy, fixes).map(|(hours, advisory)| {
+                    (advisory.id, hours, i64::from(hours).saturating_mul(3_600))
+                });
+            let wait = fix.as_ref().map_or(full, |(_, _, seconds)| *seconds);
+            match (age_seconds < wait, age_seconds < full, fix) {
+                (true, _, fix) => issues.push((
                     Issue::TooYoung {
                         published_at,
                         age_seconds,
                         delay_days: policy.delay_days,
+                        fix: fix.map(|(id, hours, _)| (id, hours)),
                     },
                     true,
-                ));
+                )),
+                (false, true, Some((advisory, hours, _))) => {
+                    issues.push((Issue::ReleasedEarly { advisory, hours }, false));
+                }
+                (false, _, _) => {}
             }
         }
         None => issues.push((Issue::NoPublishTime, false)),
@@ -250,6 +274,7 @@ pub fn check(
     origin: &Origin,
     locked: &[(Registry, LockfileEntry)],
     policy: &Policy,
+    fixes: &Fixes,
     now: i64,
 ) -> Result<Vec<MetaFinding>, MetaError> {
     let fetcher = Fetcher::new(origin)?;
@@ -303,7 +328,10 @@ pub fn check(
                 .map_err(|e| MetaError::Malformed(format!("{}: {e:?}", entry.name)))?,
             _ => None,
         };
-        for (issue, fails) in evaluate(entry, facts.as_ref(), policy, now) {
+        let fixed = fixes
+            .get(&(registry.name(), entry.name.clone(), entry.version.clone()))
+            .map_or(&[][..], Vec::as_slice);
+        for (issue, fails) in evaluate(entry, facts.as_ref(), policy, fixed, now) {
             push(issue, fails);
         }
     }

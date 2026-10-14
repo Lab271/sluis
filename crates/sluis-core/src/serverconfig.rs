@@ -84,8 +84,13 @@ impl ServerConfig {
         let mut tls: [Option<PathBuf>; 4] = Default::default();
         for table in &tables {
             if !table.name.is_empty() {
+                let (open, close) = if table.array {
+                    ("[[", "]]")
+                } else {
+                    ("[", "]")
+                };
                 return Err(format!(
-                    "line {}: unknown section [[{}]]",
+                    "line {}: unknown section {open}{}{close}",
                     table.line, table.name
                 ));
             }

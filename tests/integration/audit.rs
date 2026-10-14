@@ -534,8 +534,14 @@ fn genuine_old_versions_pass() {
         &cargo_lock_text("1.0.0", CKSUM),
         &package_lock_text("2.1.3", INTEGRITY),
     );
-    let findings =
-        metadata::check(&direct(&server), &locked, &Policy::default(), now()).expect("check");
+    let findings = metadata::check(
+        &direct(&server),
+        &locked,
+        &Policy::default(),
+        &Default::default(),
+        now(),
+    )
+    .expect("check");
     assert_eq!(failures(&findings), []);
     assert!(findings.is_empty(), "{findings:?}");
 }
@@ -554,8 +560,14 @@ fn bot_update_fails_audit() {
         &cargo_lock_text("1.0.0", CKSUM),
         &package_lock_text("2.1.3", INTEGRITY),
     );
-    let findings =
-        metadata::check(&direct(&server), &locked, &Policy::default(), now()).expect("check");
+    let findings = metadata::check(
+        &direct(&server),
+        &locked,
+        &Policy::default(),
+        &Default::default(),
+        now(),
+    )
+    .expect("check");
     let failed = failures(&findings);
     assert_eq!(failed.len(), 2, "{findings:?}");
     for (name, issue) in failed {
@@ -573,7 +585,14 @@ fn bot_update_fails_audit() {
         delay_days: 0,
         ..Policy::default()
     };
-    let findings = metadata::check(&direct(&server), &locked, &lenient, now()).expect("check");
+    let findings = metadata::check(
+        &direct(&server),
+        &locked,
+        &lenient,
+        &Default::default(),
+        now(),
+    )
+    .expect("check");
     assert_eq!(
         failures(&findings),
         [],
@@ -588,8 +607,14 @@ fn lockfile_hash_mismatch_fails() {
         &cargo_lock_text("1.0.0", OTHER_CKSUM),
         &package_lock_text("2.1.3", OTHER_INTEGRITY),
     );
-    let findings =
-        metadata::check(&direct(&server), &locked, &Policy::default(), now()).expect("check");
+    let findings = metadata::check(
+        &direct(&server),
+        &locked,
+        &Policy::default(),
+        &Default::default(),
+        now(),
+    )
+    .expect("check");
     let failed = failures(&findings);
     assert_eq!(failed.len(), 2, "{findings:?}");
     let cargo_issue = findings
@@ -624,8 +649,14 @@ fn a_version_gone_upstream_fails_only_if_the_policy_says_so() {
         &cargo_lock_text("9.9.9", CKSUM),
         &package_lock_text("9.9.9", INTEGRITY),
     );
-    let warn =
-        metadata::check(&direct(&server), &locked, &Policy::default(), now()).expect("check");
+    let warn = metadata::check(
+        &direct(&server),
+        &locked,
+        &Policy::default(),
+        &Default::default(),
+        now(),
+    )
+    .expect("check");
     assert_eq!(warn.len(), 2);
     assert!(
         warn.iter()
@@ -635,14 +666,28 @@ fn a_version_gone_upstream_fails_only_if_the_policy_says_so() {
         on_yanked: OnYanked::Fail,
         ..Policy::default()
     };
-    let fail = metadata::check(&direct(&server), &locked, &strict, now()).expect("check");
+    let fail = metadata::check(
+        &direct(&server),
+        &locked,
+        &strict,
+        &Default::default(),
+        now(),
+    )
+    .expect("check");
     assert!(fail.iter().all(|f| f.fails));
     // A yanked line is the same, and an unknown package (404) is gone too.
     let yanked = String::from_utf8_lossy(&cfg_if_index("2020-10-06T18:44:12Z"))
         .replace("\"yanked\":false", "\"yanked\":true");
     server.set_body(CARGO_INDEX, "text/plain", yanked.into_bytes());
     let locked = both_locks(&cargo_lock_text("1.0.0", CKSUM), "{}");
-    let findings = metadata::check(&direct(&server), &locked, &strict, now()).expect("check");
+    let findings = metadata::check(
+        &direct(&server),
+        &locked,
+        &strict,
+        &Default::default(),
+        now(),
+    )
+    .expect("check");
     assert_eq!(
         failures(&findings),
         [("cfg-if", &Issue::GoneUpstream { yanked: true })]
@@ -654,7 +699,13 @@ fn a_hostile_package_name_is_never_sent_to_a_registry() {
     let server = UpstreamServer::start();
     for name in ["a b", "x\r\nHost: evil", "../cargo/x", "x?y", ""] {
         let lock = [locked(Registry::Npm, name, "1.0.0")];
-        let result = metadata::check(&direct(&server), &lock, &Policy::default(), now());
+        let result = metadata::check(
+            &direct(&server),
+            &lock,
+            &Policy::default(),
+            &Default::default(),
+            now(),
+        );
         assert!(matches!(result, Err(MetaError::Malformed(_))), "{name:?}");
     }
 }
@@ -668,19 +719,37 @@ fn each_package_is_fetched_once_and_a_failure_fails_the_audit() {
         cargo_lock_text("1.0.0", CKSUM)
     );
     let locked = both_locks(&two_versions, "{}");
-    let findings =
-        metadata::check(&direct(&server), &locked, &Policy::default(), now()).expect("check");
+    let findings = metadata::check(
+        &direct(&server),
+        &locked,
+        &Policy::default(),
+        &Default::default(),
+        now(),
+    )
+    .expect("check");
     assert_eq!(findings.len(), 1, "0.1.0 isn't listed: {findings:?}");
     assert_eq!(server.requests(CARGO_INDEX), 1);
 
     server.set_body(NPM_PACKUMENT, "application/json", b"not json".to_vec());
     let locked = both_locks("", &package_lock_text("2.1.3", INTEGRITY));
-    let bad = metadata::check(&direct(&server), &locked, &Policy::default(), now());
+    let bad = metadata::check(
+        &direct(&server),
+        &locked,
+        &Policy::default(),
+        &Default::default(),
+        now(),
+    );
     assert!(matches!(bad, Err(MetaError::Malformed(_))), "{bad:?}");
 
     let server = UpstreamServer::start();
     server.set(NPM_PACKUMENT, Scenario::Status(503));
-    let unavailable = metadata::check(&direct(&server), &locked, &Policy::default(), now());
+    let unavailable = metadata::check(
+        &direct(&server),
+        &locked,
+        &Policy::default(),
+        &Default::default(),
+        now(),
+    );
     assert!(
         matches!(unavailable, Err(MetaError::Status { status: 503, .. })),
         "{unavailable:?}"
@@ -697,7 +766,13 @@ fn each_package_is_fetched_once_and_a_failure_fails_the_audit() {
         go: Endpoint::plain("127.0.0.1", port),
         sumdb_key: None,
     };
-    let unreachable = metadata::check(&down, &locked, &Policy::default(), now());
+    let unreachable = metadata::check(
+        &down,
+        &locked,
+        &Policy::default(),
+        &Default::default(),
+        now(),
+    );
     assert!(
         matches!(
             &unreachable,
@@ -713,8 +788,14 @@ fn other_registries_are_not_checked_and_via_uses_the_sluis_paths() {
     let mirror = "version = 4\n\n[[package]]\nname = \"cfg-if\"\nversion = \"1.0.0\"\n\
          source = \"sparse+https://mirror.invalid/index/\"\nchecksum = \"baf1de4339761588bc0619e3cbc0120ee582ebb74b53b4efbf79117bd2da40fd\"\n";
     let locked = both_locks(mirror, "{}");
-    let findings =
-        metadata::check(&direct(&server), &locked, &Policy::default(), now()).expect("check");
+    let findings = metadata::check(
+        &direct(&server),
+        &locked,
+        &Policy::default(),
+        &Default::default(),
+        now(),
+    )
+    .expect("check");
     assert!(
         matches!(findings.as_slice(), [f] if !f.fails && matches!(f.issue, Issue::NotChecked { .. }))
     );
@@ -731,7 +812,14 @@ fn other_registries_are_not_checked_and_via_uses_the_sluis_paths() {
         token: "t".to_string(),
     };
     let locked = both_locks(&cargo_lock_text("1.0.0", CKSUM), "{}");
-    let findings = metadata::check(&via, &locked, &Policy::default(), now()).expect("check");
+    let findings = metadata::check(
+        &via,
+        &locked,
+        &Policy::default(),
+        &Default::default(),
+        now(),
+    )
+    .expect("check");
     assert_eq!(failures(&findings).len(), 1, "{findings:?}");
 }
 
@@ -752,8 +840,14 @@ fn live_registries_agree_with_sluis_own_cargo_lock() {
         ..Policy::default()
     };
     let now = 4_102_444_800; // 2100: no publish time is in the future
-    let findings =
-        metadata::check(&Origin::registries(), &locked, &policy, now).expect("crates.io answers");
+    let findings = metadata::check(
+        &Origin::registries(),
+        &locked,
+        &policy,
+        &Default::default(),
+        now,
+    )
+    .expect("crates.io answers");
     let hash_problems: Vec<_> = findings
         .iter()
         .filter(|f| matches!(f.issue, Issue::HashMismatch { .. }))
@@ -1159,6 +1253,65 @@ fn an_internal_name_locked_from_the_public_registry_fails_the_audit() {
     )
     .expect("audit");
     assert!(report.findings.is_empty(), "{:?}", report.findings);
+}
+
+/// `[security_fixes]` in the offline audit (#190): cfg-if 1.0.1, published
+/// two hours ago, fixes the fixture's HIGH RUSTSEC-2026-9001. It passes with
+/// a note once its hour has passed, and fails while it hasn't, as the gate
+/// would decide.
+#[test]
+fn an_offline_audit_lets_a_security_fix_through_after_its_hours() {
+    let server = UpstreamServer::start();
+    let index = String::from_utf8_lossy(&cfg_if_index(&iso(now().saturating_sub(2 * 3600))))
+        .replace("\"vers\":\"1.0.0\"", "\"vers\":\"1.0.1\"");
+    server.set_body(CARGO_INDEX, "text/plain", index.into_bytes());
+    let locked: Vec<(Registry, LockfileEntry)> = cargo_lock(&cargo_lock_text("1.0.1", CKSUM))
+        .expect("Cargo.lock")
+        .into_iter()
+        .map(|e| (Registry::Cargo, e))
+        .collect();
+    let xdg = crate::dev::XdgSandbox::without_advisories("audit-fix");
+    let root = xdg.root.join("osv");
+    db::install(
+        &root,
+        Registry::Cargo,
+        include_bytes!("../fixtures/osv/fix/crates.io/all.zip"),
+        "",
+    )
+    .expect("install");
+    let options = |hours: u32| sluis_core::audit::Options {
+        policy: sluis_core::policy::parse(&format!("[security_fixes]\ndelay_hours = {hours}\n"))
+            .expect("policy"),
+        origin: direct(&server),
+        osv: sluis_core::audit::OsvMode::Offline(root.clone()),
+        now: now(),
+    };
+    let report = sluis_core::audit::run(&locked, 1, &options(1)).expect("audit");
+    assert!(!report.failed(), "{:?}", report.findings);
+    let early: Vec<&str> = report
+        .findings
+        .iter()
+        .filter(|f| f.rule == "security-fix")
+        .map(|f| f.detail.as_str())
+        .collect();
+    assert_eq!(
+        early,
+        [
+            "younger than the delay, released after 1h: it fixes RUSTSEC-2026-9001 ([security_fixes])"
+        ],
+        "{:?}",
+        report.findings
+    );
+
+    let report = sluis_core::audit::run(&locked, 1, &options(6)).expect("audit");
+    assert!(report.failed(), "{:?}", report.findings);
+    assert!(
+        report.findings.iter().any(|f| f.rule == "delay"
+            && f.detail
+                .contains("it fixes RUSTSEC-2026-9001, so it waits 6h")),
+        "{:?}",
+        report.findings
+    );
 }
 
 #[test]

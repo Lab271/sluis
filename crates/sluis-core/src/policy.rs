@@ -24,6 +24,16 @@ pub enum Severity {
     Critical,
 }
 
+/// `[security_fixes]` (#190): a version an advisory names as its fix waits
+/// `delay_hours`, not the delay, so the upgrade isn't stuck behind it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SecurityFixes {
+    pub delay_hours: u32,
+    /// The least severity of an advisory the version fixes; one of unknown
+    /// severity never qualifies.
+    pub min_severity: Severity,
+}
+
 /// What the audit does with a locked version the registry has withdrawn
 /// (cargo: yanked; npm: unpublished).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -189,6 +199,8 @@ pub struct Policy {
     pub pth_files: Permit,
     /// Look-alikes that are what was meant.
     pub allowed_names: Vec<AllowedName>,
+    /// `None`: a fix waits the full delay, like any version.
+    pub security_fixes: Option<SecurityFixes>,
 }
 
 impl Policy {
@@ -247,6 +259,7 @@ impl Default for Policy {
             sdists: Permit::Allow,
             pth_files: Permit::Allow,
             allowed_names: Vec::new(),
+            security_fixes: None,
         }
     }
 }
@@ -264,14 +277,27 @@ pub fn parse(text: &str) -> Result<Policy, PolicyError> {
     let tables = toml::read(text).map_err(|e| err(e.line, e.what))?;
     let mut policy = Policy::default();
     for table in &tables {
-        match table.name.as_str() {
-            "" => top(table, &mut policy)?,
-            "exclude" => policy.exclusions.push(exclusion(table)?),
-            "allow_source" => policy.allowed_sources.push(allowed_source(table)?),
-            "internal" => policy.internal.push(internal(table)?),
-            "cut" => policy.cuts.push(cut(table)?),
-            "allow_name" => policy.allowed_names.push(allowed_name(table)?),
-            other => return Err(err(table.line, format!("unknown table `{other}`"))),
+        match (table.name.as_str(), table.array) {
+            ("", _) => top(table, &mut policy)?,
+            ("exclude", true) => policy.exclusions.push(exclusion(table)?),
+            ("allow_source", true) => policy.allowed_sources.push(allowed_source(table)?),
+            ("internal", true) => policy.internal.push(internal(table)?),
+            ("cut", true) => policy.cuts.push(cut(table)?),
+            ("allow_name", true) => policy.allowed_names.push(allowed_name(table)?),
+            ("security_fixes", false) => policy.security_fixes = Some(security_fixes(table)?),
+            ("exclude" | "allow_source" | "internal" | "cut" | "allow_name", false) => {
+                return Err(err(
+                    table.line,
+                    format!("`{}` is a list: write [[{}]]", table.name, table.name),
+                ));
+            }
+            ("security_fixes", true) => {
+                return Err(err(
+                    table.line,
+                    "`security_fixes` is one table: write [security_fixes]",
+                ));
+            }
+            (other, _) => return Err(err(table.line, format!("unknown table `{other}`"))),
         }
     }
     Ok(policy)
@@ -295,6 +321,47 @@ fn permit(line: usize, key: &str, value: &str) -> Result<Permit, PolicyError> {
     }
 }
 
+/// `low`, `medium`, `high` or `critical`, for `key`.
+#[mvl::total]
+fn severity(line: usize, key: &str, value: &str) -> Result<Severity, PolicyError> {
+    match value {
+        "low" => Ok(Severity::Low),
+        "medium" => Ok(Severity::Medium),
+        "high" => Ok(Severity::High),
+        "critical" => Ok(Severity::Critical),
+        _ => Err(err(
+            line,
+            format!("{key} must be low, medium, high or critical"),
+        )),
+    }
+}
+
+/// `[security_fixes]`: `delay_hours` (default 24) and `min_severity`
+/// (default `high`).
+#[mvl::total]
+fn security_fixes(table: &Table) -> Result<SecurityFixes, PolicyError> {
+    check_keys(table, &["delay_hours", "min_severity"])?;
+    let mut fixes = SecurityFixes {
+        delay_hours: 24,
+        min_severity: Severity::High,
+    };
+    for field in &table.fields {
+        match (field.key.as_str(), &field.value) {
+            ("delay_hours", Value::Int(hours)) => {
+                fixes.delay_hours = u32::try_from(*hours)
+                    .ok()
+                    .filter(|h| *h <= 8760)
+                    .ok_or_else(|| err(field.line, "delay_hours must be 0 to 8760"))?;
+            }
+            ("min_severity", Value::Str(s)) => {
+                fixes.min_severity = severity(field.line, "min_severity", s)?;
+            }
+            (key, _) => return Err(err(field.line, format!("wrong type for `{key}`"))),
+        }
+    }
+    Ok(fixes)
+}
+
 #[mvl::total]
 fn top(table: &Table, policy: &mut Policy) -> Result<(), PolicyError> {
     for field in &table.fields {
@@ -306,18 +373,7 @@ fn top(table: &Table, policy: &mut Policy) -> Result<(), PolicyError> {
                     .ok_or_else(|| err(field.line, "delay_days must be 0 to 3650"))?;
             }
             ("cve_threshold", Value::Str(s)) => {
-                policy.cve_threshold = Some(match s.as_str() {
-                    "low" => Severity::Low,
-                    "medium" => Severity::Medium,
-                    "high" => Severity::High,
-                    "critical" => Severity::Critical,
-                    _ => {
-                        return Err(err(
-                            field.line,
-                            "cve_threshold must be low, medium, high or critical",
-                        ));
-                    }
-                });
+                policy.cve_threshold = Some(severity(field.line, "cve_threshold", s)?);
             }
             ("typosquat_distance", Value::Int(d)) => {
                 policy.typosquat_distance = u32::try_from(*d)

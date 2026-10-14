@@ -291,3 +291,40 @@ mod reload {
         assert_eq!(watched.reload(), None);
     }
 }
+
+/// `[security_fixes]` (#190): off without the table, defaults with it, and
+/// every mistake an error with its line.
+#[test]
+fn security_fixes_is_one_table_with_checked_values() {
+    use sluis_core::policy::SecurityFixes;
+    assert_eq!(Policy::default().security_fixes, None);
+    assert_eq!(
+        ok(policy::parse("[security_fixes]\n")).security_fixes,
+        Some(SecurityFixes {
+            delay_hours: 24,
+            min_severity: Severity::High,
+        })
+    );
+    let set = ok(policy::parse(
+        "delay_days = 7\n\n[security_fixes]\ndelay_hours = 6\nmin_severity = \"critical\"\n",
+    ));
+    assert_eq!(set.delay_days, 7);
+    assert_eq!(
+        set.security_fixes,
+        Some(SecurityFixes {
+            delay_hours: 6,
+            min_severity: Severity::Critical,
+        })
+    );
+    assert_eq!(
+        refused("[security_fixes]\nmin_severity = \"severe\"\n").line,
+        2
+    );
+    assert_eq!(refused("[security_fixes]\ndelay_hours = -1\n").line, 2);
+    assert_eq!(refused("[security_fixes]\ndelay_hours = 9000\n").line, 2);
+    assert_eq!(refused("[security_fixes]\ndelay_hours = \"6\"\n").line, 2);
+    assert_eq!(refused("[security_fixes]\ndelay_days = 1\n").line, 2);
+    assert_eq!(refused("[[security_fixes]]\n").line, 1);
+    assert_eq!(refused("[security_fixes]\n[security_fixes]\n").line, 2);
+    assert_eq!(refused("[security_fix]\n").line, 1);
+}

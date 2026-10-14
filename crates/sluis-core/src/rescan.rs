@@ -86,6 +86,8 @@ pub fn run(
             first_seen: Some(record.first_seen),
             origin: None,
             advisories: Advisories::Checked(found),
+            // The delay doesn't recall, so what shortens it doesn't matter.
+            fixes: Vec::new(),
             lookalike: None,
             // Only the advisory rules recall.
             install_code: crate::model::InstallCode::default(),

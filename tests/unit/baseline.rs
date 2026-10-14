@@ -37,6 +37,7 @@ fn candidate(registry: Registry, package: &str, version: &str) -> Candidate {
         first_seen: None,
         origin: None,
         advisories: Advisories::Checked(Vec::new()),
+        fixes: Vec::new(),
         lookalike: None,
         install_code: InstallCode::default(),
     }
@@ -771,6 +772,126 @@ mod rules {
                 f.dependencies.len()
             ),
             (&None, &None, &None, &None, &None, 0)
+        );
+    }
+}
+
+mod security_fixes {
+    //! `[security_fixes]` (#190): a version an advisory names as its fix
+    //! waits hours, not the delay; nothing else about it changes.
+    use super::*;
+    use sluis_core::policy::SecurityFixes;
+    use sluis_core::policy::baseline::{delay_until, released_early};
+
+    const HOUR: i64 = 3_600;
+
+    fn policy(hours: u32, min: Severity) -> Policy {
+        Policy {
+            delay_days: 3,
+            security_fixes: Some(SecurityFixes {
+                delay_hours: hours,
+                min_severity: min,
+            }),
+            ..Policy::default()
+        }
+    }
+
+    /// `rustls 0.23.46`, published `hours_ago`, fixing `fixes`.
+    fn fix(hours_ago: i64, fixes: Vec<Advisory>) -> Candidate {
+        Candidate {
+            published_at: Some(NOW.saturating_sub(hours_ago.saturating_mul(HOUR))),
+            fixes,
+            ..candidate(Registry::Cargo, "rustls", "0.23.46")
+        }
+    }
+
+    fn high() -> Vec<Advisory> {
+        vec![advisory("RUSTSEC-2026-0348", Some(Severity::High))]
+    }
+
+    #[test]
+    fn a_fix_waits_its_hours_then_is_released_with_a_note() {
+        let p = policy(24, Severity::High);
+        let young = judge(&p, &fix(5, high()), NOW);
+        let Verdict::Hold(held) = &young else {
+            unreachable!("expected a hold, got {young:?}")
+        };
+        assert_eq!(held.rule, "delay");
+        assert!(
+            held.reason
+                .contains("younger than the 24-hour wait for a fix of RUSTSEC-2026-0348 (high)"),
+            "{}",
+            held.reason
+        );
+        assert_eq!(
+            delay_until(&p, &fix(5, high()), NOW),
+            NOW.saturating_add(19 * HOUR)
+        );
+
+        let waited = fix(30, high());
+        assert!(judge(&p, &waited, NOW).released());
+        assert_eq!(
+            released_early(&p, &waited, NOW).as_deref(),
+            Some(
+                "released after 24 hours, before the 3-day delay: it fixes RUSTSEC-2026-0348 (high) ([security_fixes])"
+            )
+        );
+        // Past the full delay it is an ordinary release.
+        assert_eq!(released_early(&p, &fix(80, high()), NOW), None);
+    }
+
+    #[test]
+    fn only_a_known_severity_at_or_above_the_minimum_shortens_the_delay() {
+        let p = policy(24, Severity::High);
+        for fixes in [
+            Vec::new(),
+            vec![advisory("RUSTSEC-2026-0349", Some(Severity::Low))],
+            vec![advisory("RUSTSEC-2026-0350", None)],
+            vec![advisory("MAL-2026-0001", Some(Severity::Critical))],
+            vec![Advisory {
+                withdrawn: true,
+                ..advisory("GHSA-xxxx", Some(Severity::Critical))
+            }],
+        ] {
+            let c = fix(30, fixes.clone());
+            assert!(!judge(&p, &c, NOW).released(), "{fixes:?}");
+            assert_eq!(
+                delay_until(&p, &c, NOW),
+                NOW.saturating_sub(30 * HOUR).saturating_add(3 * DAY)
+            );
+        }
+        // Without the table, a fix is like any version.
+        assert!(!judge(&with_delay(3), &fix(30, high()), NOW).released());
+    }
+
+    #[test]
+    fn it_never_lengthens_the_delay() {
+        // Hours at or past the delay: the delay applies, and no note.
+        let p = policy(96, Severity::Low);
+        assert!(judge(&p, &fix(80, high()), NOW).released());
+        assert_eq!(released_early(&p, &fix(80, high()), NOW), None);
+        assert!(!judge(&p, &fix(30, high()), NOW).released());
+    }
+
+    #[test]
+    fn every_other_rule_still_applies_to_a_fix() {
+        let p = Policy {
+            exclusions: ok(policy::parse(
+                "[[exclude]]\nregistry = \"cargo\"\nname = \"rustls\"\nreason = \"drill\"\ndate = 2026-10-14\n",
+            ))
+            .exclusions,
+            ..policy(1, Severity::Low)
+        };
+        let blocked = judge(&p, &fix(30, high()), NOW);
+        assert_eq!(rule(&blocked), Some("excluded"), "{blocked:?}");
+        // A fix that another advisory affects is blocked by it.
+        let affected = Candidate {
+            advisories: Advisories::Checked(vec![advisory("MAL-2026-0002", None)]),
+            ..fix(30, high())
+        };
+        assert_eq!(
+            rule(&judge(&policy(1, Severity::Low), &affected, NOW)),
+            Some("malware")
         );
     }
 }

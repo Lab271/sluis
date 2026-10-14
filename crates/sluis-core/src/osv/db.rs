@@ -13,7 +13,7 @@ use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use super::version::affects;
+use super::version::{affects, fixes as names_as_fix};
 use super::{
     Advisory, Client, Endpoint, Finding, OsvError, advisory_from, build_findings, ecosystem,
 };
@@ -171,6 +171,15 @@ pub fn fetched_at(root: &Path, registry: Registry) -> Option<std::time::SystemTi
         .ok()
 }
 
+/// What a package's advisories say about one version of it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Bearing {
+    /// The advisories that affect it.
+    pub affecting: Vec<Advisory>,
+    /// The advisories that name it as their fix.
+    pub fixed: Vec<Advisory>,
+}
+
 /// One ecosystem's open data, and the manifest time it was opened at.
 type OpenDb = (
     Registry,
@@ -255,6 +264,23 @@ impl Advisories {
         name: &str,
         versions: &[String],
     ) -> Result<Vec<Vec<Advisory>>, OsvError> {
+        Ok(self
+            .bearing_on(registry, name, versions)?
+            .into_iter()
+            .map(|bearing| bearing.affecting)
+            .collect())
+    }
+
+    /// For each of `versions` of `name`, in order: the advisories that affect
+    /// it, and those that name it as their fix (#190). Withdrawn ones are left
+    /// out of both. One read of the package's advisories serves both.
+    #[mvl::partial]
+    pub fn bearing_on(
+        &self,
+        registry: Registry,
+        name: &str,
+        versions: &[String],
+    ) -> Result<Vec<Bearing>, OsvError> {
         let db = self.db(registry)?;
         let db = db
             .lock()
@@ -264,18 +290,30 @@ impl Advisories {
             .iter()
             .map(|id| db.document(id))
             .collect::<Result<_, _>>()?;
+        let eco = ecosystem(registry);
         let mut out = Vec::new();
         for version in versions {
-            let mut found = Vec::new();
+            let mut bearing = Bearing::default();
             for doc in &docs {
-                if affects(doc, ecosystem(registry), name, version) {
-                    let advisory = advisory_from(doc)?;
-                    if !advisory.withdrawn {
-                        found.push(advisory);
-                    }
+                let (affected, fixed) = (
+                    affects(doc, eco, name, version),
+                    names_as_fix(doc, eco, name, version),
+                );
+                if !(affected || fixed) {
+                    continue;
+                }
+                let advisory = advisory_from(doc)?;
+                if advisory.withdrawn {
+                    continue;
+                }
+                if fixed {
+                    bearing.fixed.push(advisory.clone());
+                }
+                if affected {
+                    bearing.affecting.push(advisory);
                 }
             }
-            out.push(found);
+            out.push(bearing);
         }
         Ok(out)
     }
@@ -409,6 +447,35 @@ pub fn audit(
         }
     }
     Ok(build_findings(locked, ids, &advisories, threshold))
+}
+
+/// The advisories that name each locked registry version as its fix, from
+/// the data under `root` (#190), the same way the gate finds them. A locked
+/// version none names is left out.
+#[mvl::partial]
+pub fn fixes(
+    root: &Path,
+    locked: &[(Registry, LockfileEntry)],
+) -> Result<crate::audit::metadata::Fixes, OsvError> {
+    let data = Advisories::at(root.to_path_buf());
+    let mut out = crate::audit::metadata::Fixes::new();
+    for (registry, entry) in locked {
+        if !matches!(entry.source, LockSource::Registry { .. }) {
+            continue;
+        }
+        let found = data
+            .bearing_on(*registry, &entry.name, std::slice::from_ref(&entry.version))?
+            .pop()
+            .map(|b| b.fixed)
+            .unwrap_or_default();
+        if !found.is_empty() {
+            out.insert(
+                (registry.name(), entry.name.clone(), entry.version.clone()),
+                found,
+            );
+        }
+    }
+    Ok(out)
 }
 
 /// One ecosystem's verified data, open for reading.

@@ -1,5 +1,6 @@
 //! A small in-tree reader for the TOML subset sluis's own files use (ADR-0001):
-//! `key = value` lines at the top, and `[[name]]` array-of-tables sections.
+//! `key = value` lines at the top, `[[name]]` array-of-tables sections and
+//! `[name]` tables (each at most once, never nested).
 //! Values are basic strings (`\"` and `\\` escapes only), integers and
 //! `YYYY-MM-DD` dates. Comments run from `#` to the end of the line.
 //!
@@ -25,10 +26,13 @@ pub struct Field {
     pub line: usize,
 }
 
-/// The keys before the first `[[…]]` (name empty), or one `[[name]]` section.
+/// The keys before the first `[[…]]` (name empty), or one `[[name]]` or
+/// `[name]` section.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Table {
     pub name: String,
+    /// `[[name]]`, one of a list; `false` for `[name]` and the top.
+    pub array: bool,
     /// 1-based line of the header (1 for the top of the file).
     pub line: usize,
     pub fields: Vec<Field>,
@@ -47,6 +51,7 @@ pub struct TomlError {
 pub fn read(text: &str) -> Result<Vec<Table>, TomlError> {
     let mut tables = vec![Table {
         name: String::new(),
+        array: false,
         line: 1,
         fields: Vec::new(),
     }];
@@ -67,16 +72,34 @@ pub fn read(text: &str) -> Result<Vec<Table>, TomlError> {
                 })?;
             tables.push(Table {
                 name: name.to_string(),
+                array: true,
                 line,
                 fields: Vec::new(),
             });
             continue;
         }
-        if trimmed.starts_with('[') {
-            return Err(TomlError {
+        if let Some(rest) = trimmed.strip_prefix('[') {
+            let name = rest
+                .strip_suffix(']')
+                .map(str::trim)
+                .filter(|n| is_bare_key(n))
+                .ok_or(TomlError {
+                    line,
+                    what: "malformed table header",
+                })?;
+            if tables.iter().any(|t| !t.array && t.name == name) {
+                return Err(TomlError {
+                    line,
+                    what: "a [table] appears twice",
+                });
+            }
+            tables.push(Table {
+                name: name.to_string(),
+                array: false,
                 line,
-                what: "only [[array]] tables are supported",
+                fields: Vec::new(),
             });
+            continue;
         }
         let (key, value) = trimmed.split_once('=').ok_or(TomlError {
             line,
