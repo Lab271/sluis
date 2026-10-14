@@ -132,3 +132,62 @@ fn method_not_allowed_carries_its_own_message() {
     assert_eq!(status, 405);
     assert!(message.contains("only answers GET"));
 }
+
+/// The request log names why sluis refused (#224), and only sluis's own
+/// words: a registry's body passed through is never logged.
+#[test]
+fn the_log_carries_sluis_refusals_only() {
+    use sluis_core::http::response::Response;
+    use sluis_core::refusal::logged_reason;
+    let unreachable = Refusal::unreachable(
+        "sluis",
+        "the gate",
+        "127.0.0.1:7272",
+        &FetchError::Connect("Connection refused".to_string()),
+    );
+    let cargo = unreachable.clone().into_response();
+    assert_eq!(
+        logged_reason(&cargo).as_deref(),
+        Some(
+            "sluis: the gate at 127.0.0.1:7272 is unreachable: the connection failed (Connection refused)"
+        )
+    );
+    // npm gets the same refusal as JSON.
+    let npm = unreachable.into_response_for(Some(Registry::Npm));
+    assert_eq!(logged_reason(&npm), logged_reason(&cargo));
+
+    let response = |status: u16, kind: &str, body: &str| Response {
+        status,
+        reason: String::new(),
+        headers: vec![("Content-Type".to_string(), kind.to_string())],
+        body: body.as_bytes().to_vec(),
+    };
+    // A registry's 404, plain or JSON, and a success: nothing.
+    assert_eq!(
+        logged_reason(&response(404, "text/plain", "Not Found\n")),
+        None
+    );
+    assert_eq!(
+        logged_reason(&response(
+            404,
+            "application/json",
+            r#"{"error":"Not found"}"#
+        )),
+        None
+    );
+    assert_eq!(
+        logged_reason(&response(200, "text/plain", "sluis: fine")),
+        None
+    );
+    // One line, no control characters, capped.
+    let hostile = format!("sluis: a\x1b[31m\rb\nsecond line {}", "x".repeat(500));
+    assert_eq!(
+        logged_reason(&response(502, "text/plain", &hostile)).as_deref(),
+        Some("sluis: a[31mb")
+    );
+    let long = format!("sluis: {}", "y".repeat(500));
+    assert_eq!(
+        logged_reason(&response(502, "text/plain", &long)).map(|l| l.chars().count()),
+        Some(200)
+    );
+}

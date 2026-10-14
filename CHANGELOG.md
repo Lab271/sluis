@@ -17,6 +17,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   data and in server mode; online, a fix waits the full delay. The policy
   file now also reads `[table]` sections (#190).
 
+### Fixed
+
+- The proxy's request log says why sluis refused a request, on the same
+  line: `GET /cargo/index/ra/nd/rand -> 502: sluis: the gate at
+  127.0.0.1:7272 is unreachable: …`. Before, a missing gate, an upstream
+  error, a timeout and a hash mismatch all logged as a bare `-> 502`. Only
+  sluis's own messages are logged, one line and at most 200 characters,
+  never a registry's body (#224).
+
 ## [0.24.1] - 2026-10-09
 
 ### Fixed

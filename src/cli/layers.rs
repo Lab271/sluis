@@ -132,12 +132,17 @@ pub fn serve_layer3(
         response
             .headers
             .retain(|(k, _)| !k.eq_ignore_ascii_case(STORE_ERROR_HEADER));
+        // A refusal says why on the same line (#224): a 502 or 503 alone
+        // doesn't say which neighbour failed.
+        let why = sluis_core::refusal::logged_reason(&response)
+            .map(|reason| format!(": {reason}"))
+            .unwrap_or_default();
         match response.header(CACHE_HEADER) {
             Some("hit" | "offline") => {
-                println!("GET {path} -> {} from cache{mode}", response.status)
+                println!("GET {path} -> {} from cache{mode}{why}", response.status)
             }
-            Some(_) => println!("GET {path} -> {} fetched", response.status),
-            None => println!("{method} {path} -> {}{mode}", response.status),
+            Some(_) => println!("GET {path} -> {} fetched{why}", response.status),
+            None => println!("{method} {path} -> {}{mode}{why}", response.status),
         }
         response
     });

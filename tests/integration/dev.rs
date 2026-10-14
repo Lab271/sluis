@@ -616,6 +616,38 @@ pub(crate) fn spawn_proxy(xdg: &XdgSandbox, server_port: u16, extra: &[String]) 
     }
 }
 
+/// A refused request's log line says why (#224): here, the proxy's server
+/// isn't running, which a bare `-> 502` doesn't tell.
+#[test]
+fn the_proxy_logs_why_it_refused() {
+    let xdg = XdgSandbox::new("log-refusal");
+    // A port nothing listens on any more.
+    let dead = ok(ok(TcpListener::bind("127.0.0.1:0")).local_addr()).port();
+    let proxy = spawn_proxy(&xdg, dead, &[]);
+    let response = crate::harness::get(proxy.port, "/cargo/index/ra/nd/rand");
+    assert_eq!(response.status, 502);
+    let started = Instant::now();
+    let line = loop {
+        let lines = proxy.log.lock().map(|l| l.clone()).unwrap_or_default();
+        if let Some(line) = lines.iter().find(|l| l.contains("/cargo/index/ra/nd/rand")) {
+            break line.clone();
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "no log line for the request in:\n{}",
+            lines.join("\n")
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert!(
+        line.starts_with("GET /cargo/index/ra/nd/rand -> 502")
+            && line.contains(&format!(
+                ": sluis: the gate at 127.0.0.1:{dead} is unreachable"
+            )),
+        "{line}"
+    );
+}
+
 fn sandbox_envs(xdg: &XdgSandbox) -> Vec<(String, Option<String>)> {
     xdg.env()
         .into_iter()

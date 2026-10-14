@@ -223,6 +223,44 @@ impl Refusal {
     }
 }
 
+/// The most of a refusal's message a log line carries.
+const MAX_LOGGED_CHARS: usize = 200;
+
+/// Why sluis refused, for the request log (#224): the first line of a
+/// refusal sluis wrote itself (plain text, or npm's `{"error": ...}`), with
+/// control characters dropped and the length capped. `None` for a success,
+/// and for a registry's own body passed through: only messages that start
+/// with `sluis` are logged, so a registry can't write the log.
+#[mvl::partial]
+pub fn logged_reason(response: &Response) -> Option<String> {
+    if response.status < 400 {
+        return None;
+    }
+    let body = String::from_utf8_lossy(&response.body);
+    let json = response
+        .header("content-type")
+        .is_some_and(|t| t.starts_with("application/json"));
+    let message = if json {
+        crate::json::parse(body.as_bytes())
+            .ok()?
+            .get("error")?
+            .as_str()?
+            .to_string()
+    } else {
+        body.into_owned()
+    };
+    let line = message.lines().next()?;
+    if !line.starts_with("sluis") {
+        return None;
+    }
+    let clean: String = line
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(MAX_LOGGED_CHARS)
+        .collect();
+    Some(clean)
+}
+
 /// A `{"error": "..."}` body, npm-registry style, for `message` with control
 /// characters and quotes escaped so the result is always valid JSON.
 #[mvl::total]
