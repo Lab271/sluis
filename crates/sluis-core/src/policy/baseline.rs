@@ -36,6 +36,9 @@ pub struct Candidate {
     pub origin: Option<String>,
     /// What OSV says about it.
     pub advisories: Advisories,
+    /// The advisories (none withdrawn) that name this very version as their
+    /// fix: with `[security_fixes]`, it may wait less than the delay (#190).
+    pub fixes: Vec<Advisory>,
     /// The popular name its name is close to, if any.
     pub lookalike: Option<Lookalike>,
     /// The code it runs on install, for one artifact; nothing known when
@@ -70,7 +73,8 @@ pub enum Verdict {
 pub struct Held {
     /// A stable rule id: `dependency-confusion`, `excluded`, `malware`,
     /// `advisory`, `advisories` (couldn't be checked), `install-code`,
-    /// `typosquat`, `delay`. Records keep it in their reason; rescan and
+    /// `typosquat`, `delay`; and `security-fix` for the note on a fix
+    /// released before the delay. Records keep it in their reason; rescan and
     /// the metadata views act on it ([`Held::recalls`], [`Held::is_delay`]).
     pub rule: &'static str,
     /// Why, in words, for the refusal and the record.
@@ -117,6 +121,8 @@ pub struct VersionFacts {
     /// The URL it (or the metadata listing it) was fetched from.
     pub origin: Option<String>,
     pub advisories: Advisories,
+    /// The advisories that name this very version as their fix.
+    pub fixes: Vec<Advisory>,
     pub lookalike: Option<Lookalike>,
     pub install_code: InstallCode,
     /// The licence, as the registry gives it (an SPDX expression for most).
@@ -145,6 +151,7 @@ impl From<&Candidate> for VersionFacts {
             first_seen: candidate.first_seen,
             origin: candidate.origin.clone(),
             advisories: candidate.advisories.clone(),
+            fixes: candidate.fixes.clone(),
             lookalike: candidate.lookalike.clone(),
             install_code: candidate.install_code.clone(),
             licence: None,
@@ -205,11 +212,40 @@ fn delay_start(
     }
 }
 
-/// The instant the delay stops holding a version (unix seconds).
+/// The policy's delay, in seconds.
 #[mvl::total]
-fn delay_end(policy: &Policy, start: i64) -> i64 {
-    let delay = i64::from(policy.delay_days).saturating_mul(86_400);
-    start.saturating_add(delay)
+fn full_delay(policy: &Policy) -> i64 {
+    i64::from(policy.delay_days).saturating_mul(86_400)
+}
+
+/// The advisory that lets a version wait `[security_fixes] delay_hours`
+/// instead of the delay (#190): one it fixes, not malware, of a known
+/// severity at or above `min_severity`, when that is shorter. The first by
+/// ID, so the record names the same one every time.
+#[mvl::total]
+pub fn shortening_fix(policy: &Policy, fixes: &[Advisory]) -> Option<(u32, Advisory)> {
+    let rule = policy.security_fixes?;
+    if hours_in_seconds(rule.delay_hours) >= full_delay(policy) {
+        return None;
+    }
+    fixes
+        .iter()
+        .filter(|a| !a.withdrawn && !a.id.starts_with("MAL-"))
+        .filter(|a| a.severity.is_some_and(|s| s >= rule.min_severity))
+        .min_by(|a, b| a.id.cmp(&b.id))
+        .map(|a| (rule.delay_hours, a.clone()))
+}
+
+#[mvl::total]
+fn hours_in_seconds(hours: u32) -> i64 {
+    i64::from(hours).saturating_mul(3_600)
+}
+
+/// How long a version with these fixes waits, in seconds.
+#[mvl::total]
+fn delay_for(policy: &Policy, fixes: &[Advisory]) -> i64 {
+    shortening_fix(policy, fixes)
+        .map_or_else(|| full_delay(policy), |(hours, _)| hours_in_seconds(hours))
 }
 
 /// The instant the delay stops holding `candidate` (unix seconds): what a
@@ -217,7 +253,17 @@ fn delay_end(policy: &Policy, start: i64) -> i64 {
 #[mvl::total]
 pub fn delay_until(policy: &Policy, candidate: &Candidate, now: i64) -> i64 {
     let (start, _) = delay_start(candidate.published_at, candidate.first_seen, now);
-    delay_end(policy, start)
+    start.saturating_add(delay_for(policy, &candidate.fixes))
+}
+
+/// The note for the record of a version released before the delay because
+/// it fixes an advisory (#190); `None` for any other release.
+#[mvl::total]
+pub fn released_early(policy: &Policy, candidate: &Candidate, now: i64) -> Option<String> {
+    match delay(policy, &VersionFacts::from(candidate), None, now)? {
+        Ruling::Warn(note) => Some(note.reason),
+        _ => None,
+    }
 }
 
 /// Every rule's ruling on a version, in [`RULES`] order.
@@ -418,6 +464,8 @@ pub fn typosquat(
 }
 
 /// A version younger than the policy's delay, held until it is old enough.
+/// A fix for an advisory waits `[security_fixes] delay_hours` instead
+/// (#190), and is released with a note saying so.
 #[mvl::total]
 pub fn delay(
     policy: &Policy,
@@ -426,20 +474,50 @@ pub fn delay(
     now: i64,
 ) -> Option<Ruling> {
     let (since, basis) = delay_start(facts.published_at, facts.first_seen, now);
-    let until = delay_end(policy, since);
-    if now >= until {
+    let fix = shortening_fix(policy, &facts.fixes);
+    let until = since.saturating_add(delay_for(policy, &facts.fixes));
+    let wait = match &fix {
+        Some((hours, advisory)) => format!(
+            "the {hours}-hour wait for a fix of {} ({})",
+            advisory.id,
+            severity_word(advisory)
+        ),
+        None => format!("the {}-day delay", policy.delay_days),
+    };
+    if now < until {
+        return Some(Ruling::HoldUntil(
+            until,
+            Held {
+                rule: "delay",
+                reason: format!(
+                    "{basis} {}, younger than {wait}; it is released from {}",
+                    format_rfc3339(since),
+                    format_rfc3339(until)
+                ),
+            },
+        ));
+    }
+    let (hours, advisory) = fix?;
+    let full = since.saturating_add(full_delay(policy));
+    if now >= full {
         return None;
     }
-    Some(Ruling::HoldUntil(
-        until,
-        Held {
-            rule: "delay",
-            reason: format!(
-                "{basis} {}, younger than the {}-day delay; it is released from {}",
-                format_rfc3339(since),
-                policy.delay_days,
-                format_rfc3339(until)
-            ),
-        },
-    ))
+    Some(Ruling::Warn(Held {
+        rule: "security-fix",
+        reason: format!(
+            "released after {hours} hours, before the {}-day delay: it fixes {} ({}) ([security_fixes])",
+            policy.delay_days,
+            advisory.id,
+            severity_word(&advisory)
+        ),
+    }))
+}
+
+/// An advisory's severity in words.
+#[mvl::total]
+fn severity_word(advisory: &Advisory) -> String {
+    match advisory.severity {
+        Some(s) => format!("{s:?}").to_lowercase(),
+        None => "severity unknown".to_string(),
+    }
 }

@@ -1,7 +1,7 @@
 //! Semver ordering and OSV `affected` ranges (E2b-S3, offline matching).
 
 use sluis_core::json::{self, Value};
-use sluis_core::osv::version::{Version, affects};
+use sluis_core::osv::version::{Version, affects, fixes};
 
 fn v(text: &str) -> Version {
     match Version::parse(text) {
@@ -145,4 +145,36 @@ fn pypi_ranges_are_placed_by_pep_440() {
     assert!(affects(&listed, "PyPI", "evil", "1.0"));
     // A version that isn't PEP 440 can't be placed: fail closed.
     assert!(hit("iniconfig", "not-a-version"));
+}
+
+/// A version is an advisory's fix only when a range names exactly it as
+/// `fixed` (#190): a later version, another package or a `versions` list
+/// entry is not.
+#[test]
+fn only_the_exact_fixed_version_is_a_fix() {
+    let a = advisory(
+        r#"[{"introduced":"1.0.0"},{"fixed":"1.5.0"},{"introduced":"2.0.0"},{"fixed":"2.1.0"}]"#,
+    );
+    for (version, expected) in [
+        ("1.5.0", true),
+        ("2.1.0", true),
+        ("v1.5", true),
+        ("1.5.1", false),
+        ("1.4.9", false),
+        ("2.0.0", false),
+        ("not a version", false),
+    ] {
+        assert_eq!(fixes(&a, "npm", "p", version), expected, "{version}");
+    }
+    assert!(!fixes(&a, "npm", "other", "1.5.0"));
+    assert!(!fixes(&a, "crates.io", "p", "1.5.0"));
+    let listed =
+        doc(r#"{"affected":[{"package":{"ecosystem":"npm","name":"p"},"versions":["1.5.0"]}]}"#);
+    assert!(!fixes(&listed, "npm", "p", "1.5.0"));
+    // PyPI: the same version spelled another way, and the name normalised.
+    let pypi = doc(
+        r#"{"affected":[{"package":{"ecosystem":"PyPI","name":"Zope.Interface"},"ranges":[{"type":"ECOSYSTEM","events":[{"introduced":"0"},{"fixed":"5.0"}]}]}]}"#,
+    );
+    assert!(fixes(&pypi, "PyPI", "zope-interface", "5.0.0"));
+    assert!(!fixes(&pypi, "PyPI", "zope-interface", "5.0.1"));
 }

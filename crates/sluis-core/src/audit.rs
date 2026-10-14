@@ -28,8 +28,8 @@ pub mod server;
 pub struct Finding {
     /// A stable rule id: `source`, `excluded`, `dependency-confusion`,
     /// `typosquat`, `malware`, `advisory`,
-    /// `delay`, `hash`, `yanked`, `no-publish-time`, `no-registry-hash`,
-    /// `not-checked`.
+    /// `delay`, `security-fix`, `hash`, `yanked`, `no-publish-time`,
+    /// `no-registry-hash`, `not-checked`.
     pub rule: &'static str,
     pub registry: Registry,
     pub name: String,
@@ -136,7 +136,16 @@ pub fn run(
         }
     };
     findings.extend(advisories.iter().map(advisory));
-    let facts = metadata::check(&options.origin, &public, policy, options.now)
+    // Fixes are found only in the offline data: OSV's online batch query
+    // answers what affects a version, not what it fixes, so online a fix
+    // waits the full delay (#190).
+    let fixes = match (&options.osv, policy.security_fixes) {
+        (OsvMode::Offline(root), Some(_)) => {
+            osv::db::fixes(root, &public).map_err(AuditError::Osv)?
+        }
+        _ => metadata::Fixes::new(),
+    };
+    let facts = metadata::check(&options.origin, &public, policy, &fixes, options.now)
         .map_err(AuditError::Metadata)?;
     findings.extend(facts.iter().map(fact));
     findings.sort_by(|a, b| {
@@ -372,6 +381,7 @@ fn fact(found: &metadata::MetaFinding) -> Finding {
         Issue::TooYoung {
             age_seconds,
             delay_days,
+            fix: None,
             ..
         } => (
             "delay",
@@ -380,6 +390,25 @@ fn fact(found: &metadata::MetaFinding) -> Finding {
                 age(*age_seconds)
             ),
             "pin the previous version, or wait until the delay has passed".to_string(),
+        ),
+        Issue::TooYoung {
+            age_seconds,
+            fix: Some((advisory, hours)),
+            ..
+        } => (
+            "delay",
+            format!(
+                "published {}; it fixes {advisory}, so it waits {hours}h ([security_fixes])",
+                age(*age_seconds)
+            ),
+            "wait until it has waited its hours, or pin the previous version".to_string(),
+        ),
+        Issue::ReleasedEarly { advisory, hours } => (
+            "security-fix",
+            format!(
+                "younger than the delay, released after {hours}h: it fixes {advisory} ([security_fixes])"
+            ),
+            "nothing to do; it is a fix taken early by policy".to_string(),
         ),
         Issue::HashMismatch { locked, registry } => (
             "hash",

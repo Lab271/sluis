@@ -114,6 +114,77 @@ pub fn affects(advisory: &Value, ecosystem: &str, name: &str, version: &str) -> 
     }
 }
 
+/// Whether an OSV document names `version` of `name` in `ecosystem` as a
+/// `fixed` event of one of its `SEMVER` or `ECOSYSTEM` ranges: the version
+/// itself, not merely a later one (#190). A version that doesn't parse
+/// fixes nothing.
+#[mvl::total]
+pub fn fixes(advisory: &Value, ecosystem: &str, name: &str, version: &str) -> bool {
+    match ecosystem {
+        "PyPI" => fixes_by(
+            advisory,
+            ecosystem,
+            name,
+            version,
+            pep440_public,
+            pypi::same_name,
+        ),
+        _ => fixes_by(
+            advisory,
+            ecosystem,
+            name,
+            version,
+            Version::parse,
+            |a, b| a == b,
+        ),
+    }
+}
+
+/// [`fixes`], with versions read and compared by `parse`'s type.
+#[mvl::total]
+fn fixes_by<V: Ord>(
+    advisory: &Value,
+    ecosystem: &str,
+    name: &str,
+    version: &str,
+    parse: fn(&str) -> Option<V>,
+    same_name: fn(&str, &str) -> bool,
+) -> bool {
+    let (Some(Value::Array(affected)), Some(target)) = (advisory.get("affected"), parse(version))
+    else {
+        return false;
+    };
+    affected.iter().any(|entry| {
+        let package = entry.get("package");
+        let is_it = package
+            .and_then(|p| p.get("ecosystem"))
+            .and_then(Value::as_str)
+            == Some(ecosystem)
+            && package
+                .and_then(|p| p.get("name"))
+                .and_then(Value::as_str)
+                .is_some_and(|listed| same_name(listed, name));
+        let Some(Value::Array(ranges)) = entry.get("ranges") else {
+            return false;
+        };
+        is_it
+            && ranges.iter().any(|range| {
+                let kind = range.get("type").and_then(Value::as_str);
+                let Some(Value::Array(events)) = range.get("events") else {
+                    return false;
+                };
+                matches!(kind, Some("SEMVER" | "ECOSYSTEM"))
+                    && events.iter().any(|event| {
+                        event
+                            .get("fixed")
+                            .and_then(Value::as_str)
+                            .and_then(parse)
+                            .is_some_and(|fixed| fixed == target)
+                    })
+            })
+    })
+}
+
 /// A PEP 440 version without its local label: a local build (`2.3.0+ubuntu1`)
 /// is the release's code, so an advisory for the release affects it too.
 #[mvl::total]

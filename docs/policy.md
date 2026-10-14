@@ -111,6 +111,38 @@ The server fetches the data itself at start and every `osv-refresh-secs`
 the data copied in). Without current data an artifact is held, not
 released, and the refusal says why.
 
+## `[security_fixes]`: a fix waits hours, not days
+
+When an advisory is published, the version that fixes it is usually as new
+as the advisory, so the delay holds it while the vulnerable version stays in
+use. With this table, a version that an OSV advisory of the same package
+names **exactly** as its `fixed` version waits `delay_hours` instead of the
+delay:
+
+```toml
+[security_fixes]
+delay_hours = 24        # 0 to 8760; default 24
+min_severity = "high"   # low, medium, high or critical; default high
+```
+
+- Only the exact fixed version qualifies. A later version, which anyone
+  could publish once the fix is known, waits the full delay.
+- Only an advisory of **known** severity at or above `min_severity`
+  qualifies: not malware (`MAL-`), not a withdrawn one, not one without a
+  severity label.
+- It is a short wait, not none: the hours right after a fix is published are
+  when a poisoned "fix" would do the most harm.
+- Only the delay is shortened. Integrity, malware and other advisories,
+  exclusions, internal namespaces, look-alikes and the install-code rules all
+  still apply, and a recall reaches it like any other version. A
+  `delay_hours` at or above the delay changes nothing.
+- The record of a version released early says so and names the advisory:
+  `released after 24 hours, before the 3-day delay: it fixes RUSTSEC-… (high)`.
+
+`sluis audit` applies it the same way with `--offline` advisory data and in
+server mode. Online, OSV's batch query answers what affects a version, not
+what it fixes, so there a fix waits the full delay.
+
 ## Changing the exclusion list: `sluis admin`
 
 On the server's machine, `sluis admin` edits the same file as text, keeping
@@ -131,8 +163,8 @@ allowlist, and CVEs and withdrawn versions warn only. An OSV `MAL-` (malware)
 advisory always fails an audit; no key turns that off.
 
 Unknown keys and tables are errors, so a typo never silently disables a rule.
-The file is a small TOML subset: `key = value` lines, `[[table]]` sections,
-strings (`"…"`, with `\"` and `\\` only), whole numbers and `YYYY-MM-DD` dates.
+The file is a small TOML subset: `key = value` lines, `[[table]]` and
+`[table]` sections, strings (`"…"`, with `\"` and `\\` only), whole numbers and `YYYY-MM-DD` dates.
 Comments start with `#`.
 
 ## Top-level keys

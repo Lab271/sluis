@@ -60,7 +60,8 @@ Rules:
 | `typosquat` | The name is within `typosquat_distance` of one of the most downloaded names of its registry, and not allowed by `[[allow_name]]`. |
 | `malware` | OSV has a `MAL-` advisory for it. Always. |
 | `advisory` | OSV has another advisory at or above `cve_threshold`; otherwise it is reported with `fails: false`. With a threshold set, an advisory of unknown severity fails; with none, it is reported. |
-| `delay` | It was published less than `delay_days` ago. |
+| `delay` | It was published less than `delay_days` ago, or, for a fix that `[security_fixes]` lets through early, less than its `delay_hours` ago. |
+| `security-fix` | Never: it is younger than the delay, but it fixes an advisory and has waited the hours `[security_fixes]` asks (offline data only). Reported with `fails: false`. |
 | `hash` | The lockfile's hash differs from the registry's. |
 | `missing` | The registry has no package by that name. |
 | `no-lock-hash` | A registry entry has no hash in the lockfile, so nothing can be cross-checked. A yarn berry entry is reported with `fails: false`: its format records yarn's own checksum, not the registry's. |

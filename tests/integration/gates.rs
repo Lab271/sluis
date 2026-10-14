@@ -153,6 +153,113 @@ fn a_held_version_is_released_once_the_delay_no_longer_holds_it() {
     assert!(!record.by_policy(), "{}", record.reason);
 }
 
+/// `[security_fixes]` (#190): a young version an advisory names as its fix
+/// waits an hour, not the 3-day delay, in the index and the packument as on
+/// download, and its record says why. cfg-if 1.0.1 fixes the fixture's
+/// RUSTSEC-2026-9001 and ms 2.1.4 the npm fixture's GHSA-ms00-high0-0001,
+/// both HIGH.
+#[test]
+fn a_security_fix_waits_hours_not_the_delay() {
+    let holder = XdgSandbox::new("gates-fix-policy");
+    let stack = Stack::start_with(
+        "gates-fix",
+        &policy(
+            &holder,
+            "delay_days = 3\n\n[security_fixes]\ndelay_hours = 1\nmin_severity = \"high\"\n",
+        ),
+    );
+    stack.xdg.install_advisories(
+        include_bytes!("../fixtures/osv/fix/crates.io/all.zip"),
+        include_bytes!("../fixtures/osv/npm/all.zip"),
+    );
+    young_versions(&stack.upstream, Some(2 * 3_600));
+    let proxy = stack.proxy(0);
+    let index = get(proxy.port, "/cargo/index/cf/g-/cfg-if");
+    assert!(
+        body(&index).contains("\"vers\":\"1.0.1\""),
+        "{}",
+        body(&index)
+    );
+    let packument = get(proxy.port, "/npm/ms");
+    assert!(
+        body(&packument).contains("\"2.1.4\":{"),
+        "{}",
+        body(&packument)
+    );
+    for (path, purl, advisory) in [
+        (YOUNG_CRATE, "pkg:cargo/cfg-if@1.0.1", "RUSTSEC-2026-9001"),
+        (YOUNG_TARBALL, "pkg:npm/ms@2.1.4", "GHSA-ms00-high0-0001"),
+    ] {
+        let r = get(proxy.port, path);
+        assert_eq!(r.status, 200, "{path}: {}", body(&r));
+        let record = record_of(&stack.xdg, purl);
+        assert_eq!(record.state, State::Released);
+        assert!(
+            record
+                .reason
+                .contains(&format!("it fixes {advisory} (high) ([security_fixes])")),
+            "{}",
+            record.reason
+        );
+    }
+}
+
+/// The same versions under a policy whose minimum is above their advisories'
+/// severity: the full delay holds them.
+#[test]
+fn a_fix_below_the_minimum_severity_waits_the_delay() {
+    let holder = XdgSandbox::new("gates-fix-min-policy");
+    let stack = Stack::start_with(
+        "gates-fix-min",
+        &policy(
+            &holder,
+            "[security_fixes]\ndelay_hours = 1\nmin_severity = \"critical\"\n",
+        ),
+    );
+    stack.xdg.install_advisories(
+        include_bytes!("../fixtures/osv/fix/crates.io/all.zip"),
+        include_bytes!("../fixtures/osv/npm/all.zip"),
+    );
+    young_versions(&stack.upstream, Some(2 * 3_600));
+    let proxy = stack.proxy(0);
+    let packument = get(proxy.port, "/npm/ms");
+    assert!(
+        !body(&packument).contains("\"2.1.4\":{"),
+        "{}",
+        body(&packument)
+    );
+    let r = get(proxy.port, YOUNG_CRATE);
+    assert_eq!(r.status, 403, "{}", body(&r));
+    assert!(
+        body(&r).contains("younger than the 3-day delay"),
+        "{}",
+        body(&r)
+    );
+}
+
+/// Younger than its hours, a fix is held, and says until when.
+#[test]
+fn a_security_fix_is_held_for_its_hours() {
+    let holder = XdgSandbox::new("gates-fix-young-policy");
+    let stack = Stack::start_with(
+        "gates-fix-young",
+        &policy(&holder, "[security_fixes]\ndelay_hours = 6\n"),
+    );
+    stack.xdg.install_advisories(
+        include_bytes!("../fixtures/osv/fix/crates.io/all.zip"),
+        include_bytes!("../fixtures/osv/npm/all.zip"),
+    );
+    young_versions(&stack.upstream, Some(2 * 3_600));
+    let proxy = stack.proxy(0);
+    let r = get(proxy.port, YOUNG_CRATE);
+    assert_eq!(r.status, 403, "{}", body(&r));
+    assert!(
+        body(&r).contains("younger than the 6-hour wait for a fix of RUSTSEC-2026-9001 (high)"),
+        "{}",
+        body(&r)
+    );
+}
+
 #[test]
 fn without_a_publish_time_the_delay_counts_from_first_seen() {
     let holder = XdgSandbox::new("gates-seen-policy");
