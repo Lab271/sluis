@@ -7160,9 +7160,39 @@
     "wildcard_risk": false
   },
   {
+    "id": "refusal_logged_reason_76f5ccd5",
+    "file": "crates/sluis-core/src/refusal.rs",
+    "line": 236,
+    "decision": "response.status < 400",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "refusal_logged_reason_37b256dd",
+    "file": "crates/sluis-core/src/refusal.rs",
+    "line": 243,
+    "decision": "json",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "refusal_logged_reason_149b5821",
+    "file": "crates/sluis-core/src/refusal.rs",
+    "line": 253,
+    "decision": "!line.starts_with(\"sluis\")",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
     "id": "refusal_json_error_c1402984",
     "file": "crates/sluis-core/src/refusal.rs",
-    "line": 232,
+    "line": 270,
     "decision": "match c {\n            '\"' => body.push_str(\"\\\\\\\"\"),\n            '\\\\' => body.push_str(\"\\\\\\\\\"),\n            '\\n' => body.push_str(\"\\\\n\"),\n            '\\r' => body.push_str(\"\\\\r\"),\n            '\\t' => body.push_str(\"\\\\t\"),\n            c if (c as u32) < 0x20 => body.push_str(&format!(\"\\\\u{:04x}\", c as u32)),\n            c => body.push(c),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -7172,7 +7202,7 @@
   {
     "id": "refusal_json_error_8b755d63",
     "file": "crates/sluis-core/src/refusal.rs",
-    "line": 238,
+    "line": 276,
     "decision": "(c as u32) < 0x20",
     "conditions": 1,
     "vectors_required": 2,
@@ -12890,10 +12920,10 @@
     "wildcard_risk": false
   },
   {
-    "id": "cli_layers_serve_layer3_dc71199c",
+    "id": "cli_layers_serve_layer3_26c2997a",
     "file": "src/cli/layers.rs",
-    "line": 135,
-    "decision": "match response.header(CACHE_HEADER) {\n            Some(\"hit\" | \"offline\") => {\n                println!(\"GET {path} -> {} from cache{mode}\", response.status)\n            }\n            Some(_) => println!(\"GET {path} -> {} fetched\", response.status),\n            None => println!(\"{method} {path} -> {}{mode}\", response.status),\n        }",
+    "line": 140,
+    "decision": "match response.header(CACHE_HEADER) {\n            Some(\"hit\" | \"offline\") => {\n                println!(\"GET {path} -> {} from cache{mode}{why}\", response.status)\n            }\n            Some(_) => println!(\"GET {path} -> {} fetched{why}\", response.status),\n            None => println!(\"{method} {path} -> {}{mode}{why}\", response.status),\n        }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
@@ -12902,7 +12932,7 @@
   {
     "id": "cli_layers_warn_plaintext_ab7d8486",
     "file": "src/cli/layers.rs",
-    "line": 164,
+    "line": 169,
     "decision": "warrants_plaintext_warning(origin)",
     "conditions": 1,
     "vectors_required": 2,
@@ -12912,7 +12942,7 @@
   {
     "id": "cli_layers_warn_plaintext_1288ea29",
     "file": "src/cli/layers.rs",
-    "line": 165,
+    "line": 170,
     "decision": "match writeln!(\n                stderr,\n                \"{command}: warning: {} is pointed at a plaintext (http://) upstream: {}\",\n                registry.name(),\n                origin.url()\n            ) {\n                Ok(()) | Err(_) => {}\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12922,7 +12952,7 @@
   {
     "id": "cli_layers_spawn_layers_1_and_2_3ed98968",
     "file": "src/cli/layers.rs",
-    "line": 209,
+    "line": 214,
     "decision": "match layer1_guard.check(&req, None) {\n                Ok(()) => {\n                    let response = upstream.handle(req);\n                    if let Some(path) = response.header(REMOVED_NEW_HEADER) {\n                        let status = response.header(REMOVED_HEADER).unwrap_or(\"404\");\n                        println!(\n                            \"UPSTREAM REMOVED: {path} now answers {status}; kept in the mirror, flagged for review\"\n                        );\n                    }\n                    response\n                }\n                Err(refusal) => refusal,\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12932,7 +12962,7 @@
   {
     "id": "cli_layers_spawn_layers_1_and_2_168368a9",
     "file": "src/cli/layers.rs",
-    "line": 212,
+    "line": 217,
     "decision": "let Some(path) = response.header(REMOVED_NEW_HEADER)",
     "conditions": 1,
     "vectors_required": 2,
@@ -12942,7 +12972,7 @@
   {
     "id": "cli_layers_spawn_layers_1_and_2_705639a9",
     "file": "src/cli/layers.rs",
-    "line": 233,
+    "line": 238,
     "decision": "let Some(incident) = response.header(INCIDENT_HEADER)",
     "conditions": 1,
     "vectors_required": 2,
@@ -12952,7 +12982,7 @@
   {
     "id": "cli_layers_serve_server_listener_622d494f",
     "file": "src/cli/layers.rs",
-    "line": 258,
+    "line": 263,
     "decision": "let Some(tls) = tls",
     "conditions": 1,
     "vectors_required": 2,
@@ -12962,7 +12992,7 @@
   {
     "id": "cli_layers_serve_server_listener_9eb56009",
     "file": "src/cli/layers.rs",
-    "line": 262,
+    "line": 267,
     "decision": "match guard.check(&req.head, None) {\n        Ok(()) => handler(req),\n        Err(refusal) => refusal,\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12972,7 +13002,7 @@
   {
     "id": "cli_layers_serve_server_listener_34dda443",
     "file": "src/cli/layers.rs",
-    "line": 266,
+    "line": 271,
     "decision": "with_body",
     "conditions": 1,
     "vectors_required": 2,
@@ -12982,7 +13012,7 @@
   {
     "id": "cli_layers_note_tls_9b27b4b4",
     "file": "src/cli/layers.rs",
-    "line": 282,
+    "line": 287,
     "decision": "match note {\n        TlsNote::Files(Refresh::Unchanged) => {}\n        TlsNote::Files(Refresh::Loaded) => {\n            println!(\"TLS: a certificate, key or CRL changed; now in force\")\n        }\n        TlsNote::Files(Refresh::Refused(why)) => {\n            println!(\"TLS: CHANGE REFUSED, the configuration in force stays: {why}\")\n        }\n        TlsNote::Handshake {\n            peer,\n            reason,\n            left_out,\n        } => match left_out {\n            0 => println!(\"TLS: refused {peer}: {reason}\"),\n            n => println!(\"TLS: refused {peer}: {reason} (and {n} more since the last report)\"),\n        },\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12992,7 +13022,7 @@
   {
     "id": "cli_layers_note_tls_d1f191aa",
     "file": "src/cli/layers.rs",
-    "line": 294,
+    "line": 299,
     "decision": "match left_out {\n            0 => println!(\"TLS: refused {peer}: {reason}\"),\n            n => println!(\"TLS: refused {peer}: {reason} (and {n} more since the last report)\"),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -13002,7 +13032,7 @@
   {
     "id": "cli_layers_open_book_3fff63a9",
     "file": "src/cli/layers.rs",
-    "line": 350,
+    "line": 355,
     "decision": "admin",
     "conditions": 1,
     "vectors_required": 2,
@@ -13012,7 +13042,7 @@
   {
     "id": "cli_layers_load_policy_1daad952",
     "file": "src/cli/layers.rs",
-    "line": 379,
+    "line": 384,
     "decision": "match path {\n        Some(path) => (path.to_path_buf(), true),\n        None => (policy_path()?, false),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -13022,7 +13052,7 @@
   {
     "id": "cli_layers_describe_policy_18074b4f",
     "file": "src/cli/layers.rs",
-    "line": 400,
+    "line": 405,
     "decision": "match policy.path() {\n        Some(path) if path.exists() => path.display().to_string(),\n        Some(path) => format!(\"{} (absent: the defaults)\", path.display()),\n        None => \"the defaults\".to_string(),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -13032,7 +13062,7 @@
   {
     "id": "cli_layers_describe_policy_5062c324",
     "file": "src/cli/layers.rs",
-    "line": 401,
+    "line": 406,
     "decision": "path.exists()",
     "conditions": 1,
     "vectors_required": 2,
@@ -13042,7 +13072,7 @@
   {
     "id": "cli_layers_describe_advisories_19da11ad",
     "file": "src/cli/layers.rs",
-    "line": 423,
+    "line": 428,
     "decision": "states.iter().all(|(_, s)| s.is_ok())",
     "conditions": 1,
     "vectors_required": 2,
@@ -13052,7 +13082,7 @@
   {
     "id": "cli_layers_describe_advisories_e37d7095",
     "file": "src/cli/layers.rs",
-    "line": 430,
+    "line": 435,
     "decision": "match s {\n            Ok(days) => format!(\"{} {days}d\", r.name()),\n            Err(why) => format!(\"{} {why}\", r.name()),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -13062,7 +13092,7 @@
   {
     "id": "cli_layers_config_path_555a5ff8",
     "file": "src/cli/layers.rs",
-    "line": 443,
+    "line": 448,
     "decision": "match given {\n        Some(path) => Ok(path.to_path_buf()),\n        None => dirs::config_dir()\n            .map(|d| d.join(\"server.toml\"))\n            .ok_or_else(|| \"$HOME is not set; no place for the configuration\".to_string()),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -13072,7 +13102,7 @@
   {
     "id": "cli_layers_describe_places_9b0cd4ba",
     "file": "src/cli/layers.rs",
-    "line": 461,
+    "line": 466,
     "decision": "match &config {\n        Some(path) if path.exists() => \"\",\n        _ => \" (absent: the defaults)\",\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -13082,7 +13112,7 @@
   {
     "id": "cli_layers_describe_places_5062c324",
     "file": "src/cli/layers.rs",
-    "line": 462,
+    "line": 467,
     "decision": "path.exists()",
     "conditions": 1,
     "vectors_required": 2,
@@ -13092,7 +13122,7 @@
   {
     "id": "cli_layers_load_config_8f81fa26",
     "file": "src/cli/layers.rs",
-    "line": 489,
+    "line": 494,
     "decision": "![given.is_some(), !path.exists()].contains(&false)",
     "conditions": 1,
     "vectors_required": 2,
@@ -13102,7 +13132,7 @@
   {
     "id": "cli_layers_spawn_osv_refresh_746a3ccd",
     "file": "src/cli/layers.rs",
-    "line": 520,
+    "line": 525,
     "decision": "config.osv_refresh_secs == 0",
     "conditions": 1,
     "vectors_required": 2,
@@ -13112,7 +13142,7 @@
   {
     "id": "cli_layers_spawn_osv_refresh_dcfdcc7e",
     "file": "src/cli/layers.rs",
-    "line": 532,
+    "line": 537,
     "decision": "recent",
     "conditions": 1,
     "vectors_required": 2,
@@ -13122,7 +13152,7 @@
   {
     "id": "cli_layers_spawn_osv_refresh_a3a92d25",
     "file": "src/cli/layers.rs",
-    "line": 533,
+    "line": 538,
     "decision": "match advisories.check(registry) {\n                        Ok(()) => continue,\n                        Err(e) => println!(\n                            \"ADVISORIES: {} data unusable ({e:?}); fetching it again\",\n                            registry.name()\n                        ),\n                    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -13132,7 +13162,7 @@
   {
     "id": "cli_layers_spawn_osv_refresh_14cff97d",
     "file": "src/cli/layers.rs",
-    "line": 541,
+    "line": 546,
     "decision": "match db::update(advisories.root(), registry, &bulk_endpoint()) {\n                    Ok(report) => {\n                        println!(\n                            \"ADVISORIES: {} updated, {} advisories\",\n                            registry.name(),\n                            report.advisories\n                        );\n                        let scope: Option<Vec<(Registry, String)>> = report\n                            .changed\n                            .map(|names| names.into_iter().map(|n| (registry, n)).collect());\n                        rescan(&book, &advisories, &policy.in_force(), scope.as_deref());\n                    }\n                    Err(e) => println!(\n                        \"ADVISORIES: {} could not be updated ({e:?}); the data in force stays\",\n                        registry.name()\n                    ),\n                }",
     "conditions": 0,
     "vectors_required": 0,
@@ -13142,7 +13172,7 @@
   {
     "id": "cli_layers_rescan_d37ba642",
     "file": "src/cli/layers.rs",
-    "line": 574,
+    "line": 579,
     "decision": "match sluis_core::rescan::run(\n        book,\n        advisories,\n        policy,\n        scope,\n        sluis_core::clock::now_unix(),\n    ) {\n        Ok(report) => {\n            for (purl, reason) in &report.recalled {\n                println!(\"RECALLED: {purl}: {reason}\");\n            }\n            for purl in &report.lifted {\n                println!(\"RELEASED AGAIN: {purl}: its advisory no longer applies\");\n            }\n            for (purl, why) in &report.unchecked {\n                println!(\"RESCAN: {purl} couldn't be checked: {why}\");\n            }\n            println!(\n                \"RESCAN: {} artifacts checked, {} recalled, {} released again\",\n                report.checked,\n                report.recalled.len(),\n                report.lifted.len()\n            );\n            Some(report)\n        }\n        Err(e) => {\n            println!(\"RESCAN FAILED: {e}\");\n            None\n        }\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -13152,7 +13182,7 @@
   {
     "id": "cli_layers_spawn_reverify_4bcf4b8f",
     "file": "src/cli/layers.rs",
-    "line": 615,
+    "line": 620,
     "decision": "config.verify_interval_secs == 0",
     "conditions": 1,
     "vectors_required": 2,
@@ -13162,7 +13192,7 @@
   {
     "id": "cli_layers_spawn_reverify_b1889eb5",
     "file": "src/cli/layers.rs",
-    "line": 621,
+    "line": 626,
     "decision": "match sluis_core::reverify::run(&book, config.verify_rate_bytes_per_sec) {\n                Ok(report) => {\n                    for (purl, reason) in &report.failed {\n                        println!(\"INTEGRITY INCIDENT: {purl}: {reason}\");\n                    }\n                    println!(\n                        \"RE-VERIFICATION: {} artifacts checked, {} failed\",\n                        report.checked,\n                        report.failed.len()\n                    );\n                }\n                Err(e) => println!(\"RE-VERIFICATION FAILED: {e}\"),\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -13172,7 +13202,7 @@
   {
     "id": "cli_layers_spawn_snapshot_follower_7d9bf059",
     "file": "src/cli/layers.rs",
-    "line": 696,
+    "line": 701,
     "decision": "match follow_once(&follower, &gate, tls.as_ref(), &token) {\n                Ok(Some(snapshot)) => {\n                    println!(\n                        \"SNAPSHOT: sequence {} ({} withdrawn)\",\n                        snapshot.sequence,\n                        snapshot.withdrawn.len()\n                    );\n                    for line in retro_check(&snapshot) {\n                        if reported.insert(line.clone()) {\n                            println!(\"RETRO-CHECK: {line}\");\n                        }\n                    }\n                    complaint = None;\n                }\n                Ok(None) => complaint = None,\n                Err(why) => {\n                    if complaint.as_ref() != Some(&why) {\n                        println!(\"SNAPSHOT: {why}\");\n                        complaint = Some(why);\n                    }\n                }\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -13182,7 +13212,7 @@
   {
     "id": "cli_layers_spawn_snapshot_follower_7864b518",
     "file": "src/cli/layers.rs",
-    "line": 704,
+    "line": 709,
     "decision": "reported.insert(line.clone())",
     "conditions": 1,
     "vectors_required": 2,
@@ -13192,7 +13222,7 @@
   {
     "id": "cli_layers_spawn_snapshot_follower_6297b501",
     "file": "src/cli/layers.rs",
-    "line": 712,
+    "line": 717,
     "decision": "complaint.as_ref() != Some(&why)",
     "conditions": 1,
     "vectors_required": 2,
@@ -13202,7 +13232,7 @@
   {
     "id": "cli_layers_follow_once_e97a87cd",
     "file": "src/cli/layers.rs",
-    "line": 754,
+    "line": 759,
     "decision": "follower.key().is_none()",
     "conditions": 1,
     "vectors_required": 2,
@@ -13212,7 +13242,7 @@
   {
     "id": "cli_layers_follow_once_bc1b4cfc",
     "file": "src/cli/layers.rs",
-    "line": 756,
+    "line": 761,
     "decision": "key.status != 200",
     "conditions": 1,
     "vectors_required": 2,
@@ -13222,7 +13252,7 @@
   {
     "id": "cli_layers_follow_once_5259d76e",
     "file": "src/cli/layers.rs",
-    "line": 771,
+    "line": 776,
     "decision": "match response.status {\n        304 => {\n            follower.confirm();\n            Ok(None)\n        }\n        200 => match follower.accept(&String::from_utf8_lossy(&response.body)) {\n            Ok(Accepted::Newer(snapshot)) => Ok(Some(snapshot)),\n            Ok(Accepted::Same) => Ok(None),\n            Err(e) => Err(format!(\"REJECTED, the snapshot held stays in force: {e:?}\")),\n        },\n        other => Err(format!(\"the server answered {other} for the snapshot\")),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -13232,7 +13262,7 @@
   {
     "id": "cli_layers_follow_once_9aa87af0",
     "file": "src/cli/layers.rs",
-    "line": 776,
+    "line": 781,
     "decision": "match follower.accept(&String::from_utf8_lossy(&response.body)) {\n            Ok(Accepted::Newer(snapshot)) => Ok(Some(snapshot)),\n            Ok(Accepted::Same) => Ok(None),\n            Err(e) => Err(format!(\"REJECTED, the snapshot held stays in force: {e:?}\")),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -13242,7 +13272,7 @@
   {
     "id": "cli_layers_spawn_uplink_b29d7788",
     "file": "src/cli/layers.rs",
-    "line": 831,
+    "line": 836,
     "decision": "match tls {\n        Some(tls) => uplink.with_tls(tls),\n        None => uplink,\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -13252,7 +13282,7 @@
   {
     "id": "cli_layers_spawn_uplink_db04bc95",
     "file": "src/cli/layers.rs",
-    "line": 843,
+    "line": 848,
     "decision": "match result {\n                Ok(_) => {\n                    wait = interval;\n                    complained = false;\n                }\n                Err(e) => {\n                    if !complained {\n                        println!(\"AUDIT LOG UPLOAD: {e:?}; will keep trying from where it stopped\");\n                        complained = true;\n                    }\n                    wait = wait\n                        .saturating_mul(2)\n                        .min(std::time::Duration::from_secs(5));\n                }\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -13262,7 +13292,7 @@
   {
     "id": "cli_layers_spawn_uplink_f45ccc61",
     "file": "src/cli/layers.rs",
-    "line": 849,
+    "line": 854,
     "decision": "!complained",
     "conditions": 1,
     "vectors_required": 2,
