@@ -282,6 +282,30 @@ fn rows(map: &BTreeMap<String, u64>) -> String {
         .collect()
 }
 
+/// The page's one stylesheet, in the Lab271 look: a refracted slash pair as the
+/// single brand device, mono for small type, system fonts (TT Interphases is
+/// licensed and not served). The CSP allows exactly this text by hash.
+const STYLE: &str = "\
+:root{--bg:#FAF9F5;--panel:#F7F5EF;--line:#ECE9DF;--text:#020C17;--muted:#6B7280;--tq:#128B8E;--slash-tq:#1EE8ED;--slash-or:#FF7000}\
+@media (prefers-color-scheme:dark){:root{--bg:#020C17;--panel:#082646;--line:#12263F;--text:#FFFFFF;--muted:#8AA0B8;--tq:#1EE8ED;--slash-or:#FF8D33}}\
+*{box-sizing:border-box}\
+body{margin:0;padding:48px 24px 64px;background:var(--bg);color:var(--text);font:16px/1.5 'Avenir Next','Poppins','Inter',system-ui,sans-serif;overflow-x:hidden}\
+main{position:relative;max-width:760px;margin:0 auto}\
+.slash{position:fixed;top:-40px;right:48px;display:flex;gap:28px;pointer-events:none}\
+.slash i{display:block;height:260px;transform:skewX(14deg)}\
+.slash i:first-child{width:40px;border-radius:7px;background:var(--slash-tq)}\
+.slash i:last-child{width:17px;border-radius:6px;background:var(--slash-or)}\
+h1{margin:0 0 4px;font-size:clamp(40px,5vw,68px);line-height:1.09;font-weight:900;letter-spacing:-.04em}\
+h2{margin:40px 0 8px;font:12px/1.4 'Courier New',ui-monospace,monospace;letter-spacing:.04em;text-transform:lowercase;color:var(--tq)}\
+h2:before{content:'\\\\ '}\
+p{margin:8px 0}\
+p.note,p.asof{font:12px/1.4 'Courier New',ui-monospace,monospace;color:var(--muted)}\
+table{width:100%;border-collapse:collapse;background:var(--panel);border:1px solid var(--line);border-radius:12px 12px 12px 0}\
+td{padding:8px 14px;border-top:1px solid var(--line);font:13px/1.4 'Courier New',ui-monospace,monospace;word-break:break-word}\
+tr:first-child td{border-top:0}\
+td:last-child{text-align:right}\
+";
+
 /// The numbers as an HTML page.
 #[mvl::total]
 pub fn to_html(stats: &Stats) -> String {
@@ -326,9 +350,12 @@ pub fn to_html(stats: &Stats) -> String {
     }
     format!(
         "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
-<title>sluis</title></head><body>\
-<p><strong>Placeholder:</strong> a read-only statistics page until Okta sign-in (E9) exists.</p>\
-<h1>sluis</h1><p>as of {}</p>{body}</body></html>",
+<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
+<title>sluis</title><style>{STYLE}</style></head><body>\
+<div class=\"slash\" aria-hidden=\"true\"><i></i><i></i></div><main>\
+<h1>sluis</h1><p class=\"asof\">as of {}</p>{body}\
+<p class=\"note\"><strong>Placeholder:</strong> a read-only statistics page until Okta sign-in (E9) exists.</p>\
+</main></body></html>",
         format_rfc3339(stats.taken)
     )
 }
@@ -366,14 +393,22 @@ impl<F: Fn(i64) -> Stats> Cache<F> {
     }
 }
 
+/// The CSP: nothing is allowed except the page's own stylesheet, by hash.
+#[mvl::total]
+fn content_security_policy() -> String {
+    let digest = ring::digest::digest(&ring::digest::SHA256, STYLE.as_bytes());
+    format!(
+        "default-src 'none'; style-src 'sha256-{}'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+        crate::hash::base64_standard(digest.as_ref())
+    )
+}
+
 /// Security headers on every response.
 #[mvl::total]
 fn with_headers(mut response: Response) -> Response {
+    let policy = content_security_policy();
     for (k, v) in [
-        (
-            "Content-Security-Policy",
-            "default-src 'none'; style-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
-        ),
+        ("Content-Security-Policy", policy.as_str()),
         ("X-Content-Type-Options", "nosniff"),
         ("Referrer-Policy", "no-referrer"),
         ("Cache-Control", "no-store"),
@@ -518,6 +553,21 @@ mod tests {
             value.get("served_24h").map(Value::to_json),
             Some("7".to_string())
         );
+    }
+
+    #[test]
+    #[mvl::partial]
+    fn the_csp_allows_only_the_pages_own_stylesheet() {
+        let html = handle(RequestHead::get("/"), &cache_of(stats()), 1_000);
+        let policy = html.header("content-security-policy").expect("csp");
+        let digest = ring::digest::digest(&ring::digest::SHA256, STYLE.as_bytes());
+        let hash = crate::hash::base64_standard(digest.as_ref());
+        assert!(policy.contains(&format!("style-src 'sha256-{hash}'")));
+        assert!(policy.contains("default-src 'none'"));
+        assert!(!policy.contains("unsafe-inline"));
+        let page = String::from_utf8_lossy(&html.body).into_owned();
+        assert!(page.contains(&format!("<style>{STYLE}</style>")));
+        assert_eq!(page.matches("<style").count(), 1);
     }
 
     #[test]
