@@ -250,7 +250,6 @@ fn start(options: &Options) -> Result<(), String> {
                 served: Some(log_dir.join("served.jsonl")),
                 log_dir,
             },
-            Some(guard.clone()),
         );
         spawn_osv_refresh(
             advisories,

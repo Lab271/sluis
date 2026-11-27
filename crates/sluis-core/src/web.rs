@@ -8,13 +8,11 @@
 //! reading the logs does not slow a large store.
 //!
 //! The page has no login: on the public server it sits behind Caddy and the
-//! security group's IP restriction (ADR-0022). `sluis dev` passes a
-//! [`Guard`], and then only a request carrying the per-user token is
-//! answered (as `Authorization`, or as the first path segment).
+//! security group's IP restriction, and `sluis dev` listens on loopback on a
+//! restrained developer machine (ADR-0022).
 
 use crate::book::Book;
 use crate::clock::now_unix;
-use crate::guard::{Guard, constant_time_eq};
 use crate::http::request::RequestHead;
 use crate::http::response::Response;
 use crate::http::server::text;
@@ -217,6 +215,7 @@ pub fn collect(sources: &Sources, now: i64) -> Stats {
     stats
 }
 
+#[mvl::total]
 fn map_json(map: &BTreeMap<String, u64>) -> Value {
     Value::Object(
         map.iter()
@@ -268,6 +267,7 @@ pub fn to_json(stats: &Stats) -> String {
     Value::Object(fields).to_json()
 }
 
+#[mvl::total]
 fn escape(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -275,6 +275,7 @@ fn escape(s: &str) -> String {
         .replace('"', "&quot;")
 }
 
+#[mvl::total]
 fn rows(map: &BTreeMap<String, u64>) -> String {
     map.iter()
         .map(|(k, v)| format!("<tr><td>{}</td><td>{v}</td></tr>", escape(k)))
@@ -382,33 +383,9 @@ fn with_headers(mut response: Response) -> Response {
     response
 }
 
-/// Answer one request. With a `guard`, the token is required: as
-/// `Authorization`, or as the first path segment (`/<token>/stats.json`).
+/// Answer one request: GET and HEAD only, for `/` and `/stats.json`.
 #[mvl::partial]
-pub fn handle(
-    request: RequestHead,
-    cache: &Cache<impl Fn(i64) -> Stats>,
-    guard: Option<&Guard>,
-    now: i64,
-) -> Response {
-    let mut request = request;
-    if let Some(guard) = guard {
-        if let Some((segment, rest)) = request
-            .path
-            .strip_prefix('/')
-            .and_then(|p| p.split_once('/'))
-        {
-            if constant_time_eq(segment.as_bytes(), guard.token().as_bytes()) {
-                request
-                    .headers
-                    .push(("Authorization".to_string(), guard.token().to_string()));
-                request.path = format!("/{rest}");
-            }
-        }
-        if let Err(refusal) = guard.check(&request, None) {
-            return with_headers(refusal);
-        }
-    }
+pub fn handle(request: RequestHead, cache: &Cache<impl Fn(i64) -> Stats>, now: i64) -> Response {
     if !["GET", "HEAD"].contains(&request.method.as_str()) {
         let mut response = text(405, "Method Not Allowed", "sluis: this page is read-only\n");
         response
@@ -458,10 +435,12 @@ pub fn now() -> i64 {
 mod tests {
     use super::*;
 
+    #[mvl::partial]
     fn line(json: &str) -> Value {
         crate::json::parse(json.as_bytes()).expect("json")
     }
 
+    #[mvl::partial]
     fn stats() -> Stats {
         let mut s = Stats {
             taken: 1_000,
@@ -474,6 +453,7 @@ mod tests {
         s
     }
 
+    #[mvl::partial]
     fn cache_of(s: Stats) -> Cache<impl Fn(i64) -> Stats> {
         Cache::over(move |now| Stats {
             taken: now,
@@ -482,6 +462,7 @@ mod tests {
     }
 
     #[test]
+    #[mvl::partial]
     fn counts_served_and_refusals() {
         let served = [line(r#"{"event":"served"}"#), line(r#"{"event":"fetch"}"#)];
         let decisions = [
@@ -494,6 +475,7 @@ mod tests {
     }
 
     #[test]
+    #[mvl::partial]
     fn window_keeps_only_the_last_day() {
         let dir = std::env::temp_dir().join(format!("sluis-web-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("dir");
@@ -521,15 +503,16 @@ mod tests {
     }
 
     #[test]
+    #[mvl::partial]
     fn serves_html_and_json_with_headers() {
         let cache = cache_of(stats());
-        let html = handle(RequestHead::get("/"), &cache, None, 1_000);
+        let html = handle(RequestHead::get("/"), &cache, 1_000);
         assert_eq!(html.status, 200);
         assert!(String::from_utf8_lossy(&html.body).contains("Placeholder"));
         assert!(html.header("content-security-policy").is_some());
         assert_eq!(html.header("x-content-type-options"), Some("nosniff"));
         assert_eq!(html.header("referrer-policy"), Some("no-referrer"));
-        let json = handle(RequestHead::get("/stats.json"), &cache, None, 1_000);
+        let json = handle(RequestHead::get("/stats.json"), &cache, 1_000);
         let value = crate::json::parse(&json.body).expect("json");
         assert_eq!(
             value.get("served_24h").map(Value::to_json),
@@ -538,6 +521,7 @@ mod tests {
     }
 
     #[test]
+    #[mvl::partial]
     fn a_figure_the_mode_lacks_is_left_out() {
         let mut s = stats();
         s.served_24h = None;
@@ -547,25 +531,24 @@ mod tests {
     }
 
     #[test]
+    #[mvl::partial]
     fn only_get_and_head_and_head_has_no_body() {
         let cache = cache_of(stats());
         let mut post = RequestHead::get("/");
         post.method = "POST".to_string();
-        let refused = handle(post, &cache, None, 1_000);
+        let refused = handle(post, &cache, 1_000);
         assert_eq!(refused.status, 405);
         assert!(refused.header("x-content-type-options").is_some());
         let mut head = RequestHead::get("/");
         head.method = "HEAD".to_string();
-        let answered = handle(head, &cache, None, 1_000);
+        let answered = handle(head, &cache, 1_000);
         assert_eq!(answered.status, 200);
         assert!(answered.body.is_empty());
-        assert_eq!(
-            handle(RequestHead::get("/x"), &cache, None, 1_000).status,
-            404
-        );
+        assert_eq!(handle(RequestHead::get("/x"), &cache, 1_000).status, 404);
     }
 
     #[test]
+    #[mvl::partial]
     fn the_cache_reads_again_after_thirty_seconds() {
         let reads = Arc::new(Mutex::new(0u32));
         let counter = Arc::clone(&reads);
@@ -584,45 +567,5 @@ mod tests {
         // A clock that went backwards is not a young reading.
         cache.get(10);
         assert_eq!(*reads.lock().expect("lock"), 3);
-    }
-
-    #[test]
-    fn with_a_guard_the_token_is_required() {
-        let cache = cache_of(stats());
-        let guard = Guard::new("sekret".to_string());
-        let host = |mut r: RequestHead| {
-            r.headers
-                .push(("Host".to_string(), "127.0.0.1:7275".to_string()));
-            r
-        };
-        let none = handle(host(RequestHead::get("/")), &cache, Some(&guard), 1_000);
-        assert_eq!(none.status, 401);
-        assert!(none.header("x-content-type-options").is_some());
-        let wrong = handle(
-            host(RequestHead::get("/nope/")),
-            &cache,
-            Some(&guard),
-            1_000,
-        );
-        assert_eq!(wrong.status, 401);
-        let path = handle(
-            host(RequestHead::get("/sekret/")),
-            &cache,
-            Some(&guard),
-            1_000,
-        );
-        assert_eq!(path.status, 200);
-        let json = handle(
-            host(RequestHead::get("/sekret/stats.json")),
-            &cache,
-            Some(&guard),
-            1_000,
-        );
-        assert_eq!(json.status, 200);
-        let mut bearer = host(RequestHead::get("/"));
-        bearer
-            .headers
-            .push(("Authorization".to_string(), "Bearer sekret".to_string()));
-        assert_eq!(handle(bearer, &cache, Some(&guard), 1_000).status, 200);
     }
 }

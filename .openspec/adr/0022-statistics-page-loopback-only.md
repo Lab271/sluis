@@ -11,7 +11,7 @@ The first deployment of `sluis server` needs something visible at a public hostn
 - The page is read-only (GET and HEAD, no cookies, no state change), carries no package names, users or IPs, and sets CSP, `X-Content-Type-Options` and `Referrer-Policy` on every response. A banner says it is a placeholder until Okta.
 - `--web ADDR` accepts **loopback only**. sluis never binds 80 or 443 and has no ACME: Caddy terminates TLS on 443 and proxies to `127.0.0.1:7274`.
 - **Access is restricted to the administrator's IP in the security group** until Okta exists. This is the recommended option of the issue, and **it needs no exception to ADR-0007**: the page is not offered to anyone the network does not already admit.
-- `sluis dev --web` (default `127.0.0.1:7275`) is loopback too and answers only a request carrying the per-user token (as `Authorization`, or as the first path segment), so other local processes and web pages cannot read it. It needs no exception either.
+- `sluis dev --web` (default `127.0.0.1:7275`) is loopback too and needs no token (amended by #249: the developer's machine is already restrained, and the page is read-only aggregates). The accepted residual risk is that a local process or a browser page can read those aggregate numbers. It needs no exception to ADR-0007 either.
 - A figure a mode cannot know is left out of that page, never shown as zero.
 
 ## Consequences

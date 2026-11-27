@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.27.1] - 2026-11-27
+
+### Fixed
+- `sluis dev --web` serves the statistics page without the per-user token (loopback only, read-only aggregates); ADR-0022 records the accepted residual risk.
+
 ## [0.27.0] - 2026-11-27
 
 ### Added
