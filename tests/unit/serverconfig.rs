@@ -20,6 +20,7 @@ fn no_file_means_the_defaults_and_keys_override_them() {
             verify_rate_bytes_per_sec: 1000,
             log_retention_days: 7,
             log_store: None,
+            blob_store: None,
             metadata_ttl_secs: 0,
             osv_refresh_secs: 0,
             tls: None,
@@ -93,5 +94,17 @@ fn a_bad_file_is_an_error_naming_the_line() {
             unreachable!("{text:?} should be refused");
         };
         assert!(message.contains(line), "{text:?}: {message}");
+    }
+}
+
+#[test]
+fn a_blob_store_is_an_s3_location_and_nothing_else() {
+    assert_eq!(
+        ServerConfig::parse("blob-store = \"s3://sluis/blobs?region=eu-central-1\"\n")
+            .map(|c| c.blob_store),
+        Ok(Some("s3://sluis/blobs?region=eu-central-1".to_string()))
+    );
+    for text in ["blob-store = \"/var/blobs\"\n", "blob-store = 3\n"] {
+        assert!(ServerConfig::parse(text).is_err(), "{text}");
     }
 }

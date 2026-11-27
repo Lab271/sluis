@@ -198,5 +198,5 @@ fn admin_book() -> Result<
 > {
     let config = load_config(None)?;
     let decisions = open_log("decisions", sluis_core::logs::SyncPolicy::Every, &config)?;
-    open_book(true, decisions)
+    open_book(true, decisions, config.blob_store.as_deref())
 }

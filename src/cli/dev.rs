@@ -235,6 +235,7 @@ fn start(options: &Options) -> Result<(), String> {
             layer2,
             None,
             &logs,
+            None,
         )?;
         spawn_web(
             web,

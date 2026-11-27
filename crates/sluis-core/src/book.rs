@@ -198,16 +198,17 @@ impl Book {
         self.key.public_hex()
     }
 
-    /// The blob file of `digest`.
-    #[mvl::total]
-    pub fn blob_path(&self, digest: &Sha256) -> PathBuf {
-        self.mirror.blob_path(digest)
+    /// The bytes of the blob `digest`, or `None` if it isn't stored.
+    #[mvl::partial]
+    #[mvl::effect(Fs)]
+    pub fn blob(&self, digest: &Sha256) -> io::Result<Option<Vec<u8>>> {
+        self.mirror.blob(digest)
     }
 
     /// The sidecar of the blob `digest`.
     #[mvl::total]
     pub fn sidecar_path(&self, digest: &Sha256) -> PathBuf {
-        let blob = self.mirror.blob_path(digest);
+        let blob = self.mirror.sidecar_base(digest);
         PathBuf::from(format!("{}.cdx.json", blob.display()))
     }
 

@@ -11,7 +11,6 @@
 use crate::book::{Book, Draft};
 use crate::hash::Sha256;
 use crate::record::State;
-use std::fs::File;
 use std::io::{self, Read};
 use std::time::{Duration, Instant};
 
@@ -73,11 +72,10 @@ pub fn run(book: &Book, rate_bytes_per_sec: u64) -> io::Result<Report> {
         if book.record(&id).map(|r| r.state) != Some(State::Released) {
             continue;
         }
-        let path = book.blob_path(&expected);
-        let reason = match File::open(&path) {
-            Ok(file) => {
+        let reason = match book.blob(&expected)? {
+            Some(bytes) => {
                 let throttled = Throttled {
-                    inner: file,
+                    inner: std::io::Cursor::new(bytes),
                     rate: rate_bytes_per_sec.max(1),
                     started: Instant::now(),
                     read: 0,
@@ -93,10 +91,7 @@ pub fn run(book: &Book, rate_bytes_per_sec: u64) -> io::Result<Report> {
                     )
                 })
             }
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                Some("re-verification: the stored bytes are missing".to_string())
-            }
-            Err(e) => return Err(e),
+            None => Some("re-verification: the stored bytes are missing".to_string()),
         };
         report.checked = report.checked.saturating_add(1);
         let Some(reason) = reason else { continue };
