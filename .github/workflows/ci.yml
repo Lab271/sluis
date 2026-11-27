@@ -16,6 +16,8 @@ on:
       - "deny.toml"
       - "sluis-policy.toml"
       - "supply-chain/**"
+      - "deploy/**"
+      - "tools/mtls-fixtures.sh"
       - ".github/workflows/ci.yml"
   pull_request:
     paths: *rust_paths
@@ -86,6 +88,22 @@ jobs:
       - run: target/release/sluis audit --server http://127.0.0.1:7272 Cargo.lock
       - if: always()
         run: cat server.log proxy.log
+
+  # The local stack (#243, docs/local-stack.md): build the image, start sluis
+  # and Caddy, check the page and the mTLS refusals. Everything in the image
+  # build is fetched by cargo, so like the other jobs it waits for the audit.
+  local-stack:
+    needs: audit
+    name: local stack (make up, smoke check)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: make up CONTAINER_ENGINE=podman COMPOSE="podman compose"
+      - run: make stack-smoke CONTAINER_ENGINE=podman
+      - if: always()
+        run: podman logs podman_sluis_1 || podman ps -a
 
   lint:
     needs: audit

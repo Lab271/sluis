@@ -1,0 +1,15 @@
+# Caddy in front of the statistics page (docs/web.md). sluis binds its page to
+# loopback only (ADR-0022), so Caddy shares sluis's network namespace
+# (compose.yaml) and reaches it at 127.0.0.1. 8081 redirects to 8443; the
+# local CA is Caddy's own (`make trust` adds it to the macOS keychain).
+{
+	http_port 8081
+	https_port 8443
+	local_certs
+	skip_install_trust
+}
+
+sluis.local {
+	tls internal
+	reverse_proxy 127.0.0.1:7274
+}

@@ -1,0 +1,46 @@
+# The sluis server image (#243): one static musl binary on `FROM scratch`.
+# Build from the repository root, with the commit's time so the result is the
+# same each time (`make image` does both):
+#
+#   podman build --source-date-epoch "$SOURCE_DATE_EPOCH" \
+#     -f deploy/podman/Containerfile -t sluis:local .
+#
+# `rust:alpine` is musl-native, so the binary links statically with no cross
+# toolchain. Both base images are pinned by digest (the tag is for reading);
+# bump them together on purpose, never by a floating tag.
+FROM docker.io/library/rust:alpine@sha256:18b6dc7bc111bde4e2fccf6c4ec95cc4a3486b41e4b090e9b0202eba9540023e AS build
+
+# git: the mvl-rust dependency is a git dependency (#25). musl-dev and gcc: ring.
+RUN apk add --no-cache git musl-dev gcc
+# cargo-auditable embeds the dependency list in the binary, for `rust-audit-info`
+# and scanners that read it.
+RUN cargo install --locked cargo-auditable@0.7.0
+
+ARG SOURCE_DATE_EPOCH=0
+ENV SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH} \
+    CARGO_HOME=/cargo \
+    RUSTFLAGS="-C target-feature=+crt-static -C strip=symbols --remap-path-prefix=/src=/build --remap-path-prefix=/cargo=/cargo-home"
+WORKDIR /src
+COPY . .
+# An explicit --target keeps RUSTFLAGS off the host-side proc-macros (mvl-macros)
+# and build scripts, which cannot be statically linked.
+RUN target=$(rustc -vV | sed -n 's/^host: //p') \
+    && cargo auditable build --release --locked -p sluis --target "$target" \
+    && install -D "target/$target/release/sluis" /out/sluis
+
+# The writable places: HOME and the XDG variables below point into /state, so
+# a named volume mounted there starts owned by the unprivileged user.
+RUN mkdir -p /out/state
+
+FROM scratch
+COPY --from=build --chown=65532:65532 /out/sluis /sluis
+COPY --from=build --chown=65532:65532 /out/state /state
+USER 65532:65532
+ENV HOME=/state \
+    XDG_CONFIG_HOME=/config \
+    XDG_DATA_HOME=/state/data \
+    XDG_STATE_HOME=/state/state \
+    XDG_CACHE_HOME=/state/cache
+VOLUME /state
+EXPOSE 7272 7273
+ENTRYPOINT ["/sluis"]

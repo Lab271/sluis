@@ -6,7 +6,7 @@
 
 .DEFAULT_GOAL := help
 
-.PHONY: help build serve check test test-unit test-integration test-split test-slow lint fmt version stop clean deny vet mvl-check tools mcdc-obligations check-mcdc-fresh test-mcdc e2e-container coverage popular-names check-docs check-state-model
+.PHONY: help build serve check test test-unit test-integration test-split test-slow lint fmt version stop clean deny vet mvl-check tools mcdc-obligations check-mcdc-fresh test-mcdc e2e-container coverage popular-names check-docs check-state-model image up down trust untrust stack-smoke stack-reset sbom
 
 # mvl-rust tools are not on crates.io: installed from the commit Cargo.toml pins.
 MVL_RUST_REV := $(shell sed -n 's/.*mvl-rust", rev = "\([0-9a-f]*\)".*/\1/p' Cargo.toml)
@@ -115,6 +115,46 @@ deny: ## cargo-deny checks
 	cargo deny check
 vet: ## cargo-vet audits
 	cargo vet --locked
+
+##@ Local stack
+
+# sluis server and Caddy on a laptop (deploy/podman, README). COMPOSE is podman
+# compose if there is one, else docker compose; set it to force one. The image
+# is built with the commit's time (SOURCE_DATE_EPOCH) so it is the same each
+# time; that is why `up` builds through `image`, not through compose.
+COMPOSE ?= $(shell podman compose version >/dev/null 2>&1 && echo podman compose || echo docker compose)
+CONTAINER_ENGINE ?= $(firstword $(COMPOSE))
+SOURCE_DATE_EPOCH ?= $(shell git log -1 --format=%ct)
+STACK = cd deploy/podman && SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) $(COMPOSE)
+CADDY_ROOT = deploy/podman/state/caddy-root.crt
+
+image: ## Build the server image
+	$(CONTAINER_ENGINE) build --source-date-epoch $(SOURCE_DATE_EPOCH) \
+		-f deploy/podman/Containerfile -t sluis:local .
+up: image ## Start the local stack
+	deploy/podman/prepare.sh
+	$(STACK) up -d --no-build
+	@echo "stats page: https://sluis.local:8443 (after make trust); data plane: https://localhost:7272 (mTLS)"
+down: ## Stop the stack, keep volumes
+	$(STACK) down
+stack-reset: ## Stop the stack, delete its state
+	$(STACK) down --volumes
+	rm -rf deploy/podman/state
+trust: ## Trust Caddy's local CA (sudo)
+	@mkdir -p deploy/podman/state
+	@$(STACK) exec -T caddy cat /data/caddy/pki/authorities/local/root.crt > $(CADDY_ROOT) \
+		|| { echo "no Caddy root yet: run make up first"; exit 1; }
+	sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain $(CADDY_ROOT)
+	grep -q 'sluis\.local' /etc/hosts || echo '127.0.0.1 sluis.local' | sudo tee -a /etc/hosts >/dev/null
+untrust: ## Remove Caddy's CA and hosts entry
+	-sudo security remove-trusted-cert -d $(CADDY_ROOT)
+	sudo sed -i '' '/sluis\.local/d' /etc/hosts
+# Needs the stack up. Checks the page through Caddy's CA and the mTLS refusal
+# and acceptance on the data plane; it does not touch the keychain.
+stack-smoke: ## Check the running local stack
+	deploy/podman/smoke.sh
+sbom: ## SBOM of the server image (syft)
+	syft sluis:local -o cyclonedx-json=deploy/podman/state/sluis.cdx.json
 
 ##@ Support
 

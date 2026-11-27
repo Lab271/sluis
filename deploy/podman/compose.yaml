@@ -1,0 +1,49 @@
+# The local stack (#243): sluis server and Caddy, as FRANK's `make up`.
+# Run it through the Makefile (`make up`, `make down`), which builds the image,
+# makes the mTLS files and picks podman or docker.
+#
+# Caddy has no network of its own: it joins sluis's, because the statistics
+# page listens on 127.0.0.1 only (ADR-0022). That is also why every published
+# port is on the sluis service.
+services:
+  sluis:
+    image: sluis:local
+    build:
+      context: ../..
+      dockerfile: deploy/podman/Containerfile
+      args:
+        SOURCE_DATE_EPOCH: ${SOURCE_DATE_EPOCH:-0}
+    command:
+      - server
+      - --listen
+      - 0.0.0.0:7272
+      - --control
+      - 0.0.0.0:7273
+      - --web
+      - 127.0.0.1:7274
+    volumes:
+      # Keys, mirror, store and logs: survive `make down`.
+      - sluis-state:/state
+      # server.toml, the policy and the certificates, read-only.
+      - ./state/config/sluis:/config/sluis:ro
+    ports:
+      # mTLS data plane and control plane (sluis proxy --server https://localhost:7272).
+      - "127.0.0.1:7272:7272"
+      - "127.0.0.1:7273:7273"
+      # Caddy's: HTTPS and the redirect.
+      - "127.0.0.1:8443:8443"
+      - "127.0.0.1:8081:8081"
+
+  caddy:
+    image: docker.io/library/caddy:2-alpine@sha256:9ee998103a2bc0d4392bbe9738b4069da1562d6920b3cd8088cfd098a8270120
+    network_mode: "service:sluis"
+    depends_on:
+      - sluis
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # The local CA lives here; keeping it means `make trust` is once.
+      - caddy-data:/data
+
+volumes:
+  sluis-state:
+  caddy-data:
