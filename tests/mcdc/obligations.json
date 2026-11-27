@@ -5752,11 +5752,31 @@
   {
     "id": "objstore_open_4a36cdfb",
     "file": "crates/sluis-core/src/objstore.rs",
-    "line": 38,
+    "line": 39,
     "decision": "!config.endpoint.starts_with(\"https://\")",
     "conditions": 1,
     "vectors_required": 2,
     "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "objstore_refuse_plaintext_1d6926be",
+    "file": "crates/sluis-core/src/objstore.rs",
+    "line": 54,
+    "decision": "match authority.strip_prefix('[') {\n        Some(v6) => v6.split(']').next().unwrap_or_default(),\n        None => authority.split(':').next().unwrap_or_default(),\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "objstore_refuse_plaintext_554c979b",
+    "file": "crates/sluis-core/src/objstore.rs",
+    "line": 58,
+    "decision": "match matches!(host, \"localhost\" | \"127.0.0.1\" | \"::1\") {\n        true => Ok(()),\n        false => Err(io::Error::other(format!(\n            \"{endpoint} is plain http: use https, or a loopback address\"\n        ))),\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
     "wildcard_risk": false
   },
   {

@@ -340,3 +340,21 @@ fn probe_lists_writes_and_cleans_up() {
         "the marker was left behind"
     );
 }
+
+#[test]
+fn plain_http_is_for_loopback_only() {
+    for (endpoint, allowed) in [
+        ("http://127.0.0.1:3900", true),
+        ("http://localhost:3900", true),
+        ("http://[::1]:3900", true),
+        ("https://s3.example.com", true),
+        ("http://garage.internal:3900", false),
+        ("http://10.0.0.5:3900", false),
+    ] {
+        assert_eq!(
+            sluis_core::objstore::refuse_plaintext(endpoint).is_ok(),
+            allowed,
+            "{endpoint}"
+        );
+    }
+}

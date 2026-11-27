@@ -35,11 +35,32 @@ pub fn open(location: &str) -> io::Result<Store> {
         return Store::at(location);
     }
     let config = S3Config::from_uri(location, Credentials::from_chain()?)?;
+    refuse_plaintext(&config.endpoint)?;
     if !config.endpoint.starts_with("https://") {
         return Store::at(location);
     }
     let tls = TlsClient::with_mozilla_roots().map_err(io::Error::other)?;
     S3Store::with_transport(config, Arc::new(Https { tls })).map(Store::S3)
+}
+
+/// A plain `http://` endpoint carries the artifacts and the signed requests
+/// in the clear: only on this machine is that acceptable.
+#[mvl::total]
+pub fn refuse_plaintext(endpoint: &str) -> io::Result<()> {
+    let Some(rest) = endpoint.strip_prefix("http://") else {
+        return Ok(());
+    };
+    let authority = rest.split('/').next().unwrap_or_default();
+    let host = match authority.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().unwrap_or_default(),
+        None => authority.split(':').next().unwrap_or_default(),
+    };
+    match matches!(host, "localhost" | "127.0.0.1" | "::1") {
+        true => Ok(()),
+        false => Err(io::Error::other(format!(
+            "{endpoint} is plain http: use https, or a loopback address"
+        ))),
+    }
 }
 
 /// Reach the store at `location` as the server would: list it, write a
