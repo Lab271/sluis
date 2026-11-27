@@ -883,15 +883,15 @@ impl Upstream {
             .flatten()
             .filter(|e| self.may_stand_in(e, registry, origin));
         let public = origin_key(&origin.url()) == origin_key(&self.origin(registry).url());
-        if let (None, true) = (&kept, public)
-            && self.recently_not_found(&key)
-        {
-            return Refusal::not_found(format!(
-                "sluis upstream: the {} registry has no {path} (it said so less than {} s ago)\n",
-                registry.name(),
-                NOT_FOUND_TTL.as_secs()
-            ))
-            .into_response_for(Some(registry));
+        if let (None, true) = (&kept, public) {
+            if self.recently_not_found(&key) {
+                return Refusal::not_found(format!(
+                    "sluis upstream: the {} registry has no {path} (it said so less than {} s ago)\n",
+                    registry.name(),
+                    NOT_FOUND_TTL.as_secs()
+                ))
+                .into_response_for(Some(registry));
+            }
         }
         let mut headers = registry_headers(request);
         let conditional = request.header("if-none-match").is_some()
@@ -899,11 +899,13 @@ impl Upstream {
         if let (Some(entry), true) = (&kept, self.is_current(&key)) {
             return self.answer_current(entry.clone(), request);
         }
-        if !conditional && let Some(entry) = &kept {
-            if let Some(etag) = &entry.etag {
-                headers.push(("if-none-match".to_string(), etag.clone()));
-            } else if let Some(modified) = &entry.last_modified {
-                headers.push(("if-modified-since".to_string(), modified.clone()));
+        if !conditional {
+            if let Some(entry) = &kept {
+                if let Some(etag) = &entry.etag {
+                    headers.push(("if-none-match".to_string(), etag.clone()));
+                } else if let Some(modified) = &entry.last_modified {
+                    headers.push(("if-modified-since".to_string(), modified.clone()));
+                }
             }
         }
         // Metadata is asked for compressed: npm's full packument is 7.8 times

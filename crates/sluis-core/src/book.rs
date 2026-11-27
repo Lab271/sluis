@@ -253,9 +253,10 @@ impl Book {
                         .file_name()
                         .map(|n| n.to_string_lossy().into_owned())
                         .and_then(|n| n.strip_suffix(".cdx.json").map(str::to_string))
-                        && let Ok(mut blobs) = self.untrusted_blobs.lock()
                     {
-                        blobs.insert(hex);
+                        if let Ok(mut blobs) = self.untrusted_blobs.lock() {
+                            blobs.insert(hex);
+                        }
                     }
                     incidents.push(Incident { path, what });
                 }
@@ -698,10 +699,10 @@ impl Book {
             .lock()
             .ok()
             .and_then(|e| e.get(id).map(|entry| entry.path.clone()));
-        if let Some(old) = old_path
-            && old != path
-        {
-            remove_if_present(&old)?;
+        if let Some(old) = old_path {
+            if old != path {
+                remove_if_present(&old)?;
+            }
         }
         if let Ok(mut entries) = self.entries.lock() {
             entries.insert(

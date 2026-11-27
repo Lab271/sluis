@@ -110,10 +110,10 @@ pub fn dockerfile(text: &str) -> Vec<(usize, String)> {
         let Some(image) = rest.first().map(|s| s.to_string()) else {
             continue;
         };
-        if let (Some(as_), Some(stage)) = (rest.get(1), rest.get(2))
-            && as_.eq_ignore_ascii_case("AS")
-        {
-            stages.push(stage.to_ascii_lowercase());
+        if let (Some(as_), Some(stage)) = (rest.get(1), rest.get(2)) {
+            if as_.eq_ignore_ascii_case("AS") {
+                stages.push(stage.to_ascii_lowercase());
+            }
         }
         let known = [
             image.eq_ignore_ascii_case("scratch"),

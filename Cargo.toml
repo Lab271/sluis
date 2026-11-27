@@ -42,6 +42,9 @@ panic = "deny"
 indexing_slicing = "deny"
 arithmetic_side_effects = "deny"
 let_underscore_must_use = "deny"
+# Nested `if`s stay nested: cargo-mvl-mcdc instruments each `if`, not a
+# let-chain, whose conditions it cannot see (ADR-0011).
+collapsible_if = "allow"
 
 # The root package: the sluis binary (ADR-0006). It also hosts tests/unit.rs
 # and tests/integration.rs.

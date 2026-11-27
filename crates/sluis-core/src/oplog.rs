@@ -109,10 +109,10 @@ pub fn scoped<T>(id: &str, serve: impl FnOnce() -> T) -> T {
         held.push((me, id.to_string()));
     }
     let out = serve();
-    if let Ok(mut held) = CURRENT.lock()
-        && let Some(at) = held.iter().rposition(|(thread, _)| *thread == me)
-    {
-        held.remove(at);
+    if let Ok(mut held) = CURRENT.lock() {
+        if let Some(at) = held.iter().rposition(|(thread, _)| *thread == me) {
+            held.remove(at);
+        }
     }
     out
 }

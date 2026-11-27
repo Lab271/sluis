@@ -229,12 +229,12 @@ fn npm_alternative(alternative: &str) -> Option<Vec<Bound>> {
     if !pending.is_empty() {
         return None;
     }
-    if let [from, dash, to] = tokens.as_slice()
-        && dash == "-"
-    {
-        let mut bounds = lower(Registry::Npm, Op::Ge, from)?;
-        bounds.extend(lower(Registry::Npm, Op::Le, to)?);
-        return Some(bounds);
+    if let [from, dash, to] = tokens.as_slice() {
+        if dash == "-" {
+            let mut bounds = lower(Registry::Npm, Op::Ge, from)?;
+            bounds.extend(lower(Registry::Npm, Op::Le, to)?);
+            return Some(bounds);
+        }
     }
     let mut all = Vec::new();
     for token in &tokens {

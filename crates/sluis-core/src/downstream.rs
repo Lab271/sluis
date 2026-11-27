@@ -186,10 +186,10 @@ impl Downstream {
         if audit.contains(&false) {
             return self.handle(request.head);
         }
-        if let Some(guard) = &self.guard
-            && let Err(refusal) = guard.check(&request.head, Some(Registry::Npm))
-        {
-            return refusal;
+        if let Some(guard) = &self.guard {
+            if let Err(refusal) = guard.check(&request.head, Some(Registry::Npm)) {
+                return refusal;
+            }
         }
         harden_data_plane(self.npm_audit(&request))
     }
@@ -549,10 +549,10 @@ impl Downstream {
             store_error = self.keep_offline_copy(path, &metadata.body);
             Some(metadata.body)
         });
-        if let (Some(store), Some(native)) = (&self.store, &expected)
-            && let Ok(Some(bytes)) = store.get(native)
-        {
-            return artifact_response(bytes, "hit");
+        if let (Some(store), Some(native)) = (&self.store, &expected) {
+            if let Ok(Some(bytes)) = store.get(native) {
+                return artifact_response(bytes, "hit");
+            }
         }
         // Not cached: taken only while the server's snapshots are current.
         if let Some(age) = self.follower.as_ref().and_then(|f| f.stale()) {

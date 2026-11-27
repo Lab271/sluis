@@ -184,13 +184,13 @@ fn take_pre(tail: &mut &str) -> Option<(u8, u64)> {
 /// implicit `-1`), consumed from it.
 #[mvl::total]
 fn take_post(tail: &mut &str) -> Option<Option<u64>> {
-    if let Some(implicit) = tail.strip_prefix('-')
-        && implicit.starts_with(|c: char| c.is_ascii_digit())
-    {
-        let mut after = implicit;
-        let number = take_digits(&mut after);
-        *tail = after;
-        return Some(number);
+    if let Some(implicit) = tail.strip_prefix('-') {
+        if implicit.starts_with(|c: char| c.is_ascii_digit()) {
+            let mut after = implicit;
+            let number = take_digits(&mut after);
+            *tail = after;
+            return Some(number);
+        }
     }
     take_number(tail, &["post", "rev", "r"])
 }

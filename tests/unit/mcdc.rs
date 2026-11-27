@@ -9,6 +9,7 @@ use sluis_core::hash::{HashError, Sha256, Sha512};
 use sluis_core::http::Limits;
 use sluis_core::http::chunked::decode_chunked;
 use sluis_core::http::request::{HeadError, parse_request_head, read_request_head};
+use sluis_core::http::tls::subject_common_name;
 use sluis_core::json::{self, JsonError, Value};
 use sluis_core::protocol::LayerAddr;
 use sluis_core::setup::{Edit, revert_ini_key, set_ini_key};
@@ -589,4 +590,43 @@ fn mcdc__web_get_1ed69019__v2_an_old_reading_is_read_again() {
 )]
 fn mcdc__web_get_1ed69019__v3_a_clock_gone_backwards_is_read_again() {
     assert_eq!(reads_after(10), 2);
+}
+
+// == http_tls_der_element_7bcec6d5: count == 0 || count > 4 ===================
+// A DER long-form length takes `count` bytes: none (indefinite, not DER) or
+// more than four is refused before anything is read.
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__http_tls_der_element_7bcec6d5__v1_a_certificate_with_long_lengths_is_read() {
+    use rustls::pki_types::CertificateDer;
+    use rustls::pki_types::pem::PemObject;
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mtls/client.pem");
+    let der = ok(CertificateDer::from_pem_file(path));
+    assert_eq!(subject_common_name(der.as_ref()).as_deref(), Some("client"));
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__http_tls_der_element_7bcec6d5__v2_a_length_of_no_bytes_is_refused() {
+    assert_eq!(subject_common_name(&[0x30, 0x80, 0x30, 0x00]), None);
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__http_tls_der_element_7bcec6d5__v3_a_length_of_five_bytes_is_refused() {
+    assert_eq!(
+        subject_common_name(&[0x30, 0x85, 0, 0, 0, 0, 2, 0x30, 0x00]),
+        None
+    );
 }

@@ -799,10 +799,10 @@ impl Gate {
             return;
         }
         let path = format!("/go/{}/@v/{}.info", go::escape(&id.1), go::escape(&id.2));
-        if let Ok(info) = self.fetch(&path, &self.internal_headers(&path))
-            && info.status == 200
-        {
-            self.go_note(&id.1, &id.2, Self::go_published(&info));
+        if let Ok(info) = self.fetch(&path, &self.internal_headers(&path)) {
+            if info.status == 200 {
+                self.go_note(&id.1, &id.2, Self::go_published(&info));
+            }
         }
     }
 

@@ -232,16 +232,16 @@ impl Index {
             bytes.extend_from_slice(&key.to_be_bytes());
             bytes.extend_from_slice(&at.to_be_bytes());
         }
-        if let Some(parent) = file.parent()
-            && std::fs::create_dir_all(parent).is_err()
-        {
-            return;
+        if let Some(parent) = file.parent() {
+            if std::fs::create_dir_all(parent).is_err() {
+                return;
+            }
         }
         // A failed write only costs a longer backfill after a restart.
         let opened = OpenOptions::new().create(true).append(true).open(file);
-        if let Ok(mut opened) = opened
-            && opened.write_all(&bytes).is_err()
-        {}
+        if let Ok(mut opened) = opened {
+            if opened.write_all(&bytes).is_err() {}
+        }
     }
 }
 
