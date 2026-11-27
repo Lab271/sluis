@@ -67,3 +67,7 @@ A record is per **artifact**, not per version. cargo and npm have one artifact p
 ## Amendment: bucket layout on S3 (2026-11-27, #242)
 
 Choice 1 stands (state is a sidecar field), but on S3 the blobs sit in two buckets, quarantine and released; "released" also means "in the released bucket". See ADR-0021.
+
+## Amendment: a derived query index (2026-11-27, #213)
+
+"No database" means no database as the *source of truth*. The server may keep a db-core row table as an index rebuilt from the sidecars and logs, which the gate never decides from. See ADR-0019.

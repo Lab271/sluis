@@ -20,6 +20,7 @@
 | [0016](0016-go-publish-time-from-the-index.md) | Go: the publish time comes from index.golang.org (not `.info`, which an author can backdate), which layer 1 follows | Accepted |
 | [0017](0017-go-internal-modules-and-no-typosquat-list.md) | Go: an internal module never reaches the public proxy or checksum database; no typosquat list | Accepted |
 | [0018](0018-structured-operational-logging.md) | Operational lines are logfmt with time, level, layer, event and a request id that layer 3 mints and passes down in `Sluis-Request-Id`; the JSON-lines logs carry it too | Accepted |
+| [0019](0019-derived-query-index.md) | A derived query index in a db-core row table on the server, rebuildable from the signed records and logs, never the truth; amends 0012 | Proposed |
 | [0020](0020-x509-in-tree.md) | X.509 certificates, CSRs and CRLs encoded in-tree for one key type (P-256) and three profiles; ring signs and verifies; the CSR gives only its key; outputs checked by webpki and openssl | Accepted |
 | [0021](0021-bucket-layout.md) | Bucket layout: a quarantine bucket and a released bucket, ecosystem as prefix; release copies, verifies and deletes; amends 0012 | Accepted |
 | [0022](0022-statistics-page-loopback-only.md) | The statistics page listens on loopback only, behind Caddy and an IP restriction; the dev page needs the per-user token; no exception to ADR-0007 | Accepted |
