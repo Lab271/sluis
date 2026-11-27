@@ -14380,10 +14380,10 @@
     "wildcard_risk": false
   },
   {
-    "id": "cli_server_check_47a3f8be",
+    "id": "cli_server_check_482bd83c",
     "file": "src/cli/server.rs",
-    "line": 217,
-    "decision": "[policy_ok, config_ok, tls_ok].contains(&false)",
+    "line": 218,
+    "decision": "[policy_ok, config_ok, tls_ok, storage_ok].contains(&false)",
     "conditions": 1,
     "vectors_required": 2,
     "compiler_void": false,
@@ -14392,8 +14392,18 @@
   {
     "id": "cli_server_check_tls_936022e4",
     "file": "src/cli/server.rs",
-    "line": 235,
+    "line": 236,
     "decision": "match TlsServer::load(files.clone()) {\n        Ok(_) => {\n            println!(\n                \"tls: ok, client certificates from {}, revoked per {}\",\n                files.client_ca.display(),\n                files.client_crl.display()\n            );\n            true\n        }\n        Err(e) => {\n            say_error(&format!(\"tls: {e}\"));\n            false\n        }\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_server_check_storage_8ee3f2d8",
+    "file": "src/cli/server.rs",
+    "line": 268,
+    "decision": "match sluis_core::objstore::probe(&location) {\n            Ok(()) => println!(\"{name}: ok, reached {location}, listed, wrote and deleted\"),\n            Err(e) => {\n                say_error(&format!(\"{name}: cannot use {location}: {e}\"));\n                all_ok = false;\n            }\n        }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
@@ -14402,7 +14412,7 @@
   {
     "id": "cli_server_check_file_5f7670c2",
     "file": "src/cli/server.rs",
-    "line": 262,
+    "line": 290,
     "decision": "match std::fs::read_to_string(path) {\n        Ok(text) => match parse(&text) {\n            Ok(summary) => {\n                println!(\"{shown}: {summary}\");\n                true\n            }\n            Err(e) => {\n                say_error(&format!(\"{shown}:{e}\"));\n                false\n            }\n        },\n        Err(e) if ![e.kind() == std::io::ErrorKind::NotFound, !named].contains(&false) => {\n            println!(\"{shown}: absent: the defaults apply\");\n            true\n        }\n        Err(e) => {\n            say_error(&format!(\"{shown}: cannot read: {e}\"));\n            false\n        }\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -14412,7 +14422,7 @@
   {
     "id": "cli_server_check_file_4854ff18",
     "file": "src/cli/server.rs",
-    "line": 273,
+    "line": 301,
     "decision": "![e.kind() == std::io::ErrorKind::NotFound, !named].contains(&false)",
     "conditions": 1,
     "vectors_required": 2,
@@ -14422,7 +14432,7 @@
   {
     "id": "cli_server_check_file_0c489f51",
     "file": "src/cli/server.rs",
-    "line": 263,
+    "line": 291,
     "decision": "match parse(&text) {\n            Ok(summary) => {\n                println!(\"{shown}: {summary}\");\n                true\n            }\n            Err(e) => {\n                say_error(&format!(\"{shown}:{e}\"));\n                false\n            }\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -14432,7 +14442,7 @@
   {
     "id": "cli_server_say_error_5cdb1db8",
     "file": "src/cli/server.rs",
-    "line": 288,
+    "line": 316,
     "decision": "match writeln!(std::io::stderr(), \"{line}\") {\n        Ok(()) | Err(_) => {}\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -14442,7 +14452,7 @@
   {
     "id": "cli_server_reload_5e59737d",
     "file": "src/cli/server.rs",
-    "line": 308,
+    "line": 336,
     "decision": "match pair {\n            [flag, value] if flag == \"--control\" => match parse_control(value) {\n                Ok(parsed) => control = parsed,\n                Err(e) => return fail(&mut stderr, \"sluis server reload\", &e, 2),\n            },\n            [flag, value] if flag == \"--server-ca\" => files[0] = Some(value.into()),\n            [flag, value] if flag == \"--client-cert\" => files[1] = Some(value.into()),\n            [flag, value] if flag == \"--client-key\" => files[2] = Some(value.into()),\n            _ => return fail(&mut stderr, \"sluis server reload\", usage, 2),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -14452,7 +14462,7 @@
   {
     "id": "cli_server_reload_90bb9ed0",
     "file": "src/cli/server.rs",
-    "line": 309,
+    "line": 337,
     "decision": "flag == \"--control\"",
     "conditions": 1,
     "vectors_required": 2,
@@ -14462,7 +14472,7 @@
   {
     "id": "cli_server_reload_ce927267",
     "file": "src/cli/server.rs",
-    "line": 313,
+    "line": 341,
     "decision": "flag == \"--server-ca\"",
     "conditions": 1,
     "vectors_required": 2,
@@ -14472,7 +14482,7 @@
   {
     "id": "cli_server_reload_aa86bf11",
     "file": "src/cli/server.rs",
-    "line": 314,
+    "line": 342,
     "decision": "flag == \"--client-cert\"",
     "conditions": 1,
     "vectors_required": 2,
@@ -14482,7 +14492,7 @@
   {
     "id": "cli_server_reload_6dda269b",
     "file": "src/cli/server.rs",
-    "line": 315,
+    "line": 343,
     "decision": "flag == \"--client-key\"",
     "conditions": 1,
     "vectors_required": 2,
@@ -14492,7 +14502,7 @@
   {
     "id": "cli_server_reload_dc951ebf",
     "file": "src/cli/server.rs",
-    "line": 309,
+    "line": 337,
     "decision": "match parse_control(value) {\n                Ok(parsed) => control = parsed,\n                Err(e) => return fail(&mut stderr, \"sluis server reload\", &e, 2),\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -14502,7 +14512,7 @@
   {
     "id": "cli_server_reload_ed273876",
     "file": "src/cli/server.rs",
-    "line": 321,
+    "line": 349,
     "decision": "over_tls",
     "conditions": 1,
     "vectors_required": 2,
@@ -14512,7 +14522,7 @@
   {
     "id": "cli_server_reload_56782960",
     "file": "src/cli/server.rs",
-    "line": 325,
+    "line": 353,
     "decision": "match tls {\n            Ok(tls) => (None, Some(tls)),\n            Err(e) => return fail(&mut stderr, \"sluis server reload\", &e, 1),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -14522,7 +14532,7 @@
   {
     "id": "cli_server_reload_6fc20da9",
     "file": "src/cli/server.rs",
-    "line": 330,
+    "line": 358,
     "decision": "match open_token() {\n            Ok(token) => (Some(token), None),\n            Err(e) => return fail(&mut stderr, \"sluis server reload\", &e, 1),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -14532,7 +14542,7 @@
   {
     "id": "cli_server_reload_13db5008",
     "file": "src/cli/server.rs",
-    "line": 342,
+    "line": 370,
     "decision": "match sluis_core::http::client::post_via(\n        tls.as_ref(),\n        &host,\n        port,\n        sluis_core::control::RELOAD_PATH,\n        &headers,\n        b\"\",\n        &Limits::standard(),\n    ) {\n        Ok(response) => response,\n        Err(e) => {\n            return fail(\n                &mut stderr,\n                \"sluis server reload\",\n                &format!(\n                    \"cannot reach the control plane on {host}:{port} (is sluis server running?): {e:?}\"\n                ),\n                1,\n            );\n        }\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -14542,7 +14552,7 @@
   {
     "id": "cli_server_reload_db3aba79",
     "file": "src/cli/server.rs",
-    "line": 372,
+    "line": 400,
     "decision": "response.status != 200",
     "conditions": 1,
     "vectors_required": 2,
@@ -14552,7 +14562,7 @@
   {
     "id": "cli_server_reload_6966e57f",
     "file": "src/cli/server.rs",
-    "line": 373,
+    "line": 401,
     "decision": "match field(\"error\") {\n            e if e.is_empty() => format!(\"the server answered {}\", response.status),\n            e => e,\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -14562,7 +14572,7 @@
   {
     "id": "cli_server_reload_b83fa10b",
     "file": "src/cli/server.rs",
-    "line": 374,
+    "line": 402,
     "decision": "e.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -14572,7 +14582,7 @@
   {
     "id": "cli_server_reload_736d927f",
     "file": "src/cli/server.rs",
-    "line": 379,
+    "line": 407,
     "decision": "match field(\"outcome\").as_str() {\n        \"loaded\" => print!(\"reloaded {}\\n{}\", field(\"from\"), field(\"diff\")),\n        // The gate also notices a changed file at its next request, so an\n        // edit can already be in force when the operator asks.\n        _ => println!(\"{} unchanged: what it says is in force\", field(\"from\")),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -14582,7 +14592,7 @@
   {
     "id": "cli_server_start_9db407de",
     "file": "src/cli/server.rs",
-    "line": 392,
+    "line": 420,
     "decision": "match &config.tls {\n        Some(files) => Some(std::sync::Arc::new(TlsServer::load(files.clone())?)),\n        None => None,\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -14592,7 +14602,7 @@
   {
     "id": "cli_server_start_78d3350a",
     "file": "src/cli/server.rs",
-    "line": 396,
+    "line": 424,
     "decision": "listen_tls.is_some()",
     "conditions": 1,
     "vectors_required": 2,
@@ -14602,7 +14612,7 @@
   {
     "id": "cli_server_start_543d512f",
     "file": "src/cli/server.rs",
-    "line": 411,
+    "line": 439,
     "decision": "match &options.sumdb_key {\n        Some(key) => upstream.with_sumdb_key(key)?,\n        None => upstream,\n    }",
     "conditions": 0,
     "vectors_required": 0,

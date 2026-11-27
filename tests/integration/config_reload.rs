@@ -292,3 +292,26 @@ fn the_server_reads_the_config_it_is_given() {
         "{banner}"
     );
 }
+
+#[test]
+fn check_reaches_the_blob_store_and_names_the_one_it_cannot() {
+    let xdg = XdgSandbox::new("check-storage");
+    let config = xdg.root.join("server.toml");
+    // Nothing listens on port 1: the bucket is unreachable.
+    ok(fs::write(
+        &config,
+        "blob-store = \"s3://sluis?endpoint=http://127.0.0.1:1&region=test\"\n",
+    ));
+    let out = ok(std::process::Command::new(env!("CARGO_BIN_EXE_sluis"))
+        .args(["server", "check", "--config", &config.to_string_lossy()])
+        .envs(xdg.env())
+        .env("AWS_ACCESS_KEY_ID", "AKTEST")
+        .env("AWS_SECRET_ACCESS_KEY", "secret")
+        .output());
+    assert_eq!(out.status.code(), Some(1), "{}{}", text(&out), stderr(&out));
+    assert!(
+        stderr(&out).contains("blob-store: cannot use s3://sluis"),
+        "{}",
+        stderr(&out)
+    );
+}

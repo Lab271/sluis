@@ -174,7 +174,7 @@ pub fn command(args: &[String]) -> i32 {
 /// absent default file is: the defaults apply), 1 when one isn't, 2 for bad
 /// arguments. Each parser stops at its first error, which is the one named.
 #[mvl::partial]
-#[mvl::effect(Console, Fs, Env)]
+#[mvl::effect(Console, Fs, Env, Net)]
 fn check(args: &[String]) -> i32 {
     let mut stderr = std::io::stderr();
     let usage = "usage: sluis server check [--policy FILE] [--config FILE]";
@@ -214,7 +214,8 @@ fn check(args: &[String]) -> i32 {
             .map_err(|e| e.strip_prefix("line ").unwrap_or(&e).to_string())
     });
     let tls_ok = !config_ok || check_tls(&config_file);
-    if [policy_ok, config_ok, tls_ok].contains(&false) {
+    let storage_ok = !config_ok || check_storage(&config_file);
+    if [policy_ok, config_ok, tls_ok, storage_ok].contains(&false) {
         1
     } else {
         0
@@ -246,6 +247,33 @@ fn check_tls(config_file: &std::path::Path) -> bool {
             false
         }
     }
+}
+
+/// For `check`: when `server.toml` names a `blob-store` (and a
+/// `released-blob-store`), open it as the server would and reach the bucket:
+/// list it, write a marker object and delete it again (#145).
+#[mvl::partial]
+#[mvl::effect(Console, Fs, Net)]
+fn check_storage(config_file: &std::path::Path) -> bool {
+    let Ok(config) = ServerConfig::load(config_file) else {
+        return true;
+    };
+    let places = [
+        ("blob-store", config.blob_store),
+        ("released-blob-store", config.released_blob_store),
+    ];
+    let mut all_ok = true;
+    for (name, location) in places {
+        let Some(location) = location else { continue };
+        match sluis_core::objstore::probe(&location) {
+            Ok(()) => println!("{name}: ok, reached {location}, listed, wrote and deleted"),
+            Err(e) => {
+                say_error(&format!("{name}: cannot use {location}: {e}"));
+                all_ok = false;
+            }
+        }
+    }
+    all_ok
 }
 
 /// Read and parse one file for `check`, printing the outcome: `FILE: ok …`

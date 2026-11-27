@@ -42,6 +42,18 @@ pub fn open(location: &str) -> io::Result<Store> {
     S3Store::with_transport(config, Arc::new(Https { tls })).map(Store::S3)
 }
 
+/// Reach the store at `location` as the server would: list it, write a
+/// marker object and delete it again (`sluis server check`).
+#[mvl::partial]
+#[mvl::effect(Fs, Net)]
+pub fn probe(location: &str) -> io::Result<()> {
+    use db_core::storage::ingest::TableStore;
+    let store = open(location)?;
+    store.list("")?;
+    store.put(".sluis-check", b"sluis server check")?;
+    store.delete(".sluis-check")
+}
+
 /// db-core's [`Transport`] over HTTPS: one connection per request.
 pub struct Https {
     tls: TlsClient,

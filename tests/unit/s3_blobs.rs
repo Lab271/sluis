@@ -328,3 +328,15 @@ fn a_release_from_a_tampered_quarantine_copy_is_refused() {
     assert!(b.released.objects().is_empty(), "the bad copy was kept");
     assert_eq!(book.record(&id()), None);
 }
+
+#[test]
+fn probe_lists_writes_and_cleans_up() {
+    let dir = TempDir::new("probe");
+    let location = dir.path().to_string_lossy().into_owned();
+    ok(sluis_core::objstore::probe(&location));
+    assert_eq!(
+        std::fs::read_dir(dir.path()).map(|d| d.count()).ok(),
+        Some(0),
+        "the marker was left behind"
+    );
+}
