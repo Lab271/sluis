@@ -2,8 +2,8 @@
 //! kept, raw, for as long as a build references it, so the second fetch costs
 //! the registry nothing and a package unpublished upstream still resolves.
 //!
-//! Bodies are blobs named by their SHA-256 under `store/sha256/<aa>/<hex>`,
-//! the same place the artifact record's sidecar will sit next to (ADR-0012).
+//! Bodies are blobs named by their SHA-256 (see `blobs`: on the filesystem
+//! `store/sha256/<aa>/<hex>`, where the record's sidecar sits next to it, ADR-0012).
 //! Each request path has a small pointer file naming the blob and the
 //! upstream validators (`ETag`, `Last-Modified`), under `mirror/` for
 //! artifacts and `metadata/` for index files and packuments. No request path
@@ -16,10 +16,11 @@
 //! decision (recall overrides retention: a recalled artifact is kept here and
 //! never served on).
 
-use crate::fsutil::{create_private_dir, remove_if_present, write_atomic};
+use crate::fsutil::{create_private_dir, write_atomic};
 use crate::hash::Sha256;
 use crate::json::{self, Value};
 use crate::registry::Registry;
+use db_core::storage::ingest::{Store, TableStore};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -61,6 +62,13 @@ pub struct Entry {
 #[derive(Debug, Clone)]
 pub struct Mirror {
     root: PathBuf,
+    blobs: Store,
+    /// Whether blob keys lead with the registry (`cargo/sha256/...`, ADR-0021):
+    /// in a bucket yes; on the local disk no, so existing stores stay valid.
+    by_registry: bool,
+    /// The released bucket (ADR-0021), when `blobs` is the quarantine one.
+    /// `None`: one store holds both, and release moves nothing.
+    released: Option<Store>,
 }
 
 impl Mirror {
@@ -68,13 +76,41 @@ impl Mirror {
     #[mvl::partial]
     #[mvl::effect(Fs)]
     pub fn open(root: PathBuf) -> io::Result<Mirror> {
+        Mirror::build(root.clone(), Store::local(root.join("store")), false)
+    }
+
+    /// Open a mirror at `root` whose blobs live in `blobs`.
+    #[mvl::partial]
+    #[mvl::effect(Fs)]
+    pub fn open_with(root: PathBuf, blobs: Store) -> io::Result<Mirror> {
+        Mirror::build(root, blobs, true)
+    }
+
+    #[mvl::partial]
+    #[mvl::effect(Fs)]
+    fn build(root: PathBuf, blobs: Store, by_registry: bool) -> io::Result<Mirror> {
         create_private_dir(&root.join("store").join("sha256"))?;
         for registry in Registry::ALL {
             for kind in [Kind::Artifact, Kind::Metadata] {
                 create_private_dir(&root.join(kind.dir()).join(registry.name()))?;
             }
         }
-        Ok(Mirror { root })
+        Ok(Mirror {
+            root,
+            blobs,
+            by_registry,
+            released: None,
+        })
+    }
+
+    /// The same mirror with a separate released store: `blobs` becomes the
+    /// quarantine (ADR-0021).
+    #[mvl::total]
+    pub fn with_released(self, released: Store) -> Mirror {
+        Mirror {
+            released: Some(released),
+            ..self
+        }
     }
 
     /// Where the mirror lives.
@@ -83,15 +119,45 @@ impl Mirror {
         &self.root
     }
 
-    /// The blob file for a digest.
+    /// The local layout of a blob: `sha256/<aa>/<hex>` under `store/`.
     #[mvl::total]
-    pub fn blob_path(&self, digest: &Sha256) -> PathBuf {
+    fn local_key(digest: &Sha256) -> String {
         let hex = digest.hex();
-        self.root
-            .join("store")
-            .join("sha256")
-            .join(hex.get(..2).unwrap_or("00"))
-            .join(hex)
+        format!("sha256/{}/{hex}", hex.get(..2).unwrap_or("00"))
+    }
+
+    /// The object key of a blob: `<registry>/sha256/<aa>/<hex>` in a bucket,
+    /// the local layout on disk.
+    #[mvl::total]
+    fn blob_key(&self, registry: Registry, digest: &Sha256) -> String {
+        match self.by_registry {
+            true => format!("{}/{}", registry.name(), Mirror::local_key(digest)),
+            false => Mirror::local_key(digest),
+        }
+    }
+
+    /// Where a record's sidecar sits: next to the blob file (ADR-0012). The
+    /// sidecars are on the local disk whatever the blobs' home.
+    #[mvl::total]
+    pub fn sidecar_base(&self, digest: &Sha256) -> PathBuf {
+        self.root.join("store").join(Mirror::local_key(digest))
+    }
+
+    /// The bytes of the blob `digest`, unchecked, or `None` if it isn't there.
+    #[mvl::partial]
+    #[mvl::effect(Fs)]
+    pub fn blob(&self, registry: Registry, digest: &Sha256) -> io::Result<Option<Vec<u8>>> {
+        let key = self.blob_key(registry, digest);
+        if let Some(bytes) = self
+            .released
+            .as_ref()
+            .map(|r| r.get(&key))
+            .transpose()?
+            .flatten()
+        {
+            return Ok(Some(bytes));
+        }
+        self.blobs.get(&key)
     }
 
     #[mvl::total]
@@ -116,14 +182,12 @@ impl Mirror {
         let Some(fields) = parse_pointer(&text) else {
             return Ok(None);
         };
-        let blob = self.blob_path(&fields.digest);
-        let body = match fs::read(&blob) {
-            Ok(b) => b,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(e),
+        let Some(body) = self.blob(registry, &fields.digest)? else {
+            return Ok(None);
         };
         if Sha256::of(&body) != fields.digest {
-            remove_if_present(&blob)?;
+            self.blobs
+                .delete(&self.blob_key(registry, &fields.digest))?;
             return Ok(None);
         }
         Ok(Some(Entry {
@@ -147,7 +211,8 @@ impl Mirror {
         entry: &Entry,
     ) -> io::Result<Sha256> {
         let digest = Sha256::of(&entry.body);
-        write_atomic(&self.blob_path(&digest), &entry.body)?;
+        self.blobs
+            .put(&self.blob_key(registry, &digest), &entry.body)?;
         write_atomic(
             &self.pointer_path(kind, registry, path),
             pointer_json(path, &digest, entry).as_bytes(),
@@ -181,8 +246,69 @@ impl Mirror {
     /// behind). Pointers to it read as misses afterwards.
     #[mvl::partial]
     #[mvl::effect(Fs)]
-    pub fn discard(&self, digest: &Sha256) -> io::Result<()> {
-        remove_if_present(&self.blob_path(digest))
+    pub fn discard(&self, registry: Registry, digest: &Sha256) -> io::Result<()> {
+        let key = self.blob_key(registry, digest);
+        if let Some(released) = &self.released {
+            released.delete(&key)?;
+        }
+        self.blobs.delete(&key)
+    }
+
+    /// Release steps 1 and 2 (ADR-0021): copy the blob quarantine → released,
+    /// then read it back and re-hash it, deleting the copy if it doesn't match.
+    /// Nothing to do when one store holds both, or when it is already there.
+    #[mvl::partial]
+    #[mvl::effect(Fs)]
+    pub fn copy_to_released(&self, registry: Registry, digest: &Sha256) -> io::Result<()> {
+        let Some(released) = &self.released else {
+            return Ok(());
+        };
+        let key = self.blob_key(registry, digest);
+        if released.get(&key)?.is_none() {
+            let Some(bytes) = self.blobs.get(&key)? else {
+                return Err(io::Error::other("the blob to release is not in quarantine"));
+            };
+            released.put(&key, &bytes)?;
+        }
+        let copied = released.get(&key)?.unwrap_or_default();
+        if Sha256::of(&copied) != *digest {
+            released.delete(&key)?;
+            return Err(io::Error::other(
+                "the released copy does not match its digest",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Release step 4: drop the quarantine copy once the released sidecar
+    /// exists.
+    #[mvl::partial]
+    #[mvl::effect(Fs)]
+    pub fn drop_quarantined(&self, registry: Registry, digest: &Sha256) -> io::Result<()> {
+        match &self.released {
+            Some(_) => self.blobs.delete(&self.blob_key(registry, digest)),
+            None => Ok(()),
+        }
+    }
+
+    /// Crash recovery: delete the objects in the released store that no
+    /// sidecar claims (a release that stopped before its commit point).
+    /// `known` holds the digests (hex) of every artifact the book has.
+    #[mvl::partial]
+    #[mvl::effect(Fs)]
+    pub fn sweep_released(&self, known: &std::collections::HashSet<String>) -> io::Result<usize> {
+        let Some(released) = &self.released else {
+            return Ok(0);
+        };
+        let mut swept = 0usize;
+        for key in released.list("")? {
+            let hex = key.rsplit('/').next().unwrap_or_default();
+            if !known.contains(hex) {
+                released.delete(&key)?;
+                swept = swept.saturating_add(1);
+            }
+        }
+        Ok(swept)
     }
 }
 

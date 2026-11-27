@@ -177,7 +177,28 @@ impl Book {
             outside: Mutex::new(None),
         };
         let incidents = book.load()?;
+        book.recover()?;
         Ok((book, incidents))
+    }
+
+    /// Settle what a crash mid-release left, by what exists where (ADR-0021):
+    /// a released record's quarantine copy goes, and so does any released
+    /// object that no record claims (the release is retried).
+    #[mvl::partial]
+    #[mvl::effect(Fs)]
+    pub fn recover(&self) -> io::Result<()> {
+        let mut known = HashSet::new();
+        for record in self.records() {
+            let Some(digest) = &record.sluis_sha256 else {
+                continue;
+            };
+            known.insert(digest.hex().to_string());
+            if record.state == State::Released {
+                self.mirror.drop_quarantined(record.registry, digest)?;
+            }
+        }
+        self.mirror.sweep_released(&known)?;
+        Ok(())
     }
 
     /// The same book with another clock, for tests.
@@ -198,16 +219,17 @@ impl Book {
         self.key.public_hex()
     }
 
-    /// The blob file of `digest`.
-    #[mvl::total]
-    pub fn blob_path(&self, digest: &Sha256) -> PathBuf {
-        self.mirror.blob_path(digest)
+    /// The bytes of the blob `digest`, or `None` if it isn't stored.
+    #[mvl::partial]
+    #[mvl::effect(Fs)]
+    pub fn blob(&self, registry: Registry, digest: &Sha256) -> io::Result<Option<Vec<u8>>> {
+        self.mirror.blob(registry, digest)
     }
 
     /// The sidecar of the blob `digest`.
     #[mvl::total]
     pub fn sidecar_path(&self, digest: &Sha256) -> PathBuf {
-        let blob = self.mirror.blob_path(digest);
+        let blob = self.mirror.sidecar_base(digest);
         PathBuf::from(format!("{}.cdx.json", blob.display()))
     }
 
@@ -455,8 +477,8 @@ impl Book {
     /// leaves nothing behind.
     #[mvl::partial]
     #[mvl::effect(Fs)]
-    pub fn discard(&self, digest: &Sha256) -> io::Result<()> {
-        self.mirror.discard(digest)
+    pub fn discard(&self, registry: Registry, digest: &Sha256) -> io::Result<()> {
+        self.mirror.discard(registry, digest)
     }
 
     /// Record an integrity incident in the `decisions` log: something that
@@ -688,7 +710,22 @@ impl Book {
             Some(digest) => self.sidecar_path(digest),
             None => self.quarantine_path(id),
         };
+        let releasing = record
+            .sluis_sha256
+            .as_ref()
+            .filter(|_| record.state == State::Released);
+        if let Some(digest) = releasing {
+            // Release steps 1 and 2: the blob is in the released store, intact.
+            self.mirror.copy_to_released(id.0, digest)?;
+        }
+        // Step 3, the commit point.
         write_atomic(&path, record.to_signed_json(&self.key).as_bytes())?;
+        if let Some(digest) = releasing {
+            // Step 4. A failure leaves a copy that recovery drops.
+            match self.mirror.drop_quarantined(id.0, digest) {
+                Ok(()) | Err(_) => {}
+            }
+        }
         if !self.clean_temps {
             // Another process's change: tell the server to look.
             write_atomic(&self.changed_marker(), format!("{now}\n").as_bytes())?;

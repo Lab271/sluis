@@ -409,6 +409,9 @@ fn a_restart_rebuilds_the_same_released_set_and_etags() {
 
 #[test]
 fn reverify_catches_tamper() {
+    if crate::dev::blobs_in_bucket() {
+        return; // alters the blob file on disk; the bucket's case is in tests/unit/s3_blobs.rs
+    }
     let stack = Stack::start("record-reverify");
     let proxy = stack.proxy(0);
     assert_eq!(get(proxy.port, CRATE).status, 200);
@@ -575,7 +578,10 @@ fn reverify_is_rate_limited_and_leaves_the_data_plane_alone() {
     ok(fs::create_dir_all(&config));
     ok(fs::write(
         config.join("server.toml"),
-        "verify-rate-bytes-per-sec = 1048576\nmetadata-ttl-secs = 0\n",
+        format!(
+            "verify-rate-bytes-per-sec = 1048576\nmetadata-ttl-secs = 0\n{}",
+            crate::dev::storage_settings(&stack.xdg.root)
+        ),
     ));
     let xdg_env = stack.xdg.env();
     let started = Instant::now();

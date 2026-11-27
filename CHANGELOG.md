@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.30.0] - 2026-11-28
+
+### Added
+- Artifact blobs can be kept in S3: `blob-store` for quarantine and `released-blob-store` for released artifacts in `server.toml`. Without them they stay in the data directory (#145).
+- `sluis server check` reaches the configured blob stores; a plain `http://` endpoint is refused unless it is loopback.
+
+### Fixed
+- `sluis dev` now uses the configured blob stores.
+
 ## [0.29.0] - 2026-11-27
 
 ### Changed

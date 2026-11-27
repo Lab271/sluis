@@ -129,6 +129,9 @@ fn an_unchanged_registry_costs_a_revalidation_not_a_download() {
 /// on disk and is never served, with a refusal that says why.
 #[test]
 fn recalled_kept_never_served() {
+    if crate::dev::blobs_in_bucket() {
+        return; // looks for the blob file on disk
+    }
     use crate::record::{
         CRATE_PURL, TARBALL_PURL, data, gate_get, read_record, record_of, sidecars, sluis, text,
     };

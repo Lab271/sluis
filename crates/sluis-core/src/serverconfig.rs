@@ -8,6 +8,8 @@
 //! verify-rate-bytes-per-sec = 20971520  # ...reading at most this fast
 //! log-retention-days = 30               # log days older than this are dropped (ADR-0023)
 //! log-store = "s3://sluis/logs"         # where the log tables live (default: the log directory)
+//! blob-store = "s3://sluis/blobs"      # where artifact blobs live (default: the data directory)
+//! released-blob-store = "s3://sluis/released"  # with blob-store: the blobs of released artifacts (ADR-0021)
 //! metadata-ttl-secs = 30                # index files and packuments confirmed this recently are current (0: always ask)
 //! osv-refresh-secs = 86400              # fetch OSV's advisory data this often (0: never)
 //!
@@ -42,6 +44,11 @@ pub struct ServerConfig {
     /// Where the log tables keep their Parquet files: a directory or an
     /// `s3://bucket/prefix` URI (ADR-0023); `None` is the log directory.
     pub log_store: Option<String>,
+    /// Where the artifact blobs live: an `s3://bucket/prefix` URI (#145);
+    /// `None` is the data directory.
+    pub blob_store: Option<String>,
+    /// Where released artifacts' blobs live; `blob-store` is then the quarantine.
+    pub released_blob_store: Option<String>,
     /// How long metadata confirmed against its registry counts as current.
     pub metadata_ttl_secs: u64,
     /// How often the server fetches OSV's advisory data (0: never, for a
@@ -60,6 +67,8 @@ impl Default for ServerConfig {
             verify_rate_bytes_per_sec: 20 * 1024 * 1024,
             log_retention_days: 30,
             log_store: None,
+            blob_store: None,
+            released_blob_store: None,
             metadata_ttl_secs: 30,
             osv_refresh_secs: 86_400,
             tls: None,
@@ -109,6 +118,26 @@ impl ServerConfig {
                         return Err(format!("line {}: {} takes a path", field.line, field.key));
                     };
                     *slot = Some(PathBuf::from(file));
+                    continue;
+                }
+                if matches!(field.key.as_str(), "blob-store" | "released-blob-store") {
+                    let Value::Str(location) = &field.value else {
+                        return Err(format!(
+                            "line {}: {} takes an s3:// location",
+                            field.line, field.key
+                        ));
+                    };
+                    if !location.starts_with("s3://") {
+                        return Err(format!(
+                            "line {}: {} takes an s3:// location",
+                            field.line, field.key
+                        ));
+                    }
+                    if field.key == "blob-store" {
+                        config.blob_store = Some(location.clone());
+                    } else {
+                        config.released_blob_store = Some(location.clone());
+                    }
                     continue;
                 }
                 if field.key == "log-store" {
@@ -170,6 +199,9 @@ impl ServerConfig {
                 ));
             }
         };
+        if let (Some(_), None) = (&config.released_blob_store, &config.blob_store) {
+            return Err("released-blob-store needs blob-store (the quarantine)".to_string());
+        }
         Ok(config)
     }
 

@@ -214,6 +214,34 @@ impl Drop for Remover {
     }
 }
 
+/// Whether the blobs are in a bucket this run (`SLUIS_TEST_STORAGE=s3`): a
+/// test that reads or alters a blob file on disk has nothing to read then.
+pub(crate) fn blobs_in_bucket() -> bool {
+    std::env::var("SLUIS_TEST_STORAGE").as_deref() == Ok("s3")
+}
+
+/// `SLUIS_TEST_STORAGE=s3` (`make e2e-container`): the sandbox's server keeps
+/// its blobs in Garage, a quarantine and a released bucket (ADR-0021), under a
+/// prefix of its own. Credentials come from the environment.
+pub(crate) fn storage_settings(root: &std::path::Path) -> String {
+    if !blobs_in_bucket() {
+        return String::new();
+    }
+    let endpoint = std::env::var("SLUIS_TEST_S3_ENDPOINT")
+        .unwrap_or_else(|_| "http://127.0.0.1:3900".to_string());
+    let prefix = root
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let location =
+        |bucket: &str| format!("s3://{bucket}/{prefix}?endpoint={endpoint}&region=garage");
+    format!(
+        "blob-store = \"{}\"\nreleased-blob-store = \"{}\"\n",
+        location("sluis-quarantine"),
+        location("sluis-released")
+    )
+}
+
 impl XdgSandbox {
     /// A sandbox with the test token and the fixture advisory data (a gate
     /// holds everything without advisory data).
@@ -234,7 +262,7 @@ impl XdgSandbox {
         ok(std::fs::create_dir_all(&config));
         ok(std::fs::write(
             config.join("server.toml"),
-            "metadata-ttl-secs = 0\n",
+            format!("metadata-ttl-secs = 0\n{}", storage_settings(&root)),
         ));
         XdgSandbox {
             _remover: Arc::new(Remover(root.clone())),

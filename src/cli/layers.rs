@@ -222,11 +222,18 @@ pub fn spawn_layers_1_and_2(
     layer2: TcpListener,
     tls: Option<std::sync::Arc<TlsServer>>,
     logs: &ServerLogs,
+    blob_store: Option<&str>,
+    released_blob_store: Option<&str>,
 ) -> Result<std::sync::Arc<sluis_core::book::Book>, String> {
     use sluis_core::gate::{Gate, INCIDENT_HEADER};
     use sluis_core::guard::Guard;
     use sluis_core::upstream::{REMOVED_HEADER, REMOVED_NEW_HEADER};
-    let (book, mirror) = open_book(false, std::sync::Arc::clone(&logs.decisions))?;
+    let (book, mirror) = open_book(
+        false,
+        std::sync::Arc::clone(&logs.decisions),
+        blob_store,
+        released_blob_store,
+    )?;
     let downloads = std::sync::Arc::clone(&logs.downloads);
     let upstream = upstream
         .with_mirror(mirror)
@@ -430,6 +437,8 @@ pub fn spawn_web(listener: TcpListener, sources: sluis_core::web::Sources) {
 pub fn open_book(
     admin: bool,
     decisions: std::sync::Arc<sluis_core::logs::Log>,
+    blob_store: Option<&str>,
+    released_blob_store: Option<&str>,
 ) -> Result<
     (
         std::sync::Arc<sluis_core::book::Book>,
@@ -441,8 +450,19 @@ pub fn open_book(
     use sluis_core::keys::ServerKey;
     let root =
         dirs::data_dir().ok_or_else(|| "$HOME is not set; no place for the mirror".to_string())?;
-    let mirror = sluis_core::mirror::Mirror::open(root.clone())
-        .map_err(|e| format!("cannot open the mirror at {}: {e}", root.display()))?;
+    let opened_mirror = match blob_store {
+        Some(location) => sluis_core::objstore::open(location)
+            .and_then(|store| sluis_core::mirror::Mirror::open_with(root.clone(), store))
+            .and_then(|mirror| match released_blob_store {
+                Some(released) => {
+                    sluis_core::objstore::open(released).map(|store| mirror.with_released(store))
+                }
+                None => Ok(mirror),
+            }),
+        None => sluis_core::mirror::Mirror::open(root.clone()),
+    };
+    let mirror =
+        opened_mirror.map_err(|e| format!("cannot open the mirror at {}: {e}", root.display()))?;
     let key = ServerKey::load_or_create(&root.join("keys"))
         .map_err(|e| format!("cannot load the server key: {e}"))?;
     let opened = if admin {

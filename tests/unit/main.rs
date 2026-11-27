@@ -43,6 +43,7 @@ mod refusal;
 mod registry;
 mod rescan;
 mod review;
+mod s3_blobs;
 mod serverconfig;
 mod setup;
 mod snapshot;

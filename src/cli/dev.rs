@@ -235,6 +235,8 @@ fn start(options: &Options) -> Result<(), String> {
             layer2,
             None,
             &logs,
+            config.blob_store.as_deref(),
+            config.released_blob_store.as_deref(),
         )?;
         spawn_web(
             web,
