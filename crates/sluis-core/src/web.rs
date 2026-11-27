@@ -215,6 +215,7 @@ pub fn collect(sources: &Sources, now: i64) -> Stats {
     stats
 }
 
+#[mvl::total]
 fn map_json(map: &BTreeMap<String, u64>) -> Value {
     Value::Object(
         map.iter()
@@ -266,6 +267,7 @@ pub fn to_json(stats: &Stats) -> String {
     Value::Object(fields).to_json()
 }
 
+#[mvl::total]
 fn escape(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -273,6 +275,7 @@ fn escape(s: &str) -> String {
         .replace('"', "&quot;")
 }
 
+#[mvl::total]
 fn rows(map: &BTreeMap<String, u64>) -> String {
     map.iter()
         .map(|(k, v)| format!("<tr><td>{}</td><td>{v}</td></tr>", escape(k)))
@@ -432,10 +435,12 @@ pub fn now() -> i64 {
 mod tests {
     use super::*;
 
+    #[mvl::partial]
     fn line(json: &str) -> Value {
         crate::json::parse(json.as_bytes()).expect("json")
     }
 
+    #[mvl::partial]
     fn stats() -> Stats {
         let mut s = Stats {
             taken: 1_000,
@@ -448,6 +453,7 @@ mod tests {
         s
     }
 
+    #[mvl::partial]
     fn cache_of(s: Stats) -> Cache<impl Fn(i64) -> Stats> {
         Cache::over(move |now| Stats {
             taken: now,
@@ -456,6 +462,7 @@ mod tests {
     }
 
     #[test]
+    #[mvl::partial]
     fn counts_served_and_refusals() {
         let served = [line(r#"{"event":"served"}"#), line(r#"{"event":"fetch"}"#)];
         let decisions = [
@@ -468,6 +475,7 @@ mod tests {
     }
 
     #[test]
+    #[mvl::partial]
     fn window_keeps_only_the_last_day() {
         let dir = std::env::temp_dir().join(format!("sluis-web-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("dir");
@@ -495,6 +503,7 @@ mod tests {
     }
 
     #[test]
+    #[mvl::partial]
     fn serves_html_and_json_with_headers() {
         let cache = cache_of(stats());
         let html = handle(RequestHead::get("/"), &cache, 1_000);
@@ -512,6 +521,7 @@ mod tests {
     }
 
     #[test]
+    #[mvl::partial]
     fn a_figure_the_mode_lacks_is_left_out() {
         let mut s = stats();
         s.served_24h = None;
@@ -521,6 +531,7 @@ mod tests {
     }
 
     #[test]
+    #[mvl::partial]
     fn only_get_and_head_and_head_has_no_body() {
         let cache = cache_of(stats());
         let mut post = RequestHead::get("/");
@@ -537,6 +548,7 @@ mod tests {
     }
 
     #[test]
+    #[mvl::partial]
     fn the_cache_reads_again_after_thirty_seconds() {
         let reads = Arc::new(Mutex::new(0u32));
         let counter = Arc::clone(&reads);
