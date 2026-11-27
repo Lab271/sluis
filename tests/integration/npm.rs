@@ -375,9 +375,9 @@ fn npm_audit_is_answered_by_sluis() {
     assert!(report.contains("\"high\""), "{report}");
     let lines = drain_log(&log);
     assert!(
-        lines
-            .iter()
-            .any(|l| l.starts_with("POST /npm/-/npm/v1/security/advisories/bulk -> 200")),
+        lines.iter().any(|l| l.contains("method=POST")
+            && l.contains("path=/npm/-/npm/v1/security/advisories/bulk")
+            && l.contains("status=200")),
         "npm audit didn't go through sluis:\n{}",
         lines.join("\n")
     );

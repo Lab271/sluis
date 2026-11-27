@@ -134,7 +134,7 @@ fn hash_mismatch_refused() {
     for artifact in ["cfg-if 1.0.0", "ms ms-2.1.3.tgz"] {
         assert!(
             log.iter()
-                .any(|l| l.starts_with("INTEGRITY INCIDENT") && l.contains(artifact)),
+                .any(|l| l.contains("event=integrity-incident") && l.contains(artifact)),
             "no integrity incident for {artifact} in the log:\n{}",
             log.join("\n")
         );

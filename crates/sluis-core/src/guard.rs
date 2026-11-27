@@ -185,7 +185,7 @@ impl Guard {
 /// `headers` plus `Authorization: <token>` when there is a token: how one
 /// sluis layer presents the per-user token to the next. Only inter-layer
 /// requests carry it; layer 1 never forwards it to a registry.
-#[mvl::total]
+#[mvl::partial]
 pub fn with_authorization(
     headers: &[(String, String)],
     token: Option<&str>,
@@ -193,6 +193,11 @@ pub fn with_authorization(
     let mut out = headers.to_vec();
     if let Some(token) = token {
         out.push(("Authorization".to_string(), token.to_string()));
+    }
+    // Every call to another sluis layer carries the request id of the
+    // request being served, if any (ADR-0018).
+    if let Some(id) = crate::oplog::current() {
+        out.push((crate::oplog::REQUEST_ID_HEADER.to_string(), id));
     }
     out
 }

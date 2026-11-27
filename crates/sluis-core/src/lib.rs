@@ -22,6 +22,7 @@ pub mod lockfile;
 pub mod logs;
 pub mod mirror;
 pub mod model;
+pub mod oplog;
 pub mod osv;
 pub mod policy;
 pub mod protocol;

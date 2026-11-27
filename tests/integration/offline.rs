@@ -125,8 +125,9 @@ fn prefetched_build_offline() {
     let log = offline.log();
     for artifact in ["/cargo/dl/cfg-if/1.0.0/download", "/npm/ms/-/ms-2.1.3.tgz"] {
         assert!(
-            log.iter()
-                .any(|l| l.contains(artifact) && l.ends_with("from cache (offline)")),
+            log.iter().any(|l| l.contains(artifact)
+                && l.contains("source=cache")
+                && l.contains("mode=offline")),
             "{artifact} should be served offline from the cache:\n{}",
             log.join("\n")
         );
