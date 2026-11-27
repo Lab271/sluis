@@ -1,0 +1,26 @@
+# Fast documentation check: no Rust toolchain, no build. Runs when only docs
+# change (ci.yml's path filter skips those); `make check-docs` runs it locally.
+# Pinned by full commit SHA, never by tag (ADR-0007).
+
+name: docs
+
+on:
+  push:
+    branches: [main]
+    paths: &docs_paths
+      - "**/*.md"
+      - "scripts/check-docs.sh"
+      - ".github/workflows/docs.yml"
+  pull_request:
+    paths: *docs_paths
+
+permissions:
+  contents: read
+
+jobs:
+  docs:
+    name: docs (ADR index, links)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: make check-docs
