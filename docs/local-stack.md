@@ -7,9 +7,9 @@ against a real server. Needs `podman` (or `docker`) with compose, `openssl` 3
 and `curl`.
 
 ```sh
-make up        # builds the image, makes the CA and certificates, starts it
-make trust     # once: Caddy's local CA into the macOS keychain, and a hosts entry (sudo)
-open https://sluis.local:8443
+make up        # builds the image, makes the CA and certificates, starts it (S3=0: no Garage)
+make trust     # once (sudo): Caddy's local CA into the macOS keychain, and a hosts entry for sluis.local
+open https://localhost:8443   # or https://sluis.local:8443
 make down      # stops it, keeps the volumes
 ```
 
@@ -24,8 +24,8 @@ trust` the page still answers, from `curl --cacert deploy/podman/state/caddy-roo
 |---|---|---|
 | 7272 | the gate, the data plane | mTLS |
 | 7273 | the control plane | mTLS |
-| 8443 | the statistics page, through Caddy (`tls internal`) | HTTPS |
-| 8081 | redirects to 8443 | HTTP |
+| 8443 | the statistics page, through Caddy (`tls internal`), as `localhost` and `sluis.local` | HTTPS only: `http://` here answers "Client sent an HTTP request to an HTTPS server" |
+| 8081 | redirects to 8443, path kept | HTTP |
 
 sluis binds its page to loopback only (ADR-0022), so Caddy joins the sluis
 container's network instead of having its own. 8443 and 8081 stand in for 443
@@ -58,8 +58,19 @@ container's user isn't the file's owner on the host; it is a laptop-only CA.
 | `server.toml`, policy, certificates | `deploy/podman/state/config/sluis`, mounted read-only. Edit `server.toml` or add `sluis-policy.toml` there, then `make down up` |
 | Caddy's local CA | the `caddy-data` volume |
 
-Artifacts are kept on this volume, not in S3. The Garage service and a switch
-for an S3 store arrive with the S3 backend (#145).
+By default the artifacts are in Garage, an S3 store in the stack, in the two
+buckets of ADR-0021: `sluis-quarantine` and `sluis-released`
+(`blob-store` and `released-blob-store` in the generated `server.toml`). Garage's
+data is in the `garage-data` and `garage-meta` volumes; its key is in
+`deploy/podman/state/s3.env`, which sluis reads from its environment, never from
+`server.toml`. `make up S3=0` keeps the artifacts on the `sluis-state` volume and
+starts no Garage. The same key opens both buckets here; scoping a key per bucket
+(data plane read-only on released) is for a real deployment.
+
+Garage shares sluis's network, as Caddy does, because sluis takes plain
+`http://` to loopback only: it is at `127.0.0.1:3900` for sluis, and not
+published. sluis starts before Garage is ready on a first `make up` and comes
+back by itself until the buckets answer.
 
 ## The image
 
@@ -70,4 +81,4 @@ so the same commit gives the same image. `make sbom` writes a CycloneDX SBOM of
 it with syft (`deploy/podman/state/sluis.cdx.json`).
 
 `make stack-smoke` checks the page over HTTPS, the redirect, and the mTLS
-refusals and acceptance on the gate. CI runs it.
+refusals and acceptance on the gate, and that the Garage buckets exist. CI runs it.

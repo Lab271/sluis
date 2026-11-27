@@ -21,6 +21,11 @@ services:
       - 0.0.0.0:7273
       - --web
       - 127.0.0.1:7274
+    # With S3, sluis starts before Garage is up and exits; it comes back until
+    # Garage answers (the first `make up`), and stays up on a healthy start.
+    restart: on-failure
+    # sluis's key to Garage (AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY).
+    env_file: ./state/s3.env
     volumes:
       # Keys, mirror, store and logs: survive `make down`.
       - sluis-state:/state
@@ -44,6 +49,23 @@ services:
       # The local CA lives here; keeping it means `make trust` is once.
       - caddy-data:/data
 
+  # The S3 store for the artifacts (ADR-0021), only with S3=1 (the default):
+  # the `s3` profile. `make up` initialises it (deploy/garage/init.sh).
+  garage:
+    image: docker.io/dxflrs/garage:v2.1.0@sha256:6d519fe5594953b11c197d090ca78db663f964a318b8915b4aa8298771efc799
+    profiles: [s3]
+    container_name: sluis-garage
+    # sluis takes plain http to loopback only, so Garage shares its network
+    # too and is at 127.0.0.1:3900 (the port-less S3 API stays inside).
+    network_mode: "service:sluis"
+    env_file: ./state/garage.env
+    volumes:
+      - ../garage/garage.toml:/etc/garage.toml:ro
+      - garage-meta:/meta
+      - garage-data:/data
+
 volumes:
+  garage-meta:
+  garage-data:
   sluis-state:
   caddy-data:

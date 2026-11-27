@@ -1,12 +1,14 @@
 #!/bin/sh
-# Make deploy/podman/state, once: the mTLS files from sluis's own CA
-# (tools/mtls-fixtures.sh, docs/mtls.md) and the server.toml that uses them.
-# Already there: nothing is touched, so `make up` keeps its CA.
+# Make deploy/podman/state: the mTLS files from sluis's own CA
+# (tools/mtls-fixtures.sh, docs/mtls.md), once, and server.toml, every time,
+# because it depends on S (`prepare.sh 0` keeps the artifacts on the
+# filesystem). Garage's secrets are made once too. An existing CA is kept.
 set -eu
 cd "$(dirname "$0")"
+s3=${1:-1}
 conf=state/config/sluis
-if [ -f "$conf/server.toml" ]; then exit 0; fi
 mkdir -p "$conf/tls" "$conf/client"
+if [ ! -f "$conf/tls/ca.pem" ]; then
 DAYS=365 SAN="DNS:localhost, DNS:sluis.local, IP:127.0.0.1" \
 	../../tools/mtls-fixtures.sh "$conf/tls" >/dev/null
 # The container's user is not the file's owner on the host. These keys belong
@@ -15,10 +17,27 @@ chmod 0644 "$conf"/tls/*.key
 # What `sluis proxy` needs, named as docs/mtls.md names them.
 cp "$conf/tls/ca.pem" "$conf/client/server-ca.pem"
 cp "$conf/tls/client.pem" "$conf/tls/client.key" "$conf/client/"
+echo "wrote deploy/podman/state/config/sluis (CA, server and client certificates)"
+fi
+
+# Garage's secrets, and sluis's key to it, kept for the life of the volumes.
+if [ ! -f state/garage.env ]; then
+	hex() { openssl rand -hex "$1"; }
+	printf 'GARAGE_RPC_SECRET=%s\nGARAGE_ADMIN_TOKEN=%s\n' "$(hex 32)" "$(hex 16)" >state/garage.env
+	printf 'AWS_ACCESS_KEY_ID=GK%s\nAWS_SECRET_ACCESS_KEY=%s\n' "$(hex 12)" "$(hex 32)" >state/s3.env
+fi
+
 cat >"$conf/server.toml" <<'TOML'
 tls-cert = "tls/server.pem"
 tls-key = "tls/server.key"
 client-ca = "tls/ca.pem"
 client-crl = "tls/empty.crl"
 TOML
-echo "wrote deploy/podman/state/config/sluis (CA, server and client certificates, server.toml)"
+if [ "$s3" != 0 ]; then
+	cat >>"$conf/server.toml" <<'TOML'
+# Garage in the stack (ADR-0021): the quarantine and the released bucket.
+# Its key is in the environment (state/s3.env), never in this file.
+blob-store = "s3://sluis-quarantine?endpoint=http://127.0.0.1:3900&region=garage"
+released-blob-store = "s3://sluis-released?endpoint=http://127.0.0.1:3900&region=garage"
+TOML
+fi

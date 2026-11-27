@@ -19,9 +19,9 @@ done
 if curl -fsS --max-time 10 --cacert "$root" --resolve sluis.local:8443:127.0.0.1 \
 	https://sluis.local:8443/stats.json | grep -q '"'; then ok "stats page over HTTPS (Caddy local CA)"; else bad "stats page over HTTPS"; fi
 
-# 2. The redirect from 8081 to 8443.
-code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 --resolve sluis.local:8081:127.0.0.1 http://sluis.local:8081/ || true)
-[ "$code" = 308 ] || [ "$code" = 301 ] && ok "8081 redirects ($code)" || bad "8081 redirect (got $code)"
+# 2. The redirect from 8081 lands on 8443, path kept.
+loc=$(curl -s -o /dev/null -w '%{redirect_url}' --max-time 10 --resolve sluis.local:8081:127.0.0.1 "http://sluis.local:8081/x?y=1" || true)
+[ "$loc" = "https://sluis.local:8443/x?y=1" ] && ok "8081 redirects to $loc" || bad "8081 redirect (got '$loc')"
 
 # 3. The data plane refuses a client without a certificate...
 if curl -sS --max-time 10 --cacert "$conf/tls/ca.pem" https://localhost:7272/ >/dev/null 2>&1; then
@@ -38,5 +38,13 @@ else ok "data plane refuses a certificate from another CA"; fi
 if curl -sS --max-time 10 --cacert "$conf/tls/ca.pem" --cert "$conf/tls/client.pem" --key "$conf/tls/client.key" \
 	-o /dev/null https://localhost:7272/ 2>/dev/null; then ok "data plane takes a client certificate from sluis's CA"
 else bad "data plane refused a valid client certificate"; fi
+
+# 6. With S3 (the default), Garage holds both artifact buckets (ADR-0021).
+if ${CONTAINER_ENGINE:-podman} ps --format '{{.Names}}' | grep -qx sluis-garage; then
+	for bucket in sluis-quarantine sluis-released; do
+		if ${CONTAINER_ENGINE:-podman} exec sluis-garage /garage bucket info "$bucket" >/dev/null 2>&1; then ok "Garage bucket $bucket"
+		else bad "Garage bucket $bucket"; fi
+	done
+fi
 
 exit $fail

@@ -131,14 +131,21 @@ CADDY_ROOT = deploy/podman/state/caddy-root.crt
 image: ## Build the server image
 	$(CONTAINER_ENGINE) build --source-date-epoch $(SOURCE_DATE_EPOCH) \
 		-f deploy/podman/Containerfile -t sluis:local .
+# S3=0 keeps the artifacts on the filesystem volume and starts no Garage.
+S3 ?= 1
 up: image ## Start the local stack
-	deploy/podman/prepare.sh
+	deploy/podman/prepare.sh $(S3)
+ifneq ($(S3),0)
+	$(STACK) --profile s3 up -d --no-build
+	. deploy/podman/state/s3.env && CONTAINER_ENGINE=$(CONTAINER_ENGINE) deploy/garage/init.sh sluis-garage "$$AWS_ACCESS_KEY_ID" "$$AWS_SECRET_ACCESS_KEY"
+else
 	$(STACK) up -d --no-build
-	@echo "stats page: https://sluis.local:8443 (after make trust); data plane: https://localhost:7272 (mTLS)"
+endif
+	@echo "stats page: https://localhost:8443 or https://sluis.local:8443 (after make trust); data plane: https://localhost:7272 (mTLS)"
 down: ## Stop the stack, keep volumes
-	$(STACK) down
+	$(STACK) --profile s3 down
 stack-reset: ## Stop the stack, delete its state
-	$(STACK) down --volumes
+	$(STACK) --profile s3 down --volumes
 	rm -rf deploy/podman/state
 trust: ## Trust Caddy's local CA (sudo)
 	@mkdir -p deploy/podman/state
