@@ -216,10 +216,10 @@ pub fn pylock_toml(text: &str) -> Result<Vec<LockfileEntry>, LockError> {
         for hash in quoted_values(trimmed, "sha256") {
             current.hashes.push(sha256(&hash, number)?);
         }
-        if current.source.is_none() {
-            if let Some(url) = &index_url {
-                current.source = Some(LockSource::Registry { url: url.clone() });
-            }
+        if current.source.is_none()
+            && let Some(url) = &index_url
+        {
+            current.source = Some(LockSource::Registry { url: url.clone() });
         }
     }
     entries.extend(finish(current)?);

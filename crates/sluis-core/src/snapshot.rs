@@ -226,10 +226,10 @@ impl Issuer {
             .map_err(|_| io::Error::other("the snapshot lock is poisoned"))?;
         let generation = book.generation();
         let digest = policy_digest(policy);
-        if let Some((g, d, snapshot, text)) = current.as_ref() {
-            if (*g, d.as_str()) == (generation, digest.as_str()) {
-                return Ok((snapshot.sequence, text.clone()));
-            }
+        if let Some((g, d, snapshot, text)) = current.as_ref()
+            && (*g, d.as_str()) == (generation, digest.as_str())
+        {
+            return Ok((snapshot.sequence, text.clone()));
         }
         let mut withdrawn: Vec<Withdrawn> = book
             .records()

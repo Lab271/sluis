@@ -176,14 +176,14 @@ pub fn revert_toml_key(content: &str, edit: &Edit) -> String {
             }
         }
     }
-    if edit.created_table {
-        if let Some((header, _)) = table_range(&lines, table) {
-            lines.remove(header);
-            if let Some(before) = header.checked_sub(1) {
-                if lines.get(before).is_some_and(|l| l.is_empty()) {
-                    lines.remove(before);
-                }
-            }
+    if edit.created_table
+        && let Some((header, _)) = table_range(&lines, table)
+    {
+        lines.remove(header);
+        if let Some(before) = header.checked_sub(1)
+            && lines.get(before).is_some_and(|l| l.is_empty())
+        {
+            lines.remove(before);
         }
     }
     join(&lines, edit.had_trailing_newline)
@@ -283,17 +283,16 @@ pub fn go_warnings(environment: &[(String, String)], file: &str) -> Vec<String> 
             out.push(format!("{name} is set ({value}): {consequence}"));
         }
     }
-    if let Some(sumdb) = value("GOSUMDB") {
-        if ![
+    if let Some(sumdb) = value("GOSUMDB")
+        && ![
             sumdb != "sum.golang.org",
             !sumdb.starts_with("sum.golang.org+"),
         ]
         .contains(&false)
-        {
-            out.push(format!(
-                "GOSUMDB is {sumdb}: sluis serves only sum.golang.org, so go contacts it directly (or, for off, checks nothing)"
-            ));
-        }
+    {
+        out.push(format!(
+            "GOSUMDB is {sumdb}: sluis serves only sum.golang.org, so go contacts it directly (or, for off, checks nothing)"
+        ));
     }
     if let Some(proxy) = from_environment("GOPROXY") {
         out.push(format!(

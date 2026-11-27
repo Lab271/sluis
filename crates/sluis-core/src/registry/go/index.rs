@@ -101,7 +101,7 @@ impl Index {
     pub fn open(file: Option<&Path>) -> Index {
         let mut state = State::default();
         if let Some(bytes) = file.and_then(read_all) {
-            for record in bytes.chunks_exact(16) {
+            for record in bytes.as_chunks::<16>().0 {
                 let (key, at) = record.split_at(8);
                 let key = Key::from_be_bytes(key.try_into().unwrap_or([0; 8]));
                 let at = i64::from_be_bytes(at.try_into().unwrap_or([0; 8]));
@@ -232,16 +232,16 @@ impl Index {
             bytes.extend_from_slice(&key.to_be_bytes());
             bytes.extend_from_slice(&at.to_be_bytes());
         }
-        if let Some(parent) = file.parent() {
-            if std::fs::create_dir_all(parent).is_err() {
-                return;
-            }
+        if let Some(parent) = file.parent()
+            && std::fs::create_dir_all(parent).is_err()
+        {
+            return;
         }
         // A failed write only costs a longer backfill after a restart.
         let opened = OpenOptions::new().create(true).append(true).open(file);
-        if let Ok(mut opened) = opened {
-            if opened.write_all(&bytes).is_err() {}
-        }
+        if let Ok(mut opened) = opened
+            && opened.write_all(&bytes).is_err()
+        {}
     }
 }
 
