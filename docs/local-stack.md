@@ -70,7 +70,9 @@ starts no Garage. The same key opens both buckets here; scoping a key per bucket
 Garage shares sluis's network, as Caddy does, because sluis takes plain
 `http://` to loopback only: it is at `127.0.0.1:3900` for sluis, and not
 published. sluis starts before Garage is ready on a first `make up` and comes
-back by itself until the buckets answer.
+back by itself until the buckets answer. Garage and Caddy live in sluis's network,
+so recreate the three together (`make down`, `make up`), never sluis alone: a
+lone new sluis container cannot reach Garage and exits with "Connection refused".
 
 ## The image
 
