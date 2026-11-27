@@ -2,13 +2,17 @@
 //! behind db-core's `Transport`: path-style, no signature checks, the subset
 //! `S3Store` uses in `CommitMode::SingleWriter` (after FRANK's fake).
 
+use crate::record::key;
 use crate::tmp::TempDir;
 use db_core::storage::ingest::Store;
 use db_core::storage::ingest::store::s3::{
     CommitMode, Credentials, HttpRequest, HttpResponse, S3Config, S3Store, Transport,
 };
+use sluis_core::book::{Book, Draft, Id};
 use sluis_core::hash::Sha256;
 use sluis_core::mirror::{Entry, Kind, Mirror};
+use sluis_core::model::NativeHash;
+use sluis_core::record::State;
 use sluis_core::registry::Registry;
 use std::collections::BTreeMap;
 use std::io;
@@ -181,4 +185,146 @@ fn discard_removes_the_object() {
     ok(mirror.discard(Registry::Cargo, &digest));
     assert!(bucket.objects().is_empty());
     assert_eq!(ok(mirror.blob(Registry::Cargo, &digest)), None);
+}
+
+// ADR-0021's release: copy quarantine → released, re-hash, write the signed
+// sidecar (the commit point), delete the quarantine copy. A crash after each
+// step, then a restart, then the release again.
+
+struct Buckets {
+    dir: TempDir,
+    quarantine: Arc<FakeS3>,
+    released: Arc<FakeS3>,
+}
+
+impl Buckets {
+    fn new(tag: &str) -> Buckets {
+        Buckets {
+            dir: TempDir::new(tag),
+            quarantine: Arc::new(FakeS3::default()),
+            released: Arc::new(FakeS3::default()),
+        }
+    }
+
+    fn mirror(&self) -> Mirror {
+        ok(Mirror::open_with(
+            self.dir.path().to_path_buf(),
+            self.quarantine.store(),
+        ))
+        .with_released(self.released.store())
+    }
+
+    /// The server, started (or restarted): recovery runs as the book opens.
+    fn book(&self) -> Book {
+        let (book, _) = ok(Book::open(self.mirror(), key(&self.dir), None));
+        book
+    }
+}
+
+fn id() -> Id {
+    (
+        Registry::Cargo,
+        "cfg-if".to_string(),
+        "1.0.0".to_string(),
+        None,
+    )
+}
+
+fn released_draft(digest: &Sha256) -> Draft {
+    Draft {
+        sluis_sha256: Some(digest.clone()),
+        native: NativeHash::Cargo(digest.clone()),
+        upstream_url: "https://static.crates.io/crates/cfg-if/cfg-if-1.0.0.crate".to_string(),
+        published_at: None,
+        licence: None,
+        yanked: None,
+        install_code: None,
+        advisories: Vec::new(),
+        state: State::Released,
+        reason: "test".to_string(),
+    }
+}
+
+const BYTES: &[u8] = b"crate bytes";
+
+/// What a finished release leaves: the blob in released only, a released record.
+fn assert_released(b: &Buckets, book: &Book, digest: &Sha256) {
+    let key = key_of(digest);
+    assert!(b.released.objects().contains_key(&key));
+    assert!(b.quarantine.objects().is_empty(), "left in quarantine");
+    assert_eq!(ok(book.blob(Registry::Cargo, digest)), Some(BYTES.to_vec()));
+    assert_eq!(book.record(&id()).map(|r| r.state), Some(State::Released));
+}
+
+fn quarantined(tag: &str) -> (Buckets, Sha256) {
+    let b = Buckets::new(tag);
+    let digest = ok(b
+        .mirror()
+        .put(Kind::Artifact, Registry::Cargo, PATH, &entry(BYTES)));
+    assert!(b.quarantine.objects().contains_key(&key_of(&digest)));
+    (b, digest)
+}
+
+#[test]
+fn a_release_moves_the_blob_to_the_released_bucket() {
+    let (b, digest) = quarantined("rel-whole");
+    let book = b.book();
+    ok(book.write(&id(), released_draft(&digest)));
+    assert_released(&b, &book, &digest);
+}
+
+#[test]
+fn a_crash_after_the_copy_or_the_rehash_leaves_it_quarantined_and_the_retry_releases() {
+    for rehashed in [false, true] {
+        let (b, digest) = quarantined("rel-crash-12");
+        if rehashed {
+            ok(b.mirror().copy_to_released(Registry::Cargo, &digest));
+        } else {
+            b.released.objects().insert(key_of(&digest), BYTES.to_vec());
+        }
+        // Restart: a released object no record claims is dropped.
+        let book = b.book();
+        assert!(
+            b.released.objects().is_empty(),
+            "released without a sidecar"
+        );
+        assert!(b.quarantine.objects().contains_key(&key_of(&digest)));
+        assert_eq!(book.record(&id()), None, "never served");
+        ok(book.write(&id(), released_draft(&digest)));
+        assert_released(&b, &book, &digest);
+    }
+}
+
+#[test]
+fn a_crash_after_the_sidecar_leaves_a_quarantine_copy_that_recovery_deletes() {
+    let (b, digest) = quarantined("rel-crash-3");
+    let book = b.book();
+    ok(book.write(&id(), released_draft(&digest)));
+    // Step 4 never ran: the quarantine copy is still there.
+    b.quarantine
+        .objects()
+        .insert(key_of(&digest), BYTES.to_vec());
+    drop(book);
+    let book = b.book();
+    assert_released(&b, &book, &digest);
+}
+
+#[test]
+fn a_crash_after_the_delete_is_a_finished_release() {
+    let (b, digest) = quarantined("rel-crash-4");
+    ok(b.book().write(&id(), released_draft(&digest)));
+    let book = b.book();
+    assert_released(&b, &book, &digest);
+}
+
+#[test]
+fn a_release_from_a_tampered_quarantine_copy_is_refused() {
+    let (b, digest) = quarantined("rel-tampered");
+    b.quarantine
+        .objects()
+        .insert(key_of(&digest), b"tampered".to_vec());
+    let book = b.book();
+    assert!(book.write(&id(), released_draft(&digest)).is_err());
+    assert!(b.released.objects().is_empty(), "the bad copy was kept");
+    assert_eq!(book.record(&id()), None);
 }

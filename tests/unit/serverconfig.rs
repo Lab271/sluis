@@ -21,6 +21,7 @@ fn no_file_means_the_defaults_and_keys_override_them() {
             log_retention_days: 7,
             log_store: None,
             blob_store: None,
+            released_blob_store: None,
             metadata_ttl_secs: 0,
             osv_refresh_secs: 0,
             tls: None,
@@ -107,4 +108,14 @@ fn a_blob_store_is_an_s3_location_and_nothing_else() {
     for text in ["blob-store = \"/var/blobs\"\n", "blob-store = 3\n"] {
         assert!(ServerConfig::parse(text).is_err(), "{text}");
     }
+}
+
+#[test]
+fn a_released_blob_store_needs_the_quarantine_one() {
+    let both = "blob-store = \"s3://q\"\nreleased-blob-store = \"s3://r\"\n";
+    assert_eq!(
+        ServerConfig::parse(both).map(|c| c.released_blob_store),
+        Ok(Some("s3://r".to_string()))
+    );
+    assert!(ServerConfig::parse("released-blob-store = \"s3://r\"\n").is_err());
 }

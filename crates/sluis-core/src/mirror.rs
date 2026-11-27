@@ -66,6 +66,9 @@ pub struct Mirror {
     /// Whether blob keys lead with the registry (`cargo/sha256/...`, ADR-0021):
     /// in a bucket yes; on the local disk no, so existing stores stay valid.
     by_registry: bool,
+    /// The released bucket (ADR-0021), when `blobs` is the quarantine one.
+    /// `None`: one store holds both, and release moves nothing.
+    released: Option<Store>,
 }
 
 impl Mirror {
@@ -96,7 +99,18 @@ impl Mirror {
             root,
             blobs,
             by_registry,
+            released: None,
         })
+    }
+
+    /// The same mirror with a separate released store: `blobs` becomes the
+    /// quarantine (ADR-0021).
+    #[mvl::total]
+    pub fn with_released(self, released: Store) -> Mirror {
+        Mirror {
+            released: Some(released),
+            ..self
+        }
     }
 
     /// Where the mirror lives.
@@ -133,7 +147,17 @@ impl Mirror {
     #[mvl::partial]
     #[mvl::effect(Fs)]
     pub fn blob(&self, registry: Registry, digest: &Sha256) -> io::Result<Option<Vec<u8>>> {
-        self.blobs.get(&self.blob_key(registry, digest))
+        let key = self.blob_key(registry, digest);
+        if let Some(bytes) = self
+            .released
+            .as_ref()
+            .map(|r| r.get(&key))
+            .transpose()?
+            .flatten()
+        {
+            return Ok(Some(bytes));
+        }
+        self.blobs.get(&key)
     }
 
     #[mvl::total]
@@ -223,7 +247,68 @@ impl Mirror {
     #[mvl::partial]
     #[mvl::effect(Fs)]
     pub fn discard(&self, registry: Registry, digest: &Sha256) -> io::Result<()> {
-        self.blobs.delete(&self.blob_key(registry, digest))
+        let key = self.blob_key(registry, digest);
+        if let Some(released) = &self.released {
+            released.delete(&key)?;
+        }
+        self.blobs.delete(&key)
+    }
+
+    /// Release steps 1 and 2 (ADR-0021): copy the blob quarantine → released,
+    /// then read it back and re-hash it, deleting the copy if it doesn't match.
+    /// Nothing to do when one store holds both, or when it is already there.
+    #[mvl::partial]
+    #[mvl::effect(Fs)]
+    pub fn copy_to_released(&self, registry: Registry, digest: &Sha256) -> io::Result<()> {
+        let Some(released) = &self.released else {
+            return Ok(());
+        };
+        let key = self.blob_key(registry, digest);
+        if released.get(&key)?.is_none() {
+            let Some(bytes) = self.blobs.get(&key)? else {
+                return Err(io::Error::other("the blob to release is not in quarantine"));
+            };
+            released.put(&key, &bytes)?;
+        }
+        let copied = released.get(&key)?.unwrap_or_default();
+        if Sha256::of(&copied) != *digest {
+            released.delete(&key)?;
+            return Err(io::Error::other(
+                "the released copy does not match its digest",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Release step 4: drop the quarantine copy once the released sidecar
+    /// exists.
+    #[mvl::partial]
+    #[mvl::effect(Fs)]
+    pub fn drop_quarantined(&self, registry: Registry, digest: &Sha256) -> io::Result<()> {
+        match &self.released {
+            Some(_) => self.blobs.delete(&self.blob_key(registry, digest)),
+            None => Ok(()),
+        }
+    }
+
+    /// Crash recovery: delete the objects in the released store that no
+    /// sidecar claims (a release that stopped before its commit point).
+    /// `known` holds the digests (hex) of every artifact the book has.
+    #[mvl::partial]
+    #[mvl::effect(Fs)]
+    pub fn sweep_released(&self, known: &std::collections::HashSet<String>) -> io::Result<usize> {
+        let Some(released) = &self.released else {
+            return Ok(0);
+        };
+        let mut swept = 0usize;
+        for key in released.list("")? {
+            let hex = key.rsplit('/').next().unwrap_or_default();
+            if !known.contains(hex) {
+                released.delete(&key)?;
+                swept = swept.saturating_add(1);
+            }
+        }
+        Ok(swept)
     }
 }
 

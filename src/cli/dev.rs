@@ -236,6 +236,7 @@ fn start(options: &Options) -> Result<(), String> {
             None,
             &logs,
             None,
+            None,
         )?;
         spawn_web(
             web,

@@ -223,11 +223,17 @@ pub fn spawn_layers_1_and_2(
     tls: Option<std::sync::Arc<TlsServer>>,
     logs: &ServerLogs,
     blob_store: Option<&str>,
+    released_blob_store: Option<&str>,
 ) -> Result<std::sync::Arc<sluis_core::book::Book>, String> {
     use sluis_core::gate::{Gate, INCIDENT_HEADER};
     use sluis_core::guard::Guard;
     use sluis_core::upstream::{REMOVED_HEADER, REMOVED_NEW_HEADER};
-    let (book, mirror) = open_book(false, std::sync::Arc::clone(&logs.decisions), blob_store)?;
+    let (book, mirror) = open_book(
+        false,
+        std::sync::Arc::clone(&logs.decisions),
+        blob_store,
+        released_blob_store,
+    )?;
     let downloads = std::sync::Arc::clone(&logs.downloads);
     let upstream = upstream
         .with_mirror(mirror)
@@ -432,6 +438,7 @@ pub fn open_book(
     admin: bool,
     decisions: std::sync::Arc<sluis_core::logs::Log>,
     blob_store: Option<&str>,
+    released_blob_store: Option<&str>,
 ) -> Result<
     (
         std::sync::Arc<sluis_core::book::Book>,
@@ -445,7 +452,13 @@ pub fn open_book(
         dirs::data_dir().ok_or_else(|| "$HOME is not set; no place for the mirror".to_string())?;
     let opened_mirror = match blob_store {
         Some(location) => sluis_core::objstore::open(location)
-            .and_then(|store| sluis_core::mirror::Mirror::open_with(root.clone(), store)),
+            .and_then(|store| sluis_core::mirror::Mirror::open_with(root.clone(), store))
+            .and_then(|mirror| match released_blob_store {
+                Some(released) => {
+                    sluis_core::objstore::open(released).map(|store| mirror.with_released(store))
+                }
+                None => Ok(mirror),
+            }),
         None => sluis_core::mirror::Mirror::open(root.clone()),
     };
     let mirror =

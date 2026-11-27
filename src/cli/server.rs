@@ -468,6 +468,7 @@ fn start(options: &Options, config: ServerConfig) -> Result<(), String> {
         listen_tls.clone(),
         &logs,
         config.blob_store.as_deref(),
+        config.released_blob_store.as_deref(),
     )?;
     spawn_web(
         web,
