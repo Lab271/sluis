@@ -19,7 +19,6 @@ use sluis_core::protocol::LayerAddr;
 use sluis_core::registry::Registry;
 use sluis_core::upstream::{Origin, Upstream};
 use std::net::TcpListener;
-use std::path::PathBuf;
 use std::sync::Arc;
 
 fn loopback(port: u16) -> LayerAddr {
@@ -169,81 +168,38 @@ fn two_behind_refused_with_upgrade_message() {
     );
 }
 
-/// A control plane in this process speaking protocol `version`, storing
-/// under `dir`. Returns its port.
-fn control_plane_speaking(version: u32, dir: PathBuf) -> u16 {
-    use sluis_core::control::ControlPlane;
-    use sluis_core::http::server::serve_requests;
-    let plane = ok(ControlPlane::open(dir)).with_protocol_version(version);
-    let (control_listener, port) = listener();
-    std::thread::spawn(move || {
-        serve_requests(control_listener, Limits::control(), move |req| {
-            plane.handle(req)
-        })
-    });
-    port
-}
-
-fn read_lines(path: &std::path::Path) -> usize {
-    std::fs::read_to_string(path).map_or(0, |t| t.lines().count())
-}
-
-/// Fetches, snapshot polls and the audit-log upload (spec 002, Req 18): a
-/// proxy one version behind a server uploads its log; two behind, it doesn't,
-/// and keeps what it has for when the server is upgraded.
+/// The management calls check the protocol too (spec 002, Req 18): the
+/// server's control plane takes a caller one version apart and refuses one
+/// two apart, saying which side to upgrade.
 #[test]
-fn adjacent_versions_upload_the_audit_log_and_two_behind_wait() {
-    use std::time::{Duration, Instant};
+fn the_control_plane_takes_adjacent_versions_and_refuses_two_apart() {
+    use crate::listeners::raw_request;
+    use sluis_core::control::SBOM_PATH;
+    use sluis_core::protocol::PROTOCOL_HEADER;
     let upstream = UpstreamServer::start();
     let server = spawn_server(
-        &XdgSandbox::new("protocol-upload-server"),
+        &XdgSandbox::new("protocol-control"),
         &upstream_args(&upstream),
     );
-
-    for (version, expect_lines) in [(2, true), (3, false)] {
-        let control_dir =
-            ok(std::env::temp_dir().canonicalize()).join(crate::dev::unique("protocol-control"));
-        let control = control_plane_speaking(version, control_dir.clone());
-        let proxy_xdg = XdgSandbox::new("protocol-upload-proxy");
-        let proxy = spawn_proxy(
-            &proxy_xdg,
-            server.port,
-            &[
-                "--control".to_string(),
-                format!("http://127.0.0.1:{control}"),
-                "--upload-interval-ms".to_string(),
-                "100".to_string(),
-            ],
-        );
-        for (path, _) in ARTIFACTS {
-            assert_eq!(get(proxy.port, path).status, 200, "{path}");
-        }
-        let received = control_dir.join("served.jsonl");
-        let started = Instant::now();
-        while started.elapsed() < Duration::from_secs(3) {
-            if read_lines(&received) >= 2 {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        if expect_lines {
-            assert_eq!(
-                read_lines(&received),
-                2,
-                "one version apart: the log arrives"
-            );
-        } else {
-            assert_eq!(read_lines(&received), 0, "two versions apart: refused");
-            // Nothing was skipped: the position is still the start, and the
-            // lines are still in the local log for later.
-            let state = ok(std::fs::read_to_string(
-                proxy_xdg.root.join("xdg-state/sluis/log/served.upload"),
-            ));
-            assert!(state.contains("\"offset\":0"), "{state}");
-            assert_eq!(
-                read_lines(&proxy_xdg.root.join("xdg-state/sluis/log/served.jsonl")),
-                2
-            );
-        }
+    let control = crate::dev::control_port(&server);
+    let sbom = b"{\"bomFormat\":\"CycloneDX\",\"components\":[]}";
+    let call = |version: &str| {
+        raw_request(
+            control,
+            "POST",
+            SBOM_PATH,
+            &[("Authorization", TEST_TOKEN), (PROTOCOL_HEADER, version)],
+            sbom,
+        )
+    };
+    for version in ["1", "2"] {
+        let r = call(version);
+        assert_eq!(r.status, 200, "version {version}: {}", body(&r));
     }
+    let r = call("3");
+    assert_ne!(r.status, 200);
+    assert!(body(&r).contains("upgrade the server"), "{}", body(&r));
+    let r = call("one");
+    assert_ne!(r.status, 200);
+    assert!(body(&r).contains("not a version number"), "{}", body(&r));
 }

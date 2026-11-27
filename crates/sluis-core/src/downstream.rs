@@ -71,7 +71,7 @@ pub struct Downstream {
     guard: Option<Guard>,
     /// The protocol version sent to the gate.
     protocol: u32,
-    /// `served.jsonl`: one line per artifact served (E3-S8).
+    /// The `served` log table: one event per artifact served (E3-S8).
     served: Option<ServedLog>,
     /// The server's snapshots (ADR-0013): what is withdrawn, and whether it
     /// has been heard from recently enough to take new artifacts.
@@ -186,10 +186,10 @@ impl Downstream {
         if audit.contains(&false) {
             return self.handle(request.head);
         }
-        if let Some(guard) = &self.guard {
-            if let Err(refusal) = guard.check(&request.head, Some(Registry::Npm)) {
-                return refusal;
-            }
+        if let Some(guard) = &self.guard
+            && let Err(refusal) = guard.check(&request.head, Some(Registry::Npm))
+        {
+            return refusal;
         }
         harden_data_plane(self.npm_audit(&request))
     }
@@ -329,7 +329,7 @@ impl Downstream {
         response
     }
 
-    /// One line in `served.jsonl` for an artifact that went to a package
+    /// One event in the `served` log for an artifact that went to a package
     /// manager: what, and whether it came from the store or offline.
     #[mvl::partial]
     #[mvl::effect(Fs)]
@@ -549,10 +549,10 @@ impl Downstream {
             store_error = self.keep_offline_copy(path, &metadata.body);
             Some(metadata.body)
         });
-        if let (Some(store), Some(native)) = (&self.store, &expected) {
-            if let Ok(Some(bytes)) = store.get(native) {
-                return artifact_response(bytes, "hit");
-            }
+        if let (Some(store), Some(native)) = (&self.store, &expected)
+            && let Ok(Some(bytes)) = store.get(native)
+        {
+            return artifact_response(bytes, "hit");
         }
         // Not cached: taken only while the server's snapshots are current.
         if let Some(age) = self.follower.as_ref().and_then(|f| f.stale()) {

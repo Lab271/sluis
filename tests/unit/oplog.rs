@@ -1,7 +1,7 @@
 //! Operational log lines and the request id (#202, ADR-0018).
 
 use sluis_core::http::request::RequestHead;
-use sluis_core::logs::{JsonlLog, SyncPolicy};
+use sluis_core::logs::{Log, SyncPolicy};
 use sluis_core::oplog::{
     Layer, Level, REQUEST_ID_HEADER, current, format_line, id_of, new_request_id, scoped, valid_id,
 };
@@ -93,20 +93,30 @@ fn the_id_is_scoped_to_the_closure() {
 }
 
 #[test]
-fn a_json_lines_entry_carries_the_request_id_when_there_is_one() {
+fn a_logged_event_carries_the_request_id_when_there_is_one() {
     let dir = std::env::temp_dir().join(format!("sluis-oplog-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap_or(());
-    let Ok(log) = JsonlLog::open(&dir, "t", SyncPolicy::Every) else {
+    std::fs::remove_dir_all(&dir).unwrap_or(());
+    let Ok(log) = Log::open(&dir, "t", SyncPolicy::Every) else {
         unreachable!("cannot open the log");
     };
-    scoped("req-1", || log.append(Vec::new()).unwrap_or(()));
-    log.append(Vec::new()).unwrap_or(());
-    let text = std::fs::read_to_string(log.path()).unwrap_or_default();
-    let mut lines = text.lines();
-    let (Some(first), Some(second), None) = (lines.next(), lines.next(), lines.next()) else {
-        unreachable!("expected two entries in:\n{text}");
+    scoped("req-1", || log.append_at(10, Vec::new()).unwrap_or(()));
+    log.append_at(11, Vec::new()).unwrap_or(());
+    let lines = log.lines(0).unwrap_or_default();
+    let [first, second] = lines.as_slice() else {
+        unreachable!("expected two entries in {lines:?}");
     };
-    assert!(first.contains("\"request-id\":\"req-1\""), "{first}");
-    assert!(!second.contains("request-id"), "{second}");
+    assert_eq!(
+        first.get("request-id").and_then(|v| v.as_str()),
+        Some("req-1"),
+        "{first:?}"
+    );
+    assert!(second.get("request-id").is_none(), "{second:?}");
+    // The request id is a column of its own, for a query to join on.
+    let Ok(rows) = log.query("SELECT \"fields\" FROM t WHERE request_id = 'req-1'") else {
+        unreachable!("the query should run");
+    };
+    assert_eq!(rows.rows.len(), 1);
+    log.close().unwrap_or(());
     std::fs::remove_dir_all(&dir).unwrap_or(());
 }

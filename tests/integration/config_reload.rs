@@ -30,7 +30,7 @@ fn reload(stack: &Stack) -> std::process::Output {
     sluis(&stack.xdg, &["server", "reload", "--control", &control])
 }
 
-/// The policy lines in `decisions.jsonl`.
+/// The policy events in the `decisions` table.
 fn policy_events(stack: &Stack) -> Vec<Value> {
     decisions(&stack.xdg)
         .into_iter()

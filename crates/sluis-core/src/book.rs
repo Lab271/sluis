@@ -5,8 +5,8 @@
 //! Sidecars sit next to their blob, `store/sha256/<aa>/<hash>.cdx.json`. An
 //! artifact whose bytes were refused (and not kept) has its record under
 //! `store/quarantine/`, named for its identity. Every change writes a new
-//! file (temp file, fsync, rename), signed again, and appends one line to
-//! `decisions.jsonl`; a crash leaves the old sidecar or the new one, never a
+//! file (temp file, fsync, rename), signed again, and appends one event to
+//! the `decisions` log table (ADR-0023); a crash leaves the old sidecar or the new one, never a
 //! partial one. One process writes sidecars, and an in-memory lock per
 //! artifact serialises changes to one artifact.
 //!
@@ -19,7 +19,7 @@ use crate::fsutil::{create_private_dir, is_temp_name, remove_if_present, write_a
 use crate::hash::Sha256;
 use crate::json::Value;
 use crate::keys::ServerKey;
-use crate::logs::JsonlLog;
+use crate::logs::Log;
 use crate::mirror::Mirror;
 use crate::model::NativeHash;
 use crate::record::{ReadError, Record, State, artifact_url};
@@ -106,7 +106,7 @@ pub struct Book {
     clean_temps: bool,
     mirror: Mirror,
     key: ServerKey,
-    decisions: Option<Arc<JsonlLog>>,
+    decisions: Option<Arc<Log>>,
     clock: fn() -> i64,
     entries: Mutex<HashMap<Id, Entry>>,
     /// Blobs whose sidecar couldn't be trusted, by SHA-256: held even when
@@ -137,7 +137,7 @@ impl Book {
     pub fn open(
         mirror: Mirror,
         key: ServerKey,
-        decisions: Option<Arc<JsonlLog>>,
+        decisions: Option<Arc<Log>>,
     ) -> io::Result<(Book, Vec<Incident>)> {
         Book::open_as(mirror, key, decisions, true)
     }
@@ -150,7 +150,7 @@ impl Book {
     pub fn open_for_admin(
         mirror: Mirror,
         key: ServerKey,
-        decisions: Option<Arc<JsonlLog>>,
+        decisions: Option<Arc<Log>>,
     ) -> io::Result<(Book, Vec<Incident>)> {
         Book::open_as(mirror, key, decisions, false)
     }
@@ -160,7 +160,7 @@ impl Book {
     fn open_as(
         mirror: Mirror,
         key: ServerKey,
-        decisions: Option<Arc<JsonlLog>>,
+        decisions: Option<Arc<Log>>,
         clean_temps: bool,
     ) -> io::Result<(Book, Vec<Incident>)> {
         create_private_dir(&quarantine_dir(&mirror))?;
@@ -253,10 +253,9 @@ impl Book {
                         .file_name()
                         .map(|n| n.to_string_lossy().into_owned())
                         .and_then(|n| n.strip_suffix(".cdx.json").map(str::to_string))
+                        && let Ok(mut blobs) = self.untrusted_blobs.lock()
                     {
-                        if let Ok(mut blobs) = self.untrusted_blobs.lock() {
-                            blobs.insert(hex);
-                        }
+                        blobs.insert(hex);
                     }
                     incidents.push(Incident { path, what });
                 }
@@ -459,7 +458,7 @@ impl Book {
         self.mirror.discard(digest)
     }
 
-    /// Record an integrity incident in `decisions.jsonl`: something that
+    /// Record an integrity incident in the `decisions` log: something that
     /// should not have happened, and what was done about it.
     #[mvl::partial]
     #[mvl::effect(Console)]
@@ -479,7 +478,7 @@ impl Book {
         }
     }
 
-    /// Record in `decisions.jsonl` that the policy file was read again:
+    /// Record in the `decisions` log that the policy file was read again:
     /// `outcome` (loaded, unchanged or refused), `what` (where from, or why
     /// not) and, for a change that took, its `diff`.
     #[mvl::partial]
@@ -503,7 +502,7 @@ impl Book {
         }
     }
 
-    /// Note in `decisions.jsonl` what reading the policy file again found:
+    /// Note in the `decisions` log what reading the policy file again found:
     /// the diff of a change that took, or why one didn't.
     #[mvl::partial]
     #[mvl::effect(Console)]
@@ -626,7 +625,7 @@ impl Book {
     }
 
     /// Record `draft` as `id`'s new state: write the signed sidecar, update
-    /// the index and append to `decisions.jsonl`. The identity fields of an
+    /// the index and append to the `decisions` log. The identity fields of an
     /// existing record (first seen) carry over.
     #[mvl::partial]
     #[mvl::effect(Fs)]
@@ -699,10 +698,10 @@ impl Book {
             .lock()
             .ok()
             .and_then(|e| e.get(id).map(|entry| entry.path.clone()));
-        if let Some(old) = old_path {
-            if old != path {
-                remove_if_present(&old)?;
-            }
+        if let Some(old) = old_path
+            && old != path
+        {
+            remove_if_present(&old)?;
         }
         if let Ok(mut entries) = self.entries.lock() {
             entries.insert(
@@ -749,7 +748,7 @@ impl Book {
         .map_err(ChangeError::Io)
     }
 
-    /// Append the change to `decisions.jsonl`. A failure to log doesn't undo
+    /// Append the change to the `decisions` log. A failure to log doesn't undo
     /// the change (the sidecar is the record), but is reported on stderr.
     #[mvl::partial]
     #[mvl::effect(Console)]
@@ -801,7 +800,7 @@ fn report_log_failure(error: &io::Error) {
     use std::io::Write;
     match writeln!(
         std::io::stderr(),
-        "sluis: cannot append to decisions.jsonl: {error}"
+        "sluis: cannot append to the decisions log: {error}"
     ) {
         Ok(()) | Err(_) => {}
     }

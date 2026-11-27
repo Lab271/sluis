@@ -381,9 +381,9 @@ fn spawn_piped(
     let recorder = Arc::clone(log);
     std::thread::spawn(move || {
         for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-            if let Some(port) = announced_port(&line, marker) {
-                if port_tx.send(port).is_err() {}
-            }
+            if let Some(port) = announced_port(&line, marker)
+                && port_tx.send(port).is_err()
+            {}
             if let Ok(mut lines) = recorder.lock() {
                 lines.push(line);
             }
@@ -540,8 +540,6 @@ fn spawn_split(dev: &Command, log: Arc<Mutex<Vec<String>>>) -> Spawned {
     if let Some(p) = server_port {
         proxy_args.push("--server".to_string());
         proxy_args.push(format!("http://127.0.0.1:{p}"));
-        proxy_args.push("--control".to_string());
-        proxy_args.push("http://127.0.0.1:1".to_string());
     }
     let (child, port, proxy_errors) = launch(&proxy_args, &envs, LAYER3_MARKER, &log);
     running.0.push(child);
@@ -613,11 +611,6 @@ pub(crate) fn spawn_proxy(xdg: &XdgSandbox, server_port: u16, extra: &[String]) 
         "0".to_string(),
         "--server".to_string(),
         format!("http://127.0.0.1:{server_port}"),
-        // Nothing listens here: a proxy must never upload to whatever server
-        // happens to sit at its server's port plus one. A test that wants the
-        // upload passes its own `--control` after this one.
-        "--control".to_string(),
-        "http://127.0.0.1:1".to_string(),
     ];
     args.extend_from_slice(extra);
     let envs = sandbox_envs(xdg);

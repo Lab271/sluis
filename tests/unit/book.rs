@@ -6,8 +6,8 @@ use crate::record::key;
 use crate::tmp::TempDir;
 use sluis_core::book::{Book, ChangeError, Draft, Id, Standing};
 use sluis_core::hash::Sha256;
-use sluis_core::json::{self, Value};
-use sluis_core::logs::{JsonlLog, SyncPolicy};
+use sluis_core::json::Value;
+use sluis_core::logs::{Log, SyncPolicy};
 use sluis_core::mirror::Mirror;
 use sluis_core::model::NativeHash;
 use sluis_core::record::{Record, State};
@@ -53,13 +53,13 @@ fn clock() -> i64 {
 
 struct Fixture {
     dir: TempDir,
-    decisions: Arc<JsonlLog>,
+    decisions: Arc<Log>,
 }
 
 impl Fixture {
     fn new(tag: &str) -> Fixture {
         let dir = TempDir::new(tag);
-        let decisions = Arc::new(ok(JsonlLog::open(
+        let decisions = Arc::new(ok(Log::open(
             &dir.path().join("log"),
             "decisions",
             SyncPolicy::Every,
@@ -78,10 +78,7 @@ impl Fixture {
     }
 
     fn decisions(&self) -> Vec<Value> {
-        let text = fs::read_to_string(self.decisions.path()).unwrap_or_default();
-        text.lines()
-            .map(|l| ok(json::parse(l.as_bytes())))
-            .collect()
+        ok(self.decisions.lines(0))
     }
 }
 

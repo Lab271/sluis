@@ -115,20 +115,21 @@ fn server_and_proxy_reject_bad_arguments() {
         &["server", "--upstream", "rubygems=http://x"],
         &["server", "--bogus"],
         &["proxy"],
-        &[
-            "proxy",
-            "--server",
-            "https://127.0.0.1:1",
-            "--control",
-            "http://127.0.0.1:2",
-        ],
         &["proxy", "--server", "http://server.example:7272"],
+        // A proxy uploads nothing any more (ADR-0023): the option is gone.
         &[
             "proxy",
             "--server",
             "http://127.0.0.1:1",
             "--control",
-            "http://server.example:1",
+            "http://127.0.0.1:2",
+        ],
+        &[
+            "proxy",
+            "--server",
+            "http://127.0.0.1:1",
+            "--upload-interval-ms",
+            "100",
         ],
         &["proxy", "--server", "http://127.0.0.1:1", "--bogus"],
     ] {

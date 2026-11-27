@@ -22,6 +22,7 @@ pub mod lockfile;
 pub mod logs;
 pub mod mirror;
 pub mod model;
+pub mod objstore;
 pub mod oplog;
 pub mod osv;
 pub mod policy;
@@ -53,10 +54,8 @@ pub mod gate;
 pub mod rescan;
 #[cfg(feature = "gate")]
 pub mod reverify;
-#[cfg(feature = "downstream")]
+#[cfg(any(feature = "downstream", feature = "gate"))]
 pub mod servedlog;
-#[cfg(feature = "downstream")]
-pub mod uplink;
 #[cfg(feature = "upstream")]
 pub mod upstream;
 #[cfg(feature = "gate")]

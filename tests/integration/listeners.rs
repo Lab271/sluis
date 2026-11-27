@@ -8,7 +8,7 @@ use crate::dev::{TEST_TOKEN, XdgSandbox, control_port, ok, spawn_proxy, spawn_se
 use crate::harness::{body, get};
 use crate::split::upstream_args;
 use crate::upstream_server::{NPM_PACKUMENT, UpstreamServer};
-use sluis_core::control::{AUDIT_LOG_PATH, IDEMPOTENCY_HEADER, original_line};
+use sluis_core::control::{RELOAD_PATH, SBOM_PATH};
 use sluis_core::http::Limits;
 use sluis_core::http::response::{Response, read_response};
 use sluis_core::http::server::{serve, text};
@@ -145,24 +145,23 @@ fn data_plane_sets_no_cookies_and_serves_no_html() {
     }
 }
 
-/// [`upload`] that gives up quietly if the connection is reset.
-fn try_upload(port: u16, key: Option<&str>, lines: &str) -> Option<Response> {
+/// A CycloneDX SBOM naming one package that sluis has never seen.
+const SBOM: &str = "{\"bomFormat\":\"CycloneDX\",\"specVersion\":\"1.6\",\"components\":[{\"type\":\"library\",\"purl\":\"pkg:npm/left-pad@1.3.0\"}]}";
+
+/// [`review`] that gives up quietly if the connection is reset.
+fn try_review(port: u16, sbom: &str) -> Option<Response> {
     let mut stream = TcpStream::connect(("127.0.0.1", port)).ok()?;
     let head = format!(
-        "POST {AUDIT_LOG_PATH} HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: {TEST_TOKEN}\r\n{PROTOCOL_HEADER}: 1\r\n{IDEMPOTENCY_HEADER}: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{lines}",
-        key.unwrap_or("none"),
-        lines.len()
+        "POST {SBOM_PATH} HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: {TEST_TOKEN}\r\n{PROTOCOL_HEADER}: 1\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{sbom}",
+        sbom.len()
     );
     stream.write_all(head.as_bytes()).ok()?;
     read_response(&mut BufReader::new(stream), &Limits::standard(), false).ok()
 }
 
-fn upload(port: u16, key: Option<&str>, lines: &str) -> Response {
-    let mut headers = vec![AUTH, (PROTOCOL_HEADER, "1")];
-    if let Some(key) = key {
-        headers.push((IDEMPOTENCY_HEADER, key));
-    }
-    raw_request(port, "POST", AUDIT_LOG_PATH, &headers, lines.as_bytes())
+/// An SBOM review on the control plane: a machine call with a body.
+fn review(port: u16, sbom: &str) -> Response {
+    raw_request(port, "POST", SBOM_PATH, &TO_SERVER, sbom.as_bytes())
 }
 
 #[test]
@@ -184,12 +183,12 @@ fn flood_does_not_starve() {
     let mut flood = Vec::new();
     for _ in 0..64 {
         let mut stream = ok(TcpStream::connect(("127.0.0.1", control)));
-        ok(stream.write_all(b"POST /control/v1/audit-log HTTP/1.1\r\nHost: 127.0.0.1\r\n"));
+        ok(stream.write_all(b"POST /control/v1/sbom HTTP/1.1\r\nHost: 127.0.0.1\r\n"));
         flood.push(stream);
     }
     // The control plane is full: it turns further callers away quickly (with
     // a 503, or a reset if the caller was still writing)...
-    let refused = try_upload(control, Some("k1"), "{\"schema\":1}\n");
+    let refused = try_review(control, SBOM);
     assert!(
         refused.as_ref().is_none_or(|r| r.status == 503),
         "{refused:?}"
@@ -244,7 +243,7 @@ fn data_plane_flood_does_not_starve_control() {
 
     // The management port still takes a machine call, quickly.
     let started = Instant::now();
-    let r = upload(control, Some("during-flood"), "{\"schema\":1}\n");
+    let r = review(control, SBOM);
     assert_eq!(r.status, 200, "{}", body(&r));
     assert!(
         started.elapsed() < Duration::from_secs(1),
@@ -257,97 +256,61 @@ fn data_plane_flood_does_not_starve_control() {
 #[test]
 fn control_plane_takes_machine_calls_only() {
     let upstream = UpstreamServer::start();
-    let xdg = XdgSandbox::new("listeners-control");
-    let server = spawn_server(&xdg, &upstream_args(&upstream));
-    let control = control_port(&server);
-    let received = xdg.root.join("xdg-state/sluis/log/received/served.jsonl");
-    let stored = |path: &std::path::Path| -> String {
-        let text = std::fs::read_to_string(path).unwrap_or_default();
-        text.lines()
-            .map(|l| format!("{}\n", original_line(l)))
-            .collect()
-    };
-
-    // A batch is stored.
-    let batch = "{\"schema\":1,\"what\":\"a\"}\n{\"schema\":1,\"what\":\"b\"}\n";
-    let r = upload(control, Some("batch-1"), batch);
-    assert_eq!(
-        (r.status, body(&r)),
-        (200, "{\"accepted\":2,\"duplicate\":false}\n".to_string())
+    let server = spawn_server(
+        &XdgSandbox::new("listeners-control"),
+        &upstream_args(&upstream),
     );
-    assert_eq!(stored(&received), batch);
+    let control = control_port(&server);
 
-    // The same key again is stored once.
-    let again = upload(control, Some("batch-1"), batch);
-    assert_eq!(body(&again), "{\"accepted\":0,\"duplicate\":true}\n");
-    assert_eq!(stored(&received), batch);
+    // A review is answered in JSON.
+    let r = review(control, SBOM);
+    assert_eq!(r.status, 200, "{}", body(&r));
+    assert_eq!(r.header("content-type"), Some("application/json"));
+    assert!(body(&r).contains("pkg:npm/left-pad@1.3.0"), "{}", body(&r));
 
     // What the plane refuses.
+    assert_eq!(review(control, "not json").status, 400);
+    assert_eq!(review(control, "").status, 400);
+    // `Limits::control` takes 16 MiB, room for a large SBOM.
+    let big = format!("{{\"pad\":\"{}\"}}", "x".repeat(17 * 1024 * 1024));
     assert_eq!(
-        upload(control, None, batch).status,
-        400,
-        "no idempotency key"
-    );
-    assert_eq!(
-        upload(control, Some("bad key!"), batch).status,
-        400,
-        "a key with odd characters"
-    );
-    assert_eq!(upload(control, Some("k2"), "not json\n").status, 400);
-    assert_eq!(
-        upload(control, Some("k3"), "{\"no\":\"schema\"}\n").status,
-        400
-    );
-    assert_eq!(upload(control, Some("k4"), "").status, 400);
-    let big = format!(
-        "{{\"schema\":1,\"pad\":\"{}\"}}\n",
-        "x".repeat(2 * 1024 * 1024)
-    );
-    assert_eq!(
-        upload(control, Some("k5"), &big).status,
+        review(control, &big).status,
         413,
         "over the request-size limit"
     );
+    for path in [SBOM_PATH, RELOAD_PATH] {
+        assert_eq!(
+            raw_request(control, "GET", path, &TO_SERVER, b"").status,
+            405,
+            "{path}"
+        );
+    }
     assert_eq!(
-        raw_request(control, "GET", AUDIT_LOG_PATH, &[AUTH], b"").status,
-        405
+        raw_request(control, "POST", "/control/v1/other", &TO_SERVER, b"").status,
+        404
     );
+    // The upload of 0.28 is gone: the gate logs what it serves itself.
     assert_eq!(
-        raw_request(control, "POST", "/control/v1/other", &[AUTH], b"").status,
+        raw_request(control, "POST", "/control/v1/audit-log", &TO_SERVER, b"{}").status,
         404
     );
     assert_eq!(
         raw_request(
             control,
             "POST",
-            AUDIT_LOG_PATH,
-            &[(IDEMPOTENCY_HEADER, "k6"), (PROTOCOL_HEADER, "1")],
-            batch.as_bytes()
+            SBOM_PATH,
+            &[(PROTOCOL_HEADER, "1")],
+            SBOM.as_bytes()
         )
         .status,
         401,
         "no token"
     );
     assert_eq!(
-        raw_request(
-            control,
-            "POST",
-            AUDIT_LOG_PATH,
-            &[AUTH, (IDEMPOTENCY_HEADER, "k7")],
-            batch.as_bytes()
-        )
-        .status,
+        raw_request(control, "POST", SBOM_PATH, &[AUTH], SBOM.as_bytes()).status,
         400,
         "no protocol version"
     );
-    assert_eq!(stored(&received), batch, "none of that was stored");
-
-    // The keys survive a restart of the server.
-    drop(server);
-    let restarted = spawn_server(&xdg, &upstream_args(&upstream));
-    let after = upload(control_port(&restarted), Some("batch-1"), batch);
-    assert_eq!(body(&after), "{\"accepted\":0,\"duplicate\":true}\n");
-    assert_eq!(stored(&received), batch);
 }
 
 #[test]
@@ -358,7 +321,7 @@ fn control_plane_serves_no_html_and_no_cookies() {
         &upstream_args(&upstream),
     );
     let control = control_port(&server);
-    for (method, path) in [("GET", "/"), ("GET", "/login"), ("POST", AUDIT_LOG_PATH)] {
+    for (method, path) in [("GET", "/"), ("GET", "/login"), ("POST", SBOM_PATH)] {
         let r = raw_request(control, method, path, &[AUTH], b"");
         assert_eq!(r.header("set-cookie"), None, "{method} {path}");
         assert!(

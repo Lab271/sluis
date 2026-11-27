@@ -12,16 +12,40 @@ use super::request::{
 use super::response::{Response, write_response, write_response_as};
 use super::tls::{Refresh, TlsNote, TlsServer, TlsServerStream};
 use std::io::{self, BufReader, Read, Write};
-use std::net::{Shutdown, TcpListener, TcpStream};
+use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-/// A request with its body, for listeners that take one (the control plane).
+/// A request with its body (for listeners that take one, the control plane)
+/// and who sent it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Request {
     pub head: RequestHead,
     pub body: Vec<u8>,
+    pub peer: Peer,
+}
+
+/// Who is at the other end of a connection: its address and, over mTLS, the
+/// common name of the certificate it presented. The gate's `downloads` log
+/// records both (ADR-0023).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Peer {
+    pub addr: Option<SocketAddr>,
+    pub subject: Option<String>,
+}
+
+impl Peer {
+    /// Who, for a log: the certificate's common name when there is one, else
+    /// the peer's IP address, else `unknown`.
+    #[mvl::total]
+    pub fn who(&self) -> String {
+        match (&self.subject, self.addr) {
+            (Some(subject), _) => subject.clone(),
+            (None, Some(addr)) => addr.ip().to_string(),
+            (None, None) => "unknown".to_string(),
+        }
+    }
 }
 
 /// A plain-text response with the given status.
@@ -93,7 +117,13 @@ pub fn serve_tls<F, N>(
             };
             let peer = stream.peer_addr().ok();
             match tls.accept(stream, limits.io_timeout) {
-                Ok(stream) => handle(stream, &limits, with_body, &handler),
+                Ok(stream) => {
+                    let who = Peer {
+                        addr: peer,
+                        subject: stream.client_subject(),
+                    };
+                    handle(stream, &limits, with_body, who, &handler)
+                }
                 Err(reason) => {
                     let Some(peer) = peer else {
                         return;
@@ -111,8 +141,11 @@ pub fn serve_tls<F, N>(
     );
 }
 
+/// Like [`serve_requests`], reading the body only `with_body`: for a plain
+/// listener whose handler wants the whole [`Request`] (its peer, for the
+/// gate's `downloads` log) but takes no body.
 #[mvl::partial]
-fn serve_with<F>(listener: TcpListener, limits: Limits, with_body: bool, handler: F)
+pub fn serve_with<F>(listener: TcpListener, limits: Limits, with_body: bool, handler: F)
 where
     F: Fn(Request) -> Response + Send + Sync + 'static,
 {
@@ -120,7 +153,13 @@ where
         listener,
         limits,
         None::<(Arc<TlsServer>, fn(Refresh))>,
-        move |stream, _| handle(stream, &limits, with_body, &handler),
+        move |stream, _| {
+            let peer = Peer {
+                addr: stream.peer_addr().ok(),
+                subject: None,
+            };
+            handle(stream, &limits, with_body, peer, &handler)
+        },
     );
 }
 
@@ -231,7 +270,7 @@ fn refuse_busy(stream: &mut TcpStream) {
 /// listener takes one), call the handler, write the response. A malformed or
 /// oversized head gets a 400 or 431, a bad or oversized body a 4xx.
 #[mvl::partial]
-fn handle<S, F>(mut stream: S, limits: &Limits, with_body: bool, handler: &F)
+fn handle<S, F>(mut stream: S, limits: &Limits, with_body: bool, peer: Peer, handler: &F)
 where
     S: Connection,
     F: Fn(Request) -> Response,
@@ -248,7 +287,7 @@ where
                     Ok(Vec::new())
                 };
                 match body {
-                    Ok(body) => handler(Request { head, body }),
+                    Ok(body) => handler(Request { head, body, peer }),
                     Err(e) => body_refusal(&e),
                 }
             }

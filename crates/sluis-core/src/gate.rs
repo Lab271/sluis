@@ -177,7 +177,7 @@ impl Gate {
         Gate { policy, ..self }
     }
 
-    /// The policy in force, noting in `decisions.jsonl` when its file
+    /// The policy in force, noting in the `decisions` log when its file
     /// changed, and whether the change took.
     #[mvl::partial]
     fn policy(&self) -> Arc<Policy> {
@@ -799,10 +799,10 @@ impl Gate {
             return;
         }
         let path = format!("/go/{}/@v/{}.info", go::escape(&id.1), go::escape(&id.2));
-        if let Ok(info) = self.fetch(&path, &self.internal_headers(&path)) {
-            if info.status == 200 {
-                self.go_note(&id.1, &id.2, Self::go_published(&info));
-            }
+        if let Ok(info) = self.fetch(&path, &self.internal_headers(&path))
+            && info.status == 200
+        {
+            self.go_note(&id.1, &id.2, Self::go_published(&info));
         }
     }
 

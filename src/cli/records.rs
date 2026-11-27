@@ -4,7 +4,7 @@
 //! signs them again; a running server picks the change up on the next request
 //! for that artifact, since the files are the truth (ADR-0012).
 
-use super::layers::{fail, open_book};
+use super::layers::{fail, load_config, open_book, open_log};
 use sluis_core::book::ChangeError;
 use sluis_core::dirs;
 use sluis_core::record::{State, parse_package_url};
@@ -13,7 +13,7 @@ use sluis_core::serverconfig::ServerConfig;
 
 /// Run one of the record commands; `args` follow the command's name.
 #[mvl::partial]
-#[mvl::effect(Console, Fs)]
+#[mvl::effect(Console, Fs, Clock, Net)]
 pub fn command(action: &str, args: &[String]) -> i32 {
     let name = format!("sluis server {action}");
     let mut stderr = std::io::stderr();
@@ -45,7 +45,7 @@ fn target(action: &str) -> Option<(State, &'static str)> {
 }
 
 #[mvl::partial]
-#[mvl::effect(Console, Fs)]
+#[mvl::effect(Console, Fs, Clock, Net)]
 fn change(action: &str, args: &[String]) -> Result<(), (String, i32)> {
     let (state, default_reason) =
         target(action).ok_or_else(|| (format!("unknown action {action}"), 2))?;
@@ -81,7 +81,7 @@ fn change(action: &str, args: &[String]) -> Result<(), (String, i32)> {
             2,
         )
     })?;
-    let (book, _) = open_book(true).map_err(|e| (e, 1))?;
+    let (book, _) = admin_book().map_err(|e| (e, 1))?;
     // A purl without a file name names its version: every artifact of it.
     let ids = book.artifacts_of(&id);
     if ids.is_empty() {
@@ -127,7 +127,7 @@ fn change(action: &str, args: &[String]) -> Result<(), (String, i32)> {
 /// what a new advisory affects (E4-S7). A running server picks the changed
 /// records up at the next request for them.
 #[mvl::partial]
-#[mvl::effect(Console, Fs)]
+#[mvl::effect(Console, Fs, Clock, Net)]
 fn rescan(args: &[String]) -> Result<i32, (String, i32)> {
     let mut policy_path: Option<std::path::PathBuf> = None;
     let mut awaiting = false;
@@ -146,7 +146,7 @@ fn rescan(args: &[String]) -> Result<i32, (String, i32)> {
     }
     let policy = super::layers::load_policy(policy_path.as_deref()).map_err(|e| (e, 1))?;
     let advisories = super::layers::open_advisories().map_err(|e| (e, 1))?;
-    let (book, _) = open_book(true).map_err(|e| (e, 1))?;
+    let (book, _) = admin_book().map_err(|e| (e, 1))?;
     let report = super::layers::rescan(&book, &advisories, &policy.in_force(), None)
         .ok_or_else(|| ("the rescan failed".to_string(), 1))?;
     Ok(i32::from(!report.unchecked.is_empty()))
@@ -154,7 +154,7 @@ fn rescan(args: &[String]) -> Result<i32, (String, i32)> {
 
 /// Re-hash every stored artifact now, at the configured rate.
 #[mvl::partial]
-#[mvl::effect(Console, Fs)]
+#[mvl::effect(Console, Fs, Clock, Net)]
 fn verify(args: &[String]) -> Result<i32, (String, i32)> {
     if let Some(arg) = args.first() {
         return Err((format!("unexpected argument: {arg}"), 2));
@@ -168,7 +168,7 @@ fn verify(args: &[String]) -> Result<i32, (String, i32)> {
             )
         })?;
     let config = ServerConfig::load(&config_path).map_err(|e| (e, 1))?;
-    let (book, _) = open_book(true).map_err(|e| (e, 1))?;
+    let (book, _) = admin_book().map_err(|e| (e, 1))?;
     let report = reverify::run(&book, config.verify_rate_bytes_per_sec)
         .map_err(|e| (format!("re-verification failed: {e}"), 1))?;
     println!(
@@ -181,4 +181,22 @@ fn verify(args: &[String]) -> Result<i32, (String, i32)> {
         println!("INTEGRITY INCIDENT: {purl}: {reason}");
     }
     Ok(i32::from(!report.failed.is_empty()))
+}
+
+/// The book, for a command run beside (or without) the server: its
+/// decisions go to the `decisions` table, or to its spool while the server
+/// holds the table (ADR-0023). Same configuration as the server, so the
+/// same table.
+#[mvl::partial]
+#[mvl::effect(Console, Fs, Clock, Net)]
+fn admin_book() -> Result<
+    (
+        std::sync::Arc<sluis_core::book::Book>,
+        sluis_core::mirror::Mirror,
+    ),
+    String,
+> {
+    let config = load_config(None)?;
+    let decisions = open_log("decisions", sluis_core::logs::SyncPolicy::Every, &config)?;
+    open_book(true, decisions)
 }

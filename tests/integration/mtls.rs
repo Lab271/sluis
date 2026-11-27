@@ -1,7 +1,8 @@
 //! `sluis server` and `sluis proxy` over mTLS (E8-S1, #141; ADR-0007): the
 //! server takes its certificates and CRL from `server.toml`, the proxy pins
 //! sluis's CA and presents a client certificate, and every leg between them
-//! (artifacts, snapshots, the audit-log upload) runs over it, with no token.
+//! (artifacts, snapshots) runs over it, with no token. The gate names the
+//! proxy in its `downloads` table by its certificate's common name.
 //! The certificates are fixtures (`tools/mtls-fixtures.sh`).
 
 use crate::dev::{XdgSandbox, ok, spawn_proxy, spawn_server_at};
@@ -43,22 +44,18 @@ fn tls_server_sandbox(tag: &str) -> XdgSandbox {
     xdg
 }
 
-/// The proxy arguments for the server at `listen` and `control` over mTLS,
-/// as `who` (a fixture certificate).
-fn over_mtls(listen: u16, control: u16, who: &str) -> Vec<String> {
+/// The proxy arguments for the server at `listen` over mTLS, as `who` (a
+/// fixture certificate).
+fn over_mtls(listen: u16, who: &str) -> Vec<String> {
     [
         "--server",
         &format!("https://127.0.0.1:{listen}"),
-        "--control",
-        &format!("https://127.0.0.1:{control}"),
         "--server-ca",
         &mtls("ca.pem"),
         "--client-cert",
         &mtls(&format!("{who}.pem")),
         "--client-key",
         &mtls(&format!("{who}.key")),
-        "--upload-interval-ms",
-        "100",
         "--snapshot-interval-ms",
         "100",
     ]
@@ -92,7 +89,7 @@ fn a_proxy_resolves_through_a_server_over_mtls() {
     let announced = || server.log.lock().map(|l| l.join("\n")).unwrap_or_default();
     wait_until("the gate's https line", || announced().contains(&gate));
     let proxy_xdg = XdgSandbox::new("mtls-proxy");
-    let proxy = spawn_proxy(&proxy_xdg, listen, &over_mtls(listen, control, "client"));
+    let proxy = spawn_proxy(&proxy_xdg, listen, &over_mtls(listen, "client"));
 
     let crate_ = get(proxy.port, CRATE);
     assert_eq!(
@@ -105,15 +102,32 @@ fn a_proxy_resolves_through_a_server_over_mtls() {
         (200, fixture(NPM_TARBALL).to_vec())
     );
 
-    // The snapshot and the audit log travel over mTLS too.
-    let received = server_xdg
-        .root
-        .join("xdg-state/sluis/log/received/served.jsonl");
-    wait_until("the served log to arrive", || {
-        std::fs::read_to_string(&received)
-            .map(|t| t.lines().count() == 2)
-            .unwrap_or(false)
-    });
+    // The gate logged both downloads, naming the proxy by its certificate.
+    let downloads = || crate::record::log_events(&server_xdg.root, "downloads");
+    wait_until("the downloads", || downloads().len() == 2);
+    for event in downloads() {
+        let field = |name| crate::record::field(&event, name);
+        assert_eq!(field("event"), "downloaded", "{event:?}");
+        assert_eq!(field("who"), "client", "{event:?}");
+        assert_eq!(field("peer"), "127.0.0.1", "{event:?}");
+        assert_eq!(field("sluis-sha256").len(), 64, "{event:?}");
+    }
+    let purls: Vec<String> = downloads()
+        .iter()
+        .map(|e| crate::record::field(e, "purl"))
+        .collect();
+    assert!(
+        purls
+            .iter()
+            .any(|p| p.starts_with("pkg:cargo/cfg-if@1.0.0")),
+        "{purls:?}"
+    );
+    assert!(
+        purls.iter().any(|p| p.starts_with("pkg:npm/ms@2.1.3")),
+        "{purls:?}"
+    );
+
+    // The snapshot travels over mTLS too.
     wait_until("a snapshot", || {
         proxy
             .log
@@ -135,7 +149,7 @@ fn a_revoked_proxy_gets_nothing() {
     let proxy = spawn_proxy(
         &XdgSandbox::new("mtls-revoked-proxy"),
         listen,
-        &over_mtls(listen, control, "revoked"),
+        &over_mtls(listen, "revoked"),
     );
     assert_ne!(get(proxy.port, CRATE).status, 200);
     assert_eq!(upstream.total_requests(), 0);
@@ -252,13 +266,6 @@ fn off_loopback_needs_mtls() {
     for args in [
         &["server", "--listen", "0.0.0.0:0"][..],
         &["proxy", "--server", "http://server.example:7272"],
-        &[
-            "proxy",
-            "--server",
-            "https://server.example:7272",
-            "--control",
-            "http://127.0.0.1:7273",
-        ],
         &[
             "server",
             "reload",

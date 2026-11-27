@@ -333,12 +333,7 @@ fn the_exit_drill_builds_with_every_upstream_cut() {
         &policy,
         "[[cut]]\nregistry = \"cargo\"\nreason = \"exit drill\"\n\n[[cut]]\nregistry = \"npm\"\nreason = \"exit drill\"\n",
     ));
-    let fetches = || {
-        fs::read_to_string(sandbox.root.join("xdg-state/sluis/log/upstream.jsonl"))
-            .unwrap_or_default()
-            .lines()
-            .count()
-    };
+    let fetches = || crate::record::log_events(&sandbox.root, "upstream").len();
     let before = fetches();
     // cargo's own caches go, so everything comes from sluis again.
     ok(fs::remove_dir_all(sandbox.cargo_home.join("registry")));

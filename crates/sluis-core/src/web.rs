@@ -4,8 +4,10 @@
 //! state change. No package names, users or IPs.
 //!
 //! A figure a mode cannot know is `None` and left out of that mode's page,
-//! never shown as zero. The numbers are cached for [`CACHE_SECONDS`], so
-//! reading the logs does not slow a large store.
+//! never shown as zero. The 24 h counts are a query on the log tables
+//! (ADR-0023): `decisions`, and `downloads` on the server or `served` in
+//! `sluis dev`. The numbers are cached for [`CACHE_SECONDS`], so reading the
+//! logs does not slow a large store.
 //!
 //! The page has no login: on the public server it sits behind Caddy and the
 //! security group's IP restriction, and `sluis dev` listens on loopback on a
@@ -17,15 +19,15 @@ use crate::http::request::RequestHead;
 use crate::http::response::Response;
 use crate::http::server::text;
 use crate::json::Value;
+use crate::logs::Log;
 use crate::osv::db::Advisories;
 use crate::policy::CutOff;
 use crate::policy::watch::Watched;
 use crate::record::State;
 use crate::registry::Registry;
 use crate::snapshot::policy_digest;
-use crate::time::{format_rfc3339, parse_rfc3339};
+use crate::time::format_rfc3339;
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 /// How long the numbers are kept before the logs are read again.
@@ -65,68 +67,22 @@ pub struct Sources {
     pub book: Arc<Book>,
     pub policy: Arc<Watched>,
     pub advisories: Arc<Advisories>,
-    /// The log directory (`decisions.jsonl`).
-    pub log_dir: PathBuf,
-    /// The `served.jsonl` to count, if the mode has one.
-    pub served: Option<PathBuf>,
+    /// The `decisions` table: refusals.
+    pub decisions: Arc<Log>,
+    /// The table of artifacts handed out (the gate's `downloads`, or layer
+    /// 3's `served`), if the mode has one.
+    pub served: Option<Arc<Log>>,
 }
 
-/// The files of one log that can hold lines of the last 24 h: the file
-/// itself and the rotated file of yesterday and today.
-#[mvl::partial]
-#[mvl::effect(Fs)]
-fn window_files(path: &Path, now: i64) -> Vec<PathBuf> {
-    let mut files = vec![path.to_path_buf()];
-    let (Some(dir), Some(stem)) = (path.parent(), path.file_stem().and_then(|s| s.to_str())) else {
-        return files;
-    };
-    let wanted: Vec<String> = [now.saturating_sub(86_400), now]
-        .iter()
-        .map(|t| format_rfc3339(*t).get(..10).unwrap_or("").to_string())
-        .collect();
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return files;
-    };
-    for entry in entries.flatten() {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        let rotated = name
-            .strip_prefix(&format!("{stem}-"))
-            .is_some_and(|rest| wanted.iter().any(|d| rest.starts_with(d.as_str())));
-        if rotated {
-            files.push(entry.path());
-        }
-    }
-    files
+/// The first second of the window ending `now`.
+#[mvl::total]
+fn window_start(now: i64) -> i64 {
+    now.saturating_sub(WINDOW_SECONDS).saturating_add(1)
 }
 
-/// The lines of `files` whose `ts` falls in the window ending `now`, parsed.
-#[mvl::partial]
-#[mvl::effect(Fs)]
-fn lines_in_window(files: &[PathBuf], now: i64) -> Vec<Value> {
-    let mut out = Vec::new();
-    for file in files {
-        let Ok(content) = std::fs::read(file) else {
-            continue;
-        };
-        let content = String::from_utf8_lossy(&content);
-        for line in content.lines() {
-            let Ok(value) = crate::json::parse(line.as_bytes()) else {
-                continue;
-            };
-            let at = value
-                .get("ts")
-                .and_then(Value::as_str)
-                .and_then(parse_rfc3339);
-            if at.is_some_and(|t| t > now.saturating_sub(WINDOW_SECONDS) && t <= now) {
-                out.push(value);
-            }
-        }
-    }
-    out
-}
-
-/// Count `served` events and refusals (a state change `to` blocked or
-/// recalled) in already-windowed lines.
+/// Count artifacts handed out (`served` or `downloaded` events) and
+/// refusals (a state change `to` blocked or recalled) in already-windowed
+/// events.
 #[mvl::total]
 pub fn count_events(served: &[Value], decisions: &[Value]) -> (u64, u64) {
     let is = |v: &Value, key: &str, want: &[&str]| {
@@ -136,7 +92,7 @@ pub fn count_events(served: &[Value], decisions: &[Value]) -> (u64, u64) {
     };
     let served = served
         .iter()
-        .filter(|v| is(v, "event", &["served"]))
+        .filter(|v| is(v, "event", &["served", "downloaded"]))
         .count();
     let refused = decisions
         .iter()
@@ -173,14 +129,12 @@ pub fn collect(sources: &Sources, now: i64) -> Stats {
             .or_default();
         *n = n.saturating_add(1);
     }
-    let decisions = lines_in_window(
-        &window_files(&sources.log_dir.join("decisions.jsonl"), now),
-        now,
-    );
+    let from = window_start(now);
+    let decisions = sources.decisions.lines(from).unwrap_or_default();
     let served = sources
         .served
         .as_ref()
-        .map(|path| lines_in_window(&window_files(path, now), now));
+        .map(|log| log.lines(from).unwrap_or_default());
     let (served_n, refused) = count_events(served.as_deref().unwrap_or(&[]), &decisions);
     stats.served_24h = served.map(|_| served_n);
     stats.refused_24h = Some(refused);
@@ -512,28 +466,18 @@ mod tests {
     #[test]
     #[mvl::partial]
     fn window_keeps_only_the_last_day() {
+        use crate::logs::{Log, SyncPolicy};
         let dir = std::env::temp_dir().join(format!("sluis-web-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("dir");
-        let path = dir.join("served.jsonl");
+        std::fs::remove_dir_all(&dir).ok();
+        let log = Log::open(&dir, "served", SyncPolicy::Every).expect("log");
         let now = 2_000_000_000;
-        let at = |t: i64| {
-            format!(
-                "{{\"ts\":\"{}\",\"event\":\"served\"}}\n",
-                format_rfc3339(t)
-            )
-        };
-        std::fs::write(
-            &path,
-            [
-                at(now - 100),
-                at(now - WINDOW_SECONDS),
-                at(now - WINDOW_SECONDS + 1),
-            ]
-            .concat(),
-        )
-        .expect("write");
-        let lines = lines_in_window(&window_files(&path, now), now);
+        for t in [now - WINDOW_SECONDS, now - WINDOW_SECONDS + 1, now - 100] {
+            let event = ("event".to_string(), Value::String("served".to_string()));
+            log.append_at(t, vec![event]).expect("append");
+        }
+        let lines = log.lines(window_start(now)).expect("lines");
         assert_eq!(lines.len(), 2);
+        log.close().expect("close");
         std::fs::remove_dir_all(&dir).ok();
     }
 

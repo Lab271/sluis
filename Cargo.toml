@@ -1,7 +1,7 @@
 [workspace]
 members = ["crates/sluis-core"]
 # Spikes are standalone packages with their own [workspace]; keep them out.
-exclude = ["tests/spike", "tools/sluis-shipper"]
+exclude = ["tests/spike"]
 resolver = "3"
 
 [workspace.package]
@@ -9,7 +9,8 @@ version = "0.28.0"
 edition = "2024"
 license = "Apache-2.0"
 repository = "https://github.com/iheitlager/sluis"
-rust-version = "1.85"
+# 1.89: std's file locks (`File::lock`), which the log spool uses (ADR-0023).
+rust-version = "1.89"
 
 [workspace.dependencies]
 sluis-core = { path = "crates/sluis-core", version = "0.28.0" }
@@ -21,6 +22,12 @@ webpki-roots = "1"
 # SHA-256 for sluis's own identity and cargo's cksum (spec 001, Req 14); already
 # in the tree via rustls's ring provider (ADR-0001).
 ring = "0.17"
+# The log tables (ADR-0023) and the derived query index (ADR-0019): striped
+# column tables, Parquet, SQL and S3, with no dependencies of its own. Not on
+# crates.io: pinned by tag, the commit recorded in Cargo.lock and
+# sluis-policy.toml. `ingest` writes the tables, `engine-column` queries
+# them, `storage-s3` keeps them in a bucket.
+db-core = { git = "https://github.com/t-rust-db/db-core", tag = "v0.241.0", version = "0.241.0", default-features = false, features = ["ingest", "engine-column", "storage-column-write", "storage-s3"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
@@ -66,3 +73,5 @@ workspace = true
 ring = { workspace = true }
 # A TLS client that presents no certificate, against an mTLS listener (E8-S1).
 rustls = { workspace = true }
+# The log store's HTTPS transport takes db-core's S3 requests (ADR-0023).
+db-core = { workspace = true }
