@@ -3,10 +3,10 @@
 //! they use across machines; layer 3 listens on `--port` for package managers.
 
 use super::layers::{
-    describe_advisories, describe_places, describe_policy, exit_when_stdin_closes, fail, listen,
-    load_config, load_policy, local, local_user, open_advisories, open_follower, open_log,
-    open_token, parse_web, references_path, serve_layer3, spawn_layers_1_and_2, spawn_osv_refresh,
-    spawn_reverify, spawn_snapshot_follower, spawn_web, warn_plaintext,
+    ServerLogs, describe_advisories, describe_places, describe_policy, exit_when_stdin_closes,
+    fail, listen, load_config, load_policy, local, local_user, open_advisories, open_follower,
+    open_log, open_token, parse_web, references_path, serve_layer3, spawn_layers_1_and_2,
+    spawn_osv_refresh, spawn_reverify, spawn_snapshot_follower, spawn_web, warn_plaintext,
 };
 use sluis_core::dirs;
 use sluis_core::downstream::Downstream;
@@ -152,15 +152,9 @@ fn start(options: &Options) -> Result<(), String> {
     let config = load_config(options.config.as_deref())?;
     let upstream = upstream
         .with_metadata_ttl(Duration::from_secs(config.metadata_ttl_secs))
-        .with_log(open_log(
-            "upstream",
-            SyncPolicy::BATCHED,
-            config.log_retention_days,
-        )?);
-    let served = ServedLog::new(
-        open_log("served", SyncPolicy::BATCHED, config.log_retention_days)?,
-        local_user(),
-    );
+        .with_log(open_log("upstream", SyncPolicy::BATCHED, &config)?);
+    let served_log = open_log("served", SyncPolicy::BATCHED, &config)?;
+    let served = ServedLog::new(std::sync::Arc::clone(&served_log), local_user());
 
     let token = open_token()?;
     let guard = Guard::new(token.clone());
@@ -230,6 +224,7 @@ fn start(options: &Options) -> Result<(), String> {
         println!(
             "  proxy:    http://127.0.0.1:{port} (layer 3: package managers, set up by sluis setup)"
         );
+        let logs = ServerLogs::open(&config)?;
         let book = spawn_layers_1_and_2(
             upstream,
             token.clone(),
@@ -239,16 +234,16 @@ fn start(options: &Options) -> Result<(), String> {
             layer1,
             layer2,
             None,
+            &logs,
         )?;
-        let log_dir = dirs::log_dir().ok_or_else(|| "$HOME is not set".to_string())?;
         spawn_web(
             web,
             sluis_core::web::Sources {
                 book: std::sync::Arc::clone(&book),
                 policy: std::sync::Arc::clone(&policy),
                 advisories: std::sync::Arc::clone(&advisories),
-                served: Some(log_dir.join("served.jsonl")),
-                log_dir,
+                decisions: std::sync::Arc::clone(&logs.decisions),
+                served: Some(std::sync::Arc::clone(&served_log)),
             },
         );
         spawn_osv_refresh(
@@ -264,6 +259,7 @@ fn start(options: &Options) -> Result<(), String> {
             None,
             token.clone(),
             options.snapshot_interval,
+            std::sync::Arc::clone(&served_log),
         );
         Downstream::in_front_of(layer2_addr, layer3_addr, gate_limits.in_front())
     }

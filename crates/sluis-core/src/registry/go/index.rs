@@ -101,7 +101,7 @@ impl Index {
     pub fn open(file: Option<&Path>) -> Index {
         let mut state = State::default();
         if let Some(bytes) = file.and_then(read_all) {
-            for record in bytes.chunks_exact(16) {
+            for record in bytes.as_chunks::<16>().0 {
                 let (key, at) = record.split_at(8);
                 let key = Key::from_be_bytes(key.try_into().unwrap_or([0; 8]));
                 let at = i64::from_be_bytes(at.try_into().unwrap_or([0; 8]));

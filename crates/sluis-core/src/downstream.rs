@@ -71,7 +71,7 @@ pub struct Downstream {
     guard: Option<Guard>,
     /// The protocol version sent to the gate.
     protocol: u32,
-    /// `served.jsonl`: one line per artifact served (E3-S8).
+    /// The `served` log table: one event per artifact served (E3-S8).
     served: Option<ServedLog>,
     /// The server's snapshots (ADR-0013): what is withdrawn, and whether it
     /// has been heard from recently enough to take new artifacts.
@@ -329,7 +329,7 @@ impl Downstream {
         response
     }
 
-    /// One line in `served.jsonl` for an artifact that went to a package
+    /// One event in the `served` log for an artifact that went to a package
     /// manager: what, and whether it came from the store or offline.
     #[mvl::partial]
     #[mvl::effect(Fs)]

@@ -457,7 +457,12 @@ impl<F: FnMut(&Tile) -> Result<Vec<u8>, String>> Tiles<F> {
                     bytes.len()
                 )));
             }
-            let hashes = bytes.chunks_exact(32).map(to_hash).collect();
+            let hashes = bytes
+                .as_chunks::<32>()
+                .0
+                .iter()
+                .map(|c| to_hash(c))
+                .collect();
             self.cache.insert(key, hashes);
         }
         self.cache

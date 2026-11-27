@@ -26,7 +26,7 @@ The gate is one process that holds the credentials for all ecosystems, so splitt
 |---|---|---|---|
 | Data plane (serves downstreams) | none | `GetObject`, `ListBucket` | cannot serve quarantine, whatever a bug does |
 | Gate (intake, scan, release, recall) | read, write, delete | write on release only; read | the one writer (below) |
-| Shipper / backup | read | read | no write, no delete |
+| Backup | read | read | no write, no delete |
 
 On STACKIT these are separate access keys on separate credential groups with bucket-scoped policies; on Garage, separate keys with per-bucket allow flags. While the data plane and the gate are one process (today), the split is enforced by which key each code path uses; it becomes a process boundary when they split (E8-S6).
 
@@ -57,7 +57,8 @@ So the artifact is never visible in neither place (the quarantine copy is delete
 ### Where the rest lives
 
 - **Sidecars:** next to their blob (same bucket, same prefix).
-- **Signing key, snapshots, metadata mirror, logs, configuration:** the gate's local disk, as in #145 phase 1. **The signing key never goes in a bucket the data plane can read**; if snapshots or the mirror move to S3 later, they go in a third bucket the data plane may read only for snapshots, never next to the key.
+- **Logs:** the gate's local disk, or with `log-store = "s3://bucket/prefix"` a bucket of their own, one prefix per table (ADR-0023). Not the artifact buckets: the data plane has no business reading who downloaded what.
+- **Signing key, snapshots, metadata mirror, configuration:** the gate's local disk, as in #145 phase 1. **The signing key never goes in a bucket the data plane can read**; if snapshots or the mirror move to S3 later, they go in a third bucket the data plane may read only for snapshots, never next to the key.
 - **No local filesystem cache** in front of the buckets: every read is re-verified anyway, a cache would be one more copy of released bytes to recall.
 
 ### One writer

@@ -9,7 +9,7 @@ use sluis_core::http::request::RequestHead;
 use sluis_core::http::response::Response;
 use sluis_core::http::server::serve;
 use sluis_core::http::tls::TlsClient;
-use sluis_core::logs::{JsonlLog, SyncPolicy};
+use sluis_core::logs::{Log, SyncPolicy};
 use sluis_core::mirror::Mirror;
 use sluis_core::policy::{self, watch::Watched};
 use sluis_core::protocol::PROTOCOL_HEADER;
@@ -287,11 +287,7 @@ fn a_cut_upstream_is_refused_without_a_request() {
 fn every_fetch_is_logged() {
     let dir = TempDir::new("up-log");
     let logs = TempDir::new("up-log-dir");
-    let log = Arc::new(ok(JsonlLog::open(
-        logs.path(),
-        "upstream",
-        SyncPolicy::Every,
-    )));
+    let log = Arc::new(ok(Log::open(logs.path(), "upstream", SyncPolicy::Every)));
     let (origin, _) = registry(|_, _| reply(200, &[], b"body"));
     let up = layer(Registry::Npm, origin, &dir).with_log(Arc::clone(&log));
     up.handle(get("/npm/ms", &[]));
@@ -302,10 +298,10 @@ fn every_fetch_is_logged() {
     )
     .with_log(log);
     gone.handle(get("/npm/ms", &[]));
-    let mut lines = String::new();
-    for entry in ok(std::fs::read_dir(logs.path())) {
-        lines.push_str(&ok(std::fs::read_to_string(ok(entry).path())));
-    }
+    let lines: String = ok(sluis_core::logs::read(logs.path(), "upstream", 0))
+        .iter()
+        .map(|v| v.to_json())
+        .collect();
     assert!(lines.contains("\"status\":200"), "{lines}");
     assert!(lines.contains("\"sha256\""), "{lines}");
     assert!(lines.contains("\"error\""), "{lines}");

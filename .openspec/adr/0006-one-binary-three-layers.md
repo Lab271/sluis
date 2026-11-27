@@ -37,7 +37,7 @@ Each layer is a cargo feature: `upstream`, `gate`, `downstream`, all on by defau
 |---|---|---|
 | Configuration: server URL, team rules | `$XDG_CONFIG_HOME/sluis/` | `~/.config/sluis/` |
 | The content-addressed store | `$XDG_CACHE_HOME/sluis/` | `~/.cache/sluis/` |
-| State: audit-log queue, snapshot sequence number, backups for `sluis setup --undo` | `$XDG_STATE_HOME/sluis/` | `~/.local/state/sluis/` |
+| State: the `served` log table, snapshot sequence number, backups for `sluis setup --undo` | `$XDG_STATE_HOME/sluis/` | `~/.local/state/sluis/` |
 | Credentials: client certificate and key (mode 0600), unless the OS keychain is used | `$XDG_DATA_HOME/sluis/` | `~/.local/share/sluis/` |
 | Runtime: pid, port, short-lived token | `$XDG_RUNTIME_DIR/sluis/` | `$XDG_STATE_HOME/sluis/run/` where it isn't set |
 

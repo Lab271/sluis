@@ -12,7 +12,7 @@ parse stops the server from starting. With no file, the defaults below apply,
 the 3-day delay included.
 
 The running server reads the file again when it changes, at the next
-request, and notes each change in `decisions.jsonl`. An edit that doesn't
+request, and notes each change in the `decisions` log (docs/logs.md). An edit that doesn't
 parse is refused there too, and the policy in force stays. A version the
 policy blocked or held is released again once the policy no longer holds
 it; a block an administrator made (`sluis server block`) stays until an

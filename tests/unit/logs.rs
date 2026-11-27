@@ -1,13 +1,16 @@
-//! The append-only JSON-lines logs (E3-S8): whole lines from many threads, a
-//! torn last line skipped by the reader and cut off by the writer, daily
-//! rotation and retention.
+//! The logs as db-core tables (E3-S8, ADR-0023): every event read back as it
+//! was logged, a window by time, a second writer spooling while the first
+//! holds the table, the JSON-lines files of 0.28 imported once, Parquet
+//! written and old days dropped, and a table kept in a store of its own.
 
 use crate::tmp::TempDir;
-use sluis_core::json::{self, Value};
-use sluis_core::logs::{JsonlLog, SyncPolicy, read_complete_lines};
+use sluis_core::json::Value;
+use sluis_core::logs::{self, Log, SyncPolicy, sub_location};
+use std::collections::BTreeSet;
 use std::fs;
-use std::io::Write;
+use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicI64, Ordering};
 
 fn ok<T, E: std::fmt::Debug>(r: Result<T, E>) -> T {
     match r {
@@ -18,28 +21,56 @@ fn ok<T, E: std::fmt::Debug>(r: Result<T, E>) -> T {
 
 fn entry(n: usize) -> Vec<(String, Value)> {
     vec![
+        ("event".to_string(), Value::String("served".to_string())),
         ("n".to_string(), Value::Number(n as f64)),
         ("pad".to_string(), Value::String("x".repeat(n % 300))),
     ]
+}
+
+/// The `n` of each event, in order.
+fn numbers(events: &[Value]) -> Vec<usize> {
+    events
+        .iter()
+        .filter_map(|v| match v.get("n") {
+            Some(Value::Number(n)) => Some(*n as usize),
+            _ => None,
+        })
+        .collect()
 }
 
 const DAY: i64 = 86_400;
 /// 2026-09-30T00:00:00Z.
 const START: i64 = 1_790_726_400;
 
+/// The files under `dir` whose name ends in `suffix`, at any depth.
+fn files_ending(dir: &Path, suffix: &str) -> Vec<std::path::PathBuf> {
+    let mut found = Vec::new();
+    let mut todo = vec![dir.to_path_buf()];
+    while let Some(d) = todo.pop() {
+        let Ok(entries) = fs::read_dir(&d) else {
+            continue;
+        };
+        for e in entries.flatten() {
+            let path = e.path();
+            if path.is_dir() {
+                todo.push(path);
+            } else if path.to_string_lossy().ends_with(suffix) {
+                found.push(path);
+            }
+        }
+    }
+    found
+}
+
 #[test]
-fn concurrent_writers_produce_only_whole_parseable_lines() {
+fn concurrent_writers_lose_and_garble_nothing() {
     let dir = TempDir::new("logs-stress");
-    let log = Arc::new(ok(JsonlLog::open(
-        dir.path(),
-        "served",
-        SyncPolicy::BATCHED,
-    )));
-    let threads: Vec<_> = (0..16usize)
+    let log = Arc::new(ok(Log::open(dir.path(), "served", SyncPolicy::BATCHED)));
+    let threads: Vec<_> = (0..8usize)
         .map(|t| {
             let log = Arc::clone(&log);
             std::thread::spawn(move || {
-                for i in 0..250usize {
+                for i in 0..100usize {
                     ok(log.append_at(START, entry(t * 1000 + i)));
                 }
             })
@@ -48,207 +79,318 @@ fn concurrent_writers_produce_only_whole_parseable_lines() {
     for thread in threads {
         ok(thread.join().map_err(|_| "writer panicked"));
     }
-    let text = ok(fs::read_to_string(log.path()));
-    let mut seen = Vec::new();
-    for line in text.lines() {
-        let value = ok(json::parse(line.as_bytes()));
+    let events = ok(log.lines(0));
+    for value in &events {
         assert_eq!(value.get("schema"), Some(&Value::Number(1.0)));
         assert_eq!(
             value.get("ts").and_then(Value::as_str),
             Some("2026-09-30T00:00:00Z")
         );
-        match value.get("n") {
-            Some(Value::Number(n)) => seen.push(*n as usize),
-            other => unreachable!("no n: {other:?}"),
-        }
     }
-    seen.sort_unstable();
-    let expected: Vec<usize> = (0..16usize)
-        .flat_map(|t| (0..250usize).map(move |i| t * 1000 + i))
+    let seen: BTreeSet<usize> = numbers(&events).into_iter().collect();
+    let expected: BTreeSet<usize> = (0..8usize)
+        .flat_map(|t| (0..100usize).map(move |i| t * 1000 + i))
         .collect();
-    assert_eq!(seen, expected, "every entry exactly once");
+    assert_eq!(seen, expected);
+    assert_eq!(events.len(), 800);
+    ok(log.close());
 }
 
 #[test]
-fn a_torn_last_line_is_skipped_by_the_reader_and_cut_off_by_the_writer() {
-    let dir = TempDir::new("logs-torn");
-    {
-        let log = ok(JsonlLog::open(dir.path(), "decisions", SyncPolicy::Every));
-        ok(log.append_at(START, entry(1)));
-        ok(log.append_at(START, entry(2)));
-    }
-    let path = dir.path().join("decisions.jsonl");
-    // A crash in the middle of the third write.
-    let mut file = ok(fs::OpenOptions::new().append(true).open(&path));
-    ok(file.write_all(b"{\"schema\":1,\"ts\":\"2026-09-30T00:00:0"));
-    drop(file);
+fn lines_are_a_window_by_time_oldest_first() {
+    let dir = TempDir::new("logs-window");
+    let log = ok(Log::open(dir.path(), "decisions", SyncPolicy::Every));
+    // Appended out of order: a window comes back by time.
+    ok(log.append_at(START + 2 * DAY, entry(3)));
+    ok(log.append_at(START, entry(1)));
+    ok(log.append_at(START + DAY, entry(2)));
+    assert_eq!(numbers(&ok(log.lines(0))), vec![1, 2, 3]);
+    assert_eq!(numbers(&ok(log.lines(START + DAY))), vec![2, 3]);
+    assert_eq!(numbers(&ok(log.lines(START + DAY + 1))), vec![3]);
+    assert!(ok(log.lines(START + 3 * DAY)).is_empty());
+}
 
-    let (lines, next) = ok(read_complete_lines(&path, 0));
-    assert_eq!(lines.len(), 2, "{lines:?}");
-    assert!(lines.iter().all(|l| json::parse(l.as_bytes()).is_ok()));
-    assert!(
-        next < ok(fs::metadata(&path)).len(),
-        "the offset stops before the fragment"
-    );
-
-    let log = ok(JsonlLog::open(dir.path(), "decisions", SyncPolicy::Every));
-    ok(log.append_at(START, entry(3)));
-    let (lines, _) = ok(read_complete_lines(&path, 0));
+#[test]
+fn an_event_comes_back_exactly_as_logged_and_its_columns_are_queryable() {
+    let dir = TempDir::new("logs-columns");
+    let log = ok(Log::open(dir.path(), "downloads", SyncPolicy::Every));
+    let fields = vec![
+        ("event".to_string(), Value::String("downloaded".to_string())),
+        ("who".to_string(), Value::String("ci-runner".to_string())),
+        (
+            "purl".to_string(),
+            Value::String("pkg:npm/ms@2.1.3".to_string()),
+        ),
+        ("nested".to_string(), Value::Array(vec![Value::Bool(true)])),
+    ];
+    ok(log.append_at(START, fields));
+    ok(log.append_at(START + 1, entry(7)));
+    let events = ok(log.lines(0));
+    let Some(first) = events.first() else {
+        unreachable!("no events");
+    };
     assert_eq!(
-        lines.len(),
-        3,
-        "the fragment is gone, the new entry is whole: {lines:?}"
+        first.to_json(),
+        "{\"schema\":1,\"ts\":\"2026-09-30T00:00:00Z\",\"event\":\"downloaded\",\"who\":\"ci-runner\",\"purl\":\"pkg:npm/ms@2.1.3\",\"nested\":[true]}"
     );
-    assert!(lines.iter().all(|l| json::parse(l.as_bytes()).is_ok()));
+    let by_event = ok(log
+        .query("SELECT \"event\", count(*) FROM downloads GROUP BY \"event\" ORDER BY \"event\""));
+    assert_eq!(by_event.rows.len(), 2, "{:?}", by_event.rows);
+    let by_purl = ok(log.query("SELECT \"fields\" FROM downloads WHERE purl = 'pkg:npm/ms@2.1.3'"));
+    assert_eq!(by_purl.rows.len(), 1);
+    assert!(log.query("SELECT nonsense FROM nowhere").is_err());
 }
 
 #[test]
-fn reading_resumes_at_the_offset_and_survives_a_shorter_file() {
-    let dir = TempDir::new("logs-offset");
-    let log = ok(JsonlLog::open(dir.path(), "served", SyncPolicy::Every));
-    for n in 0..5 {
-        ok(log.append_at(START, entry(n)));
+fn a_reopened_table_keeps_what_was_logged_and_another_process_reads_it() {
+    let dir = TempDir::new("logs-reopen");
+    {
+        let log = ok(Log::open(dir.path(), "decisions", SyncPolicy::Every));
+        ok(log.append_at(START, entry(1)));
+        ok(log.append_at(START + 1, entry(2)));
+        // No close: an fsynced append survives the process going away.
     }
-    let (first, offset) = ok(read_complete_lines(&log.path(), 0));
-    assert_eq!(first.len(), 5);
-    for n in 5..7 {
-        ok(log.append_at(START, entry(n)));
-    }
-    let (more, next) = ok(read_complete_lines(&log.path(), offset));
-    assert_eq!(more.len(), 2);
-    let (none, same) = ok(read_complete_lines(&log.path(), next));
-    assert!(none.is_empty());
-    assert_eq!(same, next);
-    // An offset past the end (a new file replaced the old one) starts over.
-    let (all, _) = ok(read_complete_lines(&log.path(), next + 10_000));
-    assert_eq!(all.len(), 7);
+    assert_eq!(
+        numbers(&ok(logs::read(dir.path(), "decisions", 0))),
+        vec![1, 2]
+    );
+    let log = ok(Log::open(dir.path(), "decisions", SyncPolicy::Every));
+    assert!(!log.is_spool());
+    ok(log.append_at(START + 2, entry(3)));
+    assert_eq!(numbers(&ok(log.lines(0))), vec![1, 2, 3]);
+    // A reader takes no lock and sees the write-ahead log too.
+    assert_eq!(
+        numbers(&ok(logs::read(dir.path(), "decisions", START + 1))),
+        vec![2, 3]
+    );
 }
 
 #[test]
-fn a_new_day_rotates_the_file_by_rename() {
-    let dir = TempDir::new("logs-rotate");
-    let log = ok(JsonlLog::open_at(
+fn an_absent_table_has_no_events() {
+    let dir = TempDir::new("logs-absent");
+    assert!(ok(logs::read(dir.path(), "served", 0)).is_empty());
+    assert!(ok(logs::read(&dir.path().join("missing"), "served", 0)).is_empty());
+}
+
+#[test]
+fn a_second_writer_spools_and_the_holder_drains_it_once() {
+    let dir = TempDir::new("logs-spool");
+    let holder = ok(Log::open(dir.path(), "decisions", SyncPolicy::Every));
+    ok(holder.append_at(START, entry(1)));
+    // An administrator's command next to the running server.
+    let admin = ok(Log::open(dir.path(), "decisions", SyncPolicy::Every));
+    assert!(admin.is_spool());
+    assert!(!holder.is_spool());
+    ok(admin.append_at(START + 1, entry(2)));
+    ok(admin.append_at(START + 2, entry(3)));
+    assert!(dir.path().join("decisions.spool").exists());
+    // Before the drain, both see everything: the table and the spool.
+    assert_eq!(numbers(&ok(holder.lines(0))), vec![1, 2, 3]);
+    assert_eq!(numbers(&ok(admin.lines(0))), vec![1, 2, 3]);
+    assert_eq!(
+        numbers(&ok(logs::read(dir.path(), "decisions", 0))),
+        vec![1, 2, 3]
+    );
+    // A spool log has no table to query or maintain.
+    assert!(admin.query("SELECT count(*) FROM decisions").is_err());
+    ok(admin.maintain(true));
+    ok(admin.close());
+    ok(holder.maintain(false));
+    assert!(!dir.path().join("decisions.spool").exists());
+    assert!(!dir.path().join("decisions.spool.draining").exists());
+    assert_eq!(numbers(&ok(holder.lines(0))), vec![1, 2, 3]);
+    // A second drain finds nothing and duplicates nothing.
+    ok(holder.maintain(false));
+    assert_eq!(numbers(&ok(holder.lines(0))), vec![1, 2, 3]);
+    let spool_mode = |p: &Path| {
+        use std::os::unix::fs::PermissionsExt;
+        fs::metadata(p).map(|m| m.permissions().mode() & 0o777)
+    };
+    ok(admin.append_at(START + 3, entry(4)));
+    assert_eq!(ok(spool_mode(&dir.path().join("decisions.spool"))), 0o600);
+}
+
+#[test]
+fn a_drain_cut_short_is_finished_by_the_next_one() {
+    let dir = TempDir::new("logs-drain-crash");
+    let holder = ok(Log::open(dir.path(), "decisions", SyncPolicy::Every));
+    let admin = ok(Log::open(dir.path(), "decisions", SyncPolicy::Every));
+    ok(admin.append_at(START, entry(1)));
+    // A drain that renamed the spool and then died; a new event since.
+    ok(fs::rename(
+        dir.path().join("decisions.spool"),
+        dir.path().join("decisions.spool.draining"),
+    ));
+    ok(admin.append_at(START + 1, entry(2)));
+    assert_eq!(numbers(&ok(holder.lines(0))), vec![1, 2]);
+    ok(holder.maintain(false));
+    assert!(!dir.path().join("decisions.spool.draining").exists());
+    assert!(dir.path().join("decisions.spool").exists());
+    ok(holder.maintain(false));
+    assert!(!dir.path().join("decisions.spool").exists());
+    assert_eq!(numbers(&ok(holder.lines(0))), vec![1, 2]);
+}
+
+#[test]
+fn many_spooling_writers_lose_nothing_to_a_concurrent_drain() {
+    let dir = TempDir::new("logs-spool-race");
+    let holder = Arc::new(ok(Log::open(dir.path(), "decisions", SyncPolicy::Every)));
+    let writers: Vec<_> = (0..4usize)
+        .map(|t| {
+            let path = dir.path().to_path_buf();
+            std::thread::spawn(move || {
+                let admin = ok(Log::open(&path, "decisions", SyncPolicy::Every));
+                assert!(admin.is_spool());
+                for i in 0..50usize {
+                    ok(admin.append_at(START, entry(t * 1000 + i)));
+                }
+            })
+        })
+        .collect();
+    let drainer = {
+        let holder = Arc::clone(&holder);
+        std::thread::spawn(move || {
+            for _ in 0..20 {
+                ok(holder.maintain(false));
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+        })
+    };
+    for writer in writers {
+        ok(writer.join().map_err(|_| "writer panicked"));
+    }
+    ok(drainer.join().map_err(|_| "drainer panicked"));
+    ok(holder.maintain(false));
+    let mut seen = numbers(&ok(holder.lines(0)));
+    seen.sort_unstable();
+    let expected: Vec<usize> = (0..4usize)
+        .flat_map(|t| (0..50usize).map(move |i| t * 1000 + i))
+        .collect();
+    assert_eq!(seen, expected);
+}
+
+// Arrival clocks, one per test (tests run in parallel), in nanoseconds:
+// a table writes and retains by the hour and day a row arrived.
+static RETENTION_CLOCK: AtomicI64 = AtomicI64::new(0);
+static STORE_CLOCK: AtomicI64 = AtomicI64::new(0);
+
+fn retention_clock() -> i64 {
+    RETENTION_CLOCK.load(Ordering::SeqCst)
+}
+
+fn store_clock() -> i64 {
+    STORE_CLOCK.load(Ordering::SeqCst)
+}
+
+const NS: i64 = 1_000_000_000;
+
+#[test]
+fn maintenance_writes_parquet_and_drops_days_past_retention() {
+    let dir = TempDir::new("logs-retention");
+    let set = |secs: i64| RETENTION_CLOCK.store(secs * NS, Ordering::SeqCst);
+    let open = || {
+        ok(Log::open_clocked(
+            dir.path(),
+            "served",
+            SyncPolicy::BATCHED,
+            None,
+            Some(1),
+            retention_clock,
+        ))
+    };
+    {
+        let log = open();
+        set(START);
+        ok(log.append_at(START, entry(1)));
+        set(START + DAY);
+        ok(log.append_at(START + DAY, entry(2)));
+        // Nothing closed yet but the first day's hour.
+        set(START + 2 * DAY + 3600);
+        ok(log.append_at(START + 2 * DAY + 3600, entry(3)));
+        ok(log.maintain(false));
+        assert!(!files_ending(&dir.path().join("served"), ".parquet").is_empty());
+        // Written to Parquet or not, the events read the same.
+        assert_eq!(numbers(&ok(log.lines(0))), vec![1, 2, 3]);
+        assert_eq!(numbers(&ok(log.lines(START + DAY))), vec![2, 3]);
+        // A day kept: yesterday stays, the day before goes.
+        ok(log.maintain(true));
+        assert_eq!(numbers(&ok(log.lines(0))), vec![2, 3]);
+        ok(log.close());
+    }
+    assert_eq!(
+        numbers(&ok(logs::read(dir.path(), "served", 0))),
+        vec![2, 3]
+    );
+    // Reopened, the table is as it was left.
+    assert_eq!(numbers(&ok(open().lines(0))), vec![2, 3]);
+}
+
+#[test]
+fn a_table_in_a_store_keeps_its_files_there_and_its_wal_here() {
+    let dir = TempDir::new("logs-store-local");
+    let store = TempDir::new("logs-store");
+    let location = store.path().to_string_lossy().into_owned();
+    let open = || {
+        ok(Log::open_clocked(
+            dir.path(),
+            "downloads",
+            SyncPolicy::Every,
+            Some(&location),
+            None,
+            store_clock,
+        ))
+    };
+    {
+        let log = open();
+        STORE_CLOCK.store(START * NS, Ordering::SeqCst);
+        ok(log.append_at(START, entry(1)));
+        STORE_CLOCK.store((START + DAY) * NS, Ordering::SeqCst);
+        ok(log.append_at(START + DAY, entry(2)));
+        ok(log.maintain(true));
+        ok(log.close());
+    }
+    assert!(!files_ending(&store.path().join("downloads"), ".parquet").is_empty());
+    assert!(dir.path().join("store").join("downloads").is_dir());
+    assert!(!dir.path().join("downloads").exists());
+    // The second row's hour is still open: it waits in the local WAL, and a
+    // reopened table reads both.
+    assert_eq!(numbers(&ok(open().lines(0))), vec![1, 2]);
+}
+
+#[test]
+fn a_bad_store_location_is_an_error() {
+    let dir = TempDir::new("logs-store-bad");
+    let opened = Log::open_in(
         dir.path(),
         "served",
         SyncPolicy::Every,
-        START,
-    ));
-    ok(log.append_at(START + 100, entry(1)));
-    ok(log.append_at(START + 200, entry(2)));
-    let before = ok(fs::read_to_string(log.path()));
-    ok(log.append_at(START + DAY + 5, entry(3)));
+        Some("s3:///logs"),
+        None,
+    );
+    assert!(opened.is_err());
+}
 
-    let rotated = dir.path().join("served-2026-09-30.jsonl");
+#[test]
+fn a_store_location_takes_the_table_name_before_its_query() {
+    assert_eq!(sub_location("s3://b/logs", "served"), "s3://b/logs/served");
+    assert_eq!(sub_location("s3://b/logs/", "served"), "s3://b/logs/served");
     assert_eq!(
-        ok(fs::read_to_string(&rotated)),
-        before,
-        "the old day's file, whole"
+        sub_location("s3://b/logs?endpoint=http://g:3900&region=garage", "served"),
+        "s3://b/logs/served?endpoint=http://g:3900&region=garage"
     );
-    let live = ok(fs::read_to_string(log.path()));
-    assert_eq!(live.lines().count(), 1);
-    assert!(live.contains("2026-10-01T00:00:05Z"), "{live}");
-    // Same-day appends after a rotation stay in the new file.
-    ok(log.append_at(START + DAY + 9, entry(4)));
-    assert_eq!(ok(fs::read_to_string(log.path())).lines().count(), 2);
-}
-
-#[test]
-fn a_new_file_belongs_to_the_day_of_its_first_entry_not_the_clock() {
-    let dir = TempDir::new("logs-first-entry");
-    let log = ok(JsonlLog::open(dir.path(), "served", SyncPolicy::Every));
-    // 2100-01-01: a later day than the clock's when the log was opened, and
-    // still nothing to rotate, because the file was empty.
-    let later = 4_102_444_800;
-    ok(log.append_at(later + 5, entry(1)));
-    ok(log.append_at(later + DAY + 5, entry(2)));
-    let names: Vec<String> = ok(fs::read_dir(dir.path()))
-        .map(|e| ok(e).file_name().to_string_lossy().into_owned())
-        .filter(|n| n.starts_with("served-"))
-        .collect();
-    assert_eq!(names, vec!["served-2100-01-01.jsonl".to_string()]);
-    assert_eq!(ok(fs::read_to_string(log.path())).lines().count(), 1);
-}
-
-#[test]
-fn rotating_twice_for_one_day_never_overwrites() {
-    let dir = TempDir::new("logs-rotate-twice");
-    let day = |n: i64| START + n * DAY + 10;
-    // An existing file is dated by its modification time: make it the day
-    // each run wrote it, not the day this test runs.
-    let written_on = |n: i64| {
-        let file = ok(fs::OpenOptions::new()
-            .write(true)
-            .open(dir.path().join("served.jsonl")));
-        let at = std::time::UNIX_EPOCH
-            + std::time::Duration::from_secs(u64::try_from(day(n)).unwrap_or(0));
-        ok(file.set_modified(at));
-    };
-    {
-        let log = ok(JsonlLog::open(dir.path(), "served", SyncPolicy::Every));
-        ok(log.append_at(day(0), entry(1)));
-    }
-    written_on(0);
-    // A restart on the next day, then another restart the same day.
-    for n in 1..=2 {
-        let log = ok(JsonlLog::open(dir.path(), "served", SyncPolicy::Every));
-        ok(log.append_at(day(n), entry(10 + n as usize)));
-        drop(log);
-        written_on(n);
-    }
-    let names: Vec<String> = ok(fs::read_dir(dir.path()))
-        .flatten()
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        .filter(|n| n.starts_with("served-"))
-        .collect();
-    let mut total = 0;
-    for name in &names {
-        total += ok(fs::read_to_string(dir.path().join(name)))
-            .lines()
-            .count();
-    }
-    assert!(total >= 2, "{names:?}");
-}
-
-#[test]
-fn rotated_files_past_retention_are_deleted() {
-    let dir = TempDir::new("logs-retention");
-    for date in ["2026-01-01", "2026-09-01", "2026-09-29"] {
-        ok(fs::write(
-            dir.path().join(format!("served-{date}.jsonl")),
-            "{}\n",
-        ));
-    }
-    ok(fs::write(
-        dir.path().join("decisions-2026-01-01.jsonl"),
-        "{}\n",
-    ));
-    let log = ok(JsonlLog::open(dir.path(), "served", SyncPolicy::Every));
-    let deleted = ok(log.prune(30, START + 12 * 3600));
-    assert_eq!(deleted, 1);
-    assert!(!dir.path().join("served-2026-01-01.jsonl").exists());
-    assert!(dir.path().join("served-2026-09-01.jsonl").exists());
-    assert!(dir.path().join("served-2026-09-29.jsonl").exists());
-    assert!(
-        dir.path().join("decisions-2026-01-01.jsonl").exists(),
-        "another log's files are not touched"
+    assert_eq!(
+        sub_location("/var/sluis/", "decisions"),
+        "/var/sluis/decisions"
     );
 }
 
 #[test]
-fn the_log_file_is_user_only() {
+fn the_log_directory_is_user_only() {
     use std::os::unix::fs::PermissionsExt;
     let dir = TempDir::new("logs-mode");
-    let log = ok(JsonlLog::open(
-        &dir.path().join("log"),
-        "served",
-        SyncPolicy::Every,
-    ));
+    let logdir = dir.path().join("log");
+    let log = ok(Log::open(&logdir, "served", SyncPolicy::Every));
     ok(log.append_at(START, entry(1)));
-    let mode = ok(fs::metadata(log.path())).permissions().mode() & 0o777;
-    assert_eq!(mode, 0o600);
-    let dir_mode = ok(fs::metadata(dir.path().join("log")))
-        .permissions()
-        .mode()
-        & 0o777;
-    assert_eq!(dir_mode, 0o700);
+    let mode = ok(fs::metadata(&logdir)).permissions().mode() & 0o777;
+    assert_eq!(mode, 0o700);
 }

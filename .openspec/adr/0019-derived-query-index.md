@@ -6,13 +6,13 @@
 
 ## Context
 
-ADR-0012 says "no database": the signed sidecar is the record, the JSON-lines logs are the history, and whatever needs fast lookup is an in-memory index rebuilt at startup. It also names the way out: if queries outgrow that, "the answer is a read-only index built from the files, not a second source of truth", and a persisted index "again derived from the sidecars".
+ADR-0012 says "no database": the signed sidecar is the record, the logs are the history, and whatever needs fast lookup is an in-memory index rebuilt at startup. It also names the way out: if queries outgrow that, "the answer is a read-only index built from the files, not a second source of truth", and a persisted index "again derived from the sidecars".
 
 E10 (#185) is where they outgrow it: an SBOM of 500 components assessed against state, advisories then and now, first seen and users (#215); "who uses X" and "known bad when cached" (#216); the read side of the admin view (#217). An in-memory index loses what the logs hold across restarts and cannot be queried by an endpoint without a rebuild. An index that persists and answers queries needs the principle of ADR-0012 stated precisely, or it drifts into being the truth.
 
 ## Decision
 
-**The server keeps a db-core row table as a derived index** of the signed sidecars, `decisions.jsonl`, `served.jsonl`, `upstream.jsonl` and the OSV data. Four rules keep it an index:
+**The server keeps a db-core row table as a derived index** of the signed sidecars, the `decisions`, `downloads` and `upstream` log tables (ADR-0023) and the OSV data. Four rules keep it an index:
 
 1. **Rebuildable at any time** from those files. Losing or corrupting the table loses nothing; the server rebuilds it, and a table that does not open is deleted and rebuilt.
 2. **The gate never decides from it.** Release, hold and recall stay on the signed records and snapshots (ADR-0004, ADR-0012, ADR-0013). A wrong or stale row can mislead a report, never release a version.

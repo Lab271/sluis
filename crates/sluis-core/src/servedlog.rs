@@ -1,27 +1,35 @@
-//! `served.jsonl` (ADR-0012, E3-S8): layer 3 records every artifact it serves
-//! to a package manager: who asked, what (package URL and sluis hash), the
-//! state of its record (a downstream only serves released artifacts), the
-//! snapshot sequence it was served under, and whether it was served offline.
-//! A downstream uploads its own file to the server's control plane.
+//! What was served, and to whom (ADR-0012, ADR-0023, E3-S8): one event per
+//! artifact handed out, in a log table.
+//!
+//! - Layer 3 writes `served`: every artifact it serves to a package manager,
+//!   with who asked (the local user), what (package URL and sluis hash), the
+//!   state of its record (a downstream only serves released artifacts), the
+//!   snapshot sequence it was served under, where the bytes came from, and
+//!   whether it was served offline. It stays on the developer's machine.
+//! - The gate writes `downloads` ([`record_download`]): every artifact it
+//!   hands to a downstream, with the peer's address and, over mTLS, the
+//!   common name of its client certificate. This is the server's own account
+//!   of who has what; nothing is uploaded to it.
 
 use crate::book::Id;
 use crate::hash::Sha256;
+use crate::http::server::Peer;
 use crate::json::Value;
-use crate::logs::JsonlLog;
+use crate::logs::Log;
 use crate::record::artifact_url;
 use std::sync::Arc;
 
 /// Where layer 3 records what it served, and for whom.
 #[derive(Debug, Clone)]
 pub struct ServedLog {
-    log: Arc<JsonlLog>,
+    log: Arc<Log>,
     who: String,
 }
 
 impl ServedLog {
     /// A served log for `who`: the local user (OIDC claims arrive in E11).
     #[mvl::total]
-    pub fn new(log: Arc<JsonlLog>, who: String) -> ServedLog {
+    pub fn new(log: Arc<Log>, who: String) -> ServedLog {
         ServedLog { log, who }
     }
 
@@ -57,5 +65,32 @@ impl ServedLog {
         match self.log.append(fields) {
             Ok(()) | Err(_) => {}
         }
+    }
+}
+
+/// Record one artifact the gate handed to `peer` in the `downloads` table.
+/// `who` is the client certificate's common name over mTLS, else the peer's
+/// IP address; `peer` is always its address. A failure to log never fails a
+/// request.
+#[mvl::partial]
+#[mvl::effect(Fs)]
+pub fn record_download(log: &Log, peer: &Peer, id: &Id, sluis_sha256: &Sha256) {
+    let text = |s: &str| Value::String(s.to_string());
+    let fields = vec![
+        ("event".to_string(), text("downloaded")),
+        ("who".to_string(), text(&peer.who())),
+        (
+            "peer".to_string(),
+            peer.addr
+                .map_or(Value::Null, |addr| text(&addr.ip().to_string())),
+        ),
+        (
+            "purl".to_string(),
+            text(&artifact_url(id.0, &id.1, &id.2, id.3.as_deref())),
+        ),
+        ("sluis-sha256".to_string(), text(sluis_sha256.hex())),
+    ];
+    match log.append(fields) {
+        Ok(()) | Err(_) => {}
     }
 }

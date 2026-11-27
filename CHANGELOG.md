@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.29.0] - 2026-11-27
+
+### Changed
+- The logs (`upstream`, `decisions`, `served`, and the new `downloads`) are db-core column tables under `$XDG_STATE_HOME/sluis/log`, or in S3 with `log-store`. They are queryable with DuckDB. The old JSON-lines files are not read (#241).
+- The gate logs each artifact it hands out and to whom (the mTLS certificate's CN, or else the peer address). `sluis sbom check` counts users from this table.
+- Building sluis needs Rust 1.89 or newer (was 1.85), for std's file locks.
+
+### Removed
+- The proxy's audit-log upload: `/control/v1/audit-log`, `sluis proxy --control` and `--upload-interval-ms`.
+
 ## [0.28.0] - 2026-11-27
 
 ### Changed

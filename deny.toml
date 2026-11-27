@@ -62,4 +62,11 @@ allow-registry = ["https://github.com/rust-lang/crates.io-index"]
 # with no quarantine, cache, offline mode, kill switch or audit recall, and
 # integrity resting on the commit hash. Drop this once mvl-rust is on
 # crates.io (mvl-lang/mvl-rust#123, #25).
-allow-git = ["https://github.com/mvl-lang/mvl-rust"]
+#
+# db-core is the log tables' engine (ADR-0023), not on crates.io either:
+# pinned by tag, the commit recorded in Cargo.lock. The same caveat holds: it
+# is fetched straight from GitHub, not through sluis.
+allow-git = [
+    "https://github.com/mvl-lang/mvl-rust",
+    "https://github.com/t-rust-db/db-core",
+]

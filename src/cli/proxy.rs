@@ -6,7 +6,7 @@
 use super::layers::{
     client_files, describe_places, exit_when_stdin_closes, fail, listen, load_config, local,
     local_user, open_follower, open_log, open_token, references_path, serve_layer3,
-    spawn_snapshot_follower, spawn_uplink,
+    spawn_snapshot_follower,
 };
 use sluis_core::downstream::Downstream;
 use sluis_core::guard::Guard;
@@ -28,7 +28,7 @@ pub struct Options {
     pub port: u16,
     /// The server this proxy sits in front of.
     pub server: LayerAddr,
-    /// Whether the server (and its control plane) is reached over mTLS
+    /// Whether the server is reached over mTLS
     /// (`https://`), or plain HTTP on loopback.
     pub tls: bool,
     /// `--server-ca`, `--client-cert`, `--client-key`: the mTLS files, when
@@ -38,10 +38,6 @@ pub struct Options {
     pub client_key: Option<std::path::PathBuf>,
     /// Serve only the cache; contact no server at all.
     pub offline: bool,
-    /// The server's control plane, where `served.jsonl` is uploaded.
-    pub control: LayerAddr,
-    /// How often the upload looks for new log lines.
-    pub upload_interval: Duration,
     /// How often the server's snapshot is polled (ADR-0013).
     pub snapshot_interval: Duration,
     /// How old the last snapshot may get before only cached artifacts are
@@ -79,11 +75,9 @@ fn parse_server(flag: &str, value: &str) -> Result<(LayerAddr, bool), String> {
 pub fn parse_options(args: &[String]) -> Result<Options, String> {
     let mut port = 7271;
     let mut server: Option<(LayerAddr, bool)> = None;
-    let mut control: Option<(LayerAddr, bool)> = None;
     let mut server_ca = None;
     let mut client_cert = None;
     let mut client_key = None;
-    let mut upload_interval = Duration::from_secs(5);
     let mut snapshot_interval = Duration::from_secs(30);
     let mut snapshot_max_age = sluis_core::snapshot::MAX_AGE_SECS;
     let mut server_key: Option<String> = None;
@@ -94,7 +88,6 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
         match awaiting.take() {
             Some("--port") => port = arg.parse().map_err(|_| format!("invalid port: {arg}"))?,
             Some("--server") => server = Some(parse_server("--server", arg)?),
-            Some("--control") => control = Some(parse_server("--control", arg)?),
             Some("--snapshot-interval-ms") => {
                 let millis: u64 = arg
                     .parse()
@@ -119,17 +112,10 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
                 }
                 server_key = Some(arg.to_ascii_lowercase());
             }
-            Some(_) => {
-                let millis: u64 = arg
-                    .parse()
-                    .map_err(|_| format!("invalid --upload-interval-ms: {arg}"))?;
-                upload_interval = Duration::from_millis(millis.max(10));
-            }
+            Some(other) => return Err(format!("unknown argument for proxy: {other}")),
             None => match arg.as_str() {
                 flag @ ("--port"
                 | "--server"
-                | "--control"
-                | "--upload-interval-ms"
                 | "--snapshot-interval-ms"
                 | "--snapshot-max-age-secs"
                 | "--config"
@@ -159,21 +145,7 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
         ),
         (None, false) => return Err("--server URL is required (or --offline)".to_string()),
     };
-    // The server's control plane listens next to its data plane by default
-    // (7272 and 7273).
     let (server, tls) = server;
-    let control = match control {
-        Some((control, same)) if same == tls => control,
-        Some(_) => {
-            return Err(
-                "--server and --control are both https:// (mTLS) or both http://".to_string(),
-            );
-        }
-        None => LayerAddr {
-            host: server.host.clone(),
-            port: server.port.saturating_add(1),
-        },
-    };
     Ok(Options {
         port,
         server,
@@ -182,8 +154,6 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
         client_cert,
         client_key,
         offline,
-        control,
-        upload_interval,
         snapshot_interval,
         snapshot_max_age,
         server_key,
@@ -231,14 +201,12 @@ fn start(options: &Options) -> Result<(), String> {
             registry.name()
         );
     }
-    let served = ServedLog::new(
-        open_log(
-            "served",
-            SyncPolicy::BATCHED,
-            load_config(options.config.as_deref())?.log_retention_days,
-        )?,
-        local_user(),
-    );
+    let served_log = open_log(
+        "served",
+        SyncPolicy::BATCHED,
+        &load_config(options.config.as_deref())?,
+    )?;
+    let served = ServedLog::new(std::sync::Arc::clone(&served_log), local_user());
     let follower = open_follower(options.server_key.clone(), options.snapshot_max_age)?;
     // Read before anything is served: a proxy whose certificate is missing
     // or broken fails at startup, not at its first request.
@@ -278,8 +246,8 @@ fn start(options: &Options) -> Result<(), String> {
         }
         let scheme = if options.tls { "https" } else { "http" };
         println!(
-            "  server:   {scheme}://{}:{} (its gate), control {scheme}://{}:{}",
-            options.server.host, options.server.port, options.control.host, options.control.port
+            "  server:   {scheme}://{}:{} (its gate)",
+            options.server.host, options.server.port
         );
         println!(
             "  proxy:    http://127.0.0.1:{port} (layer 3: package managers, set up by sluis setup)"
@@ -287,11 +255,11 @@ fn start(options: &Options) -> Result<(), String> {
         spawn_snapshot_follower(
             follower,
             options.server.clone(),
-            tls.clone(),
+            tls,
             token.clone(),
             options.snapshot_interval,
+            std::sync::Arc::clone(&served_log),
         );
-        spawn_uplink(options.control.clone(), tls, token, options.upload_interval)?;
     }
     let mode = if options.offline { " (offline)" } else { "" };
     exit_when_stdin_closes();

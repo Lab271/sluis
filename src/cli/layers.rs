@@ -206,7 +206,9 @@ pub fn warn_plaintext(command: &str, origins: &[(sluis_core::registry::Registry,
 }
 
 /// Start layers 1 and 2 on `layer1` and `layer2`, each in its own thread,
-/// both requiring the per-user token; or layer 2 over mTLS, with `tls`.
+/// both requiring the per-user token; or layer 2 over mTLS, with `tls`. The
+/// book notes its decisions in `logs.decisions`; the gate records every
+/// artifact it hands out, and to whom, in `logs.downloads` (ADR-0023).
 #[mvl::partial]
 #[mvl::effect(Console, Fs)]
 #[allow(clippy::too_many_arguments)]
@@ -219,11 +221,13 @@ pub fn spawn_layers_1_and_2(
     layer1: TcpListener,
     layer2: TcpListener,
     tls: Option<std::sync::Arc<TlsServer>>,
+    logs: &ServerLogs,
 ) -> Result<std::sync::Arc<sluis_core::book::Book>, String> {
     use sluis_core::gate::{Gate, INCIDENT_HEADER};
     use sluis_core::guard::Guard;
     use sluis_core::upstream::{REMOVED_HEADER, REMOVED_NEW_HEADER};
-    let (book, mirror) = open_book(false)?;
+    let (book, mirror) = open_book(false, std::sync::Arc::clone(&logs.decisions))?;
+    let downloads = std::sync::Arc::clone(&logs.downloads);
     let upstream = upstream
         .with_mirror(mirror)
         .with_policy(std::sync::Arc::clone(&policy))
@@ -279,7 +283,11 @@ pub fn spawn_layers_1_and_2(
             let id = oplog::id_of(&req.head);
             oplog::scoped(&id, || {
                 let path = req.head.path.clone();
+                let is_head = req.head.method == "HEAD";
                 let response = gate.handle(req.head);
+                if !is_head {
+                    record_download(&downloads, &req.peer, &path, &response);
+                }
                 oplog::emit(
                     Level::Info,
                     Layer::Two,
@@ -325,16 +333,7 @@ fn serve_server_listener<F>(
         Ok(()) => handler(req),
         Err(refusal) => refusal,
     };
-    if with_body {
-        serve_requests(listener, limits, guarded);
-    } else {
-        serve(listener, limits, move |head| {
-            guarded(Request {
-                head,
-                body: Vec::new(),
-            })
-        });
-    }
+    sluis_core::http::server::serve_with(listener, limits, with_body, guarded);
 }
 
 /// Report a change to the server's TLS files, or a refused handshake.
@@ -423,13 +422,14 @@ pub fn spawn_web(listener: TcpListener, sources: sluis_core::web::Sources) {
 }
 
 /// Open the server's mirror and the book of records over it: the signing key
-/// (created on first use), `decisions.jsonl`, and every sidecar. A sidecar
+/// (created on first use), the `decisions` table, and every sidecar. A sidecar
 /// that can't be trusted is reported (and logged), and its artifact stays
 /// held (spec 002, Req 6).
 #[mvl::partial]
 #[mvl::effect(Console, Fs)]
 pub fn open_book(
     admin: bool,
+    decisions: std::sync::Arc<sluis_core::logs::Log>,
 ) -> Result<
     (
         std::sync::Arc<sluis_core::book::Book>,
@@ -439,19 +439,12 @@ pub fn open_book(
 > {
     use sluis_core::book::Book;
     use sluis_core::keys::ServerKey;
-    use sluis_core::logs::{JsonlLog, SyncPolicy};
     let root =
         dirs::data_dir().ok_or_else(|| "$HOME is not set; no place for the mirror".to_string())?;
-    let log_dir =
-        dirs::log_dir().ok_or_else(|| "$HOME is not set; no place for the logs".to_string())?;
     let mirror = sluis_core::mirror::Mirror::open(root.clone())
         .map_err(|e| format!("cannot open the mirror at {}: {e}", root.display()))?;
     let key = ServerKey::load_or_create(&root.join("keys"))
         .map_err(|e| format!("cannot load the server key: {e}"))?;
-    let decisions = std::sync::Arc::new(
-        JsonlLog::open(&log_dir, "decisions", SyncPolicy::Every)
-            .map_err(|e| format!("cannot open decisions.jsonl: {e}"))?,
-    );
     let opened = if admin {
         Book::open_for_admin(mirror.clone(), key, Some(decisions))
     } else {
@@ -802,20 +795,76 @@ pub fn spawn_reverify(
     });
 }
 
-/// Open one of the append-only logs under `$XDG_STATE_HOME/sluis/log`, with
-/// rotated files kept `retention_days` (ADR-0012).
+/// Open one of the log tables (ADR-0023) under `$XDG_STATE_HOME/sluis/log`,
+/// or in `log-store` when the configuration names one, keeping
+/// `log-retention-days`; and start its maintenance (flush to Parquet,
+/// compaction, retention) in a thread of its own. If another process holds
+/// the table, events go to its spool, which that process moves in.
 #[mvl::partial]
-#[mvl::effect(Fs, Clock)]
+#[mvl::effect(Fs, Clock, Net)]
 pub fn open_log(
     name: &str,
     policy: sluis_core::logs::SyncPolicy,
-    retention_days: u32,
-) -> Result<std::sync::Arc<sluis_core::logs::JsonlLog>, String> {
+    config: &sluis_core::serverconfig::ServerConfig,
+) -> Result<std::sync::Arc<sluis_core::logs::Log>, String> {
+    use sluis_core::logs::Log;
     let dir =
         dirs::log_dir().ok_or_else(|| "$HOME is not set; no place for the logs".to_string())?;
-    sluis_core::logs::JsonlLog::open(&dir, name, policy)
-        .map(|log| std::sync::Arc::new(log.with_retention(retention_days)))
-        .map_err(|e| format!("cannot open {name}.jsonl in {}: {e}", dir.display()))
+    let log = Log::open_in(
+        &dir,
+        name,
+        policy,
+        config.log_store.as_deref(),
+        Some(config.log_retention_days),
+    )
+    .map_err(|e| format!("cannot open the {name} log in {}: {e}", dir.display()))?;
+    let log = std::sync::Arc::new(log);
+    Log::spawn_maintenance(std::sync::Arc::clone(&log));
+    Ok(log)
+}
+
+/// The server's own log tables: the book's decisions, and what the gate
+/// handed out to whom.
+pub struct ServerLogs {
+    pub decisions: std::sync::Arc<sluis_core::logs::Log>,
+    pub downloads: std::sync::Arc<sluis_core::logs::Log>,
+}
+
+impl ServerLogs {
+    /// Open both, as [`open_log`] does.
+    #[mvl::partial]
+    #[mvl::effect(Fs, Clock, Net)]
+    pub fn open(config: &sluis_core::serverconfig::ServerConfig) -> Result<ServerLogs, String> {
+        use sluis_core::logs::SyncPolicy;
+        Ok(ServerLogs {
+            decisions: open_log("decisions", SyncPolicy::Every, config)?,
+            downloads: open_log("downloads", SyncPolicy::Every, config)?,
+        })
+    }
+}
+
+/// Note in `downloads` an artifact the gate answered `200` for: who it went
+/// to (`peer`), and what, by the hash of the bytes handed out.
+#[mvl::partial]
+#[mvl::effect(Fs)]
+fn record_download(
+    downloads: &sluis_core::logs::Log,
+    peer: &sluis_core::http::server::Peer,
+    path: &str,
+    response: &sluis_core::http::response::Response,
+) {
+    use sluis_core::references::{artifact_id, artifact_key};
+    if response.status != 200 {
+        return;
+    }
+    let Some((registry, rest)) = sluis_core::registry::Registry::from_path(path) else {
+        return;
+    };
+    let Some(id) = artifact_key(registry, rest).and_then(|key| artifact_id(&key)) else {
+        return;
+    };
+    let hash = sluis_core::hash::Sha256::of(&response.body);
+    sluis_core::servedlog::record_download(downloads, peer, &id, &hash);
 }
 
 /// Who a downstream's log lines are for: the local user.
@@ -846,7 +895,7 @@ pub fn open_follower(
 /// Poll the server's snapshot every `interval`, in a thread of its own: pin
 /// its key on first contact (unless one is pinned), take newer snapshots,
 /// refuse forged or older ones, and after a new one check what was served
-/// offline against it (the retro-check).
+/// offline (the `served` table) against it (the retro-check).
 #[mvl::partial]
 #[mvl::effect(Console, Net, Fs)]
 pub fn spawn_snapshot_follower(
@@ -855,6 +904,7 @@ pub fn spawn_snapshot_follower(
     tls: Option<TlsClient>,
     token: String,
     interval: std::time::Duration,
+    served: std::sync::Arc<sluis_core::logs::Log>,
 ) {
     std::thread::spawn(move || {
         let mut complaint: Option<String> = None;
@@ -871,7 +921,7 @@ pub fn spawn_snapshot_follower(
                             ("withdrawn", snapshot.withdrawn.len().to_string()),
                         ],
                     );
-                    for line in retro_check(&snapshot) {
+                    for line in retro_check(&served, &snapshot) {
                         if reported.insert(line.clone()) {
                             oplog::emit(
                                 Level::Warn,
@@ -963,18 +1013,19 @@ fn follow_once(
     }
 }
 
-/// What `served.jsonl` says was served offline and `snapshot` now withdraws:
-/// one line each.
+/// What the `served` table says was served offline and `snapshot` now
+/// withdraws: one line each.
 #[mvl::partial]
 #[mvl::effect(Fs)]
-fn retro_check(snapshot: &sluis_core::snapshot::Snapshot) -> Vec<String> {
-    let Some(path) = dirs::log_dir().map(|d| d.join("served.jsonl")) else {
-        return Vec::new();
-    };
-    let text = std::fs::read_to_string(path).unwrap_or_default();
-    text.lines()
-        .filter_map(|line| {
-            let doc = sluis_core::json::parse(line.as_bytes()).ok()?;
+fn retro_check(
+    served: &sluis_core::logs::Log,
+    snapshot: &sluis_core::snapshot::Snapshot,
+) -> Vec<String> {
+    served
+        .lines(0)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|doc| {
             let offline = matches!(
                 doc.get("offline"),
                 Some(sluis_core::json::Value::Bool(true))
@@ -992,68 +1043,4 @@ fn retro_check(snapshot: &sluis_core::snapshot::Snapshot) -> Vec<String> {
             ))
         })
         .collect()
-}
-
-/// Upload `served.jsonl` to the server's control plane, in a thread of its
-/// own, every `interval`; after a failure it waits longer, up to five
-/// seconds, and starts over from the recorded position (E3-S8).
-#[mvl::partial]
-#[mvl::effect(Console, Fs, Net)]
-pub fn spawn_uplink(
-    control: LayerAddr,
-    tls: Option<TlsClient>,
-    token: String,
-    interval: std::time::Duration,
-) -> Result<(), String> {
-    let dir =
-        dirs::log_dir().ok_or_else(|| "$HOME is not set; no place for the logs".to_string())?;
-    let uplink = sluis_core::uplink::Uplink::open(&dir, control, token)
-        .map_err(|e| format!("cannot start the audit-log upload: {e}"))?;
-    let mut uplink = match tls {
-        Some(tls) => uplink.with_tls(tls),
-        None => uplink,
-    };
-    std::thread::spawn(move || {
-        let mut wait = interval;
-        let mut complained = false;
-        loop {
-            let result = uplink.tick();
-            for why in uplink.take_skipped() {
-                oplog::emit(
-                    Level::Warn,
-                    Layer::Three,
-                    "audit-upload-skipped",
-                    &[
-                        ("reason", why.to_string()),
-                        ("note", "a line the server refused".to_string()),
-                    ],
-                );
-            }
-            match result {
-                Ok(_) => {
-                    wait = interval;
-                    complained = false;
-                }
-                Err(e) => {
-                    if !complained {
-                        oplog::emit(
-                            Level::Warn,
-                            Layer::Three,
-                            "audit-upload-failed",
-                            &[
-                                ("error", format!("{e:?}")),
-                                ("note", "will keep trying from where it stopped".to_string()),
-                            ],
-                        );
-                        complained = true;
-                    }
-                    wait = wait
-                        .saturating_mul(2)
-                        .min(std::time::Duration::from_secs(5));
-                }
-            }
-            std::thread::sleep(wait);
-        }
-    });
-    Ok(())
 }

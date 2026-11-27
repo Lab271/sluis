@@ -22,7 +22,7 @@ use crate::http::response::Response;
 use crate::http::tls::TlsClient;
 use crate::inflate::{InflateError, gunzip};
 use crate::json::Value;
-use crate::logs::JsonlLog;
+use crate::logs::Log;
 use crate::mirror::{Entry, Kind, Mirror};
 use crate::policy::origin_key;
 use crate::policy::watch::Watched;
@@ -195,8 +195,8 @@ pub struct Upstream {
     /// or a `304`), and for how long that counts as current.
     confirmed: Arc<Mutex<HashMap<String, Instant>>>,
     metadata_ttl: Duration,
-    /// `upstream.jsonl`: one line per fetch from a registry (E3-S8).
-    log: Option<Arc<JsonlLog>>,
+    /// The `upstream` log table: one event per fetch from a registry (E3-S8).
+    log: Option<Arc<Log>>,
     /// One fetch per artifact at a time: the second request waits for the
     /// first and finds it in the mirror.
     inflight: Arc<Mutex<HashMap<String, Arc<Mutex<()>>>>>,
@@ -312,7 +312,7 @@ impl Upstream {
 
     /// The same layer, logging every fetch from a registry to `log`.
     #[mvl::total]
-    pub fn with_log(self, log: Arc<JsonlLog>) -> Upstream {
+    pub fn with_log(self, log: Arc<Log>) -> Upstream {
         Upstream {
             log: Some(log),
             ..self
@@ -1140,7 +1140,7 @@ impl Upstream {
         }
     }
 
-    /// One line in `upstream.jsonl` for a fetch from a registry: the URL, the
+    /// One event in the `upstream` log for a fetch from a registry: the URL, the
     /// status, the bytes and their hash, how long it took. A fetch that
     /// failed says why instead. Never a header, so never a credential.
     #[mvl::partial]

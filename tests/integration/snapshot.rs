@@ -212,15 +212,25 @@ fn stale_fails_closed() {
 fn what_was_served_offline_is_checked_again_on_reconnect() {
     let stack = Stack::start("snapshot-retro");
     let proxy_xdg = XdgSandbox::new("snapshot-retro-proxy");
-    // A line from an earlier offline run, as `served.jsonl` records it.
-    let log = proxy_xdg.root.join("xdg-state/sluis/log");
-    ok(std::fs::create_dir_all(&log));
-    ok(std::fs::write(
-        log.join("served.jsonl"),
-        format!(
-            "{{\"schema\":1,\"ts\":\"2026-09-30T10:00:00Z\",\"event\":\"served\",\"purl\":\"{CRATE_PURL}\",\"offline\":true}}\n"
-        ),
-    ));
+    // An artifact served offline at 2026-09-30T10:00:00Z, in the proxy's
+    // `served` table (closed again, so the proxy can take the lock).
+    {
+        let text = |s: &str| sluis_core::json::Value::String(s.to_string());
+        let log = ok(sluis_core::logs::Log::open(
+            &proxy_xdg.root.join("xdg-state/sluis/log"),
+            "served",
+            sluis_core::logs::SyncPolicy::Every,
+        ));
+        ok(log.append_at(
+            1_790_762_400,
+            vec![
+                ("event".to_string(), text("served")),
+                ("purl".to_string(), text(CRATE_PURL)),
+                ("offline".to_string(), sluis_core::json::Value::Bool(true)),
+            ],
+        ));
+        ok(log.close());
+    }
     let first = fast_proxy("snapshot-retro-warm", stack.server.port, &[]);
     assert_eq!(get(first.port, CRATE).status, 200);
     let out = sluis(
@@ -261,11 +271,12 @@ fn served_lines_carry_the_snapshot_sequence() {
         logged(&proxy, "event=snapshot sequence=1 ")
     });
     assert_eq!(get(proxy.port, CRATE).status, 200);
-    let served = xdg.root.join("xdg-state/sluis/log/served.jsonl");
     let seen = AtomicU64::new(0);
-    wait_for("the served line", || {
-        let text = std::fs::read_to_string(&served).unwrap_or_default();
-        seen.store(text.lines().count() as u64, Ordering::SeqCst);
-        text.contains("\"snapshot\":1")
+    wait_for("the served event", || {
+        let events = crate::record::log_events(&xdg.root, "served");
+        seen.store(events.len() as u64, Ordering::SeqCst);
+        events
+            .iter()
+            .any(|e| e.get("snapshot") == Some(&sluis_core::json::Value::Number(1.0)))
     });
 }

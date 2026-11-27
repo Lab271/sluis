@@ -19,6 +19,7 @@ fn no_file_means_the_defaults_and_keys_override_them() {
             verify_interval_secs: 60,
             verify_rate_bytes_per_sec: 1000,
             log_retention_days: 7,
+            log_store: None,
             metadata_ttl_secs: 0,
             osv_refresh_secs: 0,
             tls: None,
@@ -48,6 +49,32 @@ fn tls_takes_four_paths_together_relative_to_the_file() {
     );
     let Err(number) = ServerConfig::parse("client-crl = 1\n") else {
         unreachable!("a number is not a path");
+    };
+    assert!(number.contains("line 1"), "{number}");
+}
+
+#[test]
+fn a_log_store_is_s3_as_given_or_a_directory_relative_to_the_file() {
+    let at = |text: &str| {
+        ServerConfig::parse(text)
+            .map(|c| c.relative_to(Path::new("/srv/sluis")))
+            .map(|c| c.log_store)
+    };
+    assert_eq!(at(""), Ok(None));
+    assert_eq!(
+        at("log-store = \"s3://sluis/logs?region=eu-west-1\"\n"),
+        Ok(Some("s3://sluis/logs?region=eu-west-1".to_string()))
+    );
+    assert_eq!(
+        at("log-store = \"archive\"\n"),
+        Ok(Some("/srv/sluis/archive".to_string()))
+    );
+    assert_eq!(
+        at("log-store = \"/var/sluis\"\n"),
+        Ok(Some("/var/sluis".to_string()))
+    );
+    let Err(number) = ServerConfig::parse("log-store = 3\n") else {
+        unreachable!("a number is not a location");
     };
     assert!(number.contains("line 1"), "{number}");
 }

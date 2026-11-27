@@ -6,7 +6,8 @@
 //! ```toml
 //! verify-interval-secs = 86400          # re-hash every stored artifact this often
 //! verify-rate-bytes-per-sec = 20971520  # ...reading at most this fast
-//! log-retention-days = 30               # rotated log files older than this are deleted
+//! log-retention-days = 30               # log days older than this are dropped (ADR-0023)
+//! log-store = "s3://sluis/logs"         # where the log tables live (default: the log directory)
 //! metadata-ttl-secs = 30                # index files and packuments confirmed this recently are current (0: always ask)
 //! osv-refresh-secs = 86400              # fetch OSV's advisory data this often (0: never)
 //!
@@ -36,8 +37,11 @@ pub struct ServerConfig {
     /// The most bytes per second that job reads, so it doesn't starve the
     /// data plane.
     pub verify_rate_bytes_per_sec: u64,
-    /// Rotated log files older than this many days are deleted.
+    /// Days of the log tables older than this are dropped at compaction.
     pub log_retention_days: u32,
+    /// Where the log tables keep their Parquet files: a directory or an
+    /// `s3://bucket/prefix` URI (ADR-0023); `None` is the log directory.
+    pub log_store: Option<String>,
     /// How long metadata confirmed against its registry counts as current.
     pub metadata_ttl_secs: u64,
     /// How often the server fetches OSV's advisory data (0: never, for a
@@ -55,6 +59,7 @@ impl Default for ServerConfig {
             verify_interval_secs: 86_400,
             verify_rate_bytes_per_sec: 20 * 1024 * 1024,
             log_retention_days: 30,
+            log_store: None,
             metadata_ttl_secs: 30,
             osv_refresh_secs: 86_400,
             tls: None,
@@ -104,6 +109,16 @@ impl ServerConfig {
                         return Err(format!("line {}: {} takes a path", field.line, field.key));
                     };
                     *slot = Some(PathBuf::from(file));
+                    continue;
+                }
+                if field.key == "log-store" {
+                    let Value::Str(location) = &field.value else {
+                        return Err(format!(
+                            "line {}: {} takes a location",
+                            field.line, field.key
+                        ));
+                    };
+                    config.log_store = Some(location.clone());
                     continue;
                 }
                 let Value::Int(number) = &field.value else {
@@ -167,6 +182,18 @@ impl ServerConfig {
             client_ca: dir.join(files.client_ca),
             client_crl: dir.join(files.client_crl),
         });
-        ServerConfig { tls, ..self }
+        // A local log store is a path too; an `s3://` URI is not.
+        let log_store = self.log_store.map(|location| {
+            if location.starts_with("s3://") {
+                location
+            } else {
+                dir.join(location).to_string_lossy().into_owned()
+            }
+        });
+        ServerConfig {
+            tls,
+            log_store,
+            ..self
+        }
     }
 }

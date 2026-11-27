@@ -228,13 +228,21 @@ The gate SHOULD support an expedite request that, after approval by the security
 
 ### Requirement 10: Blast radius, history and SBOM [SHOULD]
 
-From the audit logs and artifact records, the server SHOULD answer which machines, CI jobs and builds fetched a given artifact version and when, and whether it was already known to be bad when it was cached. It SHOULD offer an **SBOM enrichment** API that takes a build-time SBOM (Syft, cdxgen) and returns, per component, whether it came through sluis and with which facts; and it SHOULD feed Dependency-Track with those enriched SBOMs, so new advisories are correlated with deployed applications there rather than in sluis.
+From its `downloads` log table, where the gate records each artifact it hands out and to whom (the client certificate's common name over mTLS, else the peer address; ADR-0023), and from the artifact records, the server SHOULD answer which machines, CI jobs and builds fetched a given artifact version and when, and whether it was already known to be bad when it was cached. It SHOULD offer an **SBOM enrichment** API that takes a build-time SBOM (Syft, cdxgen) and returns, per component, whether it came through sluis and with which facts; and it SHOULD feed Dependency-Track with those enriched SBOMs, so new advisories are correlated with deployed applications there rather than in sluis.
 
-**Implementation:** `crates/sluis-core/src/review.rs` (reading SBOMs and package URLs, the findings), `crates/sluis-core/src/control.rs` (`POST /control/v1/sbom`), `src/cli/sbom.rs` (`sluis sbom check`); the blast-radius query is planned (#216)
+**Implementation:** `crates/sluis-core/src/servedlog.rs` and `crates/sluis-core/src/http/server.rs` (the `downloads` log and who asked), `crates/sluis-core/src/review.rs` (reading SBOMs and package URLs, the findings), `crates/sluis-core/src/control.rs` (`POST /control/v1/sbom`), `src/cli/sbom.rs` (`sluis sbom check`); the blast-radius query is planned (#216)
+
+#### Scenario: the gate logs who downloads
+
+- GIVEN a downstream that fetches two artifacts, a `HEAD`, an index and a missing artifact through the gate
+- WHEN the gate's `downloads` table is read
+- THEN it holds exactly the two artifacts, in order, each with who got it, the peer address, the package URL and the hash of the bytes handed out
+
+**Tests:** `tests/integration/record.rs::the_gate_logs_each_download_with_who_got_it`
 
 #### Scenario: find every consumer of a compromised version
 
-- GIVEN audit logs from three downstreams, one of them a CI job
+- GIVEN downloads by three downstreams, one of them a CI job
 - WHEN the security team queries a version
 - THEN the server lists every fetch of it, with machine or job identity, time and snapshot version
 
@@ -250,7 +258,7 @@ From the audit logs and artifact records, the server SHOULD answer which machine
 
 #### Scenario: a developer's SBOM is reviewed
 
-- GIVEN a server that released one package and recalled another, both fetched through a proxy that uploaded its served log
+- GIVEN a server that released one package and recalled another, both fetched through a proxy, so the gate logged who downloaded them
 - WHEN a developer runs `sluis sbom check` on a CycloneDX SBOM listing those two, a package that never came through sluis and a Maven package
 - THEN the recalled package and the unknown one fail (exit 1) naming why, the Maven package is reported as not checked, and the released one shows its state, first-seen time, the advisories then and now, and its one user
 
@@ -292,7 +300,7 @@ The server SHALL publish policy, release state and facts as signed (Ed25519), ve
 
 ### Requirement 14: Two listeners [MUST]
 
-The server SHALL separate a **data plane** on a dedicated proxy port from a **control plane** on the management port (443), with separate limits and threads (ADR-0008). The data plane SHALL be one-way and read-only: it SHALL accept only `GET` and `HEAD` for artifacts, metadata and snapshots, SHALL NOT set cookies or serve HTML, and SHALL change no server state. Every state change SHALL go through the control plane: machine calls (enrollment, the OIDC exchange for CI jobs, audit-log upload) and human access at the deployment's access level (Req 15). Browser sessions SHALL use CSRF protection and strict security headers; the CLI SHALL use bearer tokens.
+The server SHALL separate a **data plane** on a dedicated proxy port from a **control plane** on the management port (443), with separate limits and threads (ADR-0008). The data plane SHALL be one-way and read-only: it SHALL accept only `GET` and `HEAD` for artifacts, metadata and snapshots, SHALL NOT set cookies or serve HTML, and SHALL change no server state. Every state change SHALL go through the control plane: machine calls (enrollment, the OIDC exchange for CI jobs, SBOM review, policy reload) and human access at the deployment's access level (Req 15). Browser sessions SHALL use CSRF protection and strict security headers; the CLI SHALL use bearer tokens.
 
 **Implementation:** `crates/sluis-core/src/control.rs`, `crates/sluis-core/src/http/server.rs`, `crates/sluis-core/src/protocol.rs`, `crates/sluis-core/src/gate.rs::Gate::handle`
 
@@ -307,7 +315,7 @@ The server SHALL separate a **data plane** on a dedicated proxy port from a **co
 #### Scenario: a flood on the proxy port doesn't starve the management port
 
 - GIVEN the proxy port is saturated with connections
-- WHEN a downstream uploads an audit-log batch on the management port
+- WHEN a client asks for an SBOM review on the management port
 - THEN it's accepted promptly
 
 **Tests:** `tests/integration/listeners.rs::data_plane_flood_does_not_starve_control`
@@ -330,7 +338,7 @@ The server SHALL separate a **data plane** on a dedicated proxy port from a **co
 
 ### Requirement 15: Access cascade, enrollment and roles [MUST]
 
-The server SHALL support four levels of human access, chosen per deployment, each including the levels below it (ADR-0008): **(0)** configuration files on the server as the single source of truth, with `sluis admin` on the server itself and reload on `sluis server reload` (a control-plane call) or restart, logging a diff and publishing a new signed snapshot, and refusing a file that doesn't parse with its line while the configuration in force stays; **(1)** human access to the control plane bound to loopback or a private network only; **(2)** local accounts with password (PBKDF2-HMAC-SHA256) and a time-based one-time code, required for admin roles, with rate limiting and lockout; **(3)** SSO through OIDC, Okta first, with the authorization code flow with PKCE in the browser and the device flow for the CLI. Machine calls (enrollment, the OIDC exchange, audit-log upload) SHALL be available regardless of the level. Enrollment SHALL issue a short-lived client certificate, through a one-time enrollment code at levels 0 to 2 and through SSO at level 3. Roles (security admin, security analyst, team lead, auditor, developer and CI) SHALL come from the configuration files for local accounts and from identity-provider groups under SSO.
+The server SHALL support four levels of human access, chosen per deployment, each including the levels below it (ADR-0008): **(0)** configuration files on the server as the single source of truth, with `sluis admin` on the server itself and reload on `sluis server reload` (a control-plane call) or restart, logging a diff and publishing a new signed snapshot, and refusing a file that doesn't parse with its line while the configuration in force stays; **(1)** human access to the control plane bound to loopback or a private network only; **(2)** local accounts with password (PBKDF2-HMAC-SHA256) and a time-based one-time code, required for admin roles, with rate limiting and lockout; **(3)** SSO through OIDC, Okta first, with the authorization code flow with PKCE in the browser and the device flow for the CLI. Machine calls (enrollment, the OIDC exchange, SBOM review, policy reload) SHALL be available regardless of the level. Enrollment SHALL issue a short-lived client certificate, through a one-time enrollment code at levels 0 to 2 and through SSO at level 3. Roles (security admin, security analyst, team lead, auditor, developer and CI) SHALL come from the configuration files for local accounts and from identity-provider groups under SSO.
 
 **Implementation:** `crates/sluis-core/src/policy/watch.rs::Watched::reload`, `crates/sluis-core/src/control.rs::ControlPlane::reload`, `src/cli/server.rs::reload`, `src/identity/local.rs`, `src/identity/sso.rs`, `src/identity/enroll.rs`, `src/identity/roles.rs`
 
@@ -430,15 +438,15 @@ The server SHALL generate and protect its signing key (for snapshots and sidecar
 
 Every request between layers SHALL carry the protocol version. A downstream and a server of adjacent versions SHALL work together; an incompatible pair SHALL refuse with a body that names both versions and what to upgrade. A request MAY also carry `Sluis-Request-Id`, which layer 3 sets and the layers behind it log and forward unchanged; a peer that doesn't send or understand it is not refused, so it needs no protocol version bump (ADR-0018).
 
-**Implementation:** `crates/sluis-core/src/protocol/version.rs`, `crates/sluis-core/src/uplink.rs`
+**Implementation:** `crates/sluis-core/src/protocol/version.rs`, `crates/sluis-core/src/control.rs`
 
 #### Scenario: an old downstream meets a new server
 
 - GIVEN a downstream one protocol version behind the server
-- WHEN it fetches, polls snapshots and uploads its audit log
+- WHEN it fetches, polls snapshots and calls the control plane
 - THEN everything works; two versions behind, it's refused with an upgrade message
 
-**Tests:** `tests/integration/protocol.rs::adjacent_versions_work`, `tests/integration/protocol.rs::two_behind_refused_with_upgrade_message`
+**Tests:** `tests/integration/protocol.rs::adjacent_versions_work`, `tests/integration/protocol.rs::two_behind_refused_with_upgrade_message`, `tests/integration/protocol.rs::the_control_plane_takes_adjacent_versions_and_refuses_two_apart`
 
 ### Requirement 19: Backup and restore [MUST]
 

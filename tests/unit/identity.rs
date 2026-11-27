@@ -160,6 +160,71 @@ fn a_client_of_the_ca_is_answered() {
     assert_eq!(server.handled.load(Ordering::SeqCst), 3);
 }
 
+/// A listener whose handler answers who the request came from.
+fn who_listener(tls: bool) -> u16 {
+    let socket = ok(TcpListener::bind("127.0.0.1:0"));
+    let port = ok(socket.local_addr()).port();
+    let answer = |req: sluis_core::http::server::Request| text(200, "OK", &req.peer.who());
+    if tls {
+        let server = Arc::new(ok(TlsServer::load(server_files(&fixture("ca.crl")))));
+        std::thread::spawn(move || {
+            serve_tls(socket, Limits::standard(), false, server, |_| {}, answer)
+        });
+    } else {
+        std::thread::spawn(move || {
+            sluis_core::http::server::serve_with(socket, Limits::standard(), false, answer)
+        });
+    }
+    port
+}
+
+#[test]
+fn a_request_carries_its_certificate_name_or_its_address() {
+    // Over mTLS: the common name of the client certificate (the gate's
+    // `downloads` log records it, ADR-0023).
+    let port = who_listener(true);
+    let over_tls = ok(fetch_via(
+        Some(&client("client")),
+        "127.0.0.1",
+        port,
+        "/",
+        &[],
+        &Limits::standard(),
+    ));
+    assert_eq!(String::from_utf8_lossy(&over_tls.body), "client");
+    // Plain HTTP: the peer's address.
+    let port = who_listener(false);
+    let plain = ok(fetch_plain(
+        "127.0.0.1",
+        port,
+        "/",
+        &[],
+        &Limits::standard(),
+    ));
+    assert_eq!(String::from_utf8_lossy(&plain.body), "127.0.0.1");
+}
+
+#[test]
+fn the_common_name_is_read_from_der_and_nothing_else_is_trusted() {
+    use rustls::pki_types::CertificateDer;
+    use rustls::pki_types::pem::PemObject;
+    use sluis_core::http::tls::subject_common_name;
+    for (file, name) in [("client.pem", "client"), ("server.pem", "server")] {
+        let der = ok(CertificateDer::from_pem_file(fixture(file)));
+        assert_eq!(subject_common_name(der.as_ref()).as_deref(), Some(name));
+        // Every truncation of it, and garbage, gives no name and no panic.
+        for cut in 0..der.len() {
+            let _ = subject_common_name(der.get(..cut).unwrap_or(&[]));
+        }
+    }
+    assert_eq!(subject_common_name(b""), None);
+    assert_eq!(
+        subject_common_name(&[0x30, 0x84, 0xff, 0xff, 0xff, 0xff]),
+        None
+    );
+    assert_eq!(subject_common_name(&[0x30, 0x02, 0x30, 0x00]), None);
+}
+
 #[test]
 fn no_client_cert_refused() {
     let server = listener(&fixture("ca.crl"));
@@ -397,4 +462,56 @@ fn a_refused_crl_is_reported_again_until_it_is_fixed() {
     assert_eq!(refused(&server), 2);
     assert_eq!(server.file_notes().last(), Some(&Refresh::Loaded));
     ok(std::fs::remove_dir_all(&dir));
+}
+
+/// The log store's HTTPS transport (ADR-0023) carries db-core's S3 exchange
+/// over sluis's own TLS client: against an mTLS listener of the test CA, a
+/// request arrives whole and its answer comes back.
+#[test]
+fn the_log_store_speaks_s3_over_sluis_tls() {
+    use db_core::storage::ingest::store::s3::{Endpoint, HttpRequest, Transport};
+    use sluis_core::objstore::Https;
+    let tls = Arc::new(ok(TlsServer::load(server_files(&fixture("ca.crl")))));
+    let socket = ok(TcpListener::bind("127.0.0.1:0"));
+    let port = ok(socket.local_addr()).port();
+    std::thread::spawn(move || {
+        serve_tls(
+            socket,
+            Limits::standard(),
+            true,
+            tls,
+            |_| {},
+            |req| {
+                let body = format!(
+                    "{} {} {} {}",
+                    req.head.method,
+                    req.head.path,
+                    req.body.len(),
+                    req.peer.who()
+                );
+                text(200, "OK", &body)
+            },
+        )
+    });
+    let https = Https::new(client("client"));
+    let request = HttpRequest {
+        method: "PUT".to_string(),
+        endpoint: Endpoint {
+            https: true,
+            host: "127.0.0.1".to_string(),
+            port,
+        },
+        target: "/bucket/served/manifest.json".to_string(),
+        headers: vec![("x-amz-content-sha256".to_string(), "UNSIGNED".to_string())],
+        body: b"{\"v\":1}".to_vec(),
+    };
+    let response = ok(https.send(&request));
+    assert_eq!(response.status, 200);
+    assert_eq!(
+        String::from_utf8_lossy(&response.body),
+        "PUT /bucket/served/manifest.json 7 client"
+    );
+    // A server the client's roots don't vouch for is an error, not an answer.
+    let stranger = Https::new(ok(TlsClient::with_mozilla_roots()));
+    assert!(stranger.send(&request).is_err());
 }

@@ -34,34 +34,29 @@ fn check(
     sluis(client, &args)
 }
 
-/// Wait until the server has the proxy's served lines for `purl`.
-fn wait_for_upload(stack: &Stack, purl: &str) {
-    let received = stack
-        .xdg
-        .root
-        .join("xdg-state/sluis/log/received/served.jsonl");
+/// Wait until the gate's `downloads` table has `purl`.
+fn wait_for_download(stack: &Stack, purl: &str) {
     for _ in 0..100 {
-        if fs::read_to_string(&received).is_ok_and(|t| t.contains(purl)) {
+        let downloads = crate::record::log_events(&stack.xdg.root, "downloads");
+        if downloads
+            .iter()
+            .any(|e| crate::record::field(e, "purl").starts_with(purl))
+        {
             return;
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    unreachable!("the proxy never uploaded {purl}");
+    unreachable!("the gate never logged {purl}");
 }
 
 #[test]
 fn an_sbom_is_reviewed_against_what_the_server_knows() {
     let stack = Stack::start("sbom-review");
-    // A proxy that uploads its served log to the server's control plane soon.
+    // A second proxy: the gate logs what it hands each one (ADR-0023).
     let proxy = crate::dev::spawn_proxy(
         &XdgSandbox::new("sbom-review-proxy"),
         stack.server.port,
-        &[
-            "--control".to_string(),
-            format!("http://127.0.0.1:{}", control_port(&stack.server)),
-            "--upload-interval-ms".to_string(),
-            "100".to_string(),
-        ],
+        &[],
     );
     for path in [CRATE, TARBALL] {
         assert_eq!(get(proxy.port, path).status, 200, "{path}");
@@ -71,7 +66,7 @@ fn an_sbom_is_reviewed_against_what_the_server_knows() {
         &["server", "recall", CRATE_PURL, "--reason", "MAL-2026-0100"],
     );
     assert_eq!(out.status.code(), Some(0), "{}", text(&out));
-    wait_for_upload(&stack, TARBALL_PURL);
+    wait_for_download(&stack, TARBALL_PURL);
 
     let client = XdgSandbox::new("sbom-review-client");
     let file = client.root.join("sbom.json");

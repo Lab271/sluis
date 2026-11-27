@@ -372,6 +372,14 @@ impl TlsServerStream {
         &self.inner.sock
     }
 
+    /// The common name in the subject of the certificate the client
+    /// presented, for the logs; `None` if it has none.
+    #[mvl::total]
+    pub fn client_subject(&self) -> Option<String> {
+        let certs = self.inner.conn.peer_certificates()?;
+        subject_common_name(certs.first()?.as_ref())
+    }
+
     /// End the answer: `close_notify`, then the socket's write side.
     #[mvl::partial]
     pub fn close_write(&mut self) -> io::Result<()> {
@@ -511,4 +519,71 @@ fn read_crls(path: &Path) -> Result<Vec<CertificateRevocationListDer<'static>>, 
         return Err(format!("{}: no CRL in the file", path.display()));
     }
     Ok(crls)
+}
+
+/// The common name (OID 2.5.4.3) in the subject of a DER certificate: the
+/// sixth element of `tbsCertificate` (after the optional version, the
+/// serial, the signature algorithm, the issuer and the validity). Enough
+/// DER for that, and no more: `None` for anything else, never a panic. The
+/// certificate has already been verified by rustls; this only reads it.
+#[mvl::total]
+pub fn subject_common_name(certificate: &[u8]) -> Option<String> {
+    let (0x30, certificate, _) = der_element(certificate)? else {
+        return None;
+    };
+    let (0x30, tbs, _) = der_element(certificate)? else {
+        return None;
+    };
+    let mut rest = tbs;
+    if let Some((0xa0, _, after)) = der_element(rest) {
+        rest = after;
+    }
+    // Serial, signature algorithm, issuer, validity.
+    for _ in 0..4 {
+        let (_, _, after) = der_element(rest)?;
+        rest = after;
+    }
+    let (0x30, mut name, _) = der_element(rest)? else {
+        return None;
+    };
+    // Name ::= SEQUENCE OF SET OF SEQUENCE { type OID, value string }. Each
+    // element takes at least two bytes, so `name.len()` rounds is a bound.
+    for _ in 0..name.len() {
+        if name.is_empty() {
+            return None;
+        }
+        let (_, set, after) = der_element(name)?;
+        name = after;
+        let (_, pair, _) = der_element(set)?;
+        let (0x06, oid, value) = der_element(pair)? else {
+            continue;
+        };
+        if oid == [0x55, 0x04, 0x03] {
+            let (_, text, _) = der_element(value)?;
+            return String::from_utf8(text.to_vec()).ok();
+        }
+    }
+    None
+}
+
+/// One DER element: its tag, its contents, and what follows it.
+#[mvl::total]
+fn der_element(input: &[u8]) -> Option<(u8, &[u8], &[u8])> {
+    let (&tag, rest) = input.split_first()?;
+    let (&first, rest) = rest.split_first()?;
+    let (len, rest) = if first < 0x80 {
+        (usize::from(first), rest)
+    } else {
+        let count = usize::from(first & 0x7f);
+        if count == 0 || count > 4 {
+            return None;
+        }
+        let (bytes, rest) = rest.split_at_checked(count)?;
+        let len = bytes.iter().try_fold(0usize, |len, &b| {
+            len.checked_mul(256)?.checked_add(usize::from(b))
+        })?;
+        (len, rest)
+    };
+    let (contents, rest) = rest.split_at_checked(len)?;
+    Some((tag, contents, rest))
 }

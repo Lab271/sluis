@@ -5,13 +5,12 @@
 //! when `server.toml` configures it (E8-S1).
 
 use super::layers::{
-    client_files, config_path, describe_advisories, describe_places, describe_policy,
+    ServerLogs, client_files, config_path, describe_advisories, describe_places, describe_policy,
     exit_when_stdin_closes, fail, listen, load_config, load_policy, local, open_advisories,
     open_log, open_token, parse_web, policy_path, spawn_control_plane, spawn_layers_1_and_2,
     spawn_osv_refresh, spawn_reverify, spawn_web, warn_plaintext,
 };
 use sluis_core::control::ControlPlane;
-use sluis_core::dirs;
 use sluis_core::http::Limits;
 use sluis_core::http::tls::{TlsClient, TlsServer};
 use sluis_core::logs::SyncPolicy;
@@ -136,7 +135,7 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
 /// Run `sluis server` until the process is stopped. Returns an exit code
 /// only when startup fails.
 #[mvl::partial]
-#[mvl::effect(Console, Fs, Env)]
+#[mvl::effect(Console, Fs, Env, Clock, Net)]
 pub fn command(args: &[String]) -> i32 {
     // `sluis server recall|block|release|verify …` works on the records.
     if let Some(action @ ("recall" | "block" | "release" | "verify" | "rescan")) =
@@ -415,11 +414,8 @@ fn start(options: &Options, config: ServerConfig) -> Result<(), String> {
     };
     let upstream = upstream
         .with_metadata_ttl(Duration::from_secs(config.metadata_ttl_secs))
-        .with_log(open_log(
-            "upstream",
-            SyncPolicy::BATCHED,
-            config.log_retention_days,
-        )?);
+        .with_log(open_log("upstream", SyncPolicy::BATCHED, &config)?);
+    let logs = ServerLogs::open(&config)?;
     let token = open_token()?;
     let layer2 = listen(&options.listen.0, options.listen.1)?;
     let layer2_addr = local(&layer2)?;
@@ -427,13 +423,9 @@ fn start(options: &Options, config: ServerConfig) -> Result<(), String> {
     let layer1_addr = local(&layer1)?;
     let control = listen(&options.control.0, options.control.1)?;
     let control_addr = local(&control)?;
-    let received = dirs::log_dir()
-        .ok_or_else(|| "$HOME is not set; no place for the logs".to_string())?
-        .join("received");
     let web = listen(&options.web.0, options.web.1)?;
     let web_addr = local(&web)?;
-    let plane = ControlPlane::open(received.clone())
-        .map_err(|e| format!("cannot open {}: {e}", received.display()))?;
+    let plane = ControlPlane::new().with_downloads(std::sync::Arc::clone(&logs.downloads));
 
     println!("sluis server {}", sluis_core::VERSION);
     for registry in Registry::ALL {
@@ -450,7 +442,7 @@ fn start(options: &Options, config: ServerConfig) -> Result<(), String> {
     }
     // The gate's line comes last: tests wait for it, and read these too.
     println!(
-        "  control:  {scheme}://{}:{} (management: reload, uploads from proxies)",
+        "  control:  {scheme}://{}:{} (management: reload, SBOM review)",
         control_addr.host, control_addr.port
     );
     println!(
@@ -474,16 +466,16 @@ fn start(options: &Options, config: ServerConfig) -> Result<(), String> {
         layer1,
         layer2,
         listen_tls.clone(),
+        &logs,
     )?;
-    let log_dir = dirs::log_dir().ok_or_else(|| "$HOME is not set".to_string())?;
     spawn_web(
         web,
         sluis_core::web::Sources {
             book: std::sync::Arc::clone(&book),
             policy: std::sync::Arc::clone(&policy),
             advisories: std::sync::Arc::clone(&advisories),
-            served: Some(log_dir.join("received").join("served.jsonl")),
-            log_dir,
+            decisions: std::sync::Arc::clone(&logs.decisions),
+            served: Some(std::sync::Arc::clone(&logs.downloads)),
         },
     );
     spawn_control_plane(

@@ -22,6 +22,11 @@ name = "mvl-rust-core"
 source = "git+https://github.com/mvl-lang/mvl-rust?rev=981e1c38c1e2dc91faf9965b0d784ca1c1c3e115#981e1c38c1e2dc91faf9965b0d784ca1c1c3e115"
 reason = "part of mvl-rust (ADR-0004); not on crates.io (#25)"
 
+[[allow_source]]
+name = "db-core"
+source = "git+https://github.com/t-rust-db/db-core?tag=v0.241.0#a8ac84b537de98a94d9a07938efda09fd2db76db"
+reason = "the log tables' engine (ADR-0023); not on crates.io, and with the features used it brings only memmap2"
+
 # A workspace's own crates need no entry (#182), but spike 006 depends on
 # sluis-core by a path out of its own tree (../../../crates/sluis-core).
 [[allow_source]]

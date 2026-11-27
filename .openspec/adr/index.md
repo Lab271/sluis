@@ -13,14 +13,15 @@
 | [0009](0009-mcp-regeneration-advisor.md) | `sluis mcp`: a local, read-only regeneration advisor for coding agents, with data classification | Accepted |
 | [0010](0010-generic-model-registry-adapters.md) | A generic artifact model, and one pure adapter per registry; enum dispatch; folder structure without `mod.rs` | Accepted |
 | [0011](0011-mcdc-obligations.md) | MC/DC obligations, discharged by tagged tests, the report gates `make test` | Accepted |
-| [0012](0012-no-database.md) | No database: the sidecar is the record, TOML configuration, JSON-lines logs, memory for the rest | Accepted |
+| [0012](0012-no-database.md) | No database: the sidecar is the record, TOML configuration, append-only logs, memory for the rest | Accepted |
 | [0013](0013-snapshot-format.md) | The snapshot: one signed document of what is withdrawn, full every time; release state asked per package; the server key pinned on first use until E7 | Accepted |
 | [0014](0014-python-lockfile-portability.md) | Python: a fixed loopback index URL in `uv.lock`; no TLS interception | Accepted |
 | [0015](0015-go-token-sumdb-and-no-direct.md) | Go: the token in the GOPROXY path; the checksum database through sluis and verified by sluis (inclusion proof); no `direct` | Accepted |
 | [0016](0016-go-publish-time-from-the-index.md) | Go: the publish time comes from index.golang.org (not `.info`, which an author can backdate), which layer 1 follows | Accepted |
 | [0017](0017-go-internal-modules-and-no-typosquat-list.md) | Go: an internal module never reaches the public proxy or checksum database; no typosquat list | Accepted |
-| [0018](0018-structured-operational-logging.md) | Operational lines are logfmt with time, level, layer, event and a request id that layer 3 mints and passes down in `Sluis-Request-Id`; the JSON-lines logs carry it too | Accepted |
+| [0018](0018-structured-operational-logging.md) | Operational lines are logfmt with time, level, layer, event and a request id that layer 3 mints and passes down in `Sluis-Request-Id`; the log tables carry it too | Accepted |
 | [0019](0019-derived-query-index.md) | A derived query index in a db-core row table on the server, rebuildable from the signed records and logs, never the truth; amends 0012 | Proposed |
 | [0020](0020-x509-in-tree.md) | X.509 certificates, CSRs and CRLs encoded in-tree for one key type (P-256) and three profiles; ring signs and verifies; the CSR gives only its key; outputs checked by webpki and openssl | Accepted |
 | [0021](0021-bucket-layout.md) | Bucket layout: a quarantine bucket and a released bucket, ecosystem as prefix; release copies, verifies and deletes; amends 0012 | Accepted |
 | [0022](0022-statistics-page-loopback-only.md) | The statistics page listens on loopback only, behind Caddy and an IP restriction; the dev page needs the per-user token; no exception to ADR-0007 | Accepted |
+| [0023](0023-log-tables.md) | The logs are db-core column tables (`upstream`, `decisions`, `downloads`, `served`), written in-process, local or in S3, queried with db-core; the gate logs who downloads; no JSON lines, no upload | Accepted |

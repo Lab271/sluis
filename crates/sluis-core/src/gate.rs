@@ -177,7 +177,7 @@ impl Gate {
         Gate { policy, ..self }
     }
 
-    /// The policy in force, noting in `decisions.jsonl` when its file
+    /// The policy in force, noting in the `decisions` log when its file
     /// changed, and whether the change took.
     #[mvl::partial]
     fn policy(&self) -> Arc<Policy> {

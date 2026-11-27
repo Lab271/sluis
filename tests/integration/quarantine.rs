@@ -91,7 +91,7 @@ fn hash_mismatch_refused() {
         );
     }
 
-    // An integrity incident was recorded, in the log and in decisions.jsonl.
+    // An integrity incident was recorded, in the log and in the decisions table.
     std::thread::sleep(Duration::from_millis(200));
     let log = stack
         .server

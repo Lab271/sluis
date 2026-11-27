@@ -68,13 +68,20 @@ pub(crate) fn record_of(xdg: &XdgSandbox, purl: &str) -> Record {
     unreachable!("no record for {purl} among {:?}", sidecars(xdg))
 }
 
-/// Every line of `decisions.jsonl`, parsed.
+/// Every event of the log table `name` under a sandbox's state directory,
+/// oldest first, read as another process does (ADR-0023): no lock taken,
+/// the rows still in the write-ahead log included.
+pub(crate) fn log_events(root: &std::path::Path, name: &str) -> Vec<Value> {
+    ok(sluis_core::logs::read(
+        &root.join("xdg-state/sluis/log"),
+        name,
+        0,
+    ))
+}
+
+/// Every event of the `decisions` table.
 pub(crate) fn decisions(xdg: &XdgSandbox) -> Vec<Value> {
-    let path = xdg.root.join("xdg-state/sluis/log/decisions.jsonl");
-    let text = fs::read_to_string(path).unwrap_or_default();
-    text.lines()
-        .map(|l| ok(json::parse(l.as_bytes())))
-        .collect()
+    log_events(&xdg.root, "decisions")
 }
 
 pub(crate) fn field(line: &Value, name: &str) -> String {
@@ -488,6 +495,53 @@ pub(crate) fn gate_get(port: u16, path: &str) -> sluis_core::http::response::Res
         ],
         &sluis_core::http::Limits::standard(),
     ))
+}
+
+/// The gate logs each artifact it hands out in its `downloads` table, with
+/// the peer's address as `who` on a plain listener (ADR-0023). A `HEAD`, an
+/// index and a refused request hand out no artifact and log nothing.
+#[test]
+fn the_gate_logs_each_download_with_who_got_it() {
+    let stack = Stack::start("gate-downloads");
+    let headers = [
+        ("Authorization", crate::dev::TEST_TOKEN),
+        (sluis_core::protocol::PROTOCOL_HEADER, "1"),
+    ];
+    let head = crate::listeners::raw_request(stack.server.port, "HEAD", TARBALL, &headers, b"");
+    assert_eq!(head.status, 200);
+    assert_eq!(gate_get(stack.server.port, "/npm/ms").status, 200);
+    assert_eq!(
+        gate_get(stack.server.port, "/npm/nope/-/nope-1.0.0.tgz").status,
+        404
+    );
+    assert!(log_events(&stack.server.xdg().root, "downloads").is_empty());
+
+    let crate_bytes = gate_get(stack.server.port, CRATE);
+    assert_eq!(crate_bytes.status, 200);
+    assert_eq!(gate_get(stack.server.port, TARBALL).status, 200);
+
+    let downloads = log_events(&stack.xdg.root, "downloads");
+    assert_eq!(downloads.len(), 2, "{downloads:?}");
+    for event in &downloads {
+        assert_eq!(field(event, "event"), "downloaded");
+        assert_eq!(field(event, "who"), "127.0.0.1");
+        assert_eq!(field(event, "peer"), "127.0.0.1");
+    }
+    let purls: Vec<String> = downloads.iter().map(|e| field(e, "purl")).collect();
+    assert!(
+        purls.first().is_some_and(|p| p.starts_with(CRATE_PURL)),
+        "{purls:?}"
+    );
+    assert!(
+        purls.get(1).is_some_and(|p| p.starts_with(TARBALL_PURL)),
+        "{purls:?}"
+    );
+    // The hash is of the bytes the peer got.
+    let first = downloads.first().map(|e| field(e, "sluis-sha256"));
+    assert_eq!(
+        first.as_deref(),
+        Some(sluis_core::hash::Sha256::of(&crate_bytes.body).hex())
+    );
 }
 
 /// A crate of `size` bytes and its index line, served by the test server.
