@@ -540,3 +540,53 @@ fn mcdc__guard_check_22faa6fd__v2_another_path_with_the_token() {
 fn mcdc__guard_check_22faa6fd__v3_another_path_without_it() {
     assert_eq!(guarded("/npm/ms", None), Err(401));
 }
+
+// == web_get_1ed69019: now >= s.taken && now - s.taken < CACHE_SECONDS ==
+
+/// How many times a cache read its source, after a first reading at 100
+/// and a second request at `then`.
+fn reads_after(then: i64) -> u32 {
+    use sluis_core::web::{Cache, Stats};
+    use std::sync::{Arc, Mutex};
+    let reads = Arc::new(Mutex::new(0u32));
+    let counter = Arc::clone(&reads);
+    let cache = Cache::over(move |now| {
+        if let Ok(mut n) = counter.lock() {
+            *n = n.saturating_add(1);
+        }
+        Stats {
+            taken: now,
+            ..Stats::default()
+        }
+    });
+    cache.get(100);
+    cache.get(then);
+    reads.lock().map_or(0, |n| *n)
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__web_get_1ed69019__v1_a_young_reading_is_kept() {
+    assert_eq!(reads_after(110), 1);
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__web_get_1ed69019__v2_an_old_reading_is_read_again() {
+    assert_eq!(reads_after(100 + sluis_core::web::CACHE_SECONDS), 2);
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__web_get_1ed69019__v3_a_clock_gone_backwards_is_read_again() {
+    assert_eq!(reads_after(10), 2);
+}

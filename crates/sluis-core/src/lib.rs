@@ -59,6 +59,8 @@ pub mod servedlog;
 pub mod uplink;
 #[cfg(feature = "upstream")]
 pub mod upstream;
+#[cfg(feature = "gate")]
+pub mod web;
 
 /// The version of sluis. Kept equal to `version` in Cargo.toml: both change in
 /// one release commit, and `tests/unit/version.rs` fails if they drift.

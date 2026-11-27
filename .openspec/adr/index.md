@@ -22,3 +22,4 @@
 | [0018](0018-structured-operational-logging.md) | Operational lines are logfmt with time, level, layer, event and a request id that layer 3 mints and passes down in `Sluis-Request-Id`; the JSON-lines logs carry it too | Accepted |
 | [0020](0020-x509-in-tree.md) | X.509 certificates, CSRs and CRLs encoded in-tree for one key type (P-256) and three profiles; ring signs and verifies; the CSR gives only its key; outputs checked by webpki and openssl | Accepted |
 | [0021](0021-bucket-layout.md) | Bucket layout: a quarantine bucket and a released bucket, ecosystem as prefix; release copies, verifies and deletes; amends 0012 | Accepted |
+| [0022](0022-statistics-page-loopback-only.md) | The statistics page listens on loopback only, behind Caddy and an IP restriction; the dev page needs the per-user token; no exception to ADR-0007 | Accepted |

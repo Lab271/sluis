@@ -204,6 +204,6 @@ pub fn with_authorization(
 
 /// Byte equality whose time doesn't depend on where the inputs differ.
 #[mvl::total]
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }

@@ -114,6 +114,8 @@ fn a_policy_that_does_not_parse_stops_the_server() {
             "127.0.0.1:0",
             "--control",
             "127.0.0.1:0",
+            "--web",
+            "127.0.0.1:0",
             "--policy",
             &policy.display().to_string(),
         ],

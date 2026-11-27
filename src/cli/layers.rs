@@ -391,6 +391,42 @@ pub fn spawn_control_plane(
     });
 }
 
+/// `--web HOST:PORT` (#240): the statistics page is read-only and has no
+/// login of its own, so it listens on loopback only; off-machine access is
+/// Caddy's job.
+#[mvl::total]
+pub fn parse_web(value: &str) -> Result<(String, u16), String> {
+    let (host, port) = value
+        .rsplit_once(':')
+        .ok_or_else(|| format!("--web needs HOST:PORT, got {value}"))?;
+    let port = port
+        .parse::<u16>()
+        .map_err(|_| format!("invalid port in --web: {value}"))?;
+    if !["127.0.0.1", "localhost"].contains(&host) {
+        return Err(format!(
+            "--web listens on loopback only (127.0.0.1 or localhost); put Caddy in front for other access: {value}"
+        ));
+    }
+    Ok((host.to_string(), port))
+}
+
+/// Serve the statistics page on `listener`; with a `guard`, only requests
+/// carrying the token are answered.
+#[mvl::partial]
+#[mvl::effect(Fs, Clock)]
+pub fn spawn_web(
+    listener: TcpListener,
+    sources: sluis_core::web::Sources,
+    guard: Option<sluis_core::guard::Guard>,
+) {
+    let cache = sluis_core::web::cache_over(sources);
+    std::thread::spawn(move || {
+        serve(listener, Limits::standard(), move |req| {
+            sluis_core::web::handle(req, &cache, guard.as_ref(), sluis_core::web::now())
+        })
+    });
+}
+
 /// Open the server's mirror and the book of records over it: the signing key
 /// (created on first use), `decisions.jsonl`, and every sidecar. A sidecar
 /// that can't be trusted is reported (and logged), and its artifact stays
