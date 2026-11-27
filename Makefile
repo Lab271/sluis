@@ -6,7 +6,7 @@
 
 .DEFAULT_GOAL := help
 
-.PHONY: help build serve check test test-unit test-integration test-split test-slow lint fmt version stop clean deny vet mvl-check tools mcdc-obligations check-mcdc-fresh test-mcdc coverage popular-names check-docs
+.PHONY: help build serve check test test-unit test-integration test-split test-slow lint fmt version stop clean deny vet mvl-check tools mcdc-obligations check-mcdc-fresh test-mcdc coverage popular-names check-docs test-shipper
 
 # mvl-rust tools are not on crates.io: installed from the commit Cargo.toml pins.
 MVL_RUST_REV := $(shell sed -n 's/.*mvl-rust", rev = "\([0-9a-f]*\)".*/\1/p' Cargo.toml)
@@ -44,6 +44,10 @@ test-integration: ## Integration tests
 # `sluis proxy` instead of `sluis dev` (tests/integration/dev.rs, Topology).
 test-split: ## Integration tests, split server and proxy
 	SLUIS_TOPOLOGY=split cargo test --locked --test integration
+# The log shipper (ADR-0023) is its own package with its own lockfile: db-core
+# stays out of sluis's dependency tree, so `make test` does not build it.
+test-shipper: ## Log shipper tests
+	cargo test --locked --manifest-path tools/sluis-shipper/Cargo.toml
 test-slow: ## Slow adversarial tests (macOS only, ~60s each)
 	cargo test --locked --test integration -- --ignored
 test-mcdc: ## MC/DC discharge report (VERBOSE=1 for detail)

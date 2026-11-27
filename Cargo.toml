@@ -1,7 +1,7 @@
 [workspace]
 members = ["crates/sluis-core"]
 # Spikes are standalone packages with their own [workspace]; keep them out.
-exclude = ["tests/spike"]
+exclude = ["tests/spike", "tools/sluis-shipper"]
 resolver = "3"
 
 [workspace.package]

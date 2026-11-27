@@ -1,0 +1,20 @@
+# The log shipper (#241, ADR-0023): a separate package with its own workspace
+# and lockfile, so db-core never enters sluis's dependency tree (ADR-0001).
+
+[workspace]
+
+[package]
+name = "sluis-shipper"
+description = "Ships sluis's JSON-lines logs into db-core striped column tables"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+# Not on crates.io: pinned by tag, as FRANK does. No required dependencies of
+# its own; no S3, no TLS, no async runtime.
+db-core = { git = "https://github.com/t-rust-db/db-core", tag = "v0.241.0", default-features = false, features = ["ingest", "engine-column"] }
+# The JSON parser, time and log reader sluis already audits.
+sluis-core = { path = "../../crates/sluis-core" }
+

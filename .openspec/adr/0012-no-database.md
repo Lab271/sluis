@@ -71,3 +71,7 @@ Choice 1 stands (state is a sidecar field), but on S3 the blobs sit in two bucke
 ## Amendment: a derived query index (2026-11-27, #213)
 
 "No database" means no database as the *source of truth*. The server may keep a db-core row table as an index rebuilt from the sidecars and logs, which the gate never decides from. See ADR-0019.
+
+## Amendment: the shipper exists (2026-11-27, #241)
+
+The external shipper this ADR left for later is `sluis-shipper`, a separate package that writes the logs into db-core column tables. sluis still only appends JSON lines. See ADR-0023.
