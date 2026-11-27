@@ -53,17 +53,13 @@ The same five columns in each table:
 
 ### Layout, maintenance, retention
 
-A row waits in the table's write-ahead log until the hour it arrived in closes. Every minute, maintenance drains the spool and writes each closed hour as a Zstd Parquet file under `live/`, sorted by `at`; every hour it merges closed days into `archive/` and drops days past `log-retention-days` (default 30). **Hours and days are those of arrival**, not of the event: an event imported today from an old file is kept as long as one logged today.
+A row waits in the table's write-ahead log until the hour it arrived in closes. Every minute, maintenance drains the spool and writes each closed hour as a Zstd Parquet file under `live/`, sorted by `at`; every hour it merges closed days into `archive/` and drops days past `log-retention-days` (default 30). **Hours and days are those of arrival**, not of the event.
 
 ### Reading
 
 - **In the process that holds the table:** db-core's query engine on the local table, WAL rows included. The statistics page (#240) counts the last 24 h of `decisions` and `downloads` (or `served` in `sluis dev`) this way.
 - **From another process:** `logs::read` opens a snapshot without taking the lock and sees the WAL too, for a local table.
 - **Outside sluis:** the Parquet files are plain Parquet; `docs/logs.md` has DuckDB queries, a closed hour being visible there once it is written.
-
-### Migration
-
-JSON-lines files left by sluis 0.28 and before (`<name>.jsonl`, rotated `<name>-YYYY-MM-DD[.n].jsonl`) are imported once, oldest first, when the table is first opened, then moved to `<name>.jsonl.imported/`. A torn last line or a line that is not a JSON object is skipped. An import cut short resumes where it stopped.
 
 ### S3
 

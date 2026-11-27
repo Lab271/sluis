@@ -22,17 +22,13 @@
 //!    they arrived in closes; maintenance writes each closed hour as a
 //!    Parquet file under `live/`, sorted by `at` (every minute), and merges
 //!    closed days into `archive/`, dropping days past the retention (every
-//!    hour). Hours and days are those of arrival: an imported old event is
-//!    kept as long as one logged on the day of the import.
+//!    hour). Hours and days are those of arrival, not of the event.
 //! 4. **Reading:** [`Log::lines`] in the holding process; [`read`] from any
 //!    other process, which takes no lock and sees the write-ahead log too
 //!    (for a local table). DuckDB reads the Parquet files directly
 //!    (docs/logs.md).
 //! 5. **Content:** a `schema` version, a UTC `ts`, the `request-id` of the
 //!    request at hand (ADR-0018), and never a token or a credential.
-//! 6. **Migration:** JSON-lines files left by sluis 0.28 and before
-//!    (`<name>.jsonl`, `<name>-YYYY-MM-DD.jsonl`) are imported once, when the
-//!    table is first opened, then kept in `<name>.jsonl.imported/`.
 
 use crate::clock::now_unix;
 use crate::fsutil::create_private_dir;
@@ -59,9 +55,6 @@ pub const MAINTAIN_EVERY: Duration = Duration::from_secs(60);
 /// Every this many maintenance ticks, closed days are merged and old ones
 /// dropped: once an hour.
 const COMPACT_EVERY_TICKS: u64 = 60;
-
-/// Where the JSON-lines files of 0.28 and before are kept once imported.
-const IMPORTED_SUFFIX: &str = ".jsonl.imported";
 
 /// Under the log directory, where a table kept in a store has its
 /// write-ahead log and lock.
@@ -197,7 +190,6 @@ impl Log {
             backend,
             last_sync: Mutex::new(Instant::now()),
         };
-        log.import_jsonl()?;
         Ok(log)
     }
 
@@ -413,43 +405,6 @@ impl Log {
         fs::remove_file(&draining)?;
         Ok(n)
     }
-
-    /// Import the JSON-lines files of sluis 0.28 and before, once: they are
-    /// moved aside to `<name>.jsonl.imported/` first, so a crash midway
-    /// imports again only what an earlier attempt had not written (rows are
-    /// counted, files read oldest first).
-    #[mvl::partial]
-    #[mvl::effect(Fs)]
-    fn import_jsonl(&self) -> io::Result<()> {
-        let Backend::Table(table) = &self.backend else {
-            return Ok(());
-        };
-        let aside = self.dir.join(format!("{}{IMPORTED_SUFFIX}", self.name));
-        let done = aside.join("DONE");
-        if done.exists() {
-            return Ok(());
-        }
-        let mut files = jsonl_files(&self.dir, &self.name)?;
-        if files.is_empty() && !aside.is_dir() {
-            return Ok(());
-        }
-        create_private_dir(&aside)?;
-        for file in &files {
-            if let Some(file_name) = file.file_name() {
-                fs::rename(file, aside.join(file_name))?;
-            }
-        }
-        files = jsonl_files(&aside, &self.name)?;
-        let mut text = String::new();
-        for file in &files {
-            text.push_str(&fs::read_to_string(file)?);
-        }
-        let already = count(table, &self.name)?;
-        let rest: String = text.lines().skip(already).flat_map(|l| [l, "\n"]).collect();
-        append_all(table, &self.name, &rest)?;
-        File::create(&done)?.sync_all()?;
-        Ok(())
-    }
 }
 
 /// The events of the table `<dir>/<name>` whose `at` is `from` (seconds) or
@@ -566,66 +521,6 @@ fn append_all(table: &Table, name: &str, text: &str) -> io::Result<usize> {
             .map_err(|e| table_error(name, &e))?;
     }
     Ok(n)
-}
-
-/// The rows in the table.
-#[mvl::partial]
-#[mvl::effect(Fs)]
-fn count(table: &Table, name: &str) -> io::Result<usize> {
-    let result = table
-        .query(&format!("SELECT count(*) FROM {name}"))
-        .map_err(|e| io::Error::other(format!("{name}: {e}")))?;
-    Ok(match result.rows.first().and_then(|r| r.first()) {
-        Some(Cell::Int(n)) => usize::try_from(*n).unwrap_or(0),
-        _ => 0,
-    })
-}
-
-/// The JSON-lines files of log `name` in `dir`, oldest first: the rotated
-/// ones by date (`<name>-YYYY-MM-DD[.n].jsonl`), then the live one.
-#[mvl::partial]
-#[mvl::effect(Fs)]
-fn jsonl_files(dir: &Path, name: &str) -> io::Result<Vec<PathBuf>> {
-    let prefix = format!("{name}-");
-    let live = format!("{name}.jsonl");
-    let mut rotated = Vec::new();
-    let mut current = None;
-    let entries = match fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => return Err(e),
-    };
-    for entry in entries {
-        let entry = entry?;
-        let file_name = entry.file_name().to_string_lossy().into_owned();
-        if file_name == live {
-            current = Some(entry.path());
-        } else if file_name.starts_with(&prefix) && file_name.ends_with(".jsonl") {
-            rotated.push((rotation_key(&file_name), entry.path()));
-        }
-    }
-    rotated.sort();
-    let mut files: Vec<PathBuf> = rotated.into_iter().map(|(_, p)| p).collect();
-    files.extend(current);
-    Ok(files)
-}
-
-/// How a rotated file sorts: by date, then by the attempt number a second
-/// rotation on the same day added (`served-2026-09-30.2.jsonl`).
-#[mvl::total]
-fn rotation_key(file_name: &str) -> (String, u32) {
-    let stem = file_name.strip_suffix(".jsonl").unwrap_or(file_name);
-    let date = stem
-        .split_once('-')
-        .map_or("", |(_, rest)| rest)
-        .get(..10)
-        .unwrap_or("")
-        .to_string();
-    let attempt = stem
-        .rsplit_once('.')
-        .and_then(|(_, n)| n.parse().ok())
-        .unwrap_or(0);
-    (date, attempt)
 }
 
 #[mvl::total]

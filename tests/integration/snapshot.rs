@@ -212,16 +212,25 @@ fn stale_fails_closed() {
 fn what_was_served_offline_is_checked_again_on_reconnect() {
     let stack = Stack::start("snapshot-retro");
     let proxy_xdg = XdgSandbox::new("snapshot-retro-proxy");
-    // A line from an offline run of sluis 0.28, in the JSON-lines file it
-    // kept: the proxy imports it into its `served` table on first open.
-    let log = proxy_xdg.root.join("xdg-state/sluis/log");
-    ok(std::fs::create_dir_all(&log));
-    ok(std::fs::write(
-        log.join("served.jsonl"),
-        format!(
-            "{{\"schema\":1,\"ts\":\"2026-09-30T10:00:00Z\",\"event\":\"served\",\"purl\":\"{CRATE_PURL}\",\"offline\":true}}\n"
-        ),
-    ));
+    // An artifact served offline at 2026-09-30T10:00:00Z, in the proxy's
+    // `served` table (closed again, so the proxy can take the lock).
+    {
+        let text = |s: &str| sluis_core::json::Value::String(s.to_string());
+        let log = ok(sluis_core::logs::Log::open(
+            &proxy_xdg.root.join("xdg-state/sluis/log"),
+            "served",
+            sluis_core::logs::SyncPolicy::Every,
+        ));
+        ok(log.append_at(
+            1_790_762_400,
+            vec![
+                ("event".to_string(), text("served")),
+                ("purl".to_string(), text(CRATE_PURL)),
+                ("offline".to_string(), sluis_core::json::Value::Bool(true)),
+            ],
+        ));
+        ok(log.close());
+    }
     let first = fast_proxy("snapshot-retro-warm", stack.server.port, &[]);
     assert_eq!(get(first.port, CRATE).status, 200);
     let out = sluis(

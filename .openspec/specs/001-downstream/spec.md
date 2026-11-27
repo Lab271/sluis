@@ -198,7 +198,7 @@ The downstream SHALL poll the layer above for policy, release-state and fact sna
 
 ### Requirement 8: Served log [SHOULD]
 
-The downstream SHOULD record every artifact it serves (what, when, which snapshot, the request id, and for CI the OIDC claims) in its own `served` log table under `$XDG_STATE_HOME/sluis/log/` (ADR-0023). The table stays on the developer's machine: the server learns who downloads what from its own `downloads` table (spec 002, Req 10). JSON-lines files left by sluis 0.28 and before SHOULD be imported once, oldest first.
+The downstream SHOULD record every artifact it serves (what, when, which snapshot, the request id, and for CI the OIDC claims) in its own `served` log table under `$XDG_STATE_HOME/sluis/log/` (ADR-0023). The table stays on the developer's machine: the server learns who downloads what from its own `downloads` table (spec 002, Req 10).
 
 **Implementation:** `crates/sluis-core/src/servedlog.rs`, `crates/sluis-core/src/logs.rs`
 
@@ -209,14 +209,6 @@ The downstream SHOULD record every artifact it serves (what, when, which snapsho
 - THEN the event comes back exactly as logged, with its time, request id and package URL queryable as columns
 
 **Tests:** `tests/unit/logs.rs::an_event_comes_back_exactly_as_logged_and_its_columns_are_queryable`, `tests/unit/logs.rs::a_reopened_table_keeps_what_was_logged_and_another_process_reads_it`, `tests/integration/snapshot.rs::served_lines_carry_the_snapshot_sequence`
-
-#### Scenario: logs of an older sluis are kept
-
-- GIVEN `served.jsonl` and rotated files left by sluis 0.28
-- WHEN the table is first opened
-- THEN their events are imported once, oldest first, and the files are moved aside
-
-**Tests:** `tests/unit/logs.rs::json_lines_of_0_28_are_imported_once_oldest_first`, `tests/unit/logs.rs::an_import_cut_short_resumes_where_it_stopped`
 
 ### Requirement 9: Team rules, stricter only [MUST]
 

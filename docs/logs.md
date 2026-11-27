@@ -46,7 +46,6 @@ log/<name>/
   live/date=YYYY-MM-DD/hour=HH/ one Parquet file per closed hour (Zstd)
   archive/date=YYYY-MM-DD/      one Parquet file per closed day
 log/<name>.spool                events from a second process, waiting to be drained
-log/<name>.jsonl.imported/      JSON-lines files of sluis 0.28 and before, after import
 ```
 
 A row waits in the write-ahead log until the hour it arrived in closes. Every minute the holding process drains the spool and writes closed hours to `live/`; every hour it merges closed days into `archive/` and drops days older than `log-retention-days` (default 30, in `server.toml`). Hours and days are those of **arrival**, not of the event.
@@ -119,9 +118,3 @@ DuckDB reads the same files with its `httpfs` extension: `read_parquet('s3://slu
 The first process to open a table holds its lock. Another process, such as an administrator's `sluis server release` next to a running server, appends to `log/<name>.spool` instead. The holder moves the spool into the table on its next maintenance tick. A drain cut short by a crash is finished on the next tick and never applied twice.
 
 A failure to log never fails a request. A maintenance error is reported as an operational `error` line on stderr (`log_maintenance_failed`, `log_sync_failed`; ADR-0018) and retried on the next tick.
-
-## Upgrading from sluis 0.28
-
-When a table is first opened, the JSON-lines files of 0.28 and before (`<name>.jsonl` and rotated `<name>-YYYY-MM-DD[.n].jsonl`) are imported once, oldest first. They are then moved to `<name>.jsonl.imported/`. A torn last line, or a line that is not a JSON object, is skipped. An import cut short resumes where it stopped. Once you have checked the tables, you can delete the `.imported` directories.
-
-The old `sluis proxy --control` and `--upload-interval-ms` flags are gone, together with the control plane's `/control/v1/audit-log`. The server's `downloads` table replaces what proxies used to upload.
