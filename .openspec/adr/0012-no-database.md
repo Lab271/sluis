@@ -63,3 +63,7 @@ A database engine (db-storage, sqlite, rusqlite), an event-log store, a new cryp
 ## Amendment: one record per artifact (2026-10-01, #117)
 
 A record is per **artifact**, not per version. cargo and npm have one artifact per version, so for them the two are the same and their sidecars are unchanged. PyPI has several (an sdist and a wheel per platform), each with its own hash: their records carry the file name, as a `sluis:file` property and as the purl `file_name` qualifier (`pkg:pypi/numpy@2.1.0?file_name=numpy-2.1.0-cp312-cp312-macosx_14_0_arm64.whl`). The book's identity is `(registry, package, version, file)`, with no file for cargo and npm. The baseline still judges by version.
+
+## Amendment: bucket layout on S3 (2026-11-27, #242)
+
+Choice 1 stands (state is a sidecar field), but on S3 the blobs sit in two buckets, quarantine and released; "released" also means "in the released bucket". See ADR-0021.
