@@ -40,7 +40,7 @@ fetched ──▶ QUARANTINED ──(integrity ✓, delay expired, no advisory)�
 
 **Where team rules run.** In every layer 3: on laptops, in CI jobs (`sluis ci`, ADR-0007), and in optional **team deployments**, a layer 3 on its own machine for a team that needs locality (a segregated or customer network, heavy CI near the runners). A team layer can also be **hosted by the server** as a tenant, for systems that genuinely can't run sluis themselves; that's an option, not the default.
 
-**Data plane and control plane.** Content moves through the layers on a **data plane** that is one way and read-only: downward from upstream through the gate to the downstreams, `GET` and `HEAD` only, never changing state. Everything that changes state, from enrollment and CI token exchange to audit-log upload and every human action, goes through a separate **control plane** (ADR-0008). A downstream that is compromised can therefore only read.
+**Data plane and control plane.** Content moves through the layers on a **data plane** that is one way and read-only: downward from upstream through the gate to the downstreams, `GET` and `HEAD` only, never changing state. Everything that changes state, from enrollment, CI token exchange and a policy reload to every human action, goes through a separate **control plane** (ADR-0008). A downstream that is compromised can therefore only read.
 
 ## Consequences
 

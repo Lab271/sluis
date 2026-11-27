@@ -196,19 +196,27 @@ The downstream SHALL poll the layer above for policy, release-state and fact sna
 
 **Tests:** `tests/integration/snapshot.rs::stale_fails_closed`
 
-### Requirement 8: Audit log upload [SHOULD]
+### Requirement 8: Served log [SHOULD]
 
-The downstream SHOULD record every artifact it serves (who, what, when, which snapshot, and for CI the OIDC claims) as append-only JSON lines in `$XDG_STATE_HOME/sluis/log/served.jsonl`, and upload it to the server's control plane in batches by tailing that file (ADR-0012).
+The downstream SHOULD record every artifact it serves (what, when, which snapshot, the request id, and for CI the OIDC claims) in its own `served` log table under `$XDG_STATE_HOME/sluis/log/` (ADR-0023). The table stays on the developer's machine: the server learns who downloads what from its own `downloads` table (spec 002, Req 10). JSON-lines files left by sluis 0.28 and before SHOULD be imported once, oldest first.
 
-**Implementation:** `crates/sluis-core/src/servedlog.rs`, `crates/sluis-core/src/logs.rs`, `crates/sluis-core/src/uplink.rs`
+**Implementation:** `crates/sluis-core/src/servedlog.rs`, `crates/sluis-core/src/logs.rs`
 
-#### Scenario: logs survive an outage
+#### Scenario: what was served can be read back
 
-- GIVEN the server is unreachable for an hour
-- WHEN it becomes reachable again
-- THEN all log entries from that hour are uploaded, in order, without duplicates
+- GIVEN a downstream that served an artifact
+- WHEN its `served` table is read, by the process that holds it or by another one
+- THEN the event comes back exactly as logged, with its time, request id and package URL queryable as columns
 
-**Tests:** `tests/integration/audit_log.rs::upload_after_outage`
+**Tests:** `tests/unit/logs.rs::an_event_comes_back_exactly_as_logged_and_its_columns_are_queryable`, `tests/unit/logs.rs::a_reopened_table_keeps_what_was_logged_and_another_process_reads_it`, `tests/integration/snapshot.rs::served_lines_carry_the_snapshot_sequence`
+
+#### Scenario: logs of an older sluis are kept
+
+- GIVEN `served.jsonl` and rotated files left by sluis 0.28
+- WHEN the table is first opened
+- THEN their events are imported once, oldest first, and the files are moved aside
+
+**Tests:** `tests/unit/logs.rs::json_lines_of_0_28_are_imported_once_oldest_first`, `tests/unit/logs.rs::an_import_cut_short_resumes_where_it_stopped`
 
 ### Requirement 9: Team rules, stricter only [MUST]
 

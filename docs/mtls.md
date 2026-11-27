@@ -88,8 +88,8 @@ sluis audit --server https://sluis.example.org:7272
 ```
 
 `--server-ca`, `--client-cert` and `--client-key` override the default
-places. The control plane is assumed one port up from `--server`; give
-`--control https://…` if it isn't.
+places. The gate logs each artifact it hands out in its `downloads` table,
+with the certificate's common name as `who` (docs/logs.md).
 
 ## 4. Revoking
 
@@ -159,7 +159,7 @@ Issue the `sluis` user its own client certificate (step 3) for
 **What to look at, for about a week:**
 
 - A package the second person resolves costs the registry nothing: it has
-  no new line in the box's `upstream.jsonl`.
+  no new `fetch` row in the box's `upstream` table.
 - `sluis server recall PACKAGE_URL --reason …` on the box reaches every
   laptop through the snapshot, cached copies included (`SNAPSHOT:` and
   `RETRO-CHECK:` lines in the proxy's output).
@@ -174,15 +174,17 @@ File what breaks as issues.
 
 **The value signal**, measured once at the end: how many artifacts the
 proxies got from the server, against how many the server had to fetch.
-Run this on the box, in `~/.local/state/sluis/log`:
+Run this with DuckDB on the box, in `~/.local/state/sluis/log`:
 
-```sh
-# artifacts the proxies took from the server (not from their own cache)
-cat received/served*.jsonl | jq -s '[.[] | select(.cache == "miss")] | length'
-# artifacts the server fetched from a registry
-cat upstream*.jsonl | jq -s '[.[] | select(.event == "fetch" and .sha256 != null and (.url | test("\\.crate$|\\.tgz$|\\.whl$|\\.tar\\.gz$|\\.zip$")))] | length'
+```sql
+-- artifacts the gate handed to the proxies
+SELECT count(*) FROM read_parquet('downloads/**/*.parquet', hive_partitioning = false);
+-- artifacts the server fetched from a registry
+SELECT count(*) FROM read_parquet('upstream/**/*.parquet', hive_partitioning = false)
+WHERE event = 'fetch' AND json_extract_string(fields, '$.sha256') IS NOT NULL
+  AND regexp_matches(json_extract_string(fields, '$.url'), '\.(crate|tgz|whl|tar\.gz|zip)$');
 ```
 
-The difference is what the shared mirror saved the registries. The globs
-include the rotated files (`upstream-YYYY-MM-DD.jsonl`), which are kept for
-`log-retention-days`.
+The difference is what the shared mirror saved the registries. The tables
+keep `log-retention-days`; the current hour shows up in the Parquet files
+once it has closed.

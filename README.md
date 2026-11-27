@@ -95,7 +95,7 @@ sluis proxy --server http://127.0.0.1:7272    # layer 3, what cargo and npm talk
 sluis setup                                   # points cargo and npm at the proxy
 ```
 
-The server keeps a mirror of everything that is used and holds each new artifact in quarantine until it matches the hash its registry publishes. Every stored artifact has a signed CycloneDX record next to it (no database), metadata served downward lists only released versions, and three append-only JSON-lines logs (`upstream`, `served`, `decisions`) go under `$XDG_STATE_HOME/sluis/log`; a proxy uploads its own `served.jsonl` to the server's control plane. An administrator on the server's machine can `sluis server recall|block|release PACKAGE_URL --reason TEXT` an artifact, `sluis server reload` makes the server read its policy file again now and prints the diff, and `sluis server verify` re-hashes every stored artifact (a background job does it on the interval in `$XDG_CONFIG_HOME/sluis/server.toml`).
+The server keeps a mirror of everything that is used and holds each new artifact in quarantine until it matches the hash its registry publishes. Every stored artifact has a signed CycloneDX record next to it (no database), metadata served downward lists only released versions, and the logs are queryable column tables under `$XDG_STATE_HOME/sluis/log`, or in S3 (`upstream`, `decisions`, `downloads`; a proxy keeps its own `served`), with the gate recording each artifact it hands out and to whom ([docs/logs.md](docs/logs.md)). An administrator on the server's machine can `sluis server recall|block|release PACKAGE_URL --reason TEXT` an artifact, `sluis server reload` makes the server read its policy file again now and prints the diff, and `sluis server verify` re-hashes every stored artifact (a background job does it on the interval in `$XDG_CONFIG_HOME/sluis/server.toml`).
 
 All keys of `server.toml` are optional:
 
@@ -213,8 +213,8 @@ crates/sluis-core/src/
   mirror.rs              layer 1's mirror: what was fetched, kept for as long as it is used
   record.rs book.rs keys.rs   the signed CycloneDX artifact record, the index built from it, the server key
   filter.rs facts.rs     metadata from the released set; publish time and licence
-  control.rs uplink.rs   the control plane's audit-log upload, and the downstream that feeds it
-  logs.rs servedlog.rs   the append-only JSON-lines logs
+  control.rs             the control plane: policy reload and SBOM review
+  logs.rs servedlog.rs objstore.rs   the log tables (db-core), what was served and downloaded, S3
   reverify.rs serverconfig.rs   periodic re-hashing, and server.toml
   references.rs          which hash current metadata or a lockfile gives an artifact
   lockfile.rs            the lockfile readers, for sluis prefetch and sluis audit

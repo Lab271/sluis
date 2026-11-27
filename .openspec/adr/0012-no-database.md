@@ -1,4 +1,4 @@
-# 0012: No database: the sidecar is the record, TOML configuration, JSON-lines logs, memory for the rest
+# 0012: No database: the sidecar is the record, TOML configuration, append-only logs, memory for the rest
 
 **Status:** Accepted · **Date:** 2026-09-30
 
@@ -17,9 +17,9 @@ A database is one more thing to secure, back up and keep consistent with the fil
 | Artifact | `$XDG_DATA_HOME/sluis/store/sha256/<2>/<hash>` | once, on first fetch | never; deleted only by garbage collection |
 | **Sidecar = the artifact record** | `…/<hash>.cdx.json`, CycloneDX + an Ed25519 signature | on first fetch | rewritten (temp file + rename) and **re-signed** at every state or fact change |
 | Upstream metadata (the mirror of 002/Req 7) | `$XDG_DATA_HOME/sluis/metadata/<registry>/<name>` + ETag | per package | when upstream publishes versions |
-| Configuration: server, policy, exclusions, kill switch, team rules, CI trust | `$XDG_CONFIG_HOME/sluis/*.toml`, kept in git | by humans (`sluis admin`, editor) | reload on `sluis server reload` (ADR-0008), diff logged to `decisions.jsonl` (002/Req 15 level 0) |
+| Configuration: server, policy, exclusions, kill switch, team rules, CI trust | `$XDG_CONFIG_HOME/sluis/*.toml`, kept in git | by humans (`sluis admin`, editor) | reload on `sluis server reload` (ADR-0008), diff logged to the `decisions` log (002/Req 15 level 0) |
 | Snapshots: policy, release state, facts | `$XDG_DATA_HOME/sluis/snapshots/<seq>.json` + signature | on change | never (next sequence number instead) |
-| Logs | `$XDG_STATE_HOME/sluis/log/{upstream,served,decisions}.jsonl` | appended | never; rotated daily |
+| Logs | `$XDG_STATE_HOME/sluis/log/{upstream,decisions,downloads,served}/`, db-core column tables (ADR-0023), or with their files in S3 | appended | never; days past `log-retention-days` dropped |
 | Ephemeral: released-versions index per package, rate limits, sessions, one-time codes | memory | constantly | constantly |
 
 The server's store lives under `$XDG_DATA_HOME`, not `$XDG_CACHE_HOME` like the downstream's (ADR-0006): the server's mirror is retained data that must survive (002/Req 7), the downstream's store is a cache it can refill from the layer above. Accordingly the downstream's store writes without `fsync` (a torn entry is refused when it is read, because every read re-hashes, and fetched again), while everything the server keeps, the mirror, the sidecars, the keys and the logs, is synced. As a system service the server uses `/var/lib/sluis` for both store and metadata.
@@ -34,7 +34,7 @@ The server's store lives under `$XDG_DATA_HOME`, not `$XDG_CACHE_HOME` like the 
 
 **At startup** the server reads all sidecars once and builds the in-memory index. The index is a cache of the filesystem, never the other way round. For about 100k sidecars that takes seconds.
 
-**History** ("who recalled this, when, why") is in `decisions.jsonl`, not in the sidecar, which only holds the current state.
+**History** ("who recalled this, when, why") is in the `decisions` log, not in the sidecar, which only holds the current state.
 
 ### Three choices
 
@@ -42,15 +42,15 @@ The server's store lives under `$XDG_DATA_HOME`, not `$XDG_CACHE_HOME` like the 
 2. **Re-signing at every state change.** A downstream must be able to trust a recall. It costs one Ed25519 signature per change, with `ring` (ADR-0001).
 3. **One writer process for sidecars.** Concurrent changes to one artifact (a rescan and a recall) are serialised by an in-memory lock per artifact. With two instances (E8-S6), the second serves reads only.
 
-### Logs: decoupled at the file
+### Logs: append-only tables, an account of the record
 
-- sluis only appends JSON lines. Batching, Parquet and object storage belong to an external shipper, later: Fluent Bit (CNCF), an OpenTelemetry Collector, or a small own tool on t-rust-db/db-core#566. None of them is a sluis dependency.
-- The in-app and hybrid (OpenTelemetry SDK) routes are rejected: they bring in the arrow/parquet/object_store/TLS dependencies that ADR-0001 excludes.
-- A downstream uploads its own `served.jsonl` by tailing it (E3-S8), because a laptop can't be assumed to run a shipper.
+- The logs are db-core tiered column tables, written by the process that logs and queried with db-core's own engine, as FRANK does (ADR-0023). They are an account of what happened, never the record: the gate decides from sidecars only.
+- The arrow/parquet/object_store/OpenTelemetry route stays rejected: db-core writes Parquet and speaks S3 itself, with no further dependency of note (ADR-0001, ADR-0023).
+- Each process keeps its own logs. The server knows who downloaded what from its own `downloads` table; a downstream's `served` log stays on its machine.
 
 ### Not needed
 
-A database engine (db-storage, sqlite, rusqlite), an event-log store, a new crypto ADR (ADR-0001 already lists `ring`'s Ed25519), and the db-core table format for sluis itself. db-core#566/#567 remain possible destinations for shipped logs, nothing more.
+A database engine (db-storage, sqlite, rusqlite), an event-log store, or a new crypto ADR (ADR-0001 already lists `ring`'s Ed25519). The record itself never moves into a table.
 
 ## Consequences
 
@@ -58,7 +58,7 @@ A database engine (db-storage, sqlite, rusqlite), an event-log store, a new cryp
 - **Crash safety is per file.** A sidecar rewrite is temp file + `fsync` + rename, so a crash leaves the old or the new record, never half of one. An artifact blob without a sidecar is an interrupted intake and is treated as quarantined.
 - **Queries across artifacts** (blast radius, history, SBOM enrichment, 002/Req 10) are answered from the in-memory index and the logs. If they outgrow that, the answer is a read-only index built from the files, not a second source of truth.
 - **Startup time grows with the store.** Reading every sidecar is fine at the scale of one organization; a much larger store would need a persisted index, again derived from the sidecars.
-- Configuration changes are reviewable in git and auditable in `decisions.jsonl`, which is the level-0 access of ADR-0008.
+- Configuration changes are reviewable in git and auditable in the `decisions` log, which is the level-0 access of ADR-0008.
 
 ## Amendment: one record per artifact (2026-10-01, #117)
 
@@ -71,7 +71,3 @@ Choice 1 stands (state is a sidecar field), but on S3 the blobs sit in two bucke
 ## Amendment: a derived query index (2026-11-27, #213)
 
 "No database" means no database as the *source of truth*. The server may keep a db-core row table as an index rebuilt from the sidecars and logs, which the gate never decides from. See ADR-0019.
-
-## Amendment: the shipper exists (2026-11-27, #241)
-
-The external shipper this ADR left for later is `sluis-shipper`, a separate package that writes the logs into db-core column tables. sluis still only appends JSON lines. See ADR-0023.
