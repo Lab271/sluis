@@ -90,4 +90,10 @@ Expected size: an assumption, to be replaced by the first measured mirror. Take 
 - A leaked data-plane key exposes released bytes only, which downstreams can fetch anyway.
 - The gate's key is the sensitive one: it holds write on both buckets. It lives in the gate's environment, never on a downstream.
 - ADR-0012 choice 1 is amended, not reversed: state is still a sidecar field, and "released" now also means "located in the released bucket".
-- #145 implements this layout: `[storage]` takes `quarantine_bucket` and `released_bucket`, and `Blobs` takes a state argument, so no caller builds a bucket or key itself.
+- #145 implements this layout; where it differs from the text above:
+  - **Sidecars stay on the gate's local disk** in #145, not next to their blobs. Only blobs are in the buckets. The release steps are the same, with the signed local sidecar as the commit point; sidecars in buckets belong to #146 (two instances on one store).
+  - **Configuration** is `blob-store` (the quarantine) and `released-blob-store`, each an `s3://bucket/prefix?endpoint=…&region=…`, not a `[storage]` table. `released-blob-store` needs `blob-store`. Without them everything stays local.
+  - **Keys:** `<ecosystem>/sha256/<2>/<hash>` in a bucket only; the local layout is `sha256/<2>/<hash>`, so existing stores stay valid.
+  - **Crash recovery** runs when the book opens: a released record's quarantine copy is deleted, and a released object no record claims is deleted.
+  - **Plain `http://`** is refused unless the endpoint is loopback; `sluis server check` lists the bucket, writes a marker object and deletes it.
+  - The blob code is db-core's `Store` (SigV4, credentials from the environment, shared file or IMDSv2), not an in-tree S3 client.
