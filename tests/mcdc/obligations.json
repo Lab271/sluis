@@ -12602,7 +12602,7 @@
   {
     "id": "web_to_html_a5b7e1c7",
     "file": "crates/sluis-core/src/web.rs",
-    "line": 294,
+    "line": 318,
     "decision": "let Some(n) = stats.served_24h",
     "conditions": 1,
     "vectors_required": 2,
@@ -12612,7 +12612,7 @@
   {
     "id": "web_to_html_2f3ecb29",
     "file": "crates/sluis-core/src/web.rs",
-    "line": 297,
+    "line": 321,
     "decision": "let Some(n) = stats.refused_24h",
     "conditions": 1,
     "vectors_required": 2,
@@ -12622,7 +12622,7 @@
   {
     "id": "web_to_html_4daffb58",
     "file": "crates/sluis-core/src/web.rs",
-    "line": 307,
+    "line": 331,
     "decision": "let Some(at) = stats.snapshot_at",
     "conditions": 1,
     "vectors_required": 2,
@@ -12632,7 +12632,7 @@
   {
     "id": "web_to_html_839d095f",
     "file": "crates/sluis-core/src/web.rs",
-    "line": 314,
+    "line": 338,
     "decision": "stats.cuts.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -12642,7 +12642,7 @@
   {
     "id": "web_get_fea110ad",
     "file": "crates/sluis-core/src/web.rs",
-    "line": 358,
+    "line": 385,
     "decision": "match held.as_ref() {\n            Some(s) if now >= s.taken && now.saturating_sub(s.taken) < CACHE_SECONDS => s.clone(),\n            _ => {\n                let fresh = (self.read)(now);\n                *held = Some(fresh.clone());\n                fresh\n            }\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12652,7 +12652,7 @@
   {
     "id": "web_get_1ed69019",
     "file": "crates/sluis-core/src/web.rs",
-    "line": 359,
+    "line": 386,
     "decision": "now >= s.taken && now.saturating_sub(s.taken) < CACHE_SECONDS",
     "conditions": 2,
     "vectors_required": 3,
@@ -12662,7 +12662,7 @@
   {
     "id": "web_handle_5e9a25b0",
     "file": "crates/sluis-core/src/web.rs",
-    "line": 389,
+    "line": 424,
     "decision": "![\"GET\", \"HEAD\"].contains(&request.method.as_str())",
     "conditions": 1,
     "vectors_required": 2,
@@ -12672,7 +12672,7 @@
   {
     "id": "web_handle_f6c9e734",
     "file": "crates/sluis-core/src/web.rs",
-    "line": 397,
+    "line": 432,
     "decision": "match path {\n        \"/\" => {\n            let mut r = text(200, \"OK\", &to_html(&cache.get(now)));\n            r.headers = vec![(\n                \"Content-Type\".to_string(),\n                \"text/html; charset=utf-8\".to_string(),\n            )];\n            r\n        }\n        \"/stats.json\" => {\n            let mut r = text(200, \"OK\", &to_json(&cache.get(now)));\n            r.headers = vec![(\"Content-Type\".to_string(), \"application/json\".to_string())];\n            r\n        }\n        _ => text(404, \"Not Found\", \"sluis: not found\\n\"),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12682,7 +12682,7 @@
   {
     "id": "web_handle_5a848ff9",
     "file": "crates/sluis-core/src/web.rs",
-    "line": 413,
+    "line": 448,
     "decision": "request.method == \"HEAD\"",
     "conditions": 1,
     "vectors_required": 2,

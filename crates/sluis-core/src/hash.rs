@@ -155,7 +155,7 @@ fn is_base64_char(c: char) -> bool {
 /// use. No external crate (ADR-0001); implemented over `chunks`, so no
 /// manual indexing.
 #[mvl::total]
-fn base64_standard(bytes: &[u8]) -> String {
+pub(crate) fn base64_standard(bytes: &[u8]) -> String {
     let mut out = String::new();
     for chunk in bytes.chunks(3) {
         let b0 = *chunk.first().unwrap_or(&0);
