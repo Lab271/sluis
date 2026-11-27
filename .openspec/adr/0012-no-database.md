@@ -1,6 +1,6 @@
 # 0012: No database: the sidecar is the record, TOML configuration, JSON-lines logs, memory for the rest
 
-**Status:** Accepted · **Date:** 2026-09-30
+**Status:** Accepted · **Date:** 2026-09-30 · **Amended by:** [ADR-0019](0019-derived-query-index.md) (a derived query index in db-core)
 
 ## Context
 

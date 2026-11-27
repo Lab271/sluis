@@ -18,6 +18,7 @@ Direct runtime dependencies are limited to:
 | `ring` | SHA-256 for content addressing, SHA-512 for npm integrity, HMAC-SHA256 for S3 SigV4, Ed25519 for signed snapshots | Already pulled in by rustls. |
 | `webpki-roots` | Mozilla's root store, compiled in, for upstream TLS | No dependency on the OS trust store. |
 | `mvl` (from [mvl-rust](https://github.com/mvl-lang/mvl-rust)) | Attribute facade and IFC types (`Tainted`, labels) | Git dependency; not on crates.io. The one dependency that bypasses sluis (`replace-with` only covers crates-io): no quarantine, cache, offline mode, kill switch or audit recall, and integrity rests on the commit hash. Its transitive crates.io dependencies do go through sluis. Way out: publish on crates.io ([mvl-rust#123](https://github.com/mvl-lang/mvl-rust/issues/123)), then drop `allow-git` in `deny.toml` and the `[[allow_source]]` entries in `sluis-policy.toml` (#25). |
+| `db-core` (row table, from [t-rust-db/db-core](https://github.com/t-rust-db/db-core)) | The server's derived query index only, never the record (ADR-0019) | Server only; proxies have none. Enters with the E10 story, after the spike checks its dependency tree against this ADR. |
 
 Everything else is written in-tree:
 
