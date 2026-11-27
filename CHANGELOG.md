@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.28.0] - 2026-11-27
+
+### Changed
+- The statistics page is styled with the Lab271 design system; its Content-Security-Policy allows only the page's own stylesheet, by hash.
+
 ## [0.27.1] - 2026-11-27
 
 ### Fixed
