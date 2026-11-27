@@ -382,11 +382,7 @@ fn with_headers(mut response: Response) -> Response {
 
 /// Answer one request: GET and HEAD only, for `/` and `/stats.json`.
 #[mvl::partial]
-pub fn handle(
-    request: RequestHead,
-    cache: &Cache<impl Fn(i64) -> Stats>,
-    now: i64,
-) -> Response {
+pub fn handle(request: RequestHead, cache: &Cache<impl Fn(i64) -> Stats>, now: i64) -> Response {
     if !["GET", "HEAD"].contains(&request.method.as_str()) {
         let mut response = text(405, "Method Not Allowed", "sluis: this page is read-only\n");
         response
@@ -537,10 +533,7 @@ mod tests {
         let answered = handle(head, &cache, 1_000);
         assert_eq!(answered.status, 200);
         assert!(answered.body.is_empty());
-        assert_eq!(
-            handle(RequestHead::get("/x"), &cache, 1_000).status,
-            404
-        );
+        assert_eq!(handle(RequestHead::get("/x"), &cache, 1_000).status, 404);
     }
 
     #[test]

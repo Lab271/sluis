@@ -413,10 +413,7 @@ pub fn parse_web(value: &str) -> Result<(String, u16), String> {
 /// Serve the statistics page on `listener`.
 #[mvl::partial]
 #[mvl::effect(Fs, Clock)]
-pub fn spawn_web(
-    listener: TcpListener,
-    sources: sluis_core::web::Sources,
-) {
+pub fn spawn_web(listener: TcpListener, sources: sluis_core::web::Sources) {
     let cache = sluis_core::web::cache_over(sources);
     std::thread::spawn(move || {
         serve(listener, Limits::standard(), move |req| {
