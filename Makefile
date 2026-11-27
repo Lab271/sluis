@@ -149,7 +149,7 @@ stack-reset: ## Stop the stack, delete its state
 	rm -rf deploy/podman/state
 trust: ## Trust Caddy's local CA (sudo)
 	@mkdir -p deploy/podman/state
-	@$(STACK) exec -T caddy cat /data/caddy/pki/authorities/local/root.crt > $(CADDY_ROOT) \
+	@$(CONTAINER_ENGINE) exec sluis-caddy cat /data/caddy/pki/authorities/local/root.crt > $(CADDY_ROOT) \
 		|| { echo "no Caddy root yet: run make up first"; exit 1; }
 	sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain $(CADDY_ROOT)
 	grep -q 'sluis\.local' /etc/hosts || echo '127.0.0.1 sluis.local' | sudo tee -a /etc/hosts >/dev/null

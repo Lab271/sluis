@@ -11,7 +11,7 @@ bad() { echo "FAIL $1"; fail=1; }
 # Caddy's root appears when it first serves sluis.local; give it a moment.
 root=state/caddy-root.crt
 for _ in 1 2 3 4 5 6 7 8 9 10; do
-	${CONTAINER_ENGINE:-podman} compose exec -T caddy cat /data/caddy/pki/authorities/local/root.crt >"$root" 2>/dev/null && [ -s "$root" ] && break
+	${CONTAINER_ENGINE:-podman} exec sluis-caddy cat /data/caddy/pki/authorities/local/root.crt >"$root" 2>/dev/null && [ -s "$root" ] && break
 	sleep 1
 done
 

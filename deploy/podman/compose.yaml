@@ -41,6 +41,7 @@ services:
 
   caddy:
     image: docker.io/library/caddy:2-alpine@sha256:9ee998103a2bc0d4392bbe9738b4069da1562d6920b3cd8088cfd098a8270120
+    container_name: sluis-caddy
     network_mode: "service:sluis"
     depends_on:
       - sluis
