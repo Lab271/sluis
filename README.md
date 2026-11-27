@@ -178,7 +178,7 @@ make          # list all targets
 | | `stop` | Stop any running `sluis dev` processes |
 | | `clean` | Remove build artifacts (`target/`, `.sandbox/`) |
 
-**CI** (`.github/workflows/ci.yml`) runs `lint`, `test`, `deny` + `vet`, `mvl-check` and the spikes' offline checks. Every action is pinned by commit SHA, never by tag.
+**CI** (`.github/workflows/ci.yml`) runs `lint`, `test`, `deny` + `vet` and `mvl-check`. Every action is pinned by commit SHA, never by tag.
 
 ### Engineering rules
 
