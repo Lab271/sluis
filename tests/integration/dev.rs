@@ -7,7 +7,7 @@ use sluis_core::http::request::RequestHead;
 use sluis_core::http::server::{serve, text};
 use sluis_core::protocol::PROTOCOL_HEADER;
 use std::ffi::OsString;
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufRead, BufReader};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
