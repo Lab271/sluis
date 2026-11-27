@@ -117,7 +117,7 @@ fn entry(body: &[u8]) -> Entry {
 
 fn key_of(digest: &Sha256) -> String {
     let hex = digest.hex();
-    format!("sha256/{}/{hex}", hex.get(..2).unwrap_or_default())
+    format!("cargo/sha256/{}/{hex}", hex.get(..2).unwrap_or_default())
 }
 
 const PATH: &str = "cfg-if/cfg-if-1.0.0.crate";
@@ -143,7 +143,10 @@ fn a_blob_goes_to_the_bucket_under_its_digest_and_reads_back() {
     );
     let got = ok(mirror.get(Kind::Artifact, Registry::Cargo, PATH));
     assert_eq!(got.map(|e| e.body), Some(b"crate bytes".to_vec()));
-    assert_eq!(ok(mirror.blob(&digest)), Some(b"crate bytes".to_vec()));
+    assert_eq!(
+        ok(mirror.blob(Registry::Cargo, &digest)),
+        Some(b"crate bytes".to_vec())
+    );
 }
 
 #[test]
@@ -175,7 +178,7 @@ fn discard_removes_the_object() {
         PATH,
         &entry(b"crate bytes"),
     ));
-    ok(mirror.discard(&digest));
+    ok(mirror.discard(Registry::Cargo, &digest));
     assert!(bucket.objects().is_empty());
-    assert_eq!(ok(mirror.blob(&digest)), None);
+    assert_eq!(ok(mirror.blob(Registry::Cargo, &digest)), None);
 }

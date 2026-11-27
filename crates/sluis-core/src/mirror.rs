@@ -63,6 +63,9 @@ pub struct Entry {
 pub struct Mirror {
     root: PathBuf,
     blobs: Store,
+    /// Whether blob keys lead with the registry (`cargo/sha256/...`, ADR-0021):
+    /// in a bucket yes; on the local disk no, so existing stores stay valid.
+    by_registry: bool,
 }
 
 impl Mirror {
@@ -70,20 +73,30 @@ impl Mirror {
     #[mvl::partial]
     #[mvl::effect(Fs)]
     pub fn open(root: PathBuf) -> io::Result<Mirror> {
-        Mirror::open_with(root.clone(), Store::local(root.join("store")))
+        Mirror::build(root.clone(), Store::local(root.join("store")), false)
     }
 
     /// Open a mirror at `root` whose blobs live in `blobs`.
     #[mvl::partial]
     #[mvl::effect(Fs)]
     pub fn open_with(root: PathBuf, blobs: Store) -> io::Result<Mirror> {
+        Mirror::build(root, blobs, true)
+    }
+
+    #[mvl::partial]
+    #[mvl::effect(Fs)]
+    fn build(root: PathBuf, blobs: Store, by_registry: bool) -> io::Result<Mirror> {
         create_private_dir(&root.join("store").join("sha256"))?;
         for registry in Registry::ALL {
             for kind in [Kind::Artifact, Kind::Metadata] {
                 create_private_dir(&root.join(kind.dir()).join(registry.name()))?;
             }
         }
-        Ok(Mirror { root, blobs })
+        Ok(Mirror {
+            root,
+            blobs,
+            by_registry,
+        })
     }
 
     /// Where the mirror lives.
@@ -92,26 +105,35 @@ impl Mirror {
         &self.root
     }
 
-    /// The object key of a blob: `sha256/<aa>/<hex>`, under `store/` when
-    /// the blobs are local.
+    /// The local layout of a blob: `sha256/<aa>/<hex>` under `store/`.
     #[mvl::total]
-    fn blob_key(digest: &Sha256) -> String {
+    fn local_key(digest: &Sha256) -> String {
         let hex = digest.hex();
         format!("sha256/{}/{hex}", hex.get(..2).unwrap_or("00"))
+    }
+
+    /// The object key of a blob: `<registry>/sha256/<aa>/<hex>` in a bucket,
+    /// the local layout on disk.
+    #[mvl::total]
+    fn blob_key(&self, registry: Registry, digest: &Sha256) -> String {
+        match self.by_registry {
+            true => format!("{}/{}", registry.name(), Mirror::local_key(digest)),
+            false => Mirror::local_key(digest),
+        }
     }
 
     /// Where a record's sidecar sits: next to the blob file (ADR-0012). The
     /// sidecars are on the local disk whatever the blobs' home.
     #[mvl::total]
     pub fn sidecar_base(&self, digest: &Sha256) -> PathBuf {
-        self.root.join("store").join(Mirror::blob_key(digest))
+        self.root.join("store").join(Mirror::local_key(digest))
     }
 
     /// The bytes of the blob `digest`, unchecked, or `None` if it isn't there.
     #[mvl::partial]
     #[mvl::effect(Fs)]
-    pub fn blob(&self, digest: &Sha256) -> io::Result<Option<Vec<u8>>> {
-        self.blobs.get(&Mirror::blob_key(digest))
+    pub fn blob(&self, registry: Registry, digest: &Sha256) -> io::Result<Option<Vec<u8>>> {
+        self.blobs.get(&self.blob_key(registry, digest))
     }
 
     #[mvl::total]
@@ -136,11 +158,12 @@ impl Mirror {
         let Some(fields) = parse_pointer(&text) else {
             return Ok(None);
         };
-        let Some(body) = self.blob(&fields.digest)? else {
+        let Some(body) = self.blob(registry, &fields.digest)? else {
             return Ok(None);
         };
         if Sha256::of(&body) != fields.digest {
-            self.blobs.delete(&Mirror::blob_key(&fields.digest))?;
+            self.blobs
+                .delete(&self.blob_key(registry, &fields.digest))?;
             return Ok(None);
         }
         Ok(Some(Entry {
@@ -164,7 +187,8 @@ impl Mirror {
         entry: &Entry,
     ) -> io::Result<Sha256> {
         let digest = Sha256::of(&entry.body);
-        self.blobs.put(&Mirror::blob_key(&digest), &entry.body)?;
+        self.blobs
+            .put(&self.blob_key(registry, &digest), &entry.body)?;
         write_atomic(
             &self.pointer_path(kind, registry, path),
             pointer_json(path, &digest, entry).as_bytes(),
@@ -198,8 +222,8 @@ impl Mirror {
     /// behind). Pointers to it read as misses afterwards.
     #[mvl::partial]
     #[mvl::effect(Fs)]
-    pub fn discard(&self, digest: &Sha256) -> io::Result<()> {
-        self.blobs.delete(&Mirror::blob_key(digest))
+    pub fn discard(&self, registry: Registry, digest: &Sha256) -> io::Result<()> {
+        self.blobs.delete(&self.blob_key(registry, digest))
     }
 }
 

@@ -72,7 +72,7 @@ pub fn run(book: &Book, rate_bytes_per_sec: u64) -> io::Result<Report> {
         if book.record(&id).map(|r| r.state) != Some(State::Released) {
             continue;
         }
-        let reason = match book.blob(&expected)? {
+        let reason = match book.blob(record.registry, &expected)? {
             Some(bytes) => {
                 let throttled = Throttled {
                     inner: std::io::Cursor::new(bytes),
@@ -95,7 +95,7 @@ pub fn run(book: &Book, rate_bytes_per_sec: u64) -> io::Result<Report> {
         };
         report.checked = report.checked.saturating_add(1);
         let Some(reason) = reason else { continue };
-        book.discard(&expected)?;
+        book.discard(record.registry, &expected)?;
         let purl = record.purl();
         let written = book.write(
             &id,

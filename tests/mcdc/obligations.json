@@ -3290,10 +3290,10 @@
     "wildcard_risk": false
   },
   {
-    "id": "gate_quarantine_f6e4a983",
+    "id": "gate_quarantine_19a091b4",
     "file": "crates/sluis-core/src/gate.rs",
     "line": 1290,
-    "decision": "match self.book.discard(sluis_hash) {\n            Ok(()) | Err(_) => {}\n        }",
+    "decision": "match self.book.discard(id.0, sluis_hash) {\n            Ok(()) | Err(_) => {}\n        }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
@@ -5460,9 +5460,19 @@
     "wildcard_risk": false
   },
   {
+    "id": "mirror_blob_key_427871f6",
+    "file": "crates/sluis-core/src/mirror.rs",
+    "line": 119,
+    "decision": "match self.by_registry {\n            true => format!(\"{}/{}\", registry.name(), Mirror::local_key(digest)),\n            false => Mirror::local_key(digest),\n        }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
     "id": "mirror_get_0fbbc986",
     "file": "crates/sluis-core/src/mirror.rs",
-    "line": 131,
+    "line": 153,
     "decision": "match fs::read(&pointer) {\n            Ok(t) => t,\n            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),\n            Err(e) => return Err(e),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -5472,7 +5482,7 @@
   {
     "id": "mirror_get_20fc5e15",
     "file": "crates/sluis-core/src/mirror.rs",
-    "line": 133,
+    "line": 155,
     "decision": "e.kind() == io::ErrorKind::NotFound",
     "conditions": 1,
     "vectors_required": 2,
@@ -5482,7 +5492,7 @@
   {
     "id": "mirror_get_2ea211bf",
     "file": "crates/sluis-core/src/mirror.rs",
-    "line": 142,
+    "line": 164,
     "decision": "Sha256::of(&body) != fields.digest",
     "conditions": 1,
     "vectors_required": 2,
@@ -5492,7 +5502,7 @@
   {
     "id": "mirror_note_removed_aea15c4b",
     "file": "crates/sluis-core/src/mirror.rs",
-    "line": 189,
+    "line": 213,
     "decision": "entry.removed_upstream == Some(status)",
     "conditions": 1,
     "vectors_required": 2,
@@ -5502,7 +5512,7 @@
   {
     "id": "mirror_pointer_json_da8af731",
     "file": "crates/sluis-core/src/mirror.rs",
-    "line": 234,
+    "line": 258,
     "decision": "let Some(status) = entry.removed_upstream",
     "conditions": 1,
     "vectors_required": 2,
@@ -5512,7 +5522,7 @@
   {
     "id": "mirror_parse_pointer_6487accf",
     "file": "crates/sluis-core/src/mirror.rs",
-    "line": 248,
+    "line": 272,
     "decision": "match value.get(\"removed-upstream\") {\n        Some(Value::Number(n)) => u16::try_from(*n as i64).ok(),\n        _ => None,\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -9950,10 +9960,10 @@
     "wildcard_risk": false
   },
   {
-    "id": "reverify_run_875c9f27",
+    "id": "reverify_run_fc1c6e82",
     "file": "crates/sluis-core/src/reverify.rs",
     "line": 75,
-    "decision": "match book.blob(&expected)? {\n            Some(bytes) => {\n                let throttled = Throttled {\n                    inner: std::io::Cursor::new(bytes),\n                    rate: rate_bytes_per_sec.max(1),\n                    started: Instant::now(),\n                    read: 0,\n                };\n                let mut counted = Counted::new(throttled);\n                let actual = Sha256::of_reader(&mut counted)?;\n                report.bytes = report.bytes.saturating_add(counted.count);\n                (actual != expected).then(|| {\n                    format!(\n                        \"re-verification: the stored bytes hash to {}, the record says {}\",\n                        actual.hex(),\n                        expected.hex()\n                    )\n                })\n            }\n            None => Some(\"re-verification: the stored bytes are missing\".to_string()),\n        }",
+    "decision": "match book.blob(record.registry, &expected)? {\n            Some(bytes) => {\n                let throttled = Throttled {\n                    inner: std::io::Cursor::new(bytes),\n                    rate: rate_bytes_per_sec.max(1),\n                    started: Instant::now(),\n                    read: 0,\n                };\n                let mut counted = Counted::new(throttled);\n                let actual = Sha256::of_reader(&mut counted)?;\n                report.bytes = report.bytes.saturating_add(counted.count);\n                (actual != expected).then(|| {\n                    format!(\n                        \"re-verification: the stored bytes hash to {}, the record says {}\",\n                        actual.hex(),\n                        expected.hex()\n                    )\n                })\n            }\n            None => Some(\"re-verification: the stored bytes are missing\".to_string()),\n        }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,

@@ -1287,7 +1287,7 @@ impl Gate {
         actual: &str,
         sluis_hash: &Sha256,
     ) {
-        match self.book.discard(sluis_hash) {
+        match self.book.discard(id.0, sluis_hash) {
             Ok(()) | Err(_) => {}
         }
         let reason = format!(

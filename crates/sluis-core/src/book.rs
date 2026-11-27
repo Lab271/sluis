@@ -201,8 +201,8 @@ impl Book {
     /// The bytes of the blob `digest`, or `None` if it isn't stored.
     #[mvl::partial]
     #[mvl::effect(Fs)]
-    pub fn blob(&self, digest: &Sha256) -> io::Result<Option<Vec<u8>>> {
-        self.mirror.blob(digest)
+    pub fn blob(&self, registry: Registry, digest: &Sha256) -> io::Result<Option<Vec<u8>>> {
+        self.mirror.blob(registry, digest)
     }
 
     /// The sidecar of the blob `digest`.
@@ -456,8 +456,8 @@ impl Book {
     /// leaves nothing behind.
     #[mvl::partial]
     #[mvl::effect(Fs)]
-    pub fn discard(&self, digest: &Sha256) -> io::Result<()> {
-        self.mirror.discard(digest)
+    pub fn discard(&self, registry: Registry, digest: &Sha256) -> io::Result<()> {
+        self.mirror.discard(registry, digest)
     }
 
     /// Record an integrity incident in the `decisions` log: something that
