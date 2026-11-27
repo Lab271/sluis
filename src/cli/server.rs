@@ -485,7 +485,6 @@ fn start(options: &Options, config: ServerConfig) -> Result<(), String> {
             served: Some(log_dir.join("received").join("served.jsonl")),
             log_dir,
         },
-        None,
     );
     spawn_control_plane(
         control,

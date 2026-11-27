@@ -410,19 +410,17 @@ pub fn parse_web(value: &str) -> Result<(String, u16), String> {
     Ok((host.to_string(), port))
 }
 
-/// Serve the statistics page on `listener`; with a `guard`, only requests
-/// carrying the token are answered.
+/// Serve the statistics page on `listener`.
 #[mvl::partial]
 #[mvl::effect(Fs, Clock)]
 pub fn spawn_web(
     listener: TcpListener,
     sources: sluis_core::web::Sources,
-    guard: Option<sluis_core::guard::Guard>,
 ) {
     let cache = sluis_core::web::cache_over(sources);
     std::thread::spawn(move || {
         serve(listener, Limits::standard(), move |req| {
-            sluis_core::web::handle(req, &cache, guard.as_ref(), sluis_core::web::now())
+            sluis_core::web::handle(req, &cache, sluis_core::web::now())
         })
     });
 }

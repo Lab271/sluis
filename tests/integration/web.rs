@@ -28,11 +28,10 @@ fn web_port(process: &Spawned) -> u16 {
     }
 }
 
-fn request(port: u16, method: &str, path: &str, auth: Option<&str>) -> Response {
+fn request(port: u16, method: &str, path: &str) -> Response {
     let mut stream = ok(TcpStream::connect(("127.0.0.1", port)));
-    let auth = auth.map_or(String::new(), |a| format!("Authorization: {a}\r\n"));
     ok(stream.write_all(
-        format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\n{auth}Connection: close\r\n\r\n")
+        format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
             .as_bytes(),
     ));
     ok(read_response(
@@ -50,7 +49,7 @@ fn text(r: &Response) -> String {
 fn the_server_serves_its_numbers_read_only() {
     let server = spawn_server(&XdgSandbox::new("web-server"), &[]);
     let port = web_port(&server);
-    let page = request(port, "GET", "/", None);
+    let page = request(port, "GET", "/");
     assert_eq!(page.status, 200);
     assert!(text(&page).contains("Placeholder"));
     for header in [
@@ -60,7 +59,7 @@ fn the_server_serves_its_numbers_read_only() {
     ] {
         assert!(page.header(header).is_some(), "{header}");
     }
-    let json = request(port, "GET", "/stats.json", None);
+    let json = request(port, "GET", "/stats.json");
     assert_eq!(json.status, 200);
     let body = text(&json);
     for key in [
@@ -72,9 +71,9 @@ fn the_server_serves_its_numbers_read_only() {
     ] {
         assert!(body.contains(key), "{key} in {body}");
     }
-    assert_eq!(request(port, "POST", "/", None).status, 405);
-    assert_eq!(request(port, "GET", "/nope", None).status, 404);
-    assert!(request(port, "HEAD", "/", None).body.is_empty());
+    assert_eq!(request(port, "POST", "/").status, 405);
+    assert_eq!(request(port, "GET", "/nope").status, 404);
+    assert!(request(port, "HEAD", "/").body.is_empty());
 }
 
 #[test]
@@ -88,9 +87,9 @@ fn a_non_loopback_web_address_is_refused() {
 }
 
 #[test]
-fn dev_serves_the_page_only_with_the_token() {
+fn dev_serves_the_page_without_a_token() {
     if topology() == Topology::Split {
-        // Split runs a server, which has no token on its page.
+        // Split runs a server, which this test does not start.
         return;
     }
     let xdg = XdgSandbox::new("web-dev");
@@ -98,14 +97,9 @@ fn dev_serves_the_page_only_with_the_token() {
     command.envs(xdg.env());
     let dev = spawn_dev(command);
     let port = web_port(&dev);
-    assert_eq!(request(port, "GET", "/", None).status, 401);
-    assert_eq!(
-        request(port, "GET", "/stats.json", Some("wrong")).status,
-        401
-    );
-    let by_header = request(port, "GET", "/stats.json", Some(TEST_TOKEN));
-    assert_eq!(by_header.status, 200);
-    let by_path = request(port, "GET", &format!("/{TEST_TOKEN}/"), None);
-    assert_eq!(by_path.status, 200);
-    assert!(!text(&by_path).contains(TEST_TOKEN));
+    let page = request(port, "GET", "/");
+    assert_eq!(page.status, 200);
+    assert!(!text(&page).contains(TEST_TOKEN));
+    assert_eq!(request(port, "GET", "/stats.json").status, 200);
+    assert_eq!(request(port, "POST", "/").status, 405);
 }

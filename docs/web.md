@@ -13,7 +13,7 @@ is refused. The page is a placeholder until Okta sign-in (E9).
 | Command | Flag | Default | Access |
 |---|---|---|---|
 | `sluis server` | `--web ADDR` | `127.0.0.1:7274` | none: restrict it at the network (below) |
-| `sluis dev` | `--web ADDR` | `127.0.0.1:7275` | the per-user token: `http://127.0.0.1:7275/<token>/` or an `Authorization` header |
+| `sluis dev` | `--web ADDR` | `127.0.0.1:7275` | none: loopback on your own machine |
 
 `ADDR` must be loopback; anything else is refused at startup (ADR-0022).
 sluis never binds ports 80 or 443.
