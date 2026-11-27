@@ -428,7 +428,7 @@ The server SHALL generate and protect its signing key (for snapshots and sidecar
 
 ### Requirement 18: Protocol versioning [MUST]
 
-Every request between layers SHALL carry the protocol version. A downstream and a server of adjacent versions SHALL work together; an incompatible pair SHALL refuse with a body that names both versions and what to upgrade.
+Every request between layers SHALL carry the protocol version. A downstream and a server of adjacent versions SHALL work together; an incompatible pair SHALL refuse with a body that names both versions and what to upgrade. A request MAY also carry `Sluis-Request-Id`, which layer 3 sets and the layers behind it log and forward unchanged; a peer that doesn't send or understand it is not refused, so it needs no protocol version bump (ADR-0018).
 
 **Implementation:** `crates/sluis-core/src/protocol/version.rs`, `crates/sluis-core/src/uplink.rs`
 

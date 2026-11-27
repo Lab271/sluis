@@ -764,7 +764,7 @@ fn a_new_go_advisory_recalls_a_cached_module_version() {
     let out = sluis(&stack.xdg, &["server", "rescan"]);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out));
     assert!(
-        text(&out).contains(&format!("RECALLED: {purl}")),
+        text(&out).contains(&format!("event=recalled purl=\"{purl}\"")),
         "{}",
         text(&out)
     );
@@ -933,9 +933,9 @@ fn a_prefetched_go_build_works_offline_from_an_empty_module_cache() {
     );
     let lines = offline.log();
     assert!(
-        lines
-            .iter()
-            .any(|l| l.contains("/v1.0.0.zip") && l.ends_with("from cache (offline)")),
+        lines.iter().any(|l| l.contains("/v1.0.0.zip")
+            && l.contains("source=cache")
+            && l.contains("mode=offline")),
         "the zip should be served from the cache:\n{}",
         lines.join("\n")
     );

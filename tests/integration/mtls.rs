@@ -118,7 +118,10 @@ fn a_proxy_resolves_through_a_server_over_mtls() {
         proxy
             .log
             .lock()
-            .map(|l| l.iter().any(|line| line.starts_with("SNAPSHOT: sequence")))
+            .map(|l| {
+                l.iter()
+                    .any(|line| line.contains("event=snapshot sequence="))
+            })
             .unwrap_or(false)
     });
 }

@@ -74,7 +74,7 @@ fn unpublished_crate_keeps_building() {
     let log = server.log.lock().map(|l| l.clone()).unwrap_or_default();
     let flagged: Vec<&String> = log
         .iter()
-        .filter(|l| l.starts_with("UPSTREAM REMOVED:"))
+        .filter(|l| l.contains("event=upstream-removed"))
         .collect();
     assert_eq!(flagged.len(), 2, "{log:?}");
     assert!(flagged.iter().any(|l| l.contains("/cf/g-/cfg-if")));

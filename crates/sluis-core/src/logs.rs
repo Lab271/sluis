@@ -128,6 +128,9 @@ impl JsonlLog {
             ("schema".to_string(), Value::Number(f64::from(SCHEMA))),
             ("ts".to_string(), Value::String(format_rfc3339(now))),
         ];
+        if let Some(id) = crate::oplog::current() {
+            line.push(("request-id".to_string(), Value::String(id)));
+        }
         line.extend(fields);
         let mut text = Value::Object(line).to_json();
         text.push('\n');

@@ -22,6 +22,7 @@ pub mod lockfile;
 pub mod logs;
 pub mod mirror;
 pub mod model;
+pub mod oplog;
 pub mod osv;
 pub mod policy;
 pub mod protocol;
@@ -62,4 +63,4 @@ pub mod upstream;
 /// The version of sluis. Kept equal to `version` in Cargo.toml: both change in
 /// one release commit, and `tests/unit/version.rs` fails if they drift.
 /// (A literal, because `env!` is outside rust-limit's macro allowlist.)
-pub const VERSION: &str = "0.25.0";
+pub const VERSION: &str = "0.26.0";

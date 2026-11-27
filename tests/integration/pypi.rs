@@ -494,7 +494,7 @@ fn a_new_pypi_advisory_recalls_a_cached_file() {
     let out = sluis(&stack.xdg, &["server", "rescan"]);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out));
     assert!(
-        text(&out).contains(&format!("RECALLED: {WHEEL_PURL}")),
+        text(&out).contains(&format!("event=recalled purl=\"{WHEEL_PURL}\"")),
         "{}",
         text(&out)
     );
@@ -669,7 +669,8 @@ fn a_prefetched_python_project_installs_offline() {
     assert!(
         log.iter()
             .any(|l| l.contains("iniconfig-2.3.0-py3-none-any.whl")
-                && l.ends_with("from cache (offline)")),
+                && l.contains("source=cache")
+                && l.contains("mode=offline")),
         "the wheel should be served offline from the cache:\n{}",
         log.join("\n")
     );

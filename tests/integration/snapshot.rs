@@ -95,7 +95,7 @@ fn a_recall_reaches_a_proxy_that_has_it_cached() {
         "{}",
         body(&r)
     );
-    assert!(logged(&proxy, "SNAPSHOT: sequence 2 (1 withdrawn)"));
+    assert!(logged(&proxy, "event=snapshot sequence=2 withdrawn=1"));
 }
 
 /// A stand-in for a server's gate: its key, and the snapshot `serve` says.
@@ -151,7 +151,7 @@ fn bad_signature_rejected() {
     let proxy = fast_proxy("snapshot-forged-proxy", port, &[]);
     wait_for("the rejection", || logged(&proxy, "REJECTED"));
     assert!(logged(&proxy, "BadSignature"));
-    assert!(!logged(&proxy, "SNAPSHOT: sequence 7"));
+    assert!(!logged(&proxy, "event=snapshot sequence=7 "));
 }
 
 #[test]
@@ -160,14 +160,16 @@ fn rollback_rejected() {
     let serving = Arc::new(Mutex::new(signed(&key, 42)));
     let port = fake_gate(key.public_hex().to_string(), Arc::clone(&serving));
     let proxy = fast_proxy("snapshot-rollback-proxy", port, &[]);
-    wait_for("sequence 42", || logged(&proxy, "SNAPSHOT: sequence 42"));
+    wait_for("sequence 42", || {
+        logged(&proxy, "event=snapshot sequence=42 ")
+    });
     if let Ok(mut s) = serving.lock() {
         *s = signed(&key, 41);
     }
     wait_for("the rejection", || {
         logged(&proxy, "Rollback { held: 42, offered: 41 }")
     });
-    assert!(!logged(&proxy, "SNAPSHOT: sequence 41"));
+    assert!(!logged(&proxy, "event=snapshot sequence=41 "));
 }
 
 #[test]
@@ -179,7 +181,7 @@ fn a_pinned_key_is_not_replaced() {
     let pinned = key.public_hex().to_string();
     let proxy = fast_proxy("snapshot-pin-proxy", port, &["--server-key", &pinned]);
     wait_for("the rejection", || logged(&proxy, "REJECTED"));
-    assert!(!logged(&proxy, "SNAPSHOT: sequence 3"));
+    assert!(!logged(&proxy, "event=snapshot sequence=3 "));
 }
 
 #[test]
@@ -237,11 +239,11 @@ fn what_was_served_offline_is_checked_again_on_reconnect() {
         stack.server.port,
         &["--snapshot-interval-ms".to_string(), "100".to_string()],
     );
-    wait_for("the retro-check", || logged(&proxy, "RETRO-CHECK"));
+    wait_for("the retro-check", || logged(&proxy, "event=retro-check"));
     assert!(logged(
         &proxy,
         &format!(
-            "RETRO-CHECK: {CRATE_PURL} was served offline at 2026-09-30T10:00:00Z, and is recalled since: found out later"
+            "event=retro-check detail=\"{CRATE_PURL} was served offline at 2026-09-30T10:00:00Z, and is recalled since: found out later\""
         )
     ));
 }
@@ -256,7 +258,7 @@ fn served_lines_carry_the_snapshot_sequence() {
         &["--snapshot-interval-ms".to_string(), "100".to_string()],
     );
     wait_for("the first snapshot", || {
-        logged(&proxy, "SNAPSHOT: sequence 1")
+        logged(&proxy, "event=snapshot sequence=1 ")
     });
     assert_eq!(get(proxy.port, CRATE).status, 200);
     let served = xdg.root.join("xdg-state/sluis/log/served.jsonl");

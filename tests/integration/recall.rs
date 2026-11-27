@@ -38,7 +38,10 @@ fn advisory_recalls_cached() {
     // A malware advisory for cfg-if 1.0.0 appears, and the rescan runs.
     with_malware(&stack.xdg);
     let out = rescan(&stack);
-    assert!(out.contains(&format!("RECALLED: {CRATE_PURL}")), "{out}");
+    assert!(
+        out.contains(&format!("event=recalled purl={CRATE_PURL}")),
+        "{out}"
+    );
     assert!(out.contains("1 recalled"), "{out}");
 
     let record = record_of(&stack.xdg, CRATE_PURL);
@@ -63,7 +66,7 @@ fn advisory_recalls_cached() {
     without_malware(&stack.xdg);
     let out = rescan(&stack);
     assert!(
-        out.contains(&format!("RELEASED AGAIN: {CRATE_PURL}")),
+        out.contains(&format!("event=released-again purl={CRATE_PURL}")),
         "{out}"
     );
     assert_eq!(record_of(&stack.xdg, CRATE_PURL).state, State::Released);
@@ -82,7 +85,7 @@ fn an_administrators_recall_is_not_lifted_by_a_rescan() {
     );
     assert_eq!(out.status.code(), Some(0), "{}", text(&out));
     let out = rescan(&stack);
-    assert!(out.contains("0 recalled, 0 released again"), "{out}");
+    assert!(out.contains("recalled=0 released-again=0"), "{out}");
     let record = record_of(&stack.xdg, CRATE_PURL);
     assert_eq!(record.state, State::Recalled);
     assert_eq!(record.reason, "by hand");
@@ -98,6 +101,10 @@ fn a_rescan_without_advisory_data_changes_nothing_and_says_so() {
     ));
     let out = sluis(&stack.xdg, &["server", "rescan"]);
     assert_eq!(out.status.code(), Some(1), "{}", text(&out));
-    assert!(text(&out).contains("couldn't be checked"), "{}", text(&out));
+    assert!(
+        text(&out).contains("event=rescan-unchecked"),
+        "{}",
+        text(&out)
+    );
     assert_eq!(record_of(&stack.xdg, CRATE_PURL).state, State::Released);
 }

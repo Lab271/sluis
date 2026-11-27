@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.26.0] - 2026-11-27
+
+### Added
+
+- Structured operational logging (ADR-0018): every operational line is one
+  logfmt line with a timestamp, level, layer, event and request id. Layer 3
+  assigns a `Sluis-Request-Id` and passes it to layers 2 and 1;
+  `decisions.jsonl`, `served.jsonl` and `upstream.jsonl` entries carry it as
+  `request-id`. Scripts that matched the old free-text lines (`RECALLED:`,
+  `INTEGRITY INCIDENT`, ...) must match `event=` and its fields instead.
+
 ## [0.25.0] - 2026-10-14
 
 ### Added

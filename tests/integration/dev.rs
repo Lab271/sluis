@@ -7,7 +7,7 @@ use sluis_core::http::request::RequestHead;
 use sluis_core::http::server::{serve, text};
 use sluis_core::protocol::PROTOCOL_HEADER;
 use std::ffi::OsString;
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufRead, BufReader};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -389,11 +389,18 @@ fn spawn_piped(
     });
     let errors: Arc<Mutex<String>> = Arc::default();
     let error_recorder = Arc::clone(&errors);
+    let error_lines = Arc::clone(log);
     std::thread::spawn(move || {
-        let mut text = String::new();
-        if BufReader::new(stderr).read_to_string(&mut text).is_ok() {
+        // Error-level log lines are on stderr (ADR-0018); tests look for
+        // them in the same log as the rest, and keep the whole text for
+        // failure messages.
+        for line in BufReader::new(stderr).lines().map_while(Result::ok) {
             if let Ok(mut e) = error_recorder.lock() {
-                e.push_str(&text);
+                e.push_str(&line);
+                e.push('\n');
+            }
+            if let Ok(mut lines) = error_lines.lock() {
+                lines.push(line);
             }
         }
     });
@@ -640,9 +647,11 @@ fn the_proxy_logs_why_it_refused() {
         std::thread::sleep(Duration::from_millis(50));
     };
     assert!(
-        line.starts_with("GET /cargo/index/ra/nd/rand -> 502")
+        line.contains("layer=3 event=request")
+            && line.contains("path=/cargo/index/ra/nd/rand")
+            && line.contains("status=502")
             && line.contains(&format!(
-                ": sluis: the gate at 127.0.0.1:{dead} is unreachable"
+                "reason=\"sluis: the gate at 127.0.0.1:{dead} is unreachable"
             )),
         "{line}"
     );
@@ -706,6 +715,58 @@ fn sluis_dev_forwards_through_all_three_layers() {
         Some(("/it/oa/itoa", None, None)),
         "layer 1 maps the cargo adapter's index path and drops sluis's headers, token included"
     );
+}
+
+/// One request is followed by its id through the proxy's, the gate's and
+/// layer 1's lines (#202, ADR-0018).
+#[test]
+fn one_request_id_runs_through_all_three_layers() {
+    let origin = ok(TcpListener::bind("127.0.0.1:0"));
+    let origin_port = ok(origin.local_addr()).port();
+    std::thread::spawn(move || {
+        serve(origin, Limits::standard(), move |_| {
+            text(200, "OK", "from the origin")
+        })
+    });
+    let xdg = XdgSandbox::new("request-id");
+    let mut command = sluis_dev(&[
+        "--upstream",
+        &format!("cargo=http://127.0.0.1:{origin_port}"),
+    ]);
+    command.envs(xdg.env());
+    let dev = spawn_dev(command);
+    let r = ok(fetch_plain(
+        "127.0.0.1",
+        dev.port,
+        "/cargo/index/it/oa/itoa",
+        &auth(),
+        &Limits::standard(),
+    ));
+    assert_eq!(r.status, 200);
+    let started = Instant::now();
+    let ids = loop {
+        let lines = dev.log.lock().map(|l| l.clone()).unwrap_or_default();
+        let id_of = |layer: &str| {
+            lines
+                .iter()
+                .find(|l| l.contains(&format!("layer={layer} ")) && l.contains("itoa"))
+                .and_then(|l| l.split(" req=").nth(1))
+                .and_then(|rest| rest.split(' ').next())
+                .map(str::to_string)
+        };
+        if let (Some(one), Some(two), Some(three)) = (id_of("1"), id_of("2"), id_of("3")) {
+            break (one, two, three);
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "no line from each layer in:\n{}",
+            lines.join("\n")
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert_eq!(ids.0, ids.1);
+    assert_eq!(ids.1, ids.2);
+    assert_eq!(ids.0.len(), 16, "{}", ids.0);
 }
 
 #[test]

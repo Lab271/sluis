@@ -54,7 +54,7 @@ fn tampered_entry_refetched() {
     let log = [log, dev.log()].concat();
     assert!(
         log.iter()
-            .any(|l| l.contains(TARBALL_PATH) && l.contains("from cache")),
+            .any(|l| l.contains(TARBALL_PATH) && l.contains("source=cache")),
         "no cache hit in the log:\n{}",
         log.join("\n")
     );
@@ -148,7 +148,7 @@ fn a_warm_second_cargo_fetch_downloads_nothing_from_upstream() {
     let log = dev.log();
     assert!(
         log.iter()
-            .any(|l| l.contains(CRATE_PATH) && l.contains("from cache")),
+            .any(|l| l.contains(CRATE_PATH) && l.contains("source=cache")),
         "the second fetch should be served from the cache:\n{}",
         log.join("\n")
     );
@@ -193,7 +193,7 @@ fn a_warm_second_npm_ci_downloads_nothing_from_upstream() {
     let log = dev.log();
     assert!(
         log.iter()
-            .any(|l| l.contains(TARBALL_PATH) && l.contains("from cache")),
+            .any(|l| l.contains(TARBALL_PATH) && l.contains("source=cache")),
         "no cache hit in the log:\n{}",
         log.join("\n")
     );

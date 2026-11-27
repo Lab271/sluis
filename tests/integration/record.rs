@@ -332,7 +332,7 @@ fn an_unsigned_sidecar_at_startup_is_an_incident_and_the_artifact_stays_held() {
     // of the server's output may be behind, more so on a busy CI runner.
     let incident = |l: &String| {
         ![
-            l.starts_with("INTEGRITY INCIDENT"),
+            l.contains("event=integrity-incident"),
             l.contains("no signature"),
         ]
         .contains(&false)

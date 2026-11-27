@@ -7,6 +7,7 @@ use sluis_core::downstream::{CACHE_HEADER, Downstream, STORE_ERROR_HEADER};
 use sluis_core::http::Limits;
 use sluis_core::http::server::{Request, serve, serve_requests, serve_tls};
 use sluis_core::http::tls::{ClientFiles, Refresh, TlsClient, TlsNote, TlsServer};
+use sluis_core::oplog::{self, Layer, Level};
 use sluis_core::protocol::LayerAddr;
 use sluis_core::upstream::Origin;
 use std::io::Write;
@@ -121,30 +122,55 @@ pub fn serve_layer3(
         ..limits
     };
     serve_requests(listener, limits, move |mut req| {
-        req.head = downstream.admit(req.head);
-        let path = req.head.path.clone();
-        let method = req.head.method.clone();
-        let mut response = downstream.handle_request(req);
-        if let Some(error) = response.header(STORE_ERROR_HEADER) {
-            println!("CACHE WRITE FAILED: {error}");
-        }
-        // Internal to sluis: the package manager doesn't need it.
-        response
-            .headers
-            .retain(|(k, _)| !k.eq_ignore_ascii_case(STORE_ERROR_HEADER));
-        // A refusal says why on the same line (#224): a 502 or 503 alone
-        // doesn't say which neighbour failed.
-        let why = sluis_core::refusal::logged_reason(&response)
-            .map(|reason| format!(": {reason}"))
-            .unwrap_or_default();
-        match response.header(CACHE_HEADER) {
-            Some("hit" | "offline") => {
-                println!("GET {path} -> {} from cache{mode}{why}", response.status)
+        // Layer 3 mints the request id; the layers behind it log the same one.
+        let id = oplog::new_request_id();
+        oplog::scoped(&id, || {
+            req.head = downstream.admit(req.head);
+            let path = req.head.path.clone();
+            let method = req.head.method.clone();
+            let mut response = downstream.handle_request(req);
+            if let Some(error) = response.header(STORE_ERROR_HEADER) {
+                oplog::emit(
+                    Level::Error,
+                    Layer::Three,
+                    "cache-write-failed",
+                    &[("error", error.to_string())],
+                );
             }
-            Some(_) => println!("GET {path} -> {} fetched{why}", response.status),
-            None => println!("{method} {path} -> {}{mode}{why}", response.status),
-        }
-        response
+            // Internal to sluis: the package manager doesn't need it.
+            response
+                .headers
+                .retain(|(k, _)| !k.eq_ignore_ascii_case(STORE_ERROR_HEADER));
+            // A refusal says why on the same line (#224): a 502 or 503 alone
+            // doesn't say which neighbour failed.
+            let why = sluis_core::refusal::logged_reason(&response)
+                .map(|reason| format!(": {reason}"))
+                .unwrap_or_default();
+            let source = match response.header(CACHE_HEADER) {
+                Some("hit" | "offline") => "cache",
+                Some(_) => "fetched",
+                None => "none",
+            };
+            let level = if response.status >= 500 {
+                Level::Warn
+            } else {
+                Level::Info
+            };
+            oplog::emit(
+                level,
+                Layer::Three,
+                "request",
+                &[
+                    ("method", method),
+                    ("path", path),
+                    ("status", response.status.to_string()),
+                    ("source", source.to_string()),
+                    ("mode", mode.trim().trim_matches(['(', ')']).to_string()),
+                    ("reason", why.trim_start_matches(": ").to_string()),
+                ],
+            );
+            response
+        })
     });
 }
 
@@ -211,19 +237,35 @@ pub fn spawn_layers_1_and_2(
     let layer1_guard = guard.clone();
     std::thread::spawn(move || {
         serve(layer1, limits, move |req| {
-            match layer1_guard.check(&req, None) {
+            let id = oplog::id_of(&req);
+            oplog::scoped(&id, || match layer1_guard.check(&req, None) {
                 Ok(()) => {
+                    let path = req.path.clone();
                     let response = upstream.handle(req);
+                    let status = response.status.to_string();
+                    oplog::emit(
+                        Level::Info,
+                        Layer::One,
+                        "fetch",
+                        &[("path", path), ("status", status)],
+                    );
                     if let Some(path) = response.header(REMOVED_NEW_HEADER) {
                         let status = response.header(REMOVED_HEADER).unwrap_or("404");
-                        println!(
-                            "UPSTREAM REMOVED: {path} now answers {status}; kept in the mirror, flagged for review"
+                        oplog::emit(
+                            Level::Warn,
+                            Layer::One,
+                            "upstream-removed",
+                            &[
+                                ("path", path.to_string()),
+                                ("status", status.to_string()),
+                                ("note", "kept in the mirror, flagged for review".to_string()),
+                            ],
                         );
                     }
                     response
                 }
                 Err(refusal) => refusal,
-            }
+            })
         })
     });
     // Each layer waits longer than the one behind it, so a stalled registry's
@@ -234,11 +276,26 @@ pub fn spawn_layers_1_and_2(
         .with_advisories(advisories);
     std::thread::spawn(move || {
         serve_server_listener(layer2, limits, false, tls, guard, move |req| {
-            let response = gate.handle(req.head);
-            if let Some(incident) = response.header(INCIDENT_HEADER) {
-                println!("INTEGRITY INCIDENT: {incident}");
-            }
-            response
+            let id = oplog::id_of(&req.head);
+            oplog::scoped(&id, || {
+                let path = req.head.path.clone();
+                let response = gate.handle(req.head);
+                oplog::emit(
+                    Level::Info,
+                    Layer::Two,
+                    "decision",
+                    &[("path", path), ("status", response.status.to_string())],
+                );
+                if let Some(incident) = response.header(INCIDENT_HEADER) {
+                    oplog::emit(
+                        Level::Error,
+                        Layer::Two,
+                        "integrity-incident",
+                        &[("detail", incident.to_string())],
+                    );
+                }
+                response
+            })
         })
     });
     Ok(book)
@@ -287,19 +344,31 @@ fn note_tls(note: TlsNote) {
     match note {
         TlsNote::Files(Refresh::Unchanged) => {}
         TlsNote::Files(Refresh::Loaded) => {
-            println!("TLS: a certificate, key or CRL changed; now in force")
+            oplog::emit(Level::Info, Layer::Server, "tls-reloaded", &[])
         }
-        TlsNote::Files(Refresh::Refused(why)) => {
-            println!("TLS: CHANGE REFUSED, the configuration in force stays: {why}")
-        }
+        TlsNote::Files(Refresh::Refused(why)) => oplog::emit(
+            Level::Error,
+            Layer::Server,
+            "tls-change-refused",
+            &[
+                ("detail", why),
+                ("note", "the configuration in force stays".to_string()),
+            ],
+        ),
         TlsNote::Handshake {
             peer,
             reason,
             left_out,
-        } => match left_out {
-            0 => println!("TLS: refused {peer}: {reason}"),
-            n => println!("TLS: refused {peer}: {reason} (and {n} more since the last report)"),
-        },
+        } => oplog::emit(
+            Level::Warn,
+            Layer::Server,
+            "tls-refused",
+            &[
+                ("peer", peer.to_string()),
+                ("reason", reason.to_string()),
+                ("more-since-last-report", left_out.to_string()),
+            ],
+        ),
     }
 }
 
@@ -359,10 +428,15 @@ pub fn open_book(
     };
     let (book, incidents) = opened.map_err(|e| format!("cannot read the artifact records: {e}"))?;
     for incident in &incidents {
-        println!(
-            "INTEGRITY INCIDENT: the record {} can't be trusted: {}; its artifact stays held",
-            incident.path.display(),
-            incident.what
+        oplog::emit(
+            Level::Error,
+            Layer::Server,
+            "integrity-incident",
+            &[
+                ("record", incident.path.display().to_string()),
+                ("detail", incident.what.to_string()),
+                ("note", "its artifact stays held".to_string()),
+            ],
         );
         book.note_incident(
             &format!("record {}: {}", incident.path.display(), incident.what),
@@ -537,27 +611,43 @@ pub fn spawn_osv_refresh(
                 if recent {
                     match advisories.check(registry) {
                         Ok(()) => continue,
-                        Err(e) => println!(
-                            "ADVISORIES: {} data unusable ({e:?}); fetching it again",
-                            registry.name()
+                        Err(e) => oplog::emit(
+                            Level::Warn,
+                            Layer::Server,
+                            "advisories-unusable",
+                            &[
+                                ("registry", registry.name().to_string()),
+                                ("error", format!("{e:?}")),
+                                ("note", "fetching it again".to_string()),
+                            ],
                         ),
                     }
                 }
                 match db::update(advisories.root(), registry, &bulk_endpoint()) {
                     Ok(report) => {
-                        println!(
-                            "ADVISORIES: {} updated, {} advisories",
-                            registry.name(),
-                            report.advisories
+                        oplog::emit(
+                            Level::Info,
+                            Layer::Server,
+                            "advisories-updated",
+                            &[
+                                ("registry", registry.name().to_string()),
+                                ("advisories", report.advisories.to_string()),
+                            ],
                         );
                         let scope: Option<Vec<(Registry, String)>> = report
                             .changed
                             .map(|names| names.into_iter().map(|n| (registry, n)).collect());
                         rescan(&book, &advisories, &policy.in_force(), scope.as_deref());
                     }
-                    Err(e) => println!(
-                        "ADVISORIES: {} could not be updated ({e:?}); the data in force stays",
-                        registry.name()
+                    Err(e) => oplog::emit(
+                        Level::Error,
+                        Layer::Server,
+                        "advisories-update-failed",
+                        &[
+                            ("registry", registry.name().to_string()),
+                            ("error", format!("{e:?}")),
+                            ("note", "the data in force stays".to_string()),
+                        ],
                     ),
                 }
             }
@@ -585,24 +675,51 @@ pub fn rescan(
     ) {
         Ok(report) => {
             for (purl, reason) in &report.recalled {
-                println!("RECALLED: {purl}: {reason}");
+                oplog::emit(
+                    Level::Warn,
+                    Layer::Server,
+                    "recalled",
+                    &[("purl", purl.to_string()), ("reason", reason.to_string())],
+                );
             }
             for purl in &report.lifted {
-                println!("RELEASED AGAIN: {purl}: its advisory no longer applies");
+                oplog::emit(
+                    Level::Info,
+                    Layer::Server,
+                    "released-again",
+                    &[
+                        ("purl", purl.to_string()),
+                        ("reason", "its advisory no longer applies".to_string()),
+                    ],
+                );
             }
             for (purl, why) in &report.unchecked {
-                println!("RESCAN: {purl} couldn't be checked: {why}");
+                oplog::emit(
+                    Level::Warn,
+                    Layer::Server,
+                    "rescan-unchecked",
+                    &[("purl", purl.to_string()), ("reason", why.to_string())],
+                );
             }
-            println!(
-                "RESCAN: {} artifacts checked, {} recalled, {} released again",
-                report.checked,
-                report.recalled.len(),
-                report.lifted.len()
+            oplog::emit(
+                Level::Info,
+                Layer::Server,
+                "rescan",
+                &[
+                    ("checked", report.checked.to_string()),
+                    ("recalled", report.recalled.len().to_string()),
+                    ("released-again", report.lifted.len().to_string()),
+                ],
             );
             Some(report)
         }
         Err(e) => {
-            println!("RESCAN FAILED: {e}");
+            oplog::emit(
+                Level::Error,
+                Layer::Server,
+                "rescan-failed",
+                &[("error", e.to_string())],
+            );
             None
         }
     }
@@ -626,15 +743,29 @@ pub fn spawn_reverify(
             match sluis_core::reverify::run(&book, config.verify_rate_bytes_per_sec) {
                 Ok(report) => {
                     for (purl, reason) in &report.failed {
-                        println!("INTEGRITY INCIDENT: {purl}: {reason}");
+                        oplog::emit(
+                            Level::Error,
+                            Layer::Server,
+                            "integrity-incident",
+                            &[("purl", purl.to_string()), ("detail", reason.to_string())],
+                        );
                     }
-                    println!(
-                        "RE-VERIFICATION: {} artifacts checked, {} failed",
-                        report.checked,
-                        report.failed.len()
+                    oplog::emit(
+                        Level::Info,
+                        Layer::Server,
+                        "reverification",
+                        &[
+                            ("checked", report.checked.to_string()),
+                            ("failed", report.failed.len().to_string()),
+                        ],
                     );
                 }
-                Err(e) => println!("RE-VERIFICATION FAILED: {e}"),
+                Err(e) => oplog::emit(
+                    Level::Error,
+                    Layer::Server,
+                    "reverification-failed",
+                    &[("error", e.to_string())],
+                ),
             }
         }
     });
@@ -700,14 +831,23 @@ pub fn spawn_snapshot_follower(
         loop {
             match follow_once(&follower, &gate, tls.as_ref(), &token) {
                 Ok(Some(snapshot)) => {
-                    println!(
-                        "SNAPSHOT: sequence {} ({} withdrawn)",
-                        snapshot.sequence,
-                        snapshot.withdrawn.len()
+                    oplog::emit(
+                        Level::Info,
+                        Layer::Three,
+                        "snapshot",
+                        &[
+                            ("sequence", snapshot.sequence.to_string()),
+                            ("withdrawn", snapshot.withdrawn.len().to_string()),
+                        ],
                     );
                     for line in retro_check(&snapshot) {
                         if reported.insert(line.clone()) {
-                            println!("RETRO-CHECK: {line}");
+                            oplog::emit(
+                                Level::Warn,
+                                Layer::Three,
+                                "retro-check",
+                                &[("detail", line)],
+                            );
                         }
                     }
                     complaint = None;
@@ -715,7 +855,12 @@ pub fn spawn_snapshot_follower(
                 Ok(None) => complaint = None,
                 Err(why) => {
                     if complaint.as_ref() != Some(&why) {
-                        println!("SNAPSHOT: {why}");
+                        oplog::emit(
+                            Level::Warn,
+                            Layer::Three,
+                            "snapshot-failed",
+                            &[("reason", why.clone())],
+                        );
                         complaint = Some(why);
                     }
                 }
@@ -843,7 +988,15 @@ pub fn spawn_uplink(
         loop {
             let result = uplink.tick();
             for why in uplink.take_skipped() {
-                println!("AUDIT LOG UPLOAD: skipped a line the server refused: {why}");
+                oplog::emit(
+                    Level::Warn,
+                    Layer::Three,
+                    "audit-upload-skipped",
+                    &[
+                        ("reason", why.to_string()),
+                        ("note", "a line the server refused".to_string()),
+                    ],
+                );
             }
             match result {
                 Ok(_) => {
@@ -852,7 +1005,15 @@ pub fn spawn_uplink(
                 }
                 Err(e) => {
                     if !complained {
-                        println!("AUDIT LOG UPLOAD: {e:?}; will keep trying from where it stopped");
+                        oplog::emit(
+                            Level::Warn,
+                            Layer::Three,
+                            "audit-upload-failed",
+                            &[
+                                ("error", format!("{e:?}")),
+                                ("note", "will keep trying from where it stopped".to_string()),
+                            ],
+                        );
                         complained = true;
                     }
                     wait = wait
