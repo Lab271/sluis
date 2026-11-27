@@ -315,7 +315,9 @@ pub(crate) fn unique(tag: &str) -> String {
 /// and released could be taken by a parallel test's sluis in between.
 pub(crate) fn sluis_dev(extra: &[&str]) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_sluis"));
-    command.args(["dev", "--port", "0"]).args(extra);
+    command
+        .args(["dev", "--port", "0", "--web", "127.0.0.1:0"])
+        .args(extra);
     command
 }
 
@@ -477,6 +479,8 @@ fn spawn_split(dev: &Command, log: Arc<Mutex<Vec<String>>>) -> Spawned {
         "127.0.0.1:0".into(),
         "--control".into(),
         "127.0.0.1:0".into(),
+        "--web".into(),
+        "127.0.0.1:0".into(),
     ];
     let mut proxy_args = vec!["proxy".to_string()];
     let mut iter = args.iter();
@@ -491,6 +495,7 @@ fn spawn_split(dev: &Command, log: Arc<Mutex<Vec<String>>>) -> Spawned {
                 }
             }
             "--upstream"
+            | "--web"
             | "--policy"
             | "--sumdb-key"
             | "--port"
@@ -585,6 +590,8 @@ pub(crate) fn spawn_server_at(
         format!("127.0.0.1:{listen}"),
         "--control".to_string(),
         format!("127.0.0.1:{control}"),
+        "--web".to_string(),
+        "127.0.0.1:0".to_string(),
     ];
     args.extend_from_slice(extra);
     let envs = sandbox_envs(xdg);

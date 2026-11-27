@@ -5,8 +5,8 @@
 use super::layers::{
     describe_advisories, describe_places, describe_policy, exit_when_stdin_closes, fail, listen,
     load_config, load_policy, local, local_user, open_advisories, open_follower, open_log,
-    open_token, references_path, serve_layer3, spawn_layers_1_and_2, spawn_osv_refresh,
-    spawn_reverify, spawn_snapshot_follower, warn_plaintext,
+    open_token, parse_web, references_path, serve_layer3, spawn_layers_1_and_2, spawn_osv_refresh,
+    spawn_reverify, spawn_snapshot_follower, spawn_web, warn_plaintext,
 };
 use sluis_core::dirs;
 use sluis_core::downstream::Downstream;
@@ -27,6 +27,8 @@ use std::time::Duration;
 pub struct Options {
     /// The loopback port package managers talk to (0: any free port).
     pub port: u16,
+    /// The statistics page (`--web`), loopback only, behind the token (#240).
+    pub web: (String, u16),
     /// Registries pointed at another origin (`--upstream cargo=http://...`).
     pub origins: Vec<(Registry, Origin)>,
     /// Serve only cached, verified artifacts, and resolve nothing new.
@@ -49,6 +51,7 @@ pub struct Options {
 pub fn parse_options(args: &[String]) -> Result<Options, String> {
     let mut options = Options {
         port: 7271,
+        web: ("127.0.0.1".to_string(), 7275),
         origins: Vec::new(),
         offline: false,
         policy: None,
@@ -65,6 +68,7 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
             Some("--port") => {
                 options.port = arg.parse().map_err(|_| format!("invalid port: {arg}"))?;
             }
+            Some("--web") => options.web = parse_web(arg)?,
             Some("--policy") => options.policy = Some(std::path::PathBuf::from(arg)),
             Some("--sumdb-key") => options.sumdb_key = Some(arg.clone()),
             Some("--config") => options.config = Some(std::path::PathBuf::from(arg)),
@@ -89,6 +93,7 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
             }
             None => match arg.as_str() {
                 flag @ ("--port"
+                | "--web"
                 | "--upstream"
                 | "--policy"
                 | "--sumdb-key"
@@ -209,6 +214,11 @@ fn start(options: &Options) -> Result<(), String> {
         for line in describe_places(options.config.as_deref()) {
             println!("{line}");
         }
+        let web = listen(&options.web.0, options.web.1)?;
+        println!(
+            "  web:      http://127.0.0.1:{}/<token>/ (statistics page, read-only, needs the token)",
+            local(&web)?.port
+        );
         println!(
             "  upstream: 127.0.0.1:{} (layer 1, internal)",
             layer1_addr.port
@@ -230,6 +240,18 @@ fn start(options: &Options) -> Result<(), String> {
             layer2,
             None,
         )?;
+        let log_dir = dirs::log_dir().ok_or_else(|| "$HOME is not set".to_string())?;
+        spawn_web(
+            web,
+            sluis_core::web::Sources {
+                book: std::sync::Arc::clone(&book),
+                policy: std::sync::Arc::clone(&policy),
+                advisories: std::sync::Arc::clone(&advisories),
+                served: Some(log_dir.join("served.jsonl")),
+                log_dir,
+            },
+            Some(guard.clone()),
+        );
         spawn_osv_refresh(
             advisories,
             std::sync::Arc::clone(&book),

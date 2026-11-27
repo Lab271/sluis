@@ -254,6 +254,19 @@ impl Advisories {
         Ok(days)
     }
 
+    /// How many distinct advisories `registry`'s index names, for the
+    /// statistics page; an error when there is no index.
+    #[mvl::partial]
+    pub fn count(&self, registry: Registry) -> Result<u64, String> {
+        let path = ecosystem_dir(&self.root, registry).join("index");
+        let text = fs::read_to_string(&path).map_err(|e| e.to_string())?;
+        let ids: std::collections::HashSet<&str> = text
+            .lines()
+            .filter_map(|line| line.split_once('\t').map(|(_, id)| id))
+            .collect();
+        Ok(ids.len() as u64)
+    }
+
     /// Every advisory (withdrawn ones left out) that affects each of
     /// `versions` of `name`, in order; an error when there is no trusted,
     /// current data for the registry, never an empty answer for it.

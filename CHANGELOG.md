@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-11-27
+
+### Added
+- Read-only statistics web page in `sluis server` (`--web`, default `127.0.0.1:7274`) and `sluis dev` (`--web`, default `127.0.0.1:7275`, per-user token required): artifacts by state and ecosystem, served/refused in the last 24 h, advisory count, policy version and kill-switch state. Loopback only; put Caddy in front (see `docs/web.md`, ADR-0022).
+
 ## [0.26.0] - 2026-11-27
 
 ### Added

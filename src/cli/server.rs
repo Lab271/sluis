@@ -7,8 +7,8 @@
 use super::layers::{
     client_files, config_path, describe_advisories, describe_places, describe_policy,
     exit_when_stdin_closes, fail, listen, load_config, load_policy, local, open_advisories,
-    open_log, open_token, policy_path, spawn_control_plane, spawn_layers_1_and_2,
-    spawn_osv_refresh, spawn_reverify, warn_plaintext,
+    open_log, open_token, parse_web, policy_path, spawn_control_plane, spawn_layers_1_and_2,
+    spawn_osv_refresh, spawn_reverify, spawn_web, warn_plaintext,
 };
 use sluis_core::control::ControlPlane;
 use sluis_core::dirs;
@@ -29,6 +29,8 @@ pub struct Options {
     pub listen: (String, u16),
     /// The address of the control plane (ADR-0008), likewise.
     pub control: (String, u16),
+    /// The statistics page (`--web`), loopback only (#240).
+    pub web: (String, u16),
     /// Registries pointed at another origin (`--upstream cargo=http://...`).
     pub origins: Vec<(Registry, Origin)>,
     /// The policy file (`--policy`); `None` is the default place.
@@ -95,6 +97,7 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
     let mut options = Options {
         listen: ("127.0.0.1".to_string(), 7272),
         control: ("127.0.0.1".to_string(), 7273),
+        web: ("127.0.0.1".to_string(), 7274),
         origins: Vec::new(),
         policy: None,
         sumdb_key: None,
@@ -105,6 +108,7 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
         match awaiting.take() {
             Some("--listen") => options.listen = parse_listen("--listen", arg)?,
             Some("--control") => options.control = parse_listen("--control", arg)?,
+            Some("--web") => options.web = parse_web(arg)?,
             Some("--policy") => options.policy = Some(std::path::PathBuf::from(arg)),
             Some("--sumdb-key") => options.sumdb_key = Some(arg.clone()),
             Some("--config") => options.config = Some(std::path::PathBuf::from(arg)),
@@ -117,8 +121,8 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
                 options.origins.push((registry, Origin::parse(url)?));
             }
             None => match arg.as_str() {
-                flag @ ("--listen" | "--control" | "--upstream" | "--policy" | "--sumdb-key"
-                | "--config") => awaiting = Some(flag),
+                flag @ ("--listen" | "--control" | "--web" | "--upstream" | "--policy"
+                | "--sumdb-key" | "--config") => awaiting = Some(flag),
                 other => return Err(format!("unknown argument for server: {other}")),
             },
         }
@@ -426,6 +430,8 @@ fn start(options: &Options, config: ServerConfig) -> Result<(), String> {
     let received = dirs::log_dir()
         .ok_or_else(|| "$HOME is not set; no place for the logs".to_string())?
         .join("received");
+    let web = listen(&options.web.0, options.web.1)?;
+    let web_addr = local(&web)?;
     let plane = ControlPlane::open(received.clone())
         .map_err(|e| format!("cannot open {}: {e}", received.display()))?;
 
@@ -448,6 +454,10 @@ fn start(options: &Options, config: ServerConfig) -> Result<(), String> {
         control_addr.host, control_addr.port
     );
     println!(
+        "  web:      http://{}:{} (statistics page, read-only: put Caddy in front)",
+        web_addr.host, web_addr.port
+    );
+    println!(
         "  upstream: {}:{} (layer 1, internal: only the gate talks to it)",
         layer1_addr.host, layer1_addr.port
     );
@@ -465,6 +475,18 @@ fn start(options: &Options, config: ServerConfig) -> Result<(), String> {
         layer2,
         listen_tls.clone(),
     )?;
+    let log_dir = dirs::log_dir().ok_or_else(|| "$HOME is not set".to_string())?;
+    spawn_web(
+        web,
+        sluis_core::web::Sources {
+            book: std::sync::Arc::clone(&book),
+            policy: std::sync::Arc::clone(&policy),
+            advisories: std::sync::Arc::clone(&advisories),
+            served: Some(log_dir.join("received").join("served.jsonl")),
+            log_dir,
+        },
+        None,
+    );
     spawn_control_plane(
         control,
         token,
