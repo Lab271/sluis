@@ -135,9 +135,12 @@ image: ## Build the server image
 S3 ?= 1
 up: image ## Start the local stack
 	deploy/podman/prepare.sh $(S3)
+# sluis exits if it starts before Garage answers. Garage and Caddy share its
+# network namespace, so once Garage has its buckets, recreate the three together.
 ifneq ($(S3),0)
 	$(STACK) --profile s3 up -d --no-build
 	. deploy/podman/state/s3.env && CONTAINER_ENGINE=$(CONTAINER_ENGINE) deploy/garage/init.sh sluis-garage "$$AWS_ACCESS_KEY_ID" "$$AWS_SECRET_ACCESS_KEY"
+	$(STACK) --profile s3 up -d --force-recreate --no-build
 else
 	$(STACK) up -d --no-build
 endif

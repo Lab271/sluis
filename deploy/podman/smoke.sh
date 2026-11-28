@@ -15,6 +15,12 @@ for _ in 1 2 3 4 5 6 7 8 9 10; do
 	sleep 1
 done
 
+# sluis may still be starting after `make up` (it is recreated once Garage is up).
+for _ in $(seq 1 30); do
+	curl -fsS --max-time 2 --cacert "$root" --resolve sluis.local:8443:127.0.0.1 https://sluis.local:8443/stats.json >/dev/null 2>&1 && break
+	sleep 1
+done
+
 # 1. The stats page, over HTTPS, through Caddy, verified against Caddy's CA.
 if curl -fsS --max-time 10 --cacert "$root" --resolve sluis.local:8443:127.0.0.1 \
 	https://sluis.local:8443/stats.json | grep -q '"'; then ok "stats page over HTTPS (Caddy local CA)"; else bad "stats page over HTTPS"; fi
