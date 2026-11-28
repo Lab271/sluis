@@ -161,6 +161,79 @@ fn an_administrators_block_is_not_lifted_by_the_policy() {
 }
 
 #[test]
+fn a_block_is_permanent_and_only_an_approved_exception_lifts_it() {
+    let holder = XdgSandbox::new("admin-block-exception");
+    let policy = holder.root.join("sluis-policy.toml");
+    ok(fs::write(&policy, ""));
+    let stack = Stack::start_with(
+        "admin-exception",
+        &["--policy".to_string(), policy.display().to_string()],
+    );
+    assert_eq!(get(stack.proxy(0).port, CRATE).status, 200);
+    let out = sluis(
+        &stack.xdg,
+        &["server", "block", CRATE_PURL, "--reason", "by hand"],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    // `release` no longer undoes a block, and names the way out.
+    let out = sluis(&stack.xdg, &["server", "release", CRATE_PURL]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    assert!(text(&out).contains("permanent"), "{}", text(&out));
+    assert!(
+        text(&out).contains("--exception-approved-by"),
+        "{}",
+        text(&out)
+    );
+    assert_eq!(get(stack.proxy(1).port, CRATE).status, 403);
+    // An exception needs a reason.
+    let out = sluis(
+        &stack.xdg,
+        &[
+            "server",
+            "release",
+            CRATE_PURL,
+            "--exception-approved-by",
+            "ilja",
+        ],
+    );
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out));
+    // Only `release` takes an approver.
+    let out = sluis(
+        &stack.xdg,
+        &[
+            "server",
+            "recall",
+            CRATE_PURL,
+            "--exception-approved-by",
+            "ilja",
+            "--reason",
+            "x",
+        ],
+    );
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out));
+    // With an approver and a reason it lifts the block, and says who.
+    let out = sluis(
+        &stack.xdg,
+        &[
+            "server",
+            "release",
+            CRATE_PURL,
+            "--exception-approved-by",
+            "ilja",
+            "--reason",
+            "vendor fix verified",
+        ],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    assert!(
+        text(&out).contains("exception approved by ilja: vendor fix verified"),
+        "{}",
+        text(&out)
+    );
+    assert_eq!(get(stack.proxy(2).port, CRATE).status, 200);
+}
+
+#[test]
 fn exclude_needs_a_reason() {
     let holder = XdgSandbox::new("admin-reason");
     let policy = holder.root.join("sluis-policy.toml");

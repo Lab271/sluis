@@ -51,13 +51,20 @@ fn change(action: &str, args: &[String]) -> Result<(), (String, i32)> {
         target(action).ok_or_else(|| (format!("unknown action {action}"), 2))?;
     let mut purl: Option<&str> = None;
     let mut reason: Option<&str> = None;
+    let mut approver: Option<&str> = None;
     let mut awaiting_reason = false;
+    let mut awaiting_approver = false;
     for arg in args {
         if awaiting_reason {
             reason = Some(arg);
             awaiting_reason = false;
+        } else if awaiting_approver {
+            approver = Some(arg);
+            awaiting_approver = false;
         } else if arg == "--reason" {
             awaiting_reason = true;
+        } else if arg == "--exception-approved-by" {
+            awaiting_approver = true;
         } else {
             // The one positional argument is the package URL.
             match (arg.starts_with('-'), purl.is_some()) {
@@ -69,9 +76,23 @@ fn change(action: &str, args: &[String]) -> Result<(), (String, i32)> {
     if awaiting_reason {
         return Err(("--reason needs a value".to_string(), 2));
     }
+    if awaiting_approver {
+        return Err(("--exception-approved-by needs a name".to_string(), 2));
+    }
+    if approver.is_some() {
+        if action != "release" {
+            return Err((
+                "--exception-approved-by is for `release`, to lift a block".to_string(),
+                2,
+            ));
+        }
+        if reason.is_none() {
+            return Err(("an exception needs a --reason".to_string(), 2));
+        }
+    }
     let purl = purl.ok_or_else(|| {
         (
-            format!("usage: sluis server {action} PACKAGE_URL [--reason TEXT], e.g. pkg:cargo/cfg-if@1.0.0"),
+            format!("usage: sluis server {action} PACKAGE_URL [--reason TEXT], e.g. pkg:cargo/cfg-if@1.0.0 (release also takes --exception-approved-by NAME --reason TEXT, for a blocked version)"),
             2,
         )
     })?;
@@ -93,7 +114,13 @@ fn change(action: &str, args: &[String]) -> Result<(), (String, i32)> {
         ));
     }
     for id in &ids {
-        match book.set_state(id, state, reason.unwrap_or(default_reason)) {
+        let changed = match approver {
+            Some(approver) => {
+                book.release_exception(id, approver, reason.unwrap_or(default_reason))
+            }
+            None => book.set_state(id, state, reason.unwrap_or(default_reason)),
+        };
+        match changed {
             Ok(record) => println!(
                 "{} is now {} (revision {}): {}",
                 record.purl(),
@@ -113,6 +140,15 @@ fn change(action: &str, args: &[String]) -> Result<(), (String, i32)> {
                 return Err((
                     format!(
                         "{purl} was refused and no bytes were kept; it is released when it is fetched again and verifies"
+                    ),
+                    1,
+                ));
+            }
+            Err(ChangeError::Permanent) => {
+                return Err((
+                    format!(
+                        "{} is blocked, and a block is permanent; the exception path is `sluis server release PACKAGE_URL --exception-approved-by NAME --reason TEXT`",
+                        id.1
                     ),
                     1,
                 ));

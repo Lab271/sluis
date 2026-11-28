@@ -150,6 +150,22 @@ impl Store {
         }
     }
 
+    /// Delete the bytes for `native` and its alias, so a withdrawn artifact
+    /// is not on disk for anything to scan. `true` if there was an entry.
+    /// A blob another entry shares by digest goes too; that entry is fetched
+    /// again on its next request.
+    #[mvl::partial]
+    pub fn remove(&self, native: &NativeHash) -> io::Result<bool> {
+        let Some(digest) = self.digest_for(native)? else {
+            return Ok(false);
+        };
+        let blob = self.blob_path(&digest);
+        let existed = blob.exists();
+        remove_if_present(&blob)?;
+        self.remove_alias(native)?;
+        Ok(existed)
+    }
+
     #[mvl::partial]
     fn write_blob(&self, native: &NativeHash, raw: &[u8]) -> io::Result<()> {
         let digest = Sha256::of(raw);

@@ -98,6 +98,46 @@ fn a_recall_reaches_a_proxy_that_has_it_cached() {
     assert!(logged(&proxy, "event=snapshot sequence=2 withdrawn=1"));
 }
 
+#[test]
+fn a_recall_deletes_the_proxys_bytes_and_a_release_brings_them_back() {
+    let stack = Stack::start("snapshot-purge");
+    let sandbox = XdgSandbox::new("snapshot-purge-proxy");
+    let proxy = spawn_proxy(
+        &sandbox,
+        stack.server.port,
+        &["--snapshot-interval-ms".to_string(), "100".to_string()],
+    );
+    let first = get(proxy.port, CRATE);
+    assert_eq!(first.status, 200);
+    assert_eq!(get(proxy.port, CRATE).status, 200, "from its own cache");
+    // The crate's blob (the store also keeps metadata documents as blobs).
+    let digest = sluis_core::hash::Sha256::of(&first.body);
+    let hex = digest.hex();
+    let blob = sandbox
+        .store()
+        .join("sha256")
+        .join(hex.get(..2).unwrap_or_default())
+        .join(hex);
+    assert!(blob.exists(), "the crate is on disk");
+
+    let out = sluis(
+        &stack.xdg,
+        &["server", "recall", CRATE_PURL, "--reason", "compromised"],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    wait_for("the proxy to delete its cached copy", || !blob.exists());
+    assert!(logged(&proxy, "event=purged"));
+    assert_eq!(get(proxy.port, CRATE).status, 403);
+
+    // A recall can be undone: the proxy downloads it again.
+    let out = sluis(&stack.xdg, &["server", "release", CRATE_PURL]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    wait_for("the proxy to serve it again", || {
+        get(proxy.port, CRATE).status == 200
+    });
+    wait_for("the crate to be on disk again", || blob.exists());
+}
+
 /// A stand-in for a server's gate: its key, and the snapshot `serve` says.
 fn fake_gate(key_hex: String, serving: Arc<Mutex<String>>) -> u16 {
     let listener = ok(TcpListener::bind("127.0.0.1:0"));

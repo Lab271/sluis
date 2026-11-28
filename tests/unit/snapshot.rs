@@ -6,12 +6,18 @@ use crate::book::test_book;
 use crate::record::key;
 use crate::tmp::TempDir;
 use sluis_core::book::Draft;
+use sluis_core::downstream::Downstream;
 use sluis_core::hash::Sha256;
+use sluis_core::http::Limits;
 use sluis_core::model::NativeHash;
 use sluis_core::policy::Policy;
+use sluis_core::protocol::LayerAddr;
 use sluis_core::record::State;
+use sluis_core::references::{ArtifactKey, References};
 use sluis_core::registry::Registry;
 use sluis_core::snapshot::{Accepted, Follower, Issuer, Snapshot, SnapshotError, Withdrawn};
+use sluis_core::store::Store;
+use sluis_core::verified::{into_served, received, verify};
 use std::sync::atomic::{AtomicI64, Ordering};
 
 fn ok<T, E: std::fmt::Debug>(r: Result<T, E>) -> T {
@@ -183,4 +189,120 @@ fn a_new_sequence_only_when_what_it_holds_changes() {
     ok(book.set_state(&other, State::Blocked, "by hand"));
     assert_eq!(ok(restarted.current(&book, &stricter, 6)).0, 4);
     assert!(dir.path().join("snapshots/4.json").exists());
+}
+
+const CRATE: &[u8] = include_bytes!("../fixtures/registry/cargo/cfg-if-1.0.0.crate");
+
+/// A cargo `cfg-if` proxy: its store holds the crate, its references know
+/// its hash, and it follows `server`'s snapshots. The `Purger` shares the
+/// references.
+struct Proxy {
+    _dir: TempDir,
+    store: Store,
+    follower: std::sync::Arc<Follower>,
+    purger: sluis_core::downstream::Purger,
+    native: NativeHash,
+}
+
+fn proxy(tag: &str, server: &sluis_core::keys::ServerKey) -> Proxy {
+    let dir = TempDir::new(tag);
+    let store = ok(Store::open(dir.path().join("store")));
+    let native = NativeHash::Cargo(Sha256::of(CRATE));
+    ok(store.put(&native, ok(verify(received(CRATE.to_vec()), &native))));
+    let references = References::default();
+    references.insert(
+        ArtifactKey {
+            registry: Registry::Cargo,
+            package: "cfg-if".to_string(),
+            artifact: "1.0.0".to_string(),
+        },
+        native.clone(),
+    );
+    let follower = std::sync::Arc::new(Follower::open(
+        &dir.path().join("follow"),
+        Some(server.public_hex().to_string()),
+        clock,
+    ));
+    let addr = LayerAddr {
+        host: "127.0.0.1".to_string(),
+        port: 1,
+    };
+    let downstream = Downstream::in_front_of(addr.clone(), addr, Limits::standard())
+        .with_store(store.clone())
+        .with_follower(std::sync::Arc::clone(&follower))
+        .offline(references);
+    let Some(purger) = downstream.purger() else {
+        unreachable!("a store and a follower: there is a purger");
+    };
+    Proxy {
+        _dir: dir,
+        store,
+        follower,
+        purger,
+        native,
+    }
+}
+
+fn cached(p: &Proxy) -> Option<Vec<u8>> {
+    ok(p.store.get(&p.native)).map(into_served)
+}
+
+#[test]
+fn a_withdrawn_artifact_is_deleted_from_the_proxys_store() {
+    let server = key(&TempDir::new("purge-key"));
+    let p = proxy("purge-recalled", &server);
+    // Nothing withdrawn yet: nothing is deleted.
+    assert!(p.purger.run().is_empty());
+    assert_eq!(cached(&p).as_deref(), Some(CRATE));
+    // The snapshot recalls it: the bytes are gone from disk.
+    ok(p.follower.accept(&snapshot(1).to_signed_json(&server)));
+    assert_eq!(p.purger.run(), vec!["pkg:cargo/cfg-if@1.0.0".to_string()]);
+    assert_eq!(cached(&p), None);
+    // Run again: already gone, nothing to report.
+    assert!(p.purger.run().is_empty());
+}
+
+#[test]
+fn a_blocked_artifact_is_deleted_too() {
+    let server = key(&TempDir::new("purge-block-key"));
+    let p = proxy("purge-blocked", &server);
+    let mut blocked = snapshot(1);
+    for w in &mut blocked.withdrawn {
+        w.state = State::Blocked;
+    }
+    ok(p.follower.accept(&blocked.to_signed_json(&server)));
+    assert_eq!(p.purger.run().len(), 1);
+    assert_eq!(cached(&p), None);
+}
+
+#[test]
+fn a_released_recall_lets_the_proxy_cache_it_again() {
+    let server = key(&TempDir::new("purge-release-key"));
+    let p = proxy("purge-released", &server);
+    ok(p.follower.accept(&snapshot(1).to_signed_json(&server)));
+    assert_eq!(p.purger.run().len(), 1);
+    // The server releases it: the next snapshot withdraws nothing.
+    let mut released = snapshot(2);
+    released.withdrawn.clear();
+    ok(p.follower.accept(&released.to_signed_json(&server)));
+    assert!(p.purger.run().is_empty());
+    // The gate hands it out again and the proxy stores it again.
+    ok(p.store
+        .put(&p.native, ok(verify(received(CRATE.to_vec()), &p.native))));
+    assert_eq!(cached(&p).as_deref(), Some(CRATE));
+    assert!(p.purger.run().is_empty(), "no longer withdrawn: kept");
+    assert_eq!(cached(&p).as_deref(), Some(CRATE));
+}
+
+#[test]
+fn an_unrelated_artifact_is_kept() {
+    let server = key(&TempDir::new("purge-other-key"));
+    let p = proxy("purge-other", &server);
+    let mut other = snapshot(1);
+    for w in &mut other.withdrawn {
+        w.purl = "pkg:cargo/other@1.0.0".to_string();
+    }
+    ok(p.follower.accept(&other.to_signed_json(&server)));
+    assert!(p.purger.run().is_empty());
+    assert_eq!(cached(&p).as_deref(), Some(CRATE));
 }

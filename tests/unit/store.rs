@@ -285,3 +285,23 @@ fn layer_3s_store_is_a_cache_unless_asked_to_be_durable() {
         "refetched and served whole"
     );
 }
+
+#[test]
+fn removing_an_artifact_deletes_its_bytes_and_alias() {
+    let t = TempStore::new("remove");
+    put(&t, &cargo_native(), CRATE);
+    put(&t, &npm_native(), TARBALL);
+    assert!(t.blob(CRATE).exists() && t.blob(TARBALL).exists());
+    assert!(ok(t.store.remove(&cargo_native())));
+    assert!(ok(t.store.remove(&npm_native())));
+    assert!(!t.blob(CRATE).exists(), "the blob is gone from disk");
+    assert!(!t.blob(TARBALL).exists(), "the blob is gone from disk");
+    assert_eq!(read(&t, &cargo_native()), None);
+    assert_eq!(read(&t, &npm_native()), None);
+    // Nothing left to remove, and no error saying so.
+    assert!(!ok(t.store.remove(&cargo_native())));
+    assert!(!ok(t.store.remove(&npm_native())));
+    // A fresh fetch stores it again.
+    put(&t, &cargo_native(), CRATE);
+    assert_eq!(read(&t, &cargo_native()).as_deref(), Some(CRATE));
+}

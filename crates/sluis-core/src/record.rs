@@ -204,6 +204,14 @@ impl Record {
         self.reason.starts_with(BY_POLICY)
     }
 
+    /// Whether this record is a block that never lifts: one an administrator
+    /// or a failed check made. A block the baseline made is judged again by
+    /// the gate, as ever (#260).
+    #[mvl::total]
+    pub fn permanent(&self) -> bool {
+        self.state == State::Blocked && !self.by_policy()
+    }
+
     /// The book's identity of this record's artifact.
     #[mvl::total]
     pub fn id(&self) -> crate::book::Id {

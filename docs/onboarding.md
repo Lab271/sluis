@@ -172,6 +172,9 @@ server and released when the reason goes away.
 The policy is a file in git (`sluis-policy.toml`, see [policy.md](policy.md)),
 so an exception is a pull request the security team reviews: an
 `[[allow_name]]` for a look-alike you meant, an `[[allow_source]]` for a git
-dependency. A release of a single held or blocked artifact is done on the
-server by an administrator (`sluis server release PACKAGE_URL`); a break-glass
-procedure with a second approver follows with the management interface.
+dependency. A recalled or held artifact is released on the server by an
+administrator (`sluis server release PACKAGE_URL`), and a proxy that deleted
+its copy fetches it again. A **block is permanent**: `release` refuses it. The
+one way out is an exception, with an approver and a reason that land in the
+`decisions` log (`sluis server release PACKAGE_URL --exception-approved-by NAME
+--reason TEXT`); a second approver follows with the management interface.
