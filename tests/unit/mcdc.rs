@@ -630,3 +630,32 @@ fn mcdc__http_tls_der_element_7bcec6d5__v3_a_length_of_five_bytes_is_refused() {
         None
     );
 }
+
+// == review_encode_b8135214: byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) ==
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__review_encode_b8135214__v1_alphanumeric_is_kept() {
+    assert_eq!(sluis_core::review::encode("a7"), "a7");
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__review_encode_b8135214__v2_an_unreserved_mark_is_kept() {
+    assert_eq!(sluis_core::review::encode("-._~"), "-._~");
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__review_encode_b8135214__v3_anything_else_is_percent_encoded() {
+    assert_eq!(sluis_core::review::encode(" :"), "%20%3A");
+}

@@ -73,6 +73,31 @@ impl Drop for ReviewPlace {
     }
 }
 
+/// The users per package: the cached one while it is younger than
+/// [`SERVED_TTL_SECS`], else `load`'s. A poisoned lock still holds a whole
+/// entry, so it is read, not a panic.
+#[mvl::effect(Fs)]
+fn cached_users(
+    served: &std::sync::Mutex<ServedRead>,
+    now: i64,
+    load: impl FnOnce() -> Arc<ServedUsers>,
+) -> Arc<ServedUsers> {
+    let held = served
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((at, users)) = held.as_ref()
+        && now.saturating_sub(*at) < SERVED_TTL_SECS
+    {
+        return Arc::clone(users);
+    }
+    drop(held);
+    let users = load();
+    *served
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((now, Arc::clone(&users)));
+    users
+}
+
 /// Layer 2.
 #[derive(Debug, Clone)]
 pub struct Gate {
@@ -247,18 +272,9 @@ impl Gate {
     #[mvl::partial]
     #[mvl::effect(Fs)]
     fn served_users(&self) -> Arc<ServedUsers> {
-        let now = (self.clock)();
-        if let Ok(held) = self.served.lock()
-            && let Some((at, users)) = held.as_ref()
-            && now.saturating_sub(*at) < SERVED_TTL_SECS
-        {
-            return Arc::clone(users);
-        }
-        let users = Arc::new(review::served_users(self.downloads.as_deref()));
-        if let Ok(mut held) = self.served.lock() {
-            *held = Some((now, Arc::clone(&users)));
-        }
-        users
+        cached_users(&self.served, (self.clock)(), || {
+            Arc::new(review::served_users(self.downloads.as_deref()))
+        })
     }
 
     /// What the gate knows of package URLs, for `sluis sbom check` (#268):
@@ -1779,5 +1795,59 @@ fn text_response(body: Vec<u8>) -> Response {
             ("Cache-Control".to_string(), "no-cache".to_string()),
         ],
         body,
+    }
+}
+
+#[cfg(test)]
+#[allow(non_snake_case)]
+mod mcdc {
+    use super::*;
+    use std::cell::Cell;
+
+    fn one_user() -> Arc<ServedUsers> {
+        let mut users = HashMap::new();
+        users.insert(
+            "pkg:npm/ms@2.1.3".to_string(),
+            std::collections::HashSet::from(["client".to_string()]),
+        );
+        Arc::new(users)
+    }
+
+    // == gate_cached_users: a cache entry that is present and younger than the TTL ==
+
+    #[test]
+    fn mcdc__gate_cached_users_c81ef268__v1_a_fresh_entry_is_kept() {
+        let cached = one_user();
+        let held = std::sync::Mutex::new(Some((100, Arc::clone(&cached))));
+        let loads = Cell::new(0);
+        let kept = cached_users(&held, 100 + SERVED_TTL_SECS - 1, || {
+            loads.set(loads.get() + 1);
+            Arc::new(ServedUsers::new())
+        });
+        assert_eq!(loads.get(), 0);
+        assert!(Arc::ptr_eq(&kept, &cached));
+    }
+
+    #[test]
+    fn mcdc__gate_cached_users_c81ef268__v2_a_stale_entry_is_reloaded() {
+        let held = std::sync::Mutex::new(Some((100, one_user())));
+        let loads = Cell::new(0);
+        let fresh = cached_users(&held, 100 + SERVED_TTL_SECS, || {
+            loads.set(loads.get() + 1);
+            Arc::new(ServedUsers::new())
+        });
+        assert_eq!(loads.get(), 1);
+        assert!(fresh.is_empty());
+    }
+
+    #[test]
+    fn mcdc__gate_cached_users_c81ef268__v3_no_entry_is_loaded() {
+        let held = std::sync::Mutex::new(None);
+        let loads = Cell::new(0);
+        let first = cached_users(&held, 100, || {
+            loads.set(loads.get() + 1);
+            one_user()
+        });
+        assert_eq!((loads.get(), first.len()), (1, 1));
     }
 }
