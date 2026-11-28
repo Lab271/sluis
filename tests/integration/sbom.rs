@@ -1,10 +1,13 @@
-//! `sluis sbom check` (E10 story 3, #215): an SBOM reviewed against a sluis
+//! `sluis sbom check` (E10 story 3, #215, #268), a read on the data plane: an SBOM reviewed against a sluis
 //! server, per component: came through sluis, its state, the advisories then
 //! and now, and how many users were served it.
 
-use crate::dev::{XdgSandbox, control_port, ok};
+use crate::dev::{Spawned, XdgSandbox, ok, spawn_proxy, spawn_server_at};
 use crate::harness::get;
+use crate::mtls;
 use crate::record::{CRATE, CRATE_PURL, Stack, TARBALL, TARBALL_PURL, sluis, text};
+use crate::split::upstream_args;
+use crate::upstream_server::UpstreamServer;
 use sluis_core::json::{self, Value};
 use std::fs;
 use std::time::Duration;
@@ -21,21 +24,73 @@ fn sbom(purls: &[&str]) -> String {
     )
 }
 
+/// A server over mTLS, the only way `sluis sbom check` reaches one.
+struct Tls {
+    _upstream: UpstreamServer,
+    xdg: XdgSandbox,
+    listen: u16,
+    _server: Spawned,
+}
+
+impl Tls {
+    fn start(tag: &str) -> Tls {
+        let upstream = UpstreamServer::start();
+        let xdg = mtls::tls_server_sandbox(tag);
+        let (listen, control) = (mtls::free_port(), mtls::free_port());
+        let server = spawn_server_at(&xdg, listen, control, &upstream_args(&upstream));
+        let gate = format!("gate:     https://127.0.0.1:{listen}");
+        let announced = || server.log.lock().map(|l| l.join("\n")).unwrap_or_default();
+        mtls::wait_until("the gate's https line", || announced().contains(&gate));
+        Tls {
+            _upstream: upstream,
+            xdg,
+            listen,
+            _server: server,
+        }
+    }
+
+    /// A proxy resolving through the server as the certificate `who`.
+    fn proxy(&self, tag: &str, who: &str) -> Spawned {
+        spawn_proxy(
+            &XdgSandbox::new(tag),
+            self.listen,
+            &mtls::over_mtls(self.listen, who),
+        )
+    }
+}
+
 fn check(
-    stack: &Stack,
+    stack: &Tls,
     client: &XdgSandbox,
     file: &std::path::Path,
     extra: &[&str],
 ) -> std::process::Output {
-    let control = format!("http://127.0.0.1:{}", control_port(&stack.server));
+    let server = format!("https://127.0.0.1:{}", stack.listen);
     let file = file.to_string_lossy();
-    let mut args = vec!["sbom", "check", &file, "--control", &control];
+    let (ca, cert, key) = (
+        mtls::mtls("ca.pem"),
+        mtls::mtls("client.pem"),
+        mtls::mtls("client.key"),
+    );
+    let mut args = vec![
+        "sbom",
+        "check",
+        &file,
+        "--server",
+        &server,
+        "--server-ca",
+        &ca,
+        "--client-cert",
+        &cert,
+        "--client-key",
+        &key,
+    ];
     args.extend_from_slice(extra);
     sluis(client, &args)
 }
 
 /// Wait until the gate's `downloads` table has `purl`.
-fn wait_for_download(stack: &Stack, purl: &str) {
+fn wait_for_download(stack: &Tls, purl: &str) {
     for _ in 0..100 {
         let downloads = crate::record::log_events(&stack.xdg.root, "downloads");
         if downloads
@@ -51,13 +106,9 @@ fn wait_for_download(stack: &Stack, purl: &str) {
 
 #[test]
 fn an_sbom_is_reviewed_against_what_the_server_knows() {
-    let stack = Stack::start("sbom-review");
-    // A second proxy: the gate logs what it hands each one (ADR-0023).
-    let proxy = crate::dev::spawn_proxy(
-        &XdgSandbox::new("sbom-review-proxy"),
-        stack.server.port,
-        &[],
-    );
+    let stack = Tls::start("sbom-review");
+    // A proxy: the gate logs what it hands it, by its certificate (ADR-0023).
+    let proxy = stack.proxy("sbom-review-proxy", "client");
     for path in [CRATE, TARBALL] {
         assert_eq!(get(proxy.port, path).status, 200, "{path}");
     }
@@ -117,8 +168,8 @@ fn an_sbom_is_reviewed_against_what_the_server_knows() {
 
 #[test]
 fn an_sbom_that_came_entirely_through_sluis_passes() {
-    let stack = Stack::start("sbom-pass");
-    let proxy = stack.proxy(0);
+    let stack = Tls::start("sbom-pass");
+    let proxy = stack.proxy("sbom-pass-proxy", "client");
     assert_eq!(get(proxy.port, CRATE).status, 200);
     let client = XdgSandbox::new("sbom-pass-client");
     let file = client.root.join("sbom.json");
@@ -134,7 +185,7 @@ fn an_sbom_that_came_entirely_through_sluis_passes() {
 
 #[test]
 fn what_cant_be_reviewed_says_why() {
-    let stack = Stack::start("sbom-bad");
+    let stack = Tls::start("sbom-bad");
     let client = XdgSandbox::new("sbom-bad-client");
     let file = client.root.join("sbom.json");
     ok(fs::write(&file, "{\"not\":\"an sbom\"}"));
@@ -144,4 +195,89 @@ fn what_cant_be_reviewed_says_why() {
     let missing = client.root.join("nowhere.json");
     assert_eq!(check(&stack, &client, &missing, &[]).status.code(), Some(2));
     assert_eq!(sluis(&client, &["sbom"]).status.code(), Some(2));
+}
+
+#[test]
+fn the_review_is_a_get_on_the_data_plane() {
+    let stack = Stack::start("sbom-get");
+    let path = format!(
+        "{}?purls={}",
+        sluis_core::review::REVIEW_PATH,
+        "pkg%3Anpm%2Fms%402.1.3"
+    );
+    let to_gate = [
+        ("Authorization", crate::dev::TEST_TOKEN),
+        (sluis_core::protocol::PROTOCOL_HEADER, "1"),
+    ];
+    let r = crate::listeners::raw_request(stack.server.port, "GET", &path, &to_gate, b"");
+    assert_eq!(r.status, 200);
+    assert!(
+        String::from_utf8_lossy(&r.body).contains("\"pkg:npm/ms@2.1.3\""),
+        "{}",
+        String::from_utf8_lossy(&r.body)
+    );
+    // Too many package URLs in one request are refused.
+    let many: Vec<String> = (0..=sluis_core::review::MAX_PURLS)
+        .map(|i| format!("pkg%3Anpm%2Fa%40{i}"))
+        .collect();
+    let path = format!(
+        "{}?purls={}",
+        sluis_core::review::REVIEW_PATH,
+        many.join(",")
+    );
+    let r = crate::listeners::raw_request(stack.server.port, "GET", &path, &to_gate, b"");
+    assert_eq!(r.status, 400);
+    // A POST is refused on the data plane, and the control plane has no route.
+    let r = crate::listeners::raw_request(
+        stack.server.port,
+        "POST",
+        sluis_core::review::REVIEW_PATH,
+        &to_gate,
+        b"{}",
+    );
+    assert_ne!(r.status, 200);
+    let r = crate::listeners::raw_request(
+        crate::dev::control_port(&stack.server),
+        "POST",
+        "/control/v1/sbom",
+        &[("Authorization", crate::dev::TEST_TOKEN)],
+        b"{}",
+    );
+    assert_eq!(r.status, 404);
+}
+
+#[test]
+fn a_large_sbom_is_asked_in_batches() {
+    let stack = Tls::start("sbom-batches");
+    let client = XdgSandbox::new("sbom-batches-client");
+    let file = client.root.join("sbom.json");
+    let purls: Vec<String> = (0..130)
+        .map(|i| format!("pkg:npm/left-pad@1.0.{i}"))
+        .collect();
+    let refs: Vec<&str> = purls.iter().map(String::as_str).collect();
+    ok(fs::write(&file, sbom(&refs)));
+    let out = check(&stack, &client, &file, &[]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    assert!(
+        text(&out).contains("130 components · 0 through sluis"),
+        "{}",
+        text(&out)
+    );
+}
+
+#[test]
+fn it_wants_a_server_and_mtls() {
+    let client = XdgSandbox::new("sbom-nohttp-client");
+    let file = client.root.join("sbom.json");
+    ok(fs::write(&file, sbom(&[CRATE_PURL])));
+    let file = file.to_string_lossy().into_owned();
+    // No server given: no default to fall back to.
+    let out = sluis(&client, &["sbom", "check", &file]);
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out));
+    // The token never travels in the clear, not even on loopback.
+    for server in ["http://127.0.0.1:7272", "http://server.example:7272"] {
+        let out = sluis(&client, &["sbom", "check", &file, "--server", server]);
+        assert_eq!(out.status.code(), Some(2), "{}", text(&out));
+        assert!(text(&out).contains("must be https://"), "{}", text(&out));
+    }
 }

@@ -292,7 +292,8 @@ impl Issuer {
 /// key, and when a snapshot was last confirmed.
 #[derive(Debug)]
 pub struct Follower {
-    dir: PathBuf,
+    /// Where its state is kept; `None` keeps it in memory only.
+    dir: Option<PathBuf>,
     state: Mutex<FollowerState>,
     max_age: i64,
     clock: fn() -> i64,
@@ -333,10 +334,26 @@ impl Follower {
             Snapshot::from_signed_json(&text, k).ok()
         });
         Follower {
-            dir: dir.to_path_buf(),
+            dir: Some(dir.to_path_buf()),
             state: Mutex::new(FollowerState {
                 key,
                 current,
+                confirmed: clock(),
+            }),
+            max_age: MAX_AGE_SECS,
+            clock,
+        }
+    }
+
+    /// A follower that writes nothing: the pinned key and the snapshot
+    /// held live in memory and are gone with the process (`--no-cache`).
+    #[mvl::total]
+    pub fn in_memory(key: Option<String>, clock: fn() -> i64) -> Follower {
+        Follower {
+            dir: None,
+            state: Mutex::new(FollowerState {
+                key,
+                current: None,
                 confirmed: clock(),
             }),
             max_age: MAX_AGE_SECS,
@@ -370,14 +387,19 @@ impl Follower {
             .map_err(|_| "the snapshot lock is poisoned".to_string())?;
         match &state.key {
             Some(pinned) if pinned == key => Ok(()),
-            Some(pinned) => Err(format!(
-                "the server's key is {key}, not the pinned {pinned}; if the server's key really changed, remove {}",
-                self.dir.join("server.pub").display()
-            )),
+            Some(pinned) => Err(match &self.dir {
+                Some(dir) => format!(
+                    "the server's key is {key}, not the pinned {pinned}; if the server's key really changed, remove {}",
+                    dir.join("server.pub").display()
+                ),
+                None => format!("the server's key is {key}, not the pinned {pinned}"),
+            }),
             None => {
-                crate::fsutil::create_private_dir(&self.dir).map_err(|e| e.to_string())?;
-                crate::fsutil::write_atomic(&self.dir.join("server.pub"), key.as_bytes())
-                    .map_err(|e| e.to_string())?;
+                if let Some(dir) = &self.dir {
+                    crate::fsutil::create_private_dir(dir).map_err(|e| e.to_string())?;
+                    crate::fsutil::write_atomic(&dir.join("server.pub"), key.as_bytes())
+                        .map_err(|e| e.to_string())?;
+                }
                 state.key = Some(key.to_string());
                 Ok(())
             }
@@ -408,12 +430,14 @@ impl Follower {
             _ => {
                 // Kept for offline use and the next start; a failure to keep
                 // it costs only that.
-                if crate::fsutil::create_private_dir(&self.dir).is_ok() {
-                    match crate::fsutil::write_atomic(
-                        &self.dir.join("snapshot.json"),
-                        text.as_bytes(),
-                    ) {
-                        Ok(()) | Err(_) => {}
+                if let Some(dir) = &self.dir {
+                    if crate::fsutil::create_private_dir(dir).is_ok() {
+                        match crate::fsutil::write_atomic(
+                            &dir.join("snapshot.json"),
+                            text.as_bytes(),
+                        ) {
+                            Ok(()) | Err(_) => {}
+                        }
                     }
                 }
                 state.confirmed = (self.clock)();

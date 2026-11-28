@@ -8,7 +8,7 @@ use crate::dev::{TEST_TOKEN, XdgSandbox, control_port, ok, spawn_proxy, spawn_se
 use crate::harness::{body, get};
 use crate::split::upstream_args;
 use crate::upstream_server::{NPM_PACKUMENT, UpstreamServer};
-use sluis_core::control::{RELOAD_PATH, SBOM_PATH};
+use sluis_core::control::RELOAD_PATH;
 use sluis_core::http::Limits;
 use sluis_core::http::response::{Response, read_response};
 use sluis_core::http::server::{serve, text};
@@ -145,23 +145,19 @@ fn data_plane_sets_no_cookies_and_serves_no_html() {
     }
 }
 
-/// A CycloneDX SBOM naming one package that sluis has never seen.
-const SBOM: &str = "{\"bomFormat\":\"CycloneDX\",\"specVersion\":\"1.6\",\"components\":[{\"type\":\"library\",\"purl\":\"pkg:npm/left-pad@1.3.0\"}]}";
-
-/// [`review`] that gives up quietly if the connection is reset.
-fn try_review(port: u16, sbom: &str) -> Option<Response> {
+/// [`reload`] that gives up quietly if the connection is reset.
+fn try_reload(port: u16) -> Option<Response> {
     let mut stream = TcpStream::connect(("127.0.0.1", port)).ok()?;
     let head = format!(
-        "POST {SBOM_PATH} HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: {TEST_TOKEN}\r\n{PROTOCOL_HEADER}: 1\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{sbom}",
-        sbom.len()
+        "POST {RELOAD_PATH} HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: {TEST_TOKEN}\r\n{PROTOCOL_HEADER}: 1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
     );
     stream.write_all(head.as_bytes()).ok()?;
     read_response(&mut BufReader::new(stream), &Limits::standard(), false).ok()
 }
 
-/// An SBOM review on the control plane: a machine call with a body.
-fn review(port: u16, sbom: &str) -> Response {
-    raw_request(port, "POST", SBOM_PATH, &TO_SERVER, sbom.as_bytes())
+/// A configuration reload on the control plane: a machine call.
+fn reload(port: u16) -> Response {
+    raw_request(port, "POST", RELOAD_PATH, &TO_SERVER, b"")
 }
 
 #[test]
@@ -183,12 +179,12 @@ fn flood_does_not_starve() {
     let mut flood = Vec::new();
     for _ in 0..64 {
         let mut stream = ok(TcpStream::connect(("127.0.0.1", control)));
-        ok(stream.write_all(b"POST /control/v1/sbom HTTP/1.1\r\nHost: 127.0.0.1\r\n"));
+        ok(stream.write_all(b"POST /control/v1/reload HTTP/1.1\r\nHost: 127.0.0.1\r\n"));
         flood.push(stream);
     }
     // The control plane is full: it turns further callers away quickly (with
     // a 503, or a reset if the caller was still writing)...
-    let refused = try_review(control, SBOM);
+    let refused = try_reload(control);
     assert!(
         refused.as_ref().is_none_or(|r| r.status == 503),
         "{refused:?}"
@@ -243,8 +239,8 @@ fn data_plane_flood_does_not_starve_control() {
 
     // The management port still takes a machine call, quickly.
     let started = Instant::now();
-    let r = review(control, SBOM);
-    assert_eq!(r.status, 200, "{}", body(&r));
+    let r = reload(control);
+    assert!(r.status < 500, "{}", body(&r));
     assert!(
         started.elapsed() < Duration::from_secs(1),
         "{:?}",
@@ -262,29 +258,23 @@ fn control_plane_takes_machine_calls_only() {
     );
     let control = control_port(&server);
 
-    // A review is answered in JSON.
-    let r = review(control, SBOM);
-    assert_eq!(r.status, 200, "{}", body(&r));
+    // A reload is answered in JSON.
+    let r = reload(control);
+    assert!(r.status < 500, "{}", body(&r));
     assert_eq!(r.header("content-type"), Some("application/json"));
-    assert!(body(&r).contains("pkg:npm/left-pad@1.3.0"), "{}", body(&r));
 
     // What the plane refuses.
-    assert_eq!(review(control, "not json").status, 400);
-    assert_eq!(review(control, "").status, 400);
-    // `Limits::control` takes 16 MiB, room for a large SBOM.
-    let big = format!("{{\"pad\":\"{}\"}}", "x".repeat(17 * 1024 * 1024));
+    // `Limits::control` takes 16 MiB.
+    let big = "x".repeat(17 * 1024 * 1024);
     assert_eq!(
-        review(control, &big).status,
+        raw_request(control, "POST", RELOAD_PATH, &TO_SERVER, big.as_bytes()).status,
         413,
         "over the request-size limit"
     );
-    for path in [SBOM_PATH, RELOAD_PATH] {
-        assert_eq!(
-            raw_request(control, "GET", path, &TO_SERVER, b"").status,
-            405,
-            "{path}"
-        );
-    }
+    assert_eq!(
+        raw_request(control, "GET", RELOAD_PATH, &TO_SERVER, b"").status,
+        405
+    );
     assert_eq!(
         raw_request(control, "POST", "/control/v1/other", &TO_SERVER, b"").status,
         404
@@ -295,19 +285,12 @@ fn control_plane_takes_machine_calls_only() {
         404
     );
     assert_eq!(
-        raw_request(
-            control,
-            "POST",
-            SBOM_PATH,
-            &[(PROTOCOL_HEADER, "1")],
-            SBOM.as_bytes()
-        )
-        .status,
+        raw_request(control, "POST", RELOAD_PATH, &[(PROTOCOL_HEADER, "1")], b"").status,
         401,
         "no token"
     );
     assert_eq!(
-        raw_request(control, "POST", SBOM_PATH, &[AUTH], SBOM.as_bytes()).status,
+        raw_request(control, "POST", RELOAD_PATH, &[AUTH], b"").status,
         400,
         "no protocol version"
     );
@@ -321,7 +304,7 @@ fn control_plane_serves_no_html_and_no_cookies() {
         &upstream_args(&upstream),
     );
     let control = control_port(&server);
-    for (method, path) in [("GET", "/"), ("GET", "/login"), ("POST", SBOM_PATH)] {
+    for (method, path) in [("GET", "/"), ("GET", "/login"), ("POST", RELOAD_PATH)] {
         let r = raw_request(control, method, path, &[AUTH], b"");
         assert_eq!(r.header("set-cookie"), None, "{method} {path}");
         assert!(

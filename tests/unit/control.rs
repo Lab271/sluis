@@ -1,7 +1,7 @@
 //! The control plane's routes (E3-S3), who a request came from, the
 //! request-body reader and the data plane's last step, without sockets.
 
-use sluis_core::control::{ControlPlane, RELOAD_PATH, SBOM_PATH};
+use sluis_core::control::{ControlPlane, RELOAD_PATH};
 use sluis_core::http::Limits;
 use sluis_core::http::request::{BodyError, RequestHead, read_request_body};
 use sluis_core::http::response::Response;
@@ -41,11 +41,10 @@ fn call(plane: &ControlPlane, method: &str, path: &str) -> u16 {
 fn only_switched_on_endpoints_exist() {
     let plane = ControlPlane::new();
     // Downstreams upload nothing any more (ADR-0023): the old audit-log
-    // endpoint is gone, and reload and review exist only once switched on.
+    // endpoint is gone, and reload exists only once switched on.
     for path in [
         "/control/v1/audit-log",
         RELOAD_PATH,
-        SBOM_PATH,
         "/",
         "/control/v1/other",
     ] {

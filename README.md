@@ -213,7 +213,7 @@ crates/sluis-core/src/
   mirror.rs              layer 1's mirror: what was fetched, kept for as long as it is used
   record.rs book.rs keys.rs   the signed CycloneDX artifact record, the index built from it, the server key
   filter.rs facts.rs     metadata from the released set; publish time and licence
-  control.rs             the control plane: policy reload and SBOM review
+  control.rs             the control plane: policy reload
   logs.rs servedlog.rs objstore.rs   the log tables (db-core), what was served and downloaded, S3
   reverify.rs serverconfig.rs   periodic re-hashing, and server.toml
   references.rs          which hash current metadata or a lockfile gives an artifact
@@ -263,7 +263,7 @@ sluis is built **from working to working**: every MVP works end to end against t
   - [001 downstream](.openspec/specs/001-downstream/spec.md)
   - [002 server](.openspec/specs/002-server/spec.md)
 - [Getting started](docs/onboarding.md): install, setup, and what every refusal means
-- [The audit in CI](docs/ci.md), [the policy file](docs/policy.md), [the audit's JSON](docs/audit-json.md), [the statistics page and its Caddy setup](docs/web.md) (`--web`), [the local stack](docs/local-stack.md) (`make up`)
+- [The audit in CI](docs/ci.md), [the policy file](docs/policy.md), [the audit's JSON](docs/audit-json.md), [the statistics page and its Caddy setup](docs/web.md) (`--web`), [the local stack](docs/local-stack.md) (`make up`), [container builds](docs/build-image.md) (`sluis-build`, `sluis proxy --no-cache`)
 
 ## Licence
 

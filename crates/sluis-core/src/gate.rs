@@ -39,6 +39,7 @@ use crate::record::{BY_POLICY, State};
 use crate::references::{ArtifactKey, References, artifact_id, artifact_key, describe};
 use crate::refusal::{Reason, Refusal};
 use crate::registry::{Registry, cargo, go, npm, pypi};
+use crate::review::{self, Assessment, Now, Target};
 use crate::upstream::UPSTREAM_URL_HEADER;
 use crate::verified::{VerifiedBytes, into_response_body, release, verify_artifact};
 use std::collections::HashMap;
@@ -48,6 +49,55 @@ use std::time::SystemTime;
 /// The header on a response the gate refused for integrity, so `sluis dev`
 /// can log the incident. Never forwarded to a package manager.
 pub const INCIDENT_HEADER: &str = "Sluis-Incident";
+
+/// Who was served each artifact, by package URL.
+pub type ServedUsers = HashMap<String, std::collections::HashSet<String>>;
+
+/// When the `downloads` table was last read, and what it said.
+pub type ServedRead = Option<(i64, Arc<ServedUsers>)>;
+
+/// How long a read of the `downloads` table serves reviews.
+pub const SERVED_TTL_SECS: i64 = 10;
+
+/// The most reviews answered at once: more get a `503`. A review looks up
+/// many packages, so it costs more than a fetch (#268).
+const MAX_REVIEWS: usize = 4;
+
+/// Holds one of the [`MAX_REVIEWS`] places until dropped.
+struct ReviewPlace(Arc<std::sync::atomic::AtomicUsize>);
+
+impl Drop for ReviewPlace {
+    #[mvl::total]
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// The users per package: the cached one while it is younger than
+/// [`SERVED_TTL_SECS`], else `load`'s. A poisoned lock still holds a whole
+/// entry, so it is read, not a panic.
+#[mvl::partial]
+#[mvl::effect(Fs)]
+pub fn cached_users(
+    served: &std::sync::Mutex<ServedRead>,
+    now: i64,
+    load: impl FnOnce() -> Arc<ServedUsers>,
+) -> Arc<ServedUsers> {
+    let held = served
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((at, users)) = held.as_ref()
+        && now.saturating_sub(*at) < SERVED_TTL_SECS
+    {
+        return Arc::clone(users);
+    }
+    drop(held);
+    let users = load();
+    *served
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((now, Arc::clone(&users)));
+    users
+}
 
 /// Layer 2.
 #[derive(Debug, Clone)]
@@ -73,6 +123,13 @@ pub struct Gate {
     /// OSV's data, checked for every artifact before it is released (spec
     /// 002, Req 4); `None` in a gate built without it.
     advisories: Option<Arc<AdvisoryData>>,
+    /// The `downloads` table: who was served what, for the review (#268).
+    downloads: Option<Arc<crate::logs::Log>>,
+    /// Who was served what, read from `downloads` at most every
+    /// [`SERVED_TTL_SECS`] (a review must not read the whole table each time).
+    served: Arc<Mutex<ServedRead>>,
+    /// How many reviews are being answered, at most [`MAX_REVIEWS`].
+    reviewing: Arc<std::sync::atomic::AtomicUsize>,
     /// The snapshots every downstream polls for (ADR-0013).
     issuer: Arc<crate::snapshot::Issuer>,
     /// The metadata views built so far, one per package (#104). In memory
@@ -159,6 +216,9 @@ impl Gate {
             clock: now_unix,
             seen: Arc::default(),
             advisories: None,
+            downloads: None,
+            served: Arc::default(),
+            reviewing: Arc::default(),
             issuer,
             views: Arc::default(),
         }
@@ -196,6 +256,111 @@ impl Gate {
             advisories: Some(advisories),
             ..self
         }
+    }
+
+    /// The same gate, counting from `downloads` the users each artifact
+    /// was served to, for the SBOM review.
+    #[mvl::total]
+    pub fn with_downloads(self, downloads: Arc<crate::logs::Log>) -> Gate {
+        Gate {
+            downloads: Some(downloads),
+            ..self
+        }
+    }
+
+    /// Who was served each artifact: the `downloads` table, read again when
+    /// the last read is over [`SERVED_TTL_SECS`] old.
+    #[mvl::partial]
+    #[mvl::effect(Fs)]
+    fn served_users(&self) -> Arc<ServedUsers> {
+        cached_users(&self.served, (self.clock)(), || {
+            Arc::new(review::served_users(self.downloads.as_deref()))
+        })
+    }
+
+    /// What the gate knows of package URLs, for `sluis sbom check` (#268):
+    /// `{"purls":{PURL:{"known","advisories_now","users"}}}`, per purl of
+    /// `?purls=a,b` (each percent-encoded, at most [`review::MAX_PURLS`]).
+    /// A purl of a package type the gate doesn't serve is left out.
+    #[mvl::partial]
+    #[mvl::effect(Fs)]
+    fn review_answer(&self, rest: &str) -> Response {
+        let list = rest.strip_prefix("?purls=").unwrap_or("");
+        let purls: Vec<String> = list
+            .split(',')
+            .filter(|p| !p.is_empty())
+            .filter_map(review::decode)
+            .collect();
+        if purls.len() > review::MAX_PURLS {
+            return crate::http::server::text(
+                400,
+                "Bad Request",
+                &format!(
+                    "sluis gate: at most {} package URLs per review request\n",
+                    review::MAX_PURLS
+                ),
+            );
+        }
+        let taken = self
+            .reviewing
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let _place = ReviewPlace(Arc::clone(&self.reviewing));
+        if taken >= MAX_REVIEWS {
+            let mut busy = crate::http::server::text(
+                503,
+                "Service Unavailable",
+                "sluis gate: too many reviews at once; retry shortly\n",
+            );
+            busy.headers
+                .push(("Retry-After".to_string(), "2".to_string()));
+            return busy;
+        }
+        self.book.notice_outside_changes();
+        let users = self.served_users();
+        let mut answers = Vec::new();
+        for purl in purls {
+            let Target::Package {
+                registry,
+                name,
+                version,
+            } = review::target(&purl)
+            else {
+                continue;
+            };
+            self.book.refresh_package(registry, &name);
+            let records: Vec<crate::record::Record> = self
+                .book
+                .artifacts_of(&(registry, name.clone(), version.clone(), None))
+                .iter()
+                .filter_map(|id| self.book.record(id))
+                .collect();
+            let served: std::collections::HashSet<&String> = records
+                .iter()
+                .filter_map(|r| users.get(&r.purl()))
+                .flatten()
+                .collect();
+            let now = match &self.advisories {
+                None => Now::Unavailable("this gate has no advisory data".to_string()),
+                Some(data) => match data.affecting(registry, &name, std::slice::from_ref(&version))
+                {
+                    Ok(mut found) => Now::Checked(found.pop().unwrap_or_default()),
+                    Err(e) => Now::Unavailable(format!("{e:?}")),
+                },
+            };
+            let assessment = Assessment {
+                purl: purl.clone(),
+                target: review::target(&purl),
+                known: review::known(&records),
+                now: Some(now),
+                users: served.len(),
+            };
+            answers.push((purl, review::facts_json(&assessment)));
+        }
+        let body = crate::json::Value::Object(vec![(
+            "purls".to_string(),
+            crate::json::Value::Object(answers),
+        )]);
+        json_response(200, "OK", body.to_json().into_bytes(), "application/json")
     }
 
     /// What OSV's data says about `versions` of `package`, one answer per
@@ -544,6 +709,9 @@ impl Gate {
         let _ = self.policy();
         if let Some(rest) = request.path.strip_prefix(ADVISORIES_PATH) {
             return self.advisories_answer(rest);
+        }
+        if let Some(rest) = request.path.strip_prefix(crate::review::REVIEW_PATH) {
+            return self.review_answer(rest);
         }
         if let Some(rest) = request.path.strip_prefix(crate::protocol::STATE_PATH) {
             return self.state_answer(rest);

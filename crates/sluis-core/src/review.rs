@@ -3,15 +3,19 @@
 //! sluis, its state, the advisories that applied when it was first fetched
 //! and those that apply now, and how many users were served it.
 //!
-//! This module is the pure part: reading the SBOM, reading package URLs,
-//! and judging what was found. The control plane gathers the facts from the
-//! book, the advisory data and the uploaded served logs.
+//! The client reads the SBOM, reads package URLs, asks the gate's data plane
+//! per component (`GET /-/sluis/review?purls=…`, #268), and judges what came
+//! back; this module holds both halves. The gate gathers the facts from the
+//! book, the advisory data and its `downloads` table.
 
 use crate::json::{self, Value};
+use crate::logs::Log;
 use crate::osv::Advisory;
-use crate::record::State;
+use crate::policy::Severity;
+use crate::record::{Record, State};
 use crate::registry::{Registry, pypi};
 use crate::time::format_rfc3339;
+use std::collections::{HashMap, HashSet};
 
 /// What a component's package URL names.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -79,7 +83,7 @@ fn cyclonedx(components: Option<&Value>, out: &mut Vec<String>) {
 
 /// `%XX` escapes decoded; none for a malformed one.
 #[mvl::partial]
-fn decode(text: &str) -> Option<String> {
+pub fn decode(text: &str) -> Option<String> {
     let mut bytes = Vec::with_capacity(text.len());
     let mut rest = text.as_bytes();
     while let Some((first, tail)) = rest.split_first() {
@@ -422,4 +426,180 @@ pub fn failed(answer: &Value) -> bool {
         answer.get("summary").and_then(|s| s.get("failures")),
         Some(Value::Number(n)) if *n == 0.0
     )
+}
+
+/// Where the gate answers what it knows of package URLs (#268):
+/// `{REVIEW_PATH}?purls=a,b`, each percent-encoded, at most [`MAX_PURLS`].
+pub const REVIEW_PATH: &str = "/-/sluis/review";
+
+/// The most package URLs one review request may ask about.
+pub const MAX_PURLS: usize = 25;
+
+/// `text` percent-encoded, so a package URL travels in a query value.
+#[mvl::total]
+pub fn encode(text: &str) -> String {
+    let mut out = String::new();
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
+            out.push(char::from(byte));
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+/// What the records of one version say together: the worst state (and its
+/// reason), the earliest first-seen, and every advisory they noted. `None`
+/// without records.
+#[mvl::partial]
+pub fn known(records: &[Record]) -> Option<Known> {
+    let worst = records.iter().max_by_key(|r| rank(r.state))?;
+    let mut advisories_then: Vec<String> = records
+        .iter()
+        .flat_map(|r| r.advisories.iter().cloned())
+        .collect();
+    advisories_then.sort();
+    advisories_then.dedup();
+    Some(Known {
+        state: worst.state,
+        reason: worst.reason.clone(),
+        first_seen: records
+            .iter()
+            .map(|r| r.first_seen)
+            .min()
+            .unwrap_or(worst.first_seen),
+        advisories_then,
+        files: records.len(),
+    })
+}
+
+/// Who was served each artifact, by its package URL, from the gate's
+/// `downloads` table (no table, or one that can't be read, counts as
+/// nothing served).
+#[mvl::partial]
+#[mvl::effect(Fs)]
+pub fn served_users(downloads: Option<&Log>) -> HashMap<String, HashSet<String>> {
+    let mut users: HashMap<String, HashSet<String>> = HashMap::new();
+    let Some(Ok(events)) = downloads.map(|log| log.lines(0)) else {
+        return users;
+    };
+    for doc in events {
+        let field = |name: &str| doc.get(name).and_then(Value::as_str).map(str::to_string);
+        if let (Some(purl), Some(who)) = (field("purl"), field("who")) {
+            users.entry(purl).or_default().insert(who);
+        }
+    }
+    users
+}
+
+/// What the gate says of one component: the facts of an [`Assessment`]
+/// without the package URL.
+#[mvl::partial]
+pub fn facts_json(assessment: &Assessment) -> Value {
+    let text = |s: &str| Value::String(s.to_string());
+    let mut fields = Vec::new();
+    if let Some(known) = &assessment.known {
+        fields.push((
+            "known".to_string(),
+            Value::Object(vec![
+                ("state".to_string(), text(known.state.name())),
+                ("reason".to_string(), text(&known.reason)),
+                (
+                    "first_seen".to_string(),
+                    Value::Number(known.first_seen as f64),
+                ),
+                (
+                    "advisories_then".to_string(),
+                    Value::Array(known.advisories_then.iter().map(|id| text(id)).collect()),
+                ),
+                ("files".to_string(), Value::Number(known.files as f64)),
+            ]),
+        ));
+    }
+    match &assessment.now {
+        Some(Now::Checked(advisories)) => fields.push((
+            "advisories_now".to_string(),
+            Value::Array(
+                advisories
+                    .iter()
+                    .map(|a| {
+                        Value::Object(vec![
+                            ("id".to_string(), text(&a.id)),
+                            (
+                                "severity".to_string(),
+                                a.severity.map_or(Value::Null, |s| {
+                                    text(&format!("{s:?}").to_lowercase())
+                                }),
+                            ),
+                            ("summary".to_string(), text(&a.summary)),
+                        ])
+                    })
+                    .collect(),
+            ),
+        )),
+        Some(Now::Unavailable(why)) => {
+            fields.push(("advisories_now_unavailable".to_string(), text(why)));
+        }
+        None => {}
+    }
+    fields.push(("users".to_string(), Value::Number(assessment.users as f64)));
+    Value::Object(fields)
+}
+
+/// The [`Assessment`] of `purl` from the gate's answer for it ([`facts_json`]).
+#[mvl::partial]
+pub fn assessment(purl: &str, facts: &Value) -> Assessment {
+    let text = |v: &Value, name: &str| v.get(name).and_then(Value::as_str).map(str::to_string);
+    let number = |v: &Value, name: &str| match v.get(name) {
+        Some(Value::Number(n)) => *n,
+        _ => 0.0,
+    };
+    let known = facts.get("known").and_then(|k| {
+        Some(Known {
+            state: State::from_name(&text(k, "state")?)?,
+            reason: text(k, "reason").unwrap_or_default(),
+            first_seen: number(k, "first_seen") as i64,
+            advisories_then: match k.get("advisories_then") {
+                Some(Value::Array(ids)) => ids
+                    .iter()
+                    .filter_map(|id| id.as_str().map(str::to_string))
+                    .collect(),
+                _ => Vec::new(),
+            },
+            files: number(k, "files") as usize,
+        })
+    });
+    let now = match (
+        facts.get("advisories_now"),
+        text(facts, "advisories_now_unavailable"),
+    ) {
+        (Some(Value::Array(list)), _) => Some(Now::Checked(
+            list.iter()
+                .filter_map(|a| {
+                    Some(Advisory {
+                        id: text(a, "id")?,
+                        severity: match text(a, "severity").as_deref() {
+                            Some("low") => Some(Severity::Low),
+                            Some("medium") => Some(Severity::Medium),
+                            Some("high") => Some(Severity::High),
+                            Some("critical") => Some(Severity::Critical),
+                            _ => None,
+                        },
+                        withdrawn: false,
+                        summary: text(a, "summary").unwrap_or_default(),
+                    })
+                })
+                .collect(),
+        )),
+        (_, Some(why)) => Some(Now::Unavailable(why)),
+        _ => None,
+    };
+    Assessment {
+        purl: purl.to_string(),
+        target: target(purl),
+        known,
+        now,
+        users: number(facts, "users") as usize,
+    }
 }

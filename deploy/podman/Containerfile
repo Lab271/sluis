@@ -1,9 +1,12 @@
-# The sluis server image (#243): one static musl binary on `FROM scratch`.
-# Build from the repository root, with the commit's time so the result is the
-# same each time (`make image` does both):
+# The sluis server image (#243) and the `sluis-build` image (#266): one static
+# musl binary each, on `FROM scratch`. Build from the repository root, with the
+# commit's time so the result is the same each time (`make image` and `make
+# image-build` do both):
 #
 #   podman build --source-date-epoch "$SOURCE_DATE_EPOCH" \
 #     -f deploy/podman/Containerfile -t sluis:local .
+#   podman build --source-date-epoch "$SOURCE_DATE_EPOCH" \
+#     -f deploy/podman/Containerfile --target sluis-build -t sluis-build:local .
 #
 # `rust:alpine` is musl-native, so the binary links statically with no cross
 # toolchain. Both base images are pinned by digest (the tag is for reading);
@@ -31,6 +34,18 @@ RUN target=$(rustc -vV | sed -n 's/^host: //p') \
 # The writable places: HOME and the XDG variables below point into /state, so
 # a named volume mounted there starts owned by the unprivileged user.
 RUN mkdir -p /out/state
+
+# sluis-build (docs/build-image.md): the binary for a container build, to
+# `COPY --from` into the build's own image or to run beside it as a sidecar.
+# `sluis proxy --no-cache` writes only its token, under /state/data. The
+# server's last stage is below, so a plain build still gives the server image.
+FROM scratch AS sluis-build
+COPY --from=build --chown=65532:65532 /out/sluis /sluis
+COPY --from=build --chown=65532:65532 /out/state /state
+USER 65532:65532
+ENV HOME=/state \
+    XDG_DATA_HOME=/state/data
+ENTRYPOINT ["/sluis"]
 
 FROM scratch
 COPY --from=build --chown=65532:65532 /out/sluis /sluis

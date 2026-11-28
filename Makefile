@@ -6,7 +6,7 @@
 
 .DEFAULT_GOAL := help
 
-.PHONY: help build serve check test test-unit test-integration test-split test-slow lint fmt version stop clean deny vet mvl-check tools mcdc-obligations check-mcdc-fresh test-mcdc e2e-container coverage popular-names check-docs check-state-model image up down trust untrust stack-smoke stack-test stack-proxy stack-reset sbom
+.PHONY: help build serve check test test-unit test-integration test-split test-slow lint fmt version stop clean deny vet mvl-check tools mcdc-obligations check-mcdc-fresh test-mcdc e2e-container coverage popular-names check-docs check-state-model image image-build build-smoke up down trust untrust stack-smoke stack-test stack-proxy stack-reset sbom
 
 # mvl-rust tools are not on crates.io: installed from the commit Cargo.toml pins.
 MVL_RUST_REV := $(shell sed -n 's/.*mvl-rust", rev = "\([0-9a-f]*\)".*/\1/p' Cargo.toml)
@@ -131,6 +131,13 @@ CADDY_ROOT = deploy/podman/state/caddy-root.crt
 image: ## Build the server image
 	$(CONTAINER_ENGINE) build --source-date-epoch $(SOURCE_DATE_EPOCH) \
 		-f deploy/podman/Containerfile -t sluis:local .
+image-build: ## Build the sluis-build image
+	$(CONTAINER_ENGINE) build --source-date-epoch $(SOURCE_DATE_EPOCH) \
+		-f deploy/podman/Containerfile --target sluis-build -t sluis-build:local .
+# Builds a small project in a container through a server on 127.0.0.1:7272,
+# with the sluis-build image (#266, scripts/build-smoke.sh). Needs the network.
+build-smoke: image image-build ## Build a project through sluis
+	CONTAINER_ENGINE=$(CONTAINER_ENGINE) scripts/build-smoke.sh
 # S3=0 keeps the artifacts on the filesystem volume and starts no Garage.
 S3 ?= 1
 up: image ## Start the local stack

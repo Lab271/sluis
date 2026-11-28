@@ -74,9 +74,9 @@ jobs:
           printf 'osv-refresh-secs = 0\n' > ~/.config/sluis/server.toml
           cp sluis-policy.toml ~/.config/sluis/sluis-policy.toml
           target/release/sluis server > server.log 2>&1 &
-          for _ in $(seq 50); do grep -q 'server: 2 on' server.log && break; sleep 0.2; done
+          for _ in $(seq 50); do grep -q 'gate:' server.log && break; sleep 0.2; done
           target/release/sluis proxy --server http://127.0.0.1:7272 > proxy.log 2>&1 &
-          for _ in $(seq 50); do grep -q 'layers: 3 on' proxy.log && break; sleep 0.2; done
+          for _ in $(seq 50); do grep -q 'proxy:' proxy.log && break; sleep 0.2; done
       - name: Resolve Cargo.lock through sluis, into an empty cargo home
         env:
           CARGO_HOME: ${{ runner.temp }}/cargo-home

@@ -284,7 +284,8 @@ pub fn spawn_layers_1_and_2(
     let gate = Gate::in_front_of(layer1_addr, limits.in_front(), std::sync::Arc::clone(&book))
         .with_token(token)
         .with_watched_policy(policy)
-        .with_advisories(advisories);
+        .with_advisories(advisories)
+        .with_downloads(std::sync::Arc::clone(&downloads));
     std::thread::spawn(move || {
         serve_server_listener(layer2, limits, false, tls, guard, move |req| {
             let id = oplog::id_of(&req.head);
@@ -897,13 +898,21 @@ pub fn local_user() -> String {
 }
 
 /// The downstream's follower of the server's snapshots (ADR-0013), kept
-/// under `$XDG_STATE_HOME/sluis`, with `key` pinned when given.
+/// under `$XDG_STATE_HOME/sluis` (or in memory only, for `--no-cache`), with
+/// `key` pinned when given.
 #[mvl::partial]
 #[mvl::effect(Fs, Clock)]
 pub fn open_follower(
     key: Option<String>,
     max_age: i64,
+    in_memory: bool,
 ) -> Result<std::sync::Arc<sluis_core::snapshot::Follower>, String> {
+    if in_memory {
+        return Ok(std::sync::Arc::new(
+            sluis_core::snapshot::Follower::in_memory(key, sluis_core::clock::now_unix)
+                .with_max_age(max_age),
+        ));
+    }
     let dir = dirs::state_dir()
         .ok_or_else(|| "$HOME is not set; no place for sluis's state".to_string())?;
     Ok(std::sync::Arc::new(
@@ -924,7 +933,7 @@ pub fn spawn_snapshot_follower(
     tls: Option<TlsClient>,
     token: String,
     interval: std::time::Duration,
-    served: std::sync::Arc<sluis_core::logs::Log>,
+    served: Option<std::sync::Arc<sluis_core::logs::Log>>,
     purger: Option<sluis_core::downstream::Purger>,
 ) {
     std::thread::spawn(move || {
@@ -946,7 +955,11 @@ pub fn spawn_snapshot_follower(
                         ],
                     );
                     purge(purger.as_ref());
-                    for line in retro_check(&served, &snapshot) {
+                    let checked = served
+                        .as_deref()
+                        .map(|log| retro_check(log, &snapshot))
+                        .unwrap_or_default();
+                    for line in checked {
                         if reported.insert(line.clone()) {
                             oplog::emit(
                                 Level::Warn,
