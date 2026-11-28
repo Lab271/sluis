@@ -6,7 +6,7 @@
 
 .DEFAULT_GOAL := help
 
-.PHONY: help build serve check test test-unit test-integration test-split test-slow lint fmt version stop clean deny vet mvl-check tools mcdc-obligations check-mcdc-fresh test-mcdc e2e-container coverage popular-names check-docs image up down trust untrust stack-smoke stack-test stack-proxy stack-reset sbom
+.PHONY: help build serve check test test-unit test-integration test-split test-slow lint fmt version stop clean deny vet mvl-check tools mcdc-obligations check-mcdc-fresh test-mcdc e2e-container coverage popular-names check-docs check-state-model image up down trust untrust stack-smoke stack-test stack-proxy stack-reset sbom
 
 # mvl-rust tools are not on crates.io: installed from the commit Cargo.toml pins.
 MVL_RUST_REV := $(shell sed -n 's/.*mvl-rust", rev = "\([0-9a-f]*\)".*/\1/p' Cargo.toml)
