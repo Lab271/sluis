@@ -50,6 +50,10 @@ sluis proxy --server https://localhost:7272 \
 (so it pins this stack's server key, not one from another server);
 `ARGS='--port 7281'` for flags.
 
+To send cargo, npm, pip and go through it, run `make proxy-setup` once (it edits
+your real tool configs, with the token this proxy checks) and `make
+proxy-unsetup` to undo it.
+
 `state/` is git-ignored. Its keys are readable by every local user, because the
 container's user isn't the file's owner on the host; it is a laptop-only CA.
 `make stack-reset` makes a new one.

@@ -6,7 +6,7 @@
 
 .DEFAULT_GOAL := help
 
-.PHONY: help build serve check test test-unit test-integration test-split test-slow lint fmt version stop clean deny vet mvl-check tools mcdc-obligations check-mcdc-fresh test-mcdc e2e-container coverage popular-names check-docs image up down trust untrust stack-smoke stack-test stack-proxy stack-reset sbom
+.PHONY: help build serve check test test-unit test-integration test-split test-slow lint fmt version stop clean deny vet mvl-check tools mcdc-obligations check-mcdc-fresh test-mcdc e2e-container coverage popular-names check-docs image up down trust untrust stack-smoke stack-test stack-proxy proxy-setup proxy-unsetup stack-reset sbom
 
 # mvl-rust tools are not on crates.io: installed from the commit Cargo.toml pins.
 MVL_RUST_REV := $(shell sed -n 's/.*mvl-rust", rev = "\([0-9a-f]*\)".*/\1/p' Cargo.toml)
@@ -127,6 +127,7 @@ CONTAINER_ENGINE ?= $(firstword $(COMPOSE))
 SOURCE_DATE_EPOCH ?= $(shell git log -1 --format=%ct)
 STACK = cd deploy/podman && SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) $(COMPOSE)
 CADDY_ROOT = deploy/podman/state/caddy-root.crt
+PROXY_ENV = XDG_DATA_HOME=$(CURDIR)/deploy/podman/state/proxy/data XDG_CACHE_HOME=$(CURDIR)/deploy/podman/state/proxy/cache XDG_STATE_HOME=$(CURDIR)/deploy/podman/state/proxy/state
 
 image: ## Build the server image
 	$(CONTAINER_ENGINE) build --source-date-epoch $(SOURCE_DATE_EPOCH) \
@@ -174,11 +175,19 @@ stack-smoke: ## Check the running local stack
 # trusts this stack's server key, not one pinned from another server. Pass flags
 # with ARGS, e.g. ARGS='--port 7281'.
 stack-proxy: build ## Run the proxy against the stack
-	XDG_DATA_HOME=$(CURDIR)/deploy/podman/state/proxy/data XDG_CACHE_HOME=$(CURDIR)/deploy/podman/state/proxy/cache XDG_STATE_HOME=$(CURDIR)/deploy/podman/state/proxy/state \
+	$(PROXY_ENV) \
 		./target/release/sluis proxy --server https://localhost:7272 \
 		--server-ca deploy/podman/state/config/sluis/client/server-ca.pem \
 		--client-cert deploy/podman/state/config/sluis/client/client.pem \
 		--client-key deploy/podman/state/config/sluis/client/client.key $(ARGS)
+# Point cargo, npm, pip and go at the stack proxy (sluis setup). It edits your
+# real tool configs, but uses the same data and state dirs as stack-proxy, so the
+# token written is the one that proxy checks and proxy-unsetup finds its record.
+# Run it once, with the proxy on the default port 7271.
+proxy-setup: build ## Point package managers at the proxy
+	$(PROXY_ENV) ./target/release/sluis setup $(ARGS)
+proxy-unsetup: build ## Undo proxy-setup
+	$(PROXY_ENV) ./target/release/sluis setup --undo $(ARGS)
 # Launch and test in one go; leaves the stack running.
 stack-test: up stack-smoke ## Start stack, run smoke check
 sbom: ## SBOM of the server image (syft)
