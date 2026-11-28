@@ -1,6 +1,6 @@
 # 0013: The snapshot: one signed document of what is withdrawn, full every time; release state asked per package
 
-**Status:** Accepted · **Date:** 2026-09-30
+**Status:** Accepted · **Date:** 2026-09-30 · **Amended:** 2026-11-28 (the cache has a limit too; cached artifacts are checked per package, #261)
 
 ## Context
 
@@ -53,3 +53,17 @@ A snapshot carrying the released set would be 100 000 artifacts × about 150 byt
 - Server-mode audit makes one request per locked package. For a large lockfile that is hundreds of requests to a nearby server: fine on loopback and on the organization's network; if it is ever too slow for distant CI, a batch endpoint is the fix, not a bigger snapshot.
 - A downstream offline for longer than 10 minutes serves only its cache, and on reconnect checks what it served offline against the new snapshot (retro-check).
 - Trust on first use for the server's key stays until E7, stated as such.
+
+## Amendment: the cache has a limit too; cached artifacts are checked per package (2026-11-28, #261)
+
+The state model (`.openspec/state-model.md`, checked with Z3) showed two gaps in this ADR's rules, and #260 (destroy on withdrawal) needed both settled.
+
+**The cache is served for a limited time without a fresh answer.** The staleness rule above keeps the 10-minute limit *N* for taking new artifacts, and it still lets a downstream serve what it has cached when the server is slow: that was decided on purpose and stays. What changes is that "keeps serving cached ones" is no longer unbounded: after a longer limit *M* (*M* > *N*) without a fresh answer from the server, the downstream serves nothing, cached or not. A recall can only reach a downstream that can hear the server, so an unbounded cache means an unbounded window for a recalled artifact. *M* is a setting; its default is decided in #260. The retro-check on reconnect stays.
+
+**What a downstream holds is checked against the server per package, not against a list of the released set.** The snapshot stays a deny-list (what is withdrawn); the 15 MB released-set snapshot this ADR rejected stays rejected. But a deny-list can't tell an artifact the server released from one it has never seen (a restored CI cache, a direct registry fetch, a server restored from an older backup). So a downstream asks the gate `GET /-/sluis/state/<registry>/<name>?versions=a,b` for an artifact it holds, and an answer of anything but *released* (held, recalled, blocked or unknown) makes it delete the bytes and their aliases and log an anomaly; a later request fetches through the server like a first fetch. The answer counts for *N* ticks. A batch form of the query, to check the whole cache in one request, is a separate optimization (#263).
+
+**Consequences.**
+- A recalled or blocked artifact is gone from a downstream's disk at its next answer, not only refused.
+- A cached artifact the server doesn't know is deleted and logged, never served.
+- One request per artifact per *N* in use, until the batch query exists; to a nearby server that is cheap, as the audit's cost above already assumes.
+- Past *M* without the server, builds that only needed the cache fail, with the reason: the price of a bounded recall window.

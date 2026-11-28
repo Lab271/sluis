@@ -1,6 +1,6 @@
 # 0003: Three layers: upstream, gate (quarantine), downstream
 
-**Status:** Accepted · **Date:** 2026-09-26
+**Status:** Accepted · **Date:** 2026-09-26 · **See also:** `.openspec/state-model.md` (the states and transitions together, checked with Z3)
 
 ## Context
 

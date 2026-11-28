@@ -7,7 +7,7 @@ date: 2026-09-26
 
 # 002: Server (layers 1 and 2)
 
-The server is layer 1 (upstream) and layer 2 (gate) of sluis (ADR-0003), run as `sluis server` or inside `sluis dev` (ADR-0006). Layer 1 is the only part that talks to the public registries; it keeps what was used and honors the kill switch. Layer 2 is a quarantine: it computes facts once, enforces the security baseline, and serves downward only what it released. The server is team-agnostic, public, never anonymous, and talks only to sluis downstreams (ADR-0007). Paths in `**Implementation:**` and `**Tests:**` are planned.
+The server is layer 1 (upstream) and layer 2 (gate) of sluis (ADR-0003), run as `sluis server` or inside `sluis dev` (ADR-0006). Layer 1 is the only part that talks to the public registries; it keeps what was used and honors the kill switch. Layer 2 is a quarantine: it computes facts once, enforces the security baseline, and serves downward only what it released. The states and transitions are in `.openspec/state-model.md`. The server is team-agnostic, public, never anonymous, and talks only to sluis downstreams (ADR-0007). Paths in `**Implementation:**` and `**Tests:**` are planned.
 
 ### Requirement 1: Quarantine intake and integrity [MUST]
 
