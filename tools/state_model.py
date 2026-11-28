@@ -40,18 +40,20 @@ ACTIONS = [
     "PROXY_FETCH", "PLANT",
 ]
 INVARIANTS = {
-    "INV-1": "a served artifact is released, or was withdrawn at most N ticks ago",
+    "INV-1": "a served artifact is released, or left released at most M ticks ago",
     "INV-2": "blocked reaches released only by EXCEPTION, with an approver, checked",
-    "INV-3": "nothing is served without a snapshot at most N ticks old",
+    "INV-3": "nothing is served without knowledge of the server at most M ticks old",
     "INV-4": "every release passes integrity and advisories",
-    "INV-6": "receiving a snapshot that doesn't list it leaves no bytes",
+    "INV-6": "learning an artifact isn't released leaves no bytes",
+    "INV-7": "no new artifact is taken without knowledge of the server at most N ticks old",
     "SANITY": "some run serves an artifact (the model isn't vacuously safe)",
 }
 U, Q, R, RC, B = range(5)
 A = {name: i for i, name in enumerate(ACTIONS)}
-N = 2   # staleness limit, in ticks
-K = 9   # steps; the longest scenario needs 8 (fetch, release, receive,
-        # proxy fetch, recall, then N + 1 ticks)
+N = 2   # ticks until the proxy stops taking NEW artifacts (ADR-0013: 10 minutes)
+M = 4   # ticks until it stops serving CACHED ones too (D1; M > N)
+K = 10  # steps; the longest scenario needs 10 (fetch, release, receive,
+        # proxy fetch, recall, then M + 1 ticks)
 BIG = 1000  # "never withdrawn"
 
 
@@ -84,7 +86,7 @@ class Model:
         if self.today:
             # deny-list: refuse only what the snapshot withdrew; stale is fine
             return And(x["C"] == 1, Not(And(x["have"], x["W"])))
-        fresh = BoolVal(True) if "no-staleness" in self.mut else And(x["have"], x["age"] <= N)
+        fresh = BoolVal(True) if "no-staleness" in self.mut else And(x["have"], x["age"] <= M)
         listed = Not(x["W"]) if "deny-list" in self.mut else x["L"]
         return And(x["C"] == 1, fresh, listed)
 
@@ -94,8 +96,9 @@ class Model:
         early_checks = BoolVal(True) if "early-skips-checks" in self.mut else checks
         approver = BoolVal(True) if "exception-no-approver" in self.mut else e["appr"]
         destroys = not self.today and "no-destroy" not in self.mut
-        permitted = (And(Not(And(x["have"], x["W"])), x["have"], x["age"] <= N) if self.today
-                     else self.served({**x, "C": 1}))
+        new_ok = (BoolVal(True) if self.mut & {"no-staleness", "fetch-ignores-staleness"}
+                  else And(x["have"], x["age"] <= N))
+        permitted = (And(Not(x["W"]), new_ok) if self.today else And(x["L"], new_ok))
         withdrawn_now = And(x["S"] == R, y["S"] != R)
         wage = If(withdrawn_now, 0, If(ev == A["TICK"], x["wage"] + 1, x["wage"]))
         everything = ["S", "C", "L", "W", "have", "age", "wage"]
@@ -129,14 +132,16 @@ class Model:
         for i in range(K):
             x, y, ev = v[i], v[i + 1], e[i]
             if inv == "INV-1":
-                s.append(And(self.served(y), y["S"] != R, y["wage"] > N))
+                s.append(And(self.served(y), y["S"] != R, y["wage"] > M))
             elif inv == "INV-2":
                 s.append(And(x["S"] == B, y["S"] == R,
                              Not(And(ev["ev"] == A["EXCEPTION"], ev["appr"], ev["integ"], ev["adv"]))))
             elif inv == "INV-3":
-                s.append(And(self.served(y), Not(And(y["have"], y["age"] <= N))))
+                s.append(And(self.served(y), Not(And(y["have"], y["age"] <= M))))
             elif inv == "INV-4":
                 s.append(And(x["S"] != R, y["S"] == R, Not(And(ev["integ"], ev["adv"]))))
+            elif inv == "INV-7":
+                s.append(And(ev["ev"] == A["PROXY_FETCH"], Not(And(x["have"], x["age"] <= N))))
             elif inv == "INV-6":
                 s.append(And(ev["ev"] == A["RECEIVE"], Not(y["L"]), y["C"] != 0))
         return Or(*s)
@@ -168,8 +173,9 @@ PROVED = {inv: unsat for inv in INVARIANTS if inv != "SANITY"} | {"SANITY": sat}
 EXPECT = {
     "target": PROVED,
     "today": PROVED | {"INV-1": sat, "INV-3": sat, "INV-6": sat},
+    "mutation fetch-ignores-staleness": PROVED | {"INV-7": sat},
     "mutation deny-list": PROVED | {"INV-1": sat},
-    "mutation no-staleness": PROVED | {"INV-1": sat, "INV-3": sat},
+    "mutation no-staleness": PROVED | {"INV-1": sat, "INV-3": sat, "INV-7": sat},
     "mutation no-destroy": PROVED | {"INV-6": sat},
     "mutation early-skips-checks": PROVED | {"INV-4": sat},
     "mutation exception-no-approver": PROVED | {"INV-2": sat},
