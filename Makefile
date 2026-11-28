@@ -6,7 +6,7 @@
 
 .DEFAULT_GOAL := help
 
-.PHONY: help build serve check test test-unit test-integration test-split test-slow lint fmt version stop clean deny vet mvl-check tools mcdc-obligations check-mcdc-fresh test-mcdc e2e-container coverage popular-names check-docs image up down trust untrust stack-smoke stack-test stack-reset sbom
+.PHONY: help build serve check test test-unit test-integration test-split test-slow lint fmt version stop clean deny vet mvl-check tools mcdc-obligations check-mcdc-fresh test-mcdc e2e-container coverage popular-names check-docs image up down trust untrust stack-smoke stack-test stack-proxy stack-reset sbom
 
 # mvl-rust tools are not on crates.io: installed from the commit Cargo.toml pins.
 MVL_RUST_REV := $(shell sed -n 's/.*mvl-rust", rev = "\([0-9a-f]*\)".*/\1/p' Cargo.toml)
@@ -169,6 +169,16 @@ untrust: ## Remove Caddy's CA and hosts entry
 # and acceptance on the data plane; it does not touch the keychain.
 stack-smoke: ## Check the running local stack
 	deploy/podman/smoke.sh
+# The proxy runs on the host (it listens on 127.0.0.1 only), with the stack's
+# client certificate, and keeps its own keys and cache under state/proxy so it
+# trusts this stack's server key, not one pinned from another server. Pass flags
+# with ARGS, e.g. ARGS='--port 7281'.
+stack-proxy: build ## Run the proxy against the stack
+	XDG_DATA_HOME=$(CURDIR)/deploy/podman/state/proxy/data XDG_CACHE_HOME=$(CURDIR)/deploy/podman/state/proxy/cache XDG_STATE_HOME=$(CURDIR)/deploy/podman/state/proxy/state \
+		./target/release/sluis proxy --server https://localhost:7272 \
+		--server-ca deploy/podman/state/config/sluis/client/server-ca.pem \
+		--client-cert deploy/podman/state/config/sluis/client/client.pem \
+		--client-key deploy/podman/state/config/sluis/client/client.key $(ARGS)
 # Launch and test in one go; leaves the stack running.
 stack-test: up stack-smoke ## Start stack, run smoke check
 sbom: ## SBOM of the server image (syft)

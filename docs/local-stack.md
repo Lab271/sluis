@@ -42,9 +42,13 @@ files `sluis proxy` needs are in `state/config/sluis/client` (see
 
 ```sh
 c=deploy/podman/state/config/sluis/client
-sluis proxy --server https://localhost:7272 --control https://localhost:7273 \
+sluis proxy --server https://localhost:7272 \
   --server-ca $c/server-ca.pem --client-cert $c/client.pem --client-key $c/client.key
 ```
+
+`make stack-proxy` runs that with its own keys and cache under `state/proxy`
+(so it pins this stack's server key, not one from another server);
+`ARGS='--port 7281'` for flags.
 
 `state/` is git-ignored. Its keys are readable by every local user, because the
 container's user isn't the file's owner on the host; it is a laptop-only CA.
