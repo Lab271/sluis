@@ -38,6 +38,9 @@ pub struct Options {
     pub client_key: Option<std::path::PathBuf>,
     /// Serve only the cache; contact no server at all.
     pub offline: bool,
+    /// Keep nothing: no store, no `served` table, no snapshot state on disk
+    /// (for a container build, #266).
+    pub no_cache: bool,
     /// How often the server's snapshot is polled (ADR-0013).
     pub snapshot_interval: Duration,
     /// How old the last snapshot may get before only cached artifacts are
@@ -83,6 +86,7 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
     let mut server_key: Option<String> = None;
     let mut config: Option<std::path::PathBuf> = None;
     let mut offline = false;
+    let mut no_cache = false;
     let mut awaiting: Option<&str> = None;
     for arg in args {
         match awaiting.take() {
@@ -126,12 +130,18 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
                     awaiting = Some(flag);
                 }
                 "--offline" => offline = true,
+                "--no-cache" => no_cache = true,
                 other => return Err(format!("unknown argument for proxy: {other}")),
             },
         }
     }
     if let Some(flag) = awaiting {
         return Err(format!("{flag} needs a value"));
+    }
+    if [no_cache, offline] == [true, true] {
+        return Err(
+            "--no-cache keeps no cache, so there is nothing to serve --offline".to_string(),
+        );
     }
     let server = match (server, offline) {
         (Some(server), _) => server,
@@ -154,6 +164,7 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
         client_cert,
         client_key,
         offline,
+        no_cache,
         snapshot_interval,
         snapshot_max_age,
         server_key,
@@ -181,10 +192,16 @@ pub fn command(args: &[String]) -> i32 {
 #[mvl::effect(Console)]
 fn start(options: &Options) -> Result<(), String> {
     let limits = Limits::standard();
-    let store_root =
-        dirs::store_dir().ok_or_else(|| "$HOME is not set; no place for the cache".to_string())?;
-    let store = Store::open(store_root.clone())
-        .map_err(|e| format!("cannot open the cache at {}: {e}", store_root.display()))?;
+    let store = if options.no_cache {
+        None
+    } else {
+        let root = dirs::store_dir()
+            .ok_or_else(|| "$HOME is not set; no place for the cache".to_string())?;
+        Some(
+            Store::open(root.clone())
+                .map_err(|e| format!("cannot open the cache at {}: {e}", root.display()))?,
+        )
+    };
     let token = open_token()?;
     let listener = listen("127.0.0.1", options.port)?;
     let port = local(&listener)?.port;
@@ -201,13 +218,20 @@ fn start(options: &Options) -> Result<(), String> {
             registry.name()
         );
     }
-    let served_log = open_log(
-        "served",
-        SyncPolicy::BATCHED,
-        &load_config(options.config.as_deref())?,
+    let served_log = if options.no_cache {
+        None
+    } else {
+        Some(open_log(
+            "served",
+            SyncPolicy::BATCHED,
+            &load_config(options.config.as_deref())?,
+        )?)
+    };
+    let follower = open_follower(
+        options.server_key.clone(),
+        options.snapshot_max_age,
+        options.no_cache,
     )?;
-    let served = ServedLog::new(std::sync::Arc::clone(&served_log), local_user());
-    let follower = open_follower(options.server_key.clone(), options.snapshot_max_age)?;
     // Read before anything is served: a proxy whose certificate is missing
     // or broken fails at startup, not at its first request.
     let tls = match (options.tls, options.offline) {
@@ -220,10 +244,15 @@ fn start(options: &Options) -> Result<(), String> {
     };
     let mut downstream =
         Downstream::in_front_of(options.server.clone(), public, limits.in_front().in_front())
-            .with_store(store)
             .with_guard(Guard::new(token.clone()))
-            .with_served_log(served)
             .with_follower(std::sync::Arc::clone(&follower));
+    if let Some(store) = store {
+        downstream = downstream.with_store(store);
+    }
+    if let Some(log) = &served_log {
+        downstream =
+            downstream.with_served_log(ServedLog::new(std::sync::Arc::clone(log), local_user()));
+    }
     if let Some(tls) = &tls {
         downstream = downstream.with_gate_tls(tls.clone());
     }
@@ -258,7 +287,7 @@ fn start(options: &Options) -> Result<(), String> {
             tls,
             token.clone(),
             options.snapshot_interval,
-            std::sync::Arc::clone(&served_log),
+            served_log,
             downstream.purger(),
         );
     }
