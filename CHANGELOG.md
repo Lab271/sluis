@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.31.0] - 2026-11-28
+
+### Changed
+- A proxy deletes the cached bytes of an artifact the server recalls or blocks, at start and after each snapshot. A later release lets it fetch them again (#260).
+- A block is permanent: `sluis server release` refuses to lift it. The exception path is `sluis server release PACKAGE_URL --exception-approved-by NAME --reason TEXT`, which records the approver in the `decisions` log (#260).
+
 ## [0.30.0] - 2026-11-28
 
 ### Added
