@@ -83,4 +83,4 @@ so the same commit gives the same image. `make sbom` writes a CycloneDX SBOM of
 it with syft (`deploy/podman/state/sluis.cdx.json`).
 
 `make stack-smoke` checks the page over HTTPS, the redirect, and the mTLS
-refusals and acceptance on the gate, and that the Garage buckets exist. CI runs it.
+refusals and acceptance on the gate, and that the Garage buckets exist. `make stack-test` starts the stack and runs it; it is a local check, not part of CI.

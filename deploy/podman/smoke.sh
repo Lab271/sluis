@@ -1,6 +1,6 @@
 #!/bin/sh
-# Smoke check for the local stack (#243), run by `make stack-smoke` and CI
-# against a running `make up`. Needs curl. Touches no keychain or hosts file.
+# Smoke check for the local stack (#243), run by `make stack-smoke` against a
+# running `make up`, or `make stack-test` for both. Needs curl. Touches no keychain or hosts file.
 set -eu
 cd "$(dirname "$0")"
 conf=state/config/sluis

@@ -6,7 +6,7 @@
 
 .DEFAULT_GOAL := help
 
-.PHONY: help build serve check test test-unit test-integration test-split test-slow lint fmt version stop clean deny vet mvl-check tools mcdc-obligations check-mcdc-fresh test-mcdc e2e-container coverage popular-names check-docs check-state-model image up down trust untrust stack-smoke stack-reset sbom
+.PHONY: help build serve check test test-unit test-integration test-split test-slow lint fmt version stop clean deny vet mvl-check tools mcdc-obligations check-mcdc-fresh test-mcdc e2e-container coverage popular-names check-docs image up down trust untrust stack-smoke stack-test stack-reset sbom
 
 # mvl-rust tools are not on crates.io: installed from the commit Cargo.toml pins.
 MVL_RUST_REV := $(shell sed -n 's/.*mvl-rust", rev = "\([0-9a-f]*\)".*/\1/p' Cargo.toml)
@@ -135,6 +135,8 @@ image: ## Build the server image
 S3 ?= 1
 up: image ## Start the local stack
 	deploy/podman/prepare.sh $(S3)
+	$(STACK) --profile s3 down
+# Down first: containers that share sluis's namespace can't be replaced in place.
 # sluis exits if it starts before Garage answers. Garage and Caddy share its
 # network namespace, so a failed sluis means taking all three down and up again.
 ifneq ($(S3),0)
@@ -167,6 +169,8 @@ untrust: ## Remove Caddy's CA and hosts entry
 # and acceptance on the data plane; it does not touch the keychain.
 stack-smoke: ## Check the running local stack
 	deploy/podman/smoke.sh
+# Launch and test in one go; leaves the stack running.
+stack-test: up stack-smoke ## Start stack, run smoke check
 sbom: ## SBOM of the server image (syft)
 	syft sluis:local -o cyclonedx-json=deploy/podman/state/sluis.cdx.json
 

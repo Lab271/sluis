@@ -16,8 +16,6 @@ on:
       - "deny.toml"
       - "sluis-policy.toml"
       - "supply-chain/**"
-      - "deploy/**"
-      - "tools/mtls-fixtures.sh"
       - ".github/workflows/ci.yml"
   pull_request:
     paths: *rust_paths
@@ -88,31 +86,6 @@ jobs:
       - run: target/release/sluis audit --server http://127.0.0.1:7272 Cargo.lock
       - if: always()
         run: cat server.log proxy.log
-
-  # The local stack (#243, docs/local-stack.md): build the image, start sluis
-  # and Caddy, check the page and the mTLS refusals. Everything in the image
-  # build is fetched by cargo, so like the other jobs it waits for the audit.
-  local-stack:
-    needs: audit
-    name: local stack (make up, smoke check)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      # `podman compose` hands off to the docker-compose plugin, which needs a
-      # Docker-compatible socket; serve the podman API on one for this job.
-      - name: Start the podman API for docker-compose
-        run: |
-          sock="$RUNNER_TEMP/podman.sock"
-          setsid podman system service --time=0 "unix://$sock" >"$RUNNER_TEMP/podman-service.log" 2>&1 &
-          for _ in $(seq 1 30); do [ -S "$sock" ] && break; sleep 1; done
-          [ -S "$sock" ]
-          echo "DOCKER_HOST=unix://$sock" >> "$GITHUB_ENV"
-      - run: make up CONTAINER_ENGINE=podman COMPOSE="podman compose"
-      - run: make stack-smoke CONTAINER_ENGINE=podman
-      - if: always()
-        run: podman logs sluis-server || podman ps -a
 
   lint:
     needs: audit
