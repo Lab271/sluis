@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.32.0] - 2026-11-28
+
+### Added
+- Local stack in podman: `make up` runs the server, Garage and Caddy with mTLS on the data plane; `make stack-test` checks it and `make stack-proxy` runs the proxy against it; `make up S3=0` keeps the artifacts on the filesystem (#243).
+
 ## [0.31.0] - 2026-11-28
 
 ### Changed
