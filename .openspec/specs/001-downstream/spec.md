@@ -168,7 +168,7 @@ The downstream SHALL NOT contact any public registry. It SHALL fetch artifacts, 
 
 ### Requirement 7: Snapshot pull and staleness [MUST]
 
-The downstream SHALL poll the layer above for policy, release-state and fact snapshots every 30 to 60 seconds with conditional GET, SHALL reject snapshots with an invalid signature or a lower sequence number, and SHALL stop serving uncached artifacts when its snapshot is older than 10 minutes (ADR-0002; the format is ADR-0013).
+The downstream SHALL poll the layer above for policy, release-state and fact snapshots every 30 to 60 seconds with conditional GET, SHALL reject snapshots with an invalid signature or a lower sequence number, and SHALL stop serving uncached artifacts when its snapshot is older than 10 minutes, and cached artifacts too when it is older than a longer limit (ADR-0002; the format and the limits are ADR-0013 and its 2026-11-28 amendment; the states and invariants are `.openspec/state-model.md`).
 
 **Implementation:** `crates/sluis-core/src/snapshot.rs`
 
@@ -195,6 +195,22 @@ The downstream SHALL poll the layer above for policy, release-state and fact sna
 - THEN the downstream refuses it with a staleness error, while cached artifacts are still served
 
 **Tests:** `tests/integration/snapshot.rs::stale_fails_closed`
+
+#### Scenario: the cache is not served for ever without the server
+
+- GIVEN an artifact in the cache, and the last answer from the server is older than the cache limit *M* (injected clock; *M* > 10 minutes)
+- WHEN a client requests it
+- THEN the downstream refuses it with the reason, and serves it again once the server answers `released`
+
+**Tests:** planned with #260 (state model rows 11 and 12)
+
+#### Scenario: a cached artifact the server doesn't know is deleted
+
+- GIVEN an artifact in the cache that the server answers `unknown` for (planted in a restored CI cache, or the server was restored from an older backup)
+- WHEN the downstream checks it against the server
+- THEN it deletes the bytes and their aliases, logs an anomaly, and a later request fetches it through the server like a first fetch
+
+**Tests:** planned with #260 (state model row 7)
 
 ### Requirement 8: Served log [SHOULD]
 
