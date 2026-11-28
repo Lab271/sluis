@@ -925,10 +925,14 @@ pub fn spawn_snapshot_follower(
     token: String,
     interval: std::time::Duration,
     served: std::sync::Arc<sluis_core::logs::Log>,
+    purger: Option<sluis_core::downstream::Purger>,
 ) {
     std::thread::spawn(move || {
         let mut complaint: Option<String> = None;
         let mut reported: std::collections::HashSet<String> = std::collections::HashSet::new();
+        // What the snapshot held from before this start withdraws is
+        // deleted too, not only what a new one does.
+        purge(purger.as_ref());
         loop {
             match follow_once(&follower, &gate, tls.as_ref(), &token) {
                 Ok(Some(snapshot)) => {
@@ -941,6 +945,7 @@ pub fn spawn_snapshot_follower(
                             ("withdrawn", snapshot.withdrawn.len().to_string()),
                         ],
                     );
+                    purge(purger.as_ref());
                     for line in retro_check(&served, &snapshot) {
                         if reported.insert(line.clone()) {
                             oplog::emit(
@@ -969,6 +974,19 @@ pub fn spawn_snapshot_follower(
             std::thread::sleep(interval);
         }
     });
+}
+
+/// Delete what the snapshot in force withdraws from the store (#260), and
+/// say what went.
+#[mvl::partial]
+#[mvl::effect(Console, Fs)]
+fn purge(purger: Option<&sluis_core::downstream::Purger>) {
+    for purl in purger
+        .map(sluis_core::downstream::Purger::run)
+        .unwrap_or_default()
+    {
+        oplog::emit(Level::Info, Layer::Three, "purged", &[("purl", purl)]);
+    }
 }
 
 /// One poll: the new snapshot if there is one, `None` if the one held is

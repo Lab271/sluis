@@ -182,6 +182,8 @@ fn start(options: &Options) -> Result<(), String> {
         );
     }
 
+    // The gate to poll for snapshots, once the downstream exists to purge.
+    let mut snapshots: Option<LayerAddr> = None;
     let mut downstream = if options.offline {
         // Offline, layers 2 and 1 aren't started at all: layer 3 never
         // contacts them, so nothing listens that could reach a registry.
@@ -255,20 +257,24 @@ fn start(options: &Options) -> Result<(), String> {
             config.clone(),
         );
         spawn_reverify(book, config);
-        spawn_snapshot_follower(
-            std::sync::Arc::clone(&follower),
-            layer2_addr.clone(),
-            None,
-            token.clone(),
-            options.snapshot_interval,
-            std::sync::Arc::clone(&served_log),
-        );
+        snapshots = Some(layer2_addr.clone());
         Downstream::in_front_of(layer2_addr, layer3_addr, gate_limits.in_front())
     }
     .with_store(store)
     .with_guard(guard)
     .with_served_log(served)
-    .with_follower(follower);
+    .with_follower(std::sync::Arc::clone(&follower));
+    if let Some(gate) = snapshots {
+        spawn_snapshot_follower(
+            follower,
+            gate,
+            None,
+            token.clone(),
+            options.snapshot_interval,
+            std::sync::Arc::clone(&served_log),
+            downstream.purger(),
+        );
+    }
     if options.offline {
         let path = references_path()?;
         let references =

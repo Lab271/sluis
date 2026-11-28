@@ -78,6 +78,9 @@ pub enum ChangeError {
     Unknown,
     /// A release by hand of an artifact whose bytes were never kept.
     NoBytes,
+    /// The artifact is blocked, and a block is permanent: it leaves that
+    /// state only through [`Book::release_exception`].
+    Permanent,
     /// The change couldn't be written.
     Io(io::Error),
 }
@@ -761,7 +764,43 @@ impl Book {
     #[mvl::partial]
     #[mvl::effect(Fs)]
     pub fn set_state(&self, id: &Id, state: State, reason: &str) -> Result<Record, ChangeError> {
+        self.change_state(id, state, reason, false)
+    }
+
+    /// Lift a block, the one way out of it (#260): only with an approver,
+    /// who is recorded in the reason and so in the `decisions` log. It
+    /// releases the kept bytes, nothing more: the gate still checks their
+    /// hash when they are served, and a rescan still recalls them for an
+    /// advisory.
+    #[mvl::partial]
+    #[mvl::effect(Fs)]
+    pub fn release_exception(
+        &self,
+        id: &Id,
+        approver: &str,
+        reason: &str,
+    ) -> Result<Record, ChangeError> {
+        let reason = format!("exception approved by {approver}: {reason}");
+        self.change_state(id, State::Released, &reason, true)
+    }
+
+    #[mvl::partial]
+    #[mvl::effect(Fs)]
+    fn change_state(
+        &self,
+        id: &Id,
+        state: State,
+        reason: &str,
+        exception: bool,
+    ) -> Result<Record, ChangeError> {
         let record = self.record(id).ok_or(ChangeError::Unknown)?;
+        if record.permanent() {
+            if state != State::Blocked {
+                if !exception {
+                    return Err(ChangeError::Permanent);
+                }
+            }
+        }
         if let (State::Released, None) = (state, &record.sluis_sha256) {
             // No bytes were kept: it is released by being fetched again and
             // verified, not by a word.

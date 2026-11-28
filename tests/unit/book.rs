@@ -488,3 +488,65 @@ fn an_untrusted_sidecar_is_kept_and_keeps_its_artifact_held() {
     ));
     assert!(path.exists() && copy.exists(), "no evidence is deleted");
 }
+
+#[test]
+fn a_block_is_permanent_except_through_the_exception_path() {
+    let f = Fixture::new("book-block-permanent");
+    let (book, _) = f.open();
+    ok(book.write(&id("1.0.0"), draft("1.0.0", State::Released, Some(b"x"))));
+    ok(book.set_state(&id("1.0.0"), State::Blocked, "blocked by an administrator"));
+    // No state change leaves a block, not even a release by hand.
+    for state in [State::Released, State::Recalled, State::Quarantined] {
+        assert!(matches!(
+            book.set_state(&id("1.0.0"), state, "x"),
+            Err(ChangeError::Permanent)
+        ));
+    }
+    assert_eq!(
+        book.record(&id("1.0.0")).map(|r| r.state),
+        Some(State::Blocked)
+    );
+    // Blocking again is no change of state.
+    ok(book.set_state(&id("1.0.0"), State::Blocked, "still blocked"));
+    // The exception path lifts it, and says who approved it.
+    let released = ok(book.release_exception(&id("1.0.0"), "ilja", "vendor fix verified"));
+    assert_eq!(released.state, State::Released);
+    assert_eq!(
+        released.reason,
+        "exception approved by ilja: vendor fix verified"
+    );
+    let lines = f.decisions();
+    let last = lines
+        .last()
+        .and_then(|l| l.get("reason"))
+        .and_then(Value::as_str);
+    assert_eq!(
+        last,
+        Some("exception approved by ilja: vendor fix verified")
+    );
+}
+
+#[test]
+fn a_block_the_baseline_made_is_not_permanent() {
+    let f = Fixture::new("book-block-policy");
+    let (book, _) = f.open();
+    ok(book.write(&id("1.0.0"), draft("1.0.0", State::Released, Some(b"x"))));
+    ok(book.set_state(
+        &id("1.0.0"),
+        State::Blocked,
+        "policy: the delay has not passed",
+    ));
+    ok(book.set_state(&id("1.0.0"), State::Released, "the policy changed"));
+}
+
+#[test]
+fn an_exception_needs_the_bytes_too() {
+    let f = Fixture::new("book-exception-nobytes");
+    let (book, _) = f.open();
+    ok(book.write(&id("2.0.0"), draft("2.0.0", State::Quarantined, None)));
+    ok(book.set_state(&id("2.0.0"), State::Blocked, "blocked by an administrator"));
+    assert!(matches!(
+        book.release_exception(&id("2.0.0"), "ilja", "x"),
+        Err(ChangeError::NoBytes)
+    ));
+}

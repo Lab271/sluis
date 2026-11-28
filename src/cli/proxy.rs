@@ -259,6 +259,7 @@ fn start(options: &Options) -> Result<(), String> {
             token.clone(),
             options.snapshot_interval,
             std::sync::Arc::clone(&served_log),
+            downstream.purger(),
         );
     }
     let mode = if options.offline { " (offline)" } else { "" };

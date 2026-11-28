@@ -82,6 +82,41 @@ pub struct Downstream {
     observed: Arc<Mutex<HashMap<String, String>>>,
 }
 
+/// Deletes what the snapshot in force withdraws (recalled or blocked) from
+/// the proxy's store, so the bytes are gone from disk and local antivirus
+/// has nothing to scan. A later snapshot that releases a recalled artifact
+/// lets the proxy fetch it again through the gate, verified as ever.
+#[derive(Debug, Clone)]
+pub struct Purger {
+    store: Store,
+    references: References,
+    follower: std::sync::Arc<crate::snapshot::Follower>,
+}
+
+impl Purger {
+    /// Delete every cached artifact the snapshot withdraws; the package URLs
+    /// of those that were on disk. Only artifacts whose hash current
+    /// metadata gave this proxy are found, which is every one it served.
+    #[mvl::partial]
+    #[mvl::effect(Fs)]
+    pub fn run(&self) -> Vec<String> {
+        let mut purged = Vec::new();
+        for (key, native) in self.references.entries() {
+            let Some(id) = artifact_id(&key) else {
+                continue;
+            };
+            let purl = crate::record::artifact_url(id.0, &id.1, &id.2, id.3.as_deref());
+            if self.follower.withdrawn(&purl).is_none() {
+                continue;
+            }
+            if let Ok(true) = self.store.remove(&native) {
+                purged.push(purl);
+            }
+        }
+        purged
+    }
+}
+
 /// The most paths [`Downstream`] remembers the ETag of.
 const MAX_OBSERVED: usize = 4096;
 
@@ -164,6 +199,17 @@ impl Downstream {
             offline: true,
             ..self
         }
+    }
+
+    /// What deletes the cached bytes of what the server's snapshots
+    /// withdraw: `None` without a store or a follower.
+    #[mvl::total]
+    pub fn purger(&self) -> Option<Purger> {
+        Some(Purger {
+            store: self.store.clone()?,
+            references: self.references.clone(),
+            follower: std::sync::Arc::clone(self.follower.as_ref()?),
+        })
     }
 
     /// The same downstream, caching artifacts in `store`.
