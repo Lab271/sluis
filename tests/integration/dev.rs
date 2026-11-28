@@ -372,7 +372,8 @@ impl Spawned {
 pub(crate) fn announced_port(line: &str, label: &str) -> Option<u16> {
     line.trim_start()
         .strip_prefix(label)?
-        .split_once("127.0.0.1:")?
+        .split_once("127.0.0.1:")
+        .or_else(|| line.split_once("0.0.0.0:"))?
         .1
         .split(|c: char| !c.is_ascii_digit())
         .next()?

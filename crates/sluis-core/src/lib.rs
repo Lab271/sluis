@@ -40,6 +40,7 @@ pub mod time;
 pub mod toml;
 pub mod typosquat;
 pub mod verified;
+pub mod x509;
 pub mod zip;
 
 #[cfg(feature = "gate")]

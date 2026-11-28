@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- `sluis server init-tls DIR --name HOST…` writes a CA, a server certificate (365 days), its key and an empty CRL into `DIR`, ready to mount into a container, and the CA key apart from them, to keep offline. It prints the four `server.toml` keys, and refuses to overwrite any existing file (#267).
+
 ## [0.35.0] - 2026-11-29
 
 ### Added

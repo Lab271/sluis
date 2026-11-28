@@ -19,6 +19,7 @@ mod gates;
 mod go;
 mod guard;
 mod harness;
+mod init_tls;
 mod internal_upstream;
 mod killswitch;
 mod listeners;

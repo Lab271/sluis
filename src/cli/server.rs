@@ -149,6 +149,9 @@ pub fn command(args: &[String]) -> i32 {
     if args.first().map(String::as_str) == Some("check") {
         return check(args.get(1..).unwrap_or(&[]));
     }
+    if args.first().map(String::as_str) == Some("init-tls") {
+        return init_tls(args.get(1..).unwrap_or(&[]));
+    }
     let mut stderr = std::io::stderr();
     let options = match parse_options(args) {
         Ok(o) => o,
@@ -165,6 +168,170 @@ pub fn command(args: &[String]) -> i32 {
         Ok(()) => 0,
         Err(e) => fail(&mut stderr, "sluis server", &e, 1),
     }
+}
+
+/// What `sluis server init-tls` was asked for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InitTls {
+    /// Where the four files a server mounts go.
+    pub dir: std::path::PathBuf,
+    /// The names the server certificate covers: DNS names and IP addresses.
+    pub names: Vec<String>,
+    /// Where the CA key goes; `None` is `ca-private/ca.key` next to `dir`.
+    pub ca_key: Option<std::path::PathBuf>,
+}
+
+/// Parse `init-tls DIR --name HOST [--name HOST…] [--ca-key FILE]`.
+#[mvl::total]
+pub fn parse_init_tls(args: &[String]) -> Result<InitTls, String> {
+    let mut dir = None;
+    let mut names = Vec::new();
+    let mut ca_key = None;
+    let mut awaiting: Option<&str> = None;
+    for arg in args {
+        match awaiting.take() {
+            Some("--name") => names.push(arg.clone()),
+            Some(_) => ca_key = Some(std::path::PathBuf::from(arg)),
+            None => match arg.as_str() {
+                flag @ ("--name" | "--ca-key") => awaiting = Some(flag),
+                other if other.starts_with("--") => {
+                    return Err(format!("unknown argument for init-tls: {other}"));
+                }
+                other if dir.is_none() => dir = Some(std::path::PathBuf::from(other)),
+                other => return Err(format!("init-tls takes one directory, got also {other}")),
+            },
+        }
+    }
+    if let Some(flag) = awaiting {
+        return Err(format!("{flag} needs a value"));
+    }
+    let dir = dir.ok_or("a directory is required")?;
+    if names.is_empty() {
+        return Err("at least one --name HOST is required".to_string());
+    }
+    Ok(InitTls { dir, names, ca_key })
+}
+
+/// Where the CA key goes when `--ca-key` isn't given: `ca-private/ca.key`
+/// next to `dir`, so mounting `dir` into a container never mounts the key.
+#[mvl::partial]
+#[mvl::effect(Fs)]
+fn default_ca_key(dir: &std::path::Path) -> Result<std::path::PathBuf, String> {
+    let absolute = std::path::absolute(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let parent = absolute
+        .parent()
+        .ok_or_else(|| format!("{} has no parent; give --ca-key FILE", dir.display()))?;
+    Ok(parent.join("ca-private").join("ca.key"))
+}
+
+/// `sluis server init-tls DIR --name HOST [--name HOST…] [--ca-key FILE]`:
+/// everything a server needs to listen beyond loopback (#267). Writes a new
+/// CA's certificate, a server certificate for the names, its key and an
+/// empty CRL into `DIR`, and the CA's key somewhere else, to keep offline.
+/// Refuses to overwrite any of them. Prints the four `server.toml` keys.
+#[mvl::partial]
+#[mvl::effect(Console, Fs, Clock)]
+fn init_tls(args: &[String]) -> i32 {
+    let mut stderr = std::io::stderr();
+    let request = match parse_init_tls(args) {
+        Ok(request) => request,
+        Err(e) => {
+            let usage =
+                "usage: sluis server init-tls DIR --name HOST [--name HOST…] [--ca-key FILE]";
+            return fail(
+                &mut stderr,
+                "sluis server init-tls",
+                &format!("{e}\n{usage}"),
+                2,
+            );
+        }
+    };
+    match write_tls(&request, sluis_core::clock::now_unix()) {
+        Ok(lines) => {
+            for line in lines {
+                println!("{line}");
+            }
+            0
+        }
+        Err(e) => fail(&mut stderr, "sluis server init-tls", &e, 1),
+    }
+}
+
+/// Make the CA, the server certificate and the CRL, write them, and say what
+/// was done and which lines go in `server.toml`.
+#[mvl::partial]
+#[mvl::effect(Fs)]
+fn write_tls(request: &InitTls, now: i64) -> Result<Vec<String>, String> {
+    use sluis_core::fsutil::{create_private_dir, write_atomic};
+    use sluis_core::x509::{Ca, SERVER_DAYS};
+    let ca_key = match &request.ca_key {
+        Some(path) => path.clone(),
+        None => default_ca_key(&request.dir)?,
+    };
+    let files = [
+        ("ca.pem", request.dir.join("ca.pem")),
+        ("server.pem", request.dir.join("server.pem")),
+        ("server.key", request.dir.join("server.key")),
+        ("ca.crl", request.dir.join("ca.crl")),
+    ];
+    // Nothing is touched if any of the five exists: a second run must never
+    // replace a key a server is running with, or a CA key kept for later.
+    for path in files.iter().map(|(_, path)| path).chain([&ca_key]) {
+        if path.exists() {
+            return Err(format!("{} exists; not overwriting it", path.display()));
+        }
+    }
+    if let Some(name) = request
+        .names
+        .iter()
+        .find(|name| name.trim() != name.as_str())
+    {
+        return Err(format!("{name:?} has spaces around it"));
+    }
+    let ca = Ca::generate("sluis CA", now)?;
+    let server = ca.issue_server(&request.names, now)?;
+    let crl = ca.empty_crl_pem(now)?;
+    let io = |path: &std::path::Path, e: std::io::Error| format!("{}: {e}", path.display());
+    let ca_dir = ca_key
+        .parent()
+        .ok_or_else(|| format!("{} has no directory", ca_key.display()))?;
+    create_private_dir(ca_dir).map_err(|e| io(ca_dir, e))?;
+    write_atomic(&ca_key, ca.key_pem().as_bytes()).map_err(|e| io(&ca_key, e))?;
+    create_private_dir(&request.dir).map_err(|e| io(&request.dir, e))?;
+    for (name, path) in &files {
+        let content = match *name {
+            "ca.pem" => ca.certificate_pem(),
+            "server.pem" => server.certificate_pem.clone(),
+            "server.key" => server.key_pem.clone(),
+            _ => crl.clone(),
+        };
+        write_atomic(path, content.as_bytes()).map_err(|e| io(path, e))?;
+    }
+    let dir = request.dir.display();
+    Ok(vec![
+        format!("wrote {dir}/ca.pem, server.pem, server.key and ca.crl"),
+        format!(
+            "server certificate for {}: valid {SERVER_DAYS} days, until {}",
+            request.names.join(", "),
+            sluis_core::time::format_rfc3339(
+                now.saturating_add(SERVER_DAYS.saturating_mul(86_400))
+            )
+        ),
+        format!(
+            "CA key: {}\n  Keep it OFFLINE: move it off this machine, to a vault or an offline disk. It signs every\n  certificate and CRL; never mount it into the server or its container.",
+            ca_key.display()
+        ),
+        String::new(),
+        "server.toml (a relative path is taken from the directory server.toml is in):".to_string(),
+        format!("  tls-cert = \"{dir}/server.pem\""),
+        format!("  tls-key = \"{dir}/server.key\""),
+        format!("  client-ca = \"{dir}/ca.pem\""),
+        format!("  client-crl = \"{dir}/ca.crl\""),
+        String::new(),
+        "Proxies get ca.pem as their --server-ca. Client certificates are issued apart from this"
+            .to_string(),
+        "command (docs/mtls.md); this one issues none.".to_string(),
+    ])
 }
 
 /// `sluis server check [--policy FILE] [--config FILE]`: read the policy and

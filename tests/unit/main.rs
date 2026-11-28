@@ -56,4 +56,5 @@ mod tmp;
 mod typosquat;
 mod upstream;
 mod version;
+mod x509;
 mod zip;
