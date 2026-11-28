@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Changed
-- `sluis sbom check` reads the SBOM itself and asks the gate per component with `GET /-/sluis/review?purls=…` (in batches of 50), on the data plane. It takes `--server URL` (default `http://127.0.0.1:7272`, or `https://` with the mTLS files like `sluis audit --server`) in place of `--control`. The report and exit codes are the same (#268).
+- `sluis sbom check` reads the SBOM itself and asks the gate per component with `GET /-/sluis/review?purls=…` (in batches of 25), on the data plane. It needs `--server https://HOST:PORT` (mTLS, with `--server-ca`, `--client-cert` and `--client-key` or the default files, like `sluis audit --server`) in place of `--control`; there is no default server and no plain `http://`. The gate answers at most 4 reviews at once (`503` beyond), 25 package URLs per request, and reads the `downloads` table at most every 10 seconds. The report and exit codes are the same (#268).
 
 ### Removed
 - `POST /control/v1/sbom`. The control plane has one call left, the policy reload, which runs on the server itself (#268).

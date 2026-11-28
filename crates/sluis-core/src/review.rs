@@ -433,7 +433,7 @@ pub fn failed(answer: &Value) -> bool {
 pub const REVIEW_PATH: &str = "/-/sluis/review";
 
 /// The most package URLs one review request may ask about.
-pub const MAX_PURLS: usize = 100;
+pub const MAX_PURLS: usize = 25;
 
 /// `text` percent-encoded, so a package URL travels in a query value.
 #[mvl::total]
