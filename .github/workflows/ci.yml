@@ -112,7 +112,7 @@ jobs:
       - run: make up CONTAINER_ENGINE=podman COMPOSE="podman compose"
       - run: make stack-smoke CONTAINER_ENGINE=podman
       - if: always()
-        run: podman logs podman-sluis-1 || podman ps -a
+        run: podman logs sluis-server || podman ps -a
 
   lint:
     needs: audit
