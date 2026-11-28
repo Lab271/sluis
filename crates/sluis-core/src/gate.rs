@@ -51,13 +51,13 @@ use std::time::SystemTime;
 pub const INCIDENT_HEADER: &str = "Sluis-Incident";
 
 /// Who was served each artifact, by package URL.
-type ServedUsers = HashMap<String, std::collections::HashSet<String>>;
+pub type ServedUsers = HashMap<String, std::collections::HashSet<String>>;
 
 /// When the `downloads` table was last read, and what it said.
-type ServedRead = Option<(i64, Arc<ServedUsers>)>;
+pub type ServedRead = Option<(i64, Arc<ServedUsers>)>;
 
 /// How long a read of the `downloads` table serves reviews.
-const SERVED_TTL_SECS: i64 = 10;
+pub const SERVED_TTL_SECS: i64 = 10;
 
 /// The most reviews answered at once: more get a `503`. A review looks up
 /// many packages, so it costs more than a fetch (#268).
@@ -76,8 +76,9 @@ impl Drop for ReviewPlace {
 /// The users per package: the cached one while it is younger than
 /// [`SERVED_TTL_SECS`], else `load`'s. A poisoned lock still holds a whole
 /// entry, so it is read, not a panic.
+#[mvl::partial]
 #[mvl::effect(Fs)]
-fn cached_users(
+pub fn cached_users(
     served: &std::sync::Mutex<ServedRead>,
     now: i64,
     load: impl FnOnce() -> Arc<ServedUsers>,
@@ -1795,59 +1796,5 @@ fn text_response(body: Vec<u8>) -> Response {
             ("Cache-Control".to_string(), "no-cache".to_string()),
         ],
         body,
-    }
-}
-
-#[cfg(test)]
-#[allow(non_snake_case)]
-mod mcdc {
-    use super::*;
-    use std::cell::Cell;
-
-    fn one_user() -> Arc<ServedUsers> {
-        let mut users = HashMap::new();
-        users.insert(
-            "pkg:npm/ms@2.1.3".to_string(),
-            std::collections::HashSet::from(["client".to_string()]),
-        );
-        Arc::new(users)
-    }
-
-    // == gate_cached_users: a cache entry that is present and younger than the TTL ==
-
-    #[test]
-    fn mcdc__gate_cached_users_c81ef268__v1_a_fresh_entry_is_kept() {
-        let cached = one_user();
-        let held = std::sync::Mutex::new(Some((100, Arc::clone(&cached))));
-        let loads = Cell::new(0);
-        let kept = cached_users(&held, 100 + SERVED_TTL_SECS - 1, || {
-            loads.set(loads.get() + 1);
-            Arc::new(ServedUsers::new())
-        });
-        assert_eq!(loads.get(), 0);
-        assert!(Arc::ptr_eq(&kept, &cached));
-    }
-
-    #[test]
-    fn mcdc__gate_cached_users_c81ef268__v2_a_stale_entry_is_reloaded() {
-        let held = std::sync::Mutex::new(Some((100, one_user())));
-        let loads = Cell::new(0);
-        let fresh = cached_users(&held, 100 + SERVED_TTL_SECS, || {
-            loads.set(loads.get() + 1);
-            Arc::new(ServedUsers::new())
-        });
-        assert_eq!(loads.get(), 1);
-        assert!(fresh.is_empty());
-    }
-
-    #[test]
-    fn mcdc__gate_cached_users_c81ef268__v3_no_entry_is_loaded() {
-        let held = std::sync::Mutex::new(None);
-        let loads = Cell::new(0);
-        let first = cached_users(&held, 100, || {
-            loads.set(loads.get() + 1);
-            one_user()
-        });
-        assert_eq!((loads.get(), first.len()), (1, 1));
     }
 }

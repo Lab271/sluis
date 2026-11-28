@@ -5,6 +5,7 @@
 //! have no tagged tests here.
 
 use sluis_core::downstream::Downstream;
+use sluis_core::gate::{SERVED_TTL_SECS, ServedUsers, cached_users};
 use sluis_core::hash::{HashError, Sha256, Sha512};
 use sluis_core::http::Limits;
 use sluis_core::http::chunked::decode_chunked;
@@ -14,8 +15,11 @@ use sluis_core::json::{self, JsonError, Value};
 use sluis_core::protocol::LayerAddr;
 use sluis_core::setup::{Edit, revert_ini_key, set_ini_key};
 use sluis_core::upstream::Origin;
+use std::cell::Cell;
+use std::collections::{HashMap, HashSet};
 use std::io::{BufReader, Cursor};
 use std::net::TcpListener;
+use std::sync::{Arc, Mutex};
 
 fn ok<T, E: std::fmt::Debug>(r: Result<T, E>) -> T {
     match r {
@@ -658,4 +662,63 @@ fn mcdc__review_encode_b8135214__v2_an_unreserved_mark_is_kept() {
 )]
 fn mcdc__review_encode_b8135214__v3_anything_else_is_percent_encoded() {
     assert_eq!(sluis_core::review::encode(" :"), "%20%3A");
+}
+
+// == gate_cached_users_c81ef268: a cache entry that is present and younger than the TTL ==
+
+fn one_user() -> Arc<ServedUsers> {
+    let mut users = HashMap::new();
+    users.insert(
+        "pkg:npm/ms@2.1.3".to_string(),
+        HashSet::from(["client".to_string()]),
+    );
+    Arc::new(users)
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__gate_cached_users_c81ef268__v1_a_fresh_entry_is_kept() {
+    let cached = one_user();
+    let held = Mutex::new(Some((100, Arc::clone(&cached))));
+    let loads = Cell::new(0);
+    let kept = cached_users(&held, 100 + SERVED_TTL_SECS - 1, || {
+        loads.set(loads.get() + 1);
+        Arc::new(ServedUsers::new())
+    });
+    assert_eq!(loads.get(), 0);
+    assert!(Arc::ptr_eq(&kept, &cached));
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__gate_cached_users_c81ef268__v2_a_stale_entry_is_reloaded() {
+    let held = Mutex::new(Some((100, one_user())));
+    let loads = Cell::new(0);
+    let fresh = cached_users(&held, 100 + SERVED_TTL_SECS, || {
+        loads.set(loads.get() + 1);
+        Arc::new(ServedUsers::new())
+    });
+    assert_eq!(loads.get(), 1);
+    assert!(fresh.is_empty());
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__gate_cached_users_c81ef268__v3_no_entry_is_loaded() {
+    let held = Mutex::new(None);
+    let loads = Cell::new(0);
+    let first = cached_users(&held, 100, || {
+        loads.set(loads.get() + 1);
+        one_user()
+    });
+    assert_eq!((loads.get(), first.len()), (1, 1));
 }
