@@ -158,7 +158,7 @@ fn start(options: &Options) -> Result<(), String> {
 
     let token = open_token()?;
     let guard = Guard::new(token.clone());
-    let follower = open_follower(None, options.snapshot_max_age)?;
+    let follower = open_follower(None, options.snapshot_max_age, false)?;
     let layer3 = listen("127.0.0.1", options.port)?;
     // The port layer 3 really got: `--port 0` asks the system for a free one,
     // and everything below (config.json, the log) must name the real port.
@@ -271,7 +271,7 @@ fn start(options: &Options) -> Result<(), String> {
             None,
             token.clone(),
             options.snapshot_interval,
-            std::sync::Arc::clone(&served_log),
+            Some(std::sync::Arc::clone(&served_log)),
             downstream.purger(),
         );
     }

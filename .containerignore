@@ -1,0 +1,6 @@
+# Build context for deploy/podman/Containerfile: the source, not the builds.
+target
+.git
+.sandbox
+deploy/podman/state
+tests/spike

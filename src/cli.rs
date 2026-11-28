@@ -28,7 +28,8 @@ commands:
   proxy      run layer 3 in front of a server (--server https://HOST:7272 over
              mTLS with --server-ca, --client-cert, --client-key FILE, or
              http://127.0.0.1:7272; --port 7271, --server-key HEX
-             to pin the server's key, --offline to serve only the cache)
+             to pin the server's key, --offline to serve only the cache, --no-cache
+             to keep nothing on disk)
   prefetch   cache a project's locked artifacts through sluis dev, for offline builds
              (--port 7271, DIR)
   admin      change the server's policy: exclude|unexclude REGISTRY NAME

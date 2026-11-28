@@ -31,3 +31,6 @@ tests/spike/004_proxy_python/demo/uv.lock
 tests/spike/004_proxy_python/demo/requirements.txt
 tests/spike/004_proxy_python/demo/.venv/
 AGENTS.md
+
+# the local stack's CA, certificates and configuration (deploy/podman)
+deploy/podman/state/

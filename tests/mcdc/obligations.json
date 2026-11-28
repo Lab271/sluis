@@ -10920,10 +10920,10 @@
     "wildcard_risk": false
   },
   {
-    "id": "snapshot_pin_e45c3d35",
+    "id": "snapshot_pin_b84b812c",
     "file": "crates/sluis-core/src/snapshot.rs",
-    "line": 371,
-    "decision": "match &state.key {\n            Some(pinned) if pinned == key => Ok(()),\n            Some(pinned) => Err(format!(\n                \"the server's key is {key}, not the pinned {pinned}; if the server's key really changed, remove {}\",\n                self.dir.join(\"server.pub\").display()\n            )),\n            None => {\n                crate::fsutil::create_private_dir(&self.dir).map_err(|e| e.to_string())?;\n                crate::fsutil::write_atomic(&self.dir.join(\"server.pub\"), key.as_bytes())\n                    .map_err(|e| e.to_string())?;\n                state.key = Some(key.to_string());\n                Ok(())\n            }\n        }",
+    "line": 388,
+    "decision": "match &state.key {\n            Some(pinned) if pinned == key => Ok(()),\n            Some(pinned) => Err(match &self.dir {\n                Some(dir) => format!(\n                    \"the server's key is {key}, not the pinned {pinned}; if the server's key really changed, remove {}\",\n                    dir.join(\"server.pub\").display()\n                ),\n                None => format!(\"the server's key is {key}, not the pinned {pinned}\"),\n            }),\n            None => {\n                if let Some(dir) = &self.dir {\n                    crate::fsutil::create_private_dir(dir).map_err(|e| e.to_string())?;\n                    crate::fsutil::write_atomic(&dir.join(\"server.pub\"), key.as_bytes())\n                        .map_err(|e| e.to_string())?;\n                }\n                state.key = Some(key.to_string());\n                Ok(())\n            }\n        }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
@@ -10932,7 +10932,7 @@
   {
     "id": "snapshot_pin_9cfe2d58",
     "file": "crates/sluis-core/src/snapshot.rs",
-    "line": 372,
+    "line": 389,
     "decision": "pinned == key",
     "conditions": 1,
     "vectors_required": 2,
@@ -10940,10 +10940,30 @@
     "wildcard_risk": false
   },
   {
-    "id": "snapshot_accept_fda36bd9",
+    "id": "snapshot_pin_b890793c",
     "file": "crates/sluis-core/src/snapshot.rs",
-    "line": 399,
-    "decision": "match held {\n            Some(held) if snapshot.sequence < held => Err(SnapshotError::Rollback {\n                held,\n                offered: snapshot.sequence,\n            }),\n            Some(held) if snapshot.sequence == held => {\n                state.confirmed = (self.clock)();\n                Ok(Accepted::Same)\n            }\n            _ => {\n                // Kept for offline use and the next start; a failure to keep\n                // it costs only that.\n                if crate::fsutil::create_private_dir(&self.dir).is_ok() {\n                    match crate::fsutil::write_atomic(\n                        &self.dir.join(\"snapshot.json\"),\n                        text.as_bytes(),\n                    ) {\n                        Ok(()) | Err(_) => {}\n                    }\n                }\n                state.confirmed = (self.clock)();\n                state.current = Some(snapshot.clone());\n                Ok(Accepted::Newer(snapshot))\n            }\n        }",
+    "line": 390,
+    "decision": "match &self.dir {\n                Some(dir) => format!(\n                    \"the server's key is {key}, not the pinned {pinned}; if the server's key really changed, remove {}\",\n                    dir.join(\"server.pub\").display()\n                ),\n                None => format!(\"the server's key is {key}, not the pinned {pinned}\"),\n            }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "snapshot_pin_a5795334",
+    "file": "crates/sluis-core/src/snapshot.rs",
+    "line": 398,
+    "decision": "let Some(dir) = &self.dir",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "snapshot_accept_f0650127",
+    "file": "crates/sluis-core/src/snapshot.rs",
+    "line": 421,
+    "decision": "match held {\n            Some(held) if snapshot.sequence < held => Err(SnapshotError::Rollback {\n                held,\n                offered: snapshot.sequence,\n            }),\n            Some(held) if snapshot.sequence == held => {\n                state.confirmed = (self.clock)();\n                Ok(Accepted::Same)\n            }\n            _ => {\n                // Kept for offline use and the next start; a failure to keep\n                // it costs only that.\n                if let Some(dir) = &self.dir {\n                    if crate::fsutil::create_private_dir(dir).is_ok() {\n                        match crate::fsutil::write_atomic(\n                            &dir.join(\"snapshot.json\"),\n                            text.as_bytes(),\n                        ) {\n                            Ok(()) | Err(_) => {}\n                        }\n                    }\n                }\n                state.confirmed = (self.clock)();\n                state.current = Some(snapshot.clone());\n                Ok(Accepted::Newer(snapshot))\n            }\n        }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
@@ -10952,7 +10972,7 @@
   {
     "id": "snapshot_accept_dd11027d",
     "file": "crates/sluis-core/src/snapshot.rs",
-    "line": 400,
+    "line": 422,
     "decision": "snapshot.sequence < held",
     "conditions": 1,
     "vectors_required": 2,
@@ -10962,7 +10982,7 @@
   {
     "id": "snapshot_accept_91a6db3b",
     "file": "crates/sluis-core/src/snapshot.rs",
-    "line": 404,
+    "line": 426,
     "decision": "snapshot.sequence == held",
     "conditions": 1,
     "vectors_required": 2,
@@ -10970,20 +10990,30 @@
     "wildcard_risk": false
   },
   {
-    "id": "snapshot_accept_d2417163",
+    "id": "snapshot_accept_a5795334",
     "file": "crates/sluis-core/src/snapshot.rs",
-    "line": 411,
-    "decision": "crate::fsutil::create_private_dir(&self.dir).is_ok()",
+    "line": 433,
+    "decision": "let Some(dir) = &self.dir",
     "conditions": 1,
     "vectors_required": 2,
     "compiler_void": false,
     "wildcard_risk": false
   },
   {
-    "id": "snapshot_accept_1b24cd3b",
+    "id": "snapshot_accept_d7e4915f",
     "file": "crates/sluis-core/src/snapshot.rs",
-    "line": 412,
-    "decision": "match crate::fsutil::write_atomic(\n                        &self.dir.join(\"snapshot.json\"),\n                        text.as_bytes(),\n                    ) {\n                        Ok(()) | Err(_) => {}\n                    }",
+    "line": 434,
+    "decision": "crate::fsutil::create_private_dir(dir).is_ok()",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "snapshot_accept_fb862b99",
+    "file": "crates/sluis-core/src/snapshot.rs",
+    "line": 435,
+    "decision": "match crate::fsutil::write_atomic(\n                            &dir.join(\"snapshot.json\"),\n                            text.as_bytes(),\n                        ) {\n                            Ok(()) | Err(_) => {}\n                        }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
@@ -10992,7 +11022,7 @@
   {
     "id": "snapshot_confirm_6ed753e5",
     "file": "crates/sluis-core/src/snapshot.rs",
-    "line": 429,
+    "line": 453,
     "decision": "let Ok(mut state) = self.state.lock()",
     "conditions": 1,
     "vectors_required": 2,
@@ -12652,7 +12682,7 @@
   {
     "id": "cli_run_cbceb7c0",
     "file": "src/cli.rs",
-    "line": 50,
+    "line": 51,
     "decision": "match args.first().map(String::as_str) {\n        None | Some(\"help\" | \"--help\" | \"-h\") => {\n            print!(\"{USAGE}\");\n            0\n        }\n        Some(\"admin\") => admin::command(args.get(1..).unwrap_or(&[])),\n        Some(\"audit\") => audit::command(args.get(1..).unwrap_or(&[])),\n        Some(\"dev\") => dev::command(args.get(1..).unwrap_or(&[])),\n        Some(\"proxy\") => proxy::command(args.get(1..).unwrap_or(&[])),\n        Some(\"server\") => server::command(args.get(1..).unwrap_or(&[])),\n        Some(\"prefetch\") => prefetch::command(args.get(1..).unwrap_or(&[])),\n        Some(\"sbom\") => sbom::command(args.get(1..).unwrap_or(&[])),\n        Some(\"setup\") => setup::command(args.get(1..).unwrap_or(&[])),\n        Some(\"version\" | \"--version\" | \"-V\") => {\n            println!(\"sluis {}\", sluis_core::VERSION);\n            0\n        }\n        Some(other) => {\n            // `eprintln!` is outside rust-limit's allowlist; `writeln!` isn't.\n            // Exit code 2 either way, whether or not stderr accepted the text.\n            let mut stderr = std::io::stderr();\n            if writeln!(stderr, \"sluis: unknown command `{other}`\\n\\n{USAGE}\").is_err() {\n                return 2;\n            }\n            2\n        }\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12662,7 +12692,7 @@
   {
     "id": "cli_run_46981a77",
     "file": "src/cli.rs",
-    "line": 71,
+    "line": 72,
     "decision": "writeln!(stderr, \"sluis: unknown command `{other}`\\n\\n{USAGE}\").is_err()",
     "conditions": 1,
     "vectors_required": 2,
@@ -13570,10 +13600,20 @@
     "wildcard_risk": false
   },
   {
-    "id": "cli_layers_spawn_snapshot_follower_8249adb4",
+    "id": "cli_layers_open_follower_4038ba44",
     "file": "src/cli/layers.rs",
-    "line": 937,
-    "decision": "match follow_once(&follower, &gate, tls.as_ref(), &token) {\n                Ok(Some(snapshot)) => {\n                    oplog::emit(\n                        Level::Info,\n                        Layer::Three,\n                        \"snapshot\",\n                        &[\n                            (\"sequence\", snapshot.sequence.to_string()),\n                            (\"withdrawn\", snapshot.withdrawn.len().to_string()),\n                        ],\n                    );\n                    purge(purger.as_ref());\n                    for line in retro_check(&served, &snapshot) {\n                        if reported.insert(line.clone()) {\n                            oplog::emit(\n                                Level::Warn,\n                                Layer::Three,\n                                \"retro-check\",\n                                &[(\"detail\", line)],\n                            );\n                        }\n                    }\n                    complaint = None;\n                }\n                Ok(None) => complaint = None,\n                Err(why) => {\n                    if complaint.as_ref() != Some(&why) {\n                        oplog::emit(\n                            Level::Warn,\n                            Layer::Three,\n                            \"snapshot-failed\",\n                            &[(\"reason\", why.clone())],\n                        );\n                        complaint = Some(why);\n                    }\n                }\n            }",
+    "line": 909,
+    "decision": "in_memory",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_layers_spawn_snapshot_follower_15e29790",
+    "file": "src/cli/layers.rs",
+    "line": 945,
+    "decision": "match follow_once(&follower, &gate, tls.as_ref(), &token) {\n                Ok(Some(snapshot)) => {\n                    oplog::emit(\n                        Level::Info,\n                        Layer::Three,\n                        \"snapshot\",\n                        &[\n                            (\"sequence\", snapshot.sequence.to_string()),\n                            (\"withdrawn\", snapshot.withdrawn.len().to_string()),\n                        ],\n                    );\n                    purge(purger.as_ref());\n                    let checked = served\n                        .as_deref()\n                        .map(|log| retro_check(log, &snapshot))\n                        .unwrap_or_default();\n                    for line in checked {\n                        if reported.insert(line.clone()) {\n                            oplog::emit(\n                                Level::Warn,\n                                Layer::Three,\n                                \"retro-check\",\n                                &[(\"detail\", line)],\n                            );\n                        }\n                    }\n                    complaint = None;\n                }\n                Ok(None) => complaint = None,\n                Err(why) => {\n                    if complaint.as_ref() != Some(&why) {\n                        oplog::emit(\n                            Level::Warn,\n                            Layer::Three,\n                            \"snapshot-failed\",\n                            &[(\"reason\", why.clone())],\n                        );\n                        complaint = Some(why);\n                    }\n                }\n            }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
@@ -13582,7 +13622,7 @@
   {
     "id": "cli_layers_spawn_snapshot_follower_7864b518",
     "file": "src/cli/layers.rs",
-    "line": 950,
+    "line": 962,
     "decision": "reported.insert(line.clone())",
     "conditions": 1,
     "vectors_required": 2,
@@ -13592,7 +13632,7 @@
   {
     "id": "cli_layers_spawn_snapshot_follower_6297b501",
     "file": "src/cli/layers.rs",
-    "line": 963,
+    "line": 975,
     "decision": "complaint.as_ref() != Some(&why)",
     "conditions": 1,
     "vectors_required": 2,
@@ -13602,7 +13642,7 @@
   {
     "id": "cli_layers_follow_once_e97a87cd",
     "file": "src/cli/layers.rs",
-    "line": 1023,
+    "line": 1035,
     "decision": "follower.key().is_none()",
     "conditions": 1,
     "vectors_required": 2,
@@ -13612,7 +13652,7 @@
   {
     "id": "cli_layers_follow_once_bc1b4cfc",
     "file": "src/cli/layers.rs",
-    "line": 1025,
+    "line": 1037,
     "decision": "key.status != 200",
     "conditions": 1,
     "vectors_required": 2,
@@ -13622,7 +13662,7 @@
   {
     "id": "cli_layers_follow_once_5259d76e",
     "file": "src/cli/layers.rs",
-    "line": 1040,
+    "line": 1052,
     "decision": "match response.status {\n        304 => {\n            follower.confirm();\n            Ok(None)\n        }\n        200 => match follower.accept(&String::from_utf8_lossy(&response.body)) {\n            Ok(Accepted::Newer(snapshot)) => Ok(Some(snapshot)),\n            Ok(Accepted::Same) => Ok(None),\n            Err(e) => Err(format!(\"REJECTED, the snapshot held stays in force: {e:?}\")),\n        },\n        other => Err(format!(\"the server answered {other} for the snapshot\")),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -13632,7 +13672,7 @@
   {
     "id": "cli_layers_follow_once_9aa87af0",
     "file": "src/cli/layers.rs",
-    "line": 1045,
+    "line": 1057,
     "decision": "match follower.accept(&String::from_utf8_lossy(&response.body)) {\n            Ok(Accepted::Newer(snapshot)) => Ok(Some(snapshot)),\n            Ok(Accepted::Same) => Ok(None),\n            Err(e) => Err(format!(\"REJECTED, the snapshot held stays in force: {e:?}\")),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -13902,7 +13942,7 @@
   {
     "id": "cli_proxy_parse_server_1f54df87",
     "file": "src/cli/proxy.rs",
-    "line": 59,
+    "line": 62,
     "decision": "![origin.tls, loopback].contains(&true)",
     "conditions": 1,
     "vectors_required": 2,
@@ -13910,10 +13950,10 @@
     "wildcard_risk": false
   },
   {
-    "id": "cli_proxy_parse_options_9bf88242",
+    "id": "cli_proxy_parse_options_1c4a2fdc",
     "file": "src/cli/proxy.rs",
-    "line": 88,
-    "decision": "match awaiting.take() {\n            Some(\"--port\") => port = arg.parse().map_err(|_| format!(\"invalid port: {arg}\"))?,\n            Some(\"--server\") => server = Some(parse_server(\"--server\", arg)?),\n            Some(\"--snapshot-interval-ms\") => {\n                let millis: u64 = arg\n                    .parse()\n                    .map_err(|_| format!(\"invalid --snapshot-interval-ms: {arg}\"))?;\n                snapshot_interval = Duration::from_millis(millis.max(10));\n            }\n            Some(\"--snapshot-max-age-secs\") => {\n                snapshot_max_age = arg\n                    .parse()\n                    .map_err(|_| format!(\"invalid --snapshot-max-age-secs: {arg}\"))?;\n            }\n            Some(\"--config\") => config = Some(std::path::PathBuf::from(arg)),\n            Some(\"--server-ca\") => server_ca = Some(std::path::PathBuf::from(arg)),\n            Some(\"--client-cert\") => client_cert = Some(std::path::PathBuf::from(arg)),\n            Some(\"--client-key\") => client_key = Some(std::path::PathBuf::from(arg)),\n            Some(\"--server-key\") => {\n                let valid = [arg.len() == 64, arg.chars().all(|c| c.is_ascii_hexdigit())];\n                if valid.contains(&false) {\n                    return Err(format!(\n                        \"--server-key takes the server's public key in hex: {arg}\"\n                    ));\n                }\n                server_key = Some(arg.to_ascii_lowercase());\n            }\n            Some(other) => return Err(format!(\"unknown argument for proxy: {other}\")),\n            None => match arg.as_str() {\n                flag @ (\"--port\"\n                | \"--server\"\n                | \"--snapshot-interval-ms\"\n                | \"--snapshot-max-age-secs\"\n                | \"--config\"\n                | \"--server-key\"\n                | \"--server-ca\"\n                | \"--client-cert\"\n                | \"--client-key\") => {\n                    awaiting = Some(flag);\n                }\n                \"--offline\" => offline = true,\n                other => return Err(format!(\"unknown argument for proxy: {other}\")),\n            },\n        }",
+    "line": 92,
+    "decision": "match awaiting.take() {\n            Some(\"--port\") => port = arg.parse().map_err(|_| format!(\"invalid port: {arg}\"))?,\n            Some(\"--server\") => server = Some(parse_server(\"--server\", arg)?),\n            Some(\"--snapshot-interval-ms\") => {\n                let millis: u64 = arg\n                    .parse()\n                    .map_err(|_| format!(\"invalid --snapshot-interval-ms: {arg}\"))?;\n                snapshot_interval = Duration::from_millis(millis.max(10));\n            }\n            Some(\"--snapshot-max-age-secs\") => {\n                snapshot_max_age = arg\n                    .parse()\n                    .map_err(|_| format!(\"invalid --snapshot-max-age-secs: {arg}\"))?;\n            }\n            Some(\"--config\") => config = Some(std::path::PathBuf::from(arg)),\n            Some(\"--server-ca\") => server_ca = Some(std::path::PathBuf::from(arg)),\n            Some(\"--client-cert\") => client_cert = Some(std::path::PathBuf::from(arg)),\n            Some(\"--client-key\") => client_key = Some(std::path::PathBuf::from(arg)),\n            Some(\"--server-key\") => {\n                let valid = [arg.len() == 64, arg.chars().all(|c| c.is_ascii_hexdigit())];\n                if valid.contains(&false) {\n                    return Err(format!(\n                        \"--server-key takes the server's public key in hex: {arg}\"\n                    ));\n                }\n                server_key = Some(arg.to_ascii_lowercase());\n            }\n            Some(other) => return Err(format!(\"unknown argument for proxy: {other}\")),\n            None => match arg.as_str() {\n                flag @ (\"--port\"\n                | \"--server\"\n                | \"--snapshot-interval-ms\"\n                | \"--snapshot-max-age-secs\"\n                | \"--config\"\n                | \"--server-key\"\n                | \"--server-ca\"\n                | \"--client-cert\"\n                | \"--client-key\") => {\n                    awaiting = Some(flag);\n                }\n                \"--offline\" => offline = true,\n                \"--no-cache\" => no_cache = true,\n                other => return Err(format!(\"unknown argument for proxy: {other}\")),\n            },\n        }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
@@ -13922,7 +13962,7 @@
   {
     "id": "cli_proxy_parse_options_92da1f75",
     "file": "src/cli/proxy.rs",
-    "line": 108,
+    "line": 112,
     "decision": "valid.contains(&false)",
     "conditions": 1,
     "vectors_required": 2,
@@ -13930,10 +13970,10 @@
     "wildcard_risk": false
   },
   {
-    "id": "cli_proxy_parse_options_da8aa213",
+    "id": "cli_proxy_parse_options_9d0a5430",
     "file": "src/cli/proxy.rs",
-    "line": 116,
-    "decision": "match arg.as_str() {\n                flag @ (\"--port\"\n                | \"--server\"\n                | \"--snapshot-interval-ms\"\n                | \"--snapshot-max-age-secs\"\n                | \"--config\"\n                | \"--server-key\"\n                | \"--server-ca\"\n                | \"--client-cert\"\n                | \"--client-key\") => {\n                    awaiting = Some(flag);\n                }\n                \"--offline\" => offline = true,\n                other => return Err(format!(\"unknown argument for proxy: {other}\")),\n            }",
+    "line": 120,
+    "decision": "match arg.as_str() {\n                flag @ (\"--port\"\n                | \"--server\"\n                | \"--snapshot-interval-ms\"\n                | \"--snapshot-max-age-secs\"\n                | \"--config\"\n                | \"--server-key\"\n                | \"--server-ca\"\n                | \"--client-cert\"\n                | \"--client-key\") => {\n                    awaiting = Some(flag);\n                }\n                \"--offline\" => offline = true,\n                \"--no-cache\" => no_cache = true,\n                other => return Err(format!(\"unknown argument for proxy: {other}\")),\n            }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
@@ -13942,8 +13982,18 @@
   {
     "id": "cli_proxy_parse_options_f2470780",
     "file": "src/cli/proxy.rs",
-    "line": 133,
+    "line": 138,
     "decision": "let Some(flag) = awaiting",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_proxy_parse_options_7d363b84",
+    "file": "src/cli/proxy.rs",
+    "line": 141,
+    "decision": "[no_cache, offline] == [true, true]",
     "conditions": 1,
     "vectors_required": 2,
     "compiler_void": false,
@@ -13952,7 +14002,7 @@
   {
     "id": "cli_proxy_parse_options_ec4f0323",
     "file": "src/cli/proxy.rs",
-    "line": 136,
+    "line": 146,
     "decision": "match (server, offline) {\n        (Some(server), _) => server,\n        // Offline never contacts the server, so none is needed.\n        (None, true) => (\n            LayerAddr {\n                host: \"127.0.0.1\".to_string(),\n                port: 0,\n            },\n            false,\n        ),\n        (None, false) => return Err(\"--server URL is required (or --offline)\".to_string()),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -13962,7 +14012,7 @@
   {
     "id": "cli_proxy_command_54dfe99d",
     "file": "src/cli/proxy.rs",
-    "line": 170,
+    "line": 181,
     "decision": "match parse_options(args) {\n        Ok(o) => o,\n        Err(e) => return fail(&mut stderr, \"sluis proxy\", &e, 2),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -13972,7 +14022,7 @@
   {
     "id": "cli_proxy_command_f4d48e15",
     "file": "src/cli/proxy.rs",
-    "line": 174,
+    "line": 185,
     "decision": "match start(&options) {\n        Ok(()) => 0,\n        Err(e) => fail(&mut stderr, \"sluis proxy\", &e, 1),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -13980,9 +14030,29 @@
     "wildcard_risk": false
   },
   {
+    "id": "cli_proxy_start_a8644ae9",
+    "file": "src/cli/proxy.rs",
+    "line": 195,
+    "decision": "options.no_cache",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_proxy_start_a8644ae9_2",
+    "file": "src/cli/proxy.rs",
+    "line": 221,
+    "decision": "options.no_cache",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
     "id": "cli_proxy_start_989cc95a",
     "file": "src/cli/proxy.rs",
-    "line": 213,
+    "line": 237,
     "decision": "match (options.tls, options.offline) {\n        (true, false) => Some(TlsClient::with_pinned_ca(&client_files(\n            options.server_ca.as_deref(),\n            options.client_cert.as_deref(),\n            options.client_key.as_deref(),\n        )?)?),\n        _ => None,\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -13990,9 +14060,29 @@
     "wildcard_risk": true
   },
   {
+    "id": "cli_proxy_start_71a853e9",
+    "file": "src/cli/proxy.rs",
+    "line": 249,
+    "decision": "let Some(store) = store",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_proxy_start_52a58294",
+    "file": "src/cli/proxy.rs",
+    "line": 252,
+    "decision": "let Some(log) = &served_log",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
     "id": "cli_proxy_start_febbcbcd",
     "file": "src/cli/proxy.rs",
-    "line": 227,
+    "line": 256,
     "decision": "let Some(tls) = &tls",
     "conditions": 1,
     "vectors_required": 2,
@@ -14002,7 +14092,7 @@
   {
     "id": "cli_proxy_start_c0f1b944",
     "file": "src/cli/proxy.rs",
-    "line": 230,
+    "line": 259,
     "decision": "options.offline",
     "conditions": 1,
     "vectors_required": 2,
@@ -14012,7 +14102,7 @@
   {
     "id": "cli_proxy_start_af0c7a70",
     "file": "src/cli/proxy.rs",
-    "line": 247,
+    "line": 276,
     "decision": "options.tls",
     "conditions": 1,
     "vectors_required": 2,
@@ -14022,7 +14112,7 @@
   {
     "id": "cli_proxy_start_c0f1b944_2",
     "file": "src/cli/proxy.rs",
-    "line": 265,
+    "line": 294,
     "decision": "options.offline",
     "conditions": 1,
     "vectors_required": 2,

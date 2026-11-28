@@ -1,0 +1,37 @@
+# The sluis and sluis-build images, and a project built through them (#266).
+# Builds both from deploy/podman/Containerfile and runs `make build-smoke`:
+# a server on 127.0.0.1:7272, and a container build that reaches crates.io only
+# through `sluis proxy --no-cache` copied from the sluis-build image. Nothing is
+# pushed: there is no published image yet.
+#
+# Every action is pinned by full commit SHA, never by tag (ADR-0007).
+
+name: image
+
+on:
+  push:
+    branches: [main]
+    paths: &image_paths
+      - "deploy/podman/Containerfile"
+      - "scripts/build-smoke.sh"
+      - "**/*.rs"
+      - "**/Cargo.toml"
+      - "**/Cargo.lock"
+      - "rust-toolchain.toml"
+      - ".github/workflows/image.yml"
+  pull_request:
+    paths: *image_paths
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    name: build-smoke (sluis-build image)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: make build-smoke CONTAINER_ENGINE=podman

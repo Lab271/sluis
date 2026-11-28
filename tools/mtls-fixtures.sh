@@ -8,10 +8,14 @@
 #
 # This is also the by-hand procedure the runbook describes
 # (docs/mtls.md), in miniature. Needs OpenSSL 3.
+#
+# DAYS and SAN override the lifetime and the server certificate's names; the
+# local stack (deploy/podman, #243) sets both.
 set -eu
 
 out="${1:-tests/fixtures/mtls}"
-days=36500
+days="${DAYS:-36500}"
+san="${SAN:-DNS:localhost, IP:127.0.0.1}"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$out"
@@ -50,7 +54,7 @@ subjectKeyIdentifier = hash
 basicConstraints = critical, CA:false
 keyUsage = critical, digitalSignature
 extendedKeyUsage = serverAuth
-subjectAltName = DNS:localhost, IP:127.0.0.1
+subjectAltName = $san
 authorityKeyIdentifier = keyid
 [client_ext]
 basicConstraints = critical, CA:false

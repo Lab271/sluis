@@ -6,7 +6,7 @@
 
 .DEFAULT_GOAL := help
 
-.PHONY: help build serve check test test-unit test-integration test-split test-slow lint fmt version stop clean deny vet mvl-check tools mcdc-obligations check-mcdc-fresh test-mcdc e2e-container coverage popular-names check-docs check-state-model
+.PHONY: help build serve check test test-unit test-integration test-split test-slow lint fmt version stop clean deny vet mvl-check tools mcdc-obligations check-mcdc-fresh test-mcdc e2e-container coverage popular-names check-docs check-state-model image image-build build-smoke up down trust untrust stack-smoke stack-test stack-proxy stack-reset sbom
 
 # mvl-rust tools are not on crates.io: installed from the commit Cargo.toml pins.
 MVL_RUST_REV := $(shell sed -n 's/.*mvl-rust", rev = "\([0-9a-f]*\)".*/\1/p' Cargo.toml)
@@ -115,6 +115,90 @@ deny: ## cargo-deny checks
 	cargo deny check
 vet: ## cargo-vet audits
 	cargo vet --locked
+
+##@ Local stack
+
+# sluis server and Caddy on a laptop (deploy/podman, README). COMPOSE is podman
+# compose if there is one, else docker compose; set it to force one. The image
+# is built with the commit's time (SOURCE_DATE_EPOCH) so it is the same each
+# time; that is why `up` builds through `image`, not through compose.
+COMPOSE ?= $(shell podman compose version >/dev/null 2>&1 && echo podman compose || echo docker compose)
+CONTAINER_ENGINE ?= $(firstword $(COMPOSE))
+SOURCE_DATE_EPOCH ?= $(shell git log -1 --format=%ct)
+STACK = cd deploy/podman && SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) $(COMPOSE)
+CADDY_ROOT = deploy/podman/state/caddy-root.crt
+
+image: ## Build the server image
+	$(CONTAINER_ENGINE) build --source-date-epoch $(SOURCE_DATE_EPOCH) \
+		-f deploy/podman/Containerfile -t sluis:local .
+image-build: ## Build the sluis-build image
+	$(CONTAINER_ENGINE) build --source-date-epoch $(SOURCE_DATE_EPOCH) \
+		-f deploy/podman/Containerfile --target sluis-build -t sluis-build:local .
+# Builds a small project in a container through a server on 127.0.0.1:7272,
+# with the sluis-build image (#266, scripts/build-smoke.sh). Needs the network.
+build-smoke: image image-build ## Build a project through sluis
+	CONTAINER_ENGINE=$(CONTAINER_ENGINE) scripts/build-smoke.sh
+# S3=0 keeps the artifacts on the filesystem volume and starts no Garage.
+S3 ?= 1
+up: image ## Start the local stack
+	deploy/podman/prepare.sh $(S3)
+	$(STACK) --profile s3 down
+# Down first: containers that share sluis's namespace can't be replaced in place.
+# sluis exits if it starts before Garage answers. Garage and Caddy share its
+# network namespace, so a failed sluis means taking all three down and up again.
+ifneq ($(S3),0)
+	for try in 1 2 3; do \
+		( $(STACK) --profile s3 up -d --no-build ) && \
+		. deploy/podman/state/s3.env && CONTAINER_ENGINE=$(CONTAINER_ENGINE) deploy/garage/init.sh sluis-garage "$$AWS_ACCESS_KEY_ID" "$$AWS_SECRET_ACCESS_KEY" && \
+		sleep 5 && \
+		[ "$$($(CONTAINER_ENGINE) inspect -f '{{.State.Running}}' sluis-server)" = true ] && exit 0; \
+		( $(STACK) --profile s3 down ); \
+	done; echo "up: sluis did not stay up" >&2; exit 1
+else
+	$(STACK) up -d --no-build
+endif
+	@echo "stats page: https://localhost:8443 or https://sluis.local:8443 (after make trust); data plane: https://localhost:7272 (mTLS)"
+down: ## Stop the stack, keep volumes
+	$(STACK) --profile s3 down
+stack-reset: ## Stop the stack, delete its state
+	$(STACK) --profile s3 down --volumes
+	rm -rf deploy/podman/state
+trust: ## Trust Caddy's local CA (sudo)
+	@mkdir -p deploy/podman/state
+	@$(CONTAINER_ENGINE) exec sluis-caddy cat /data/caddy/pki/authorities/local/root.crt > $(CADDY_ROOT) \
+		|| { echo "no Caddy root yet: run make up first"; exit 1; }
+	sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain $(CADDY_ROOT)
+	grep -q 'sluis\.local' /etc/hosts || echo '127.0.0.1 sluis.local' | sudo tee -a /etc/hosts >/dev/null
+untrust: ## Remove Caddy's CA and hosts entry
+	-sudo security remove-trusted-cert -d $(CADDY_ROOT)
+	sudo sed -i '' '/sluis\.local/d' /etc/hosts
+# Needs the stack up. Checks the page through Caddy's CA and the mTLS refusal
+# and acceptance on the data plane; it does not touch the keychain.
+stack-smoke: ## Check the running local stack
+	deploy/podman/smoke.sh
+# The proxy runs on the host (it listens on 127.0.0.1 only), with the stack's
+# client certificate, and keeps its own keys and cache under state/proxy so it
+# trusts this stack's server key, not one pinned from another server. Pass flags
+# with ARGS, e.g. ARGS='--port 7281'.
+# DIRECT=1 builds with its own cargo home (state/proxy/cargo, no sluis setup
+# config), straight from crates.io: for when `sluis setup` points cargo at this
+# proxy and the proxy isn't running yet, so its own build can't depend on it.
+ifeq ($(DIRECT),1)
+PROXY_BUILD = CARGO_HOME=$(CURDIR)/deploy/podman/state/proxy/cargo cargo build --locked --release
+else
+PROXY_BUILD = cargo build --locked --release
+endif
+stack-proxy: ## Run the proxy against the stack
+	$(PROXY_BUILD)
+	XDG_DATA_HOME=$(CURDIR)/deploy/podman/state/proxy/data XDG_CACHE_HOME=$(CURDIR)/deploy/podman/state/proxy/cache XDG_STATE_HOME=$(CURDIR)/deploy/podman/state/proxy/state \
+		./target/release/sluis proxy --server https://localhost:7272 \
+		--server-ca deploy/podman/state/config/sluis/client/server-ca.pem \
+		--client-cert deploy/podman/state/config/sluis/client/client.pem \
+		--client-key deploy/podman/state/config/sluis/client/client.key $(ARGS)
+# Launch and test in one go; leaves the stack running.
+stack-test: up stack-smoke ## Start stack, run smoke check
+sbom: ## SBOM of the server image (syft)
+	syft sluis:local -o cyclonedx-json=deploy/podman/state/sluis.cdx.json
 
 ##@ Support
 
