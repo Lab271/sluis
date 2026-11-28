@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.33.0] - 2026-11-28
+
 ### Added
 - `sluis proxy --no-cache` keeps nothing: no store, no `served` table, and the pinned key and snapshot in memory only. Snapshot following is unchanged. For a throwaway container build (#266).
 - The `sluis-build` image (`make image-build`, a target of `deploy/podman/Containerfile`): the sluis binary on `scratch`, to `COPY --from` into a build or to run as its sidecar. `docs/build-image.md` has the Rust, Go, Python and npm builds, credentials as build secrets, and `make build-smoke` builds a project through a server on `127.0.0.1:7272`; the `image` workflow runs it (#266).
