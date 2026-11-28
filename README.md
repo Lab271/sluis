@@ -263,7 +263,7 @@ sluis is built **from working to working**: every MVP works end to end against t
   - [001 downstream](.openspec/specs/001-downstream/spec.md)
   - [002 server](.openspec/specs/002-server/spec.md)
 - [Getting started](docs/onboarding.md): install, setup, and what every refusal means
-- [The audit in CI](docs/ci.md), [the policy file](docs/policy.md), [the audit's JSON](docs/audit-json.md), [the statistics page and its Caddy setup](docs/web.md) (`--web`), [the local stack](docs/local-stack.md) (`make up`)
+- [The audit in CI](docs/ci.md), [the policy file](docs/policy.md), [the audit's JSON](docs/audit-json.md), [the statistics page and its Caddy setup](docs/web.md) (`--web`), [the local stack](docs/local-stack.md) (`make up`), [container builds](docs/build-image.md) (`sluis-build`, `sluis proxy --no-cache`)
 
 ## Licence
 

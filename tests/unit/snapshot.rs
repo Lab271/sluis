@@ -122,6 +122,35 @@ fn a_follower_takes_newer_refuses_older_and_pins_the_key() {
 }
 
 #[test]
+fn an_in_memory_follower_works_the_same_and_writes_nothing() {
+    let server = key(&TempDir::new("snapshot-memory-key"));
+    let follower = Follower::in_memory(None, clock);
+    ok(follower.pin(server.public_hex()));
+    assert!(
+        follower.pin(&"00".repeat(32)).is_err(),
+        "another key replaced the pinned one"
+    );
+    assert!(matches!(
+        follower.accept(&snapshot(7).to_signed_json(&server)),
+        Ok(Accepted::Newer(_))
+    ));
+    assert_eq!(
+        follower.accept(&snapshot(6).to_signed_json(&server)),
+        Err(SnapshotError::Rollback {
+            held: 7,
+            offered: 6
+        })
+    );
+    assert_eq!(follower.sequence(), Some(7));
+    assert_eq!(
+        follower
+            .withdrawn("pkg:cargo/cfg-if@1.0.0")
+            .map(|(s, w)| (s, w.state)),
+        Some((7, State::Recalled))
+    );
+}
+
+#[test]
 fn a_follower_goes_stale_after_the_maximum_age() {
     let dir = TempDir::new("snapshot-stale");
     NOW.store(1_790_000_000, Ordering::SeqCst);
