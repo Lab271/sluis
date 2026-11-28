@@ -13,8 +13,11 @@ printed as a trace).
 
 Two variants of the proxy are modelled:
   target  the design (allow-list snapshot, destroy on withdrawal, fail closed)
-  today   what the code does before #260 (deny-list snapshot, bytes kept,
-          a stale snapshot still serves the cache)
+  today   what the code does before #260, read from downstream.rs, store.rs,
+          snapshot.rs and src/cli/records.rs (deny-list snapshot checked before
+          the cache, bytes deleted only on a hash mismatch, a stale snapshot
+          still serves the cache, `sluis server release` lifts any state with
+          no approver and no re-check)
 and a set of mutations of `target`, each breaking one rule. The run fails
 unless every expectation in EXPECT holds: the target proves everything, the
 baseline and every mutation is caught. A mutation that is not caught means
@@ -37,7 +40,7 @@ CACHE = ["absent", "cached"]
 ACTIONS = [
     "FETCH_SERVER", "RELEASE_POLICY", "EARLY_RELEASE", "RECALL", "UNRECALL",
     "BLOCK", "EXCEPTION", "RESTORE", "RECEIVE", "TICK", "LOSE_SNAPSHOT",
-    "PROXY_FETCH", "PLANT",
+    "PROXY_FETCH", "PLANT", "ADMIN_RELEASE",
 ]
 INVARIANTS = {
     "INV-1": "a served artifact is released, or left released at most M ticks ago",
@@ -103,6 +106,8 @@ class Model:
         wage = If(withdrawn_now, 0, If(ev == A["TICK"], x["wage"] + 1, x["wage"]))
         everything = ["S", "C", "L", "W", "have", "age", "wage"]
 
+        t = not self.today  # EARLY_RELEASE, UNRECALL and EXCEPTION don't exist today
+
         def act(name, guard, **change):
             keep = [n for n in everything if n not in change and n != "wage"]
             return And(ev == A[name], guard, same(*keep),
@@ -111,11 +116,12 @@ class Model:
         a = [
             act("FETCH_SERVER", x["S"] == U, S=Q),
             act("RELEASE_POLICY", And(x["S"] == Q, checks, e["delay"]), S=R),
-            act("EARLY_RELEASE", And(x["S"] == Q, early_checks, e["appr"]), S=R),
+            act("EARLY_RELEASE", And(t, x["S"] == Q, early_checks, e["appr"]), S=R),
             act("RECALL", x["S"] == R, S=RC),
-            act("UNRECALL", And(x["S"] == RC, checks), S=R),
+            act("UNRECALL", And(t, x["S"] == RC, checks), S=R),
             act("BLOCK", Or(x["S"] == Q, x["S"] == R, x["S"] == RC), S=B),
-            act("EXCEPTION", And(x["S"] == B, approver, checks), S=R),
+            act("EXCEPTION", And(t, x["S"] == B, approver, checks), S=R),
+            act("ADMIN_RELEASE", And(self.today, Or(x["S"] == Q, x["S"] == RC, x["S"] == B)), S=R),
             act("RESTORE", BoolVal(True), S=U),
             act("RECEIVE", BoolVal(True), have=True, age=0, L=(x["S"] == R),
                 W=Or(x["S"] == RC, x["S"] == B),
@@ -172,7 +178,7 @@ class Model:
 PROVED = {inv: unsat for inv in INVARIANTS if inv != "SANITY"} | {"SANITY": sat}
 EXPECT = {
     "target": PROVED,
-    "today": PROVED | {"INV-1": sat, "INV-3": sat, "INV-6": sat},
+    "today": PROVED | {"INV-1": sat, "INV-2": sat, "INV-3": sat, "INV-4": sat, "INV-6": sat},
     "mutation fetch-ignores-staleness": PROVED | {"INV-7": sat},
     "mutation deny-list": PROVED | {"INV-1": sat},
     "mutation no-staleness": PROVED | {"INV-1": sat, "INV-3": sat, "INV-7": sat},

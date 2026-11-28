@@ -16,7 +16,7 @@ One artifact (a package version, or one file of it), one server, one proxy. The 
 | `recalled` | Withdrawn after release. Kept, never served. Reversible (`UNRECALL`). |
 | `blocked` | Refused by policy. Permanent; the only way out is `EXCEPTION`. |
 
-**Proxy**, per artifact: `absent` or `cached`. (A tampered entry is discarded by the hash check; that is a cache property, not a state transition, and stays covered by the existing tests.)
+**Proxy**, per artifact: `absent` or `cached` (bytes in the store with a recorded hash). (A tampered entry is discarded by the hash check; that is a cache property, not a state transition, and stays covered by the existing tests.)
 
 **Proxy knowledge of the server** (`have`, `age`, `L`, `W`): whether it holds an answer from the server, how many ticks old it is, and whether it says the artifact is released (`L`) or withdrawn (`W`). The answer is the snapshot's withdrawn set (`W`) and the per-package state query (`L`); see D2.
 
@@ -36,11 +36,12 @@ One artifact (a package version, or one file of it), one server, one proxy. The 
 | `TICK` | `age` + 1 | time passes |
 | `LOSE_SNAPSHOT` | proxy has no answer from the server | restart, rollback refused, key change, server unreachable |
 | `PROXY_FETCH` | `absent` → `cached` | server `released` and the rules below permit it |
-| `PLANT` | `absent` → `cached` | a restored CI cache, a direct registry fetch: not through sluis |
+| `PLANT` | `absent` → `cached` | a restored CI cache, a direct registry fetch: not through sluis. Today it needs the bytes in the store *and* their hash in the references file (a restored CI cache carries both; so does a lockfile-derived reference in offline mode); the model doesn't separate them. |
+| `ADMIN_RELEASE` (today only) | `quarantined`, `recalled` or `blocked` → `released` | `sluis server release`: needs only that the bytes were kept (`Book::set_state`); no approver, no integrity or advisory re-check, `blocked` included. In the target it is replaced by `UNRECALL` and `EXCEPTION`. |
 
 ## Rules
 
-Two variants are modelled. `today` is the code as it stands (ADR-0013); `target` is what #260 asks for.
+Two variants are modelled. `today` is the code as it stands, read from `downstream.rs` (withdrawn check before the cache, stale only refuses uncached), `store.rs` (bytes deleted only on a hash mismatch), `snapshot.rs` and `src/cli/records.rs`; `target` is what #260 asks for.
 
 | Rule | today (ADR-0013) | target (#260) |
 |---|---|---|
@@ -48,7 +49,7 @@ Two variants are modelled. `today` is the code as it stands (ADR-0013); `target`
 | Cached artifact the server doesn't know | served | deleted, logged as an anomaly |
 | No answer for more than *N* ticks | refuses uncached artifacts, still serves cached ones, without end | refuses uncached artifacts (*N*); serves cached ones up to *M* ticks, then nothing (D1) |
 | On `RECEIVE` of a withdrawal | bytes stay on disk | bytes and aliases deleted |
-| `EXCEPTION` | not built | needs an approver and a log entry |
+| Leaving `blocked`, `quarantined` or `recalled` for `released` | `ADMIN_RELEASE`: any state, no approver, no re-check | `UNRECALL` (recalled only) or `EXCEPTION` (blocked; approver, log entry); integrity and advisories re-checked |
 
 `L` is the proxy's *knowledge* that the artifact is released, however it got it. The model doesn't care which mechanism; D2 below says which one the code uses.
 
@@ -59,10 +60,10 @@ Each is a claim about every run of up to `K` = 10 steps, with `N` = 2 ticks (new
 | ID | Claim | target | today |
 |---|---|---|---|
 | `INV-1` | A served artifact is `released`, or left `released` at most `M` ticks ago (the window until the proxy next hears from the server). | proved | **fails**: a `PLANT`ed artifact the server never saw is served; so is one blocked while the proxy has no snapshot |
-| `INV-2` | `blocked` reaches `released` only by `EXCEPTION`, with an approver, integrity and advisories checked. | proved | proved (`EXCEPTION` doesn't exist yet) |
+| `INV-2` | `blocked` reaches `released` only by `EXCEPTION`, with an approver, integrity and advisories checked. | proved | **fails**: `sluis server release` lifts a block, with no approver (#260) |
 | `INV-3` | Nothing is served, cached or new, without an answer at most `M` ticks old. | proved | **fails**: the cache is served without end |
 | `INV-7` | No new artifact is taken without an answer at most `N` ticks old. | proved | proved |
-| `INV-4` | Every move into `released` passes integrity and advisories, including `EARLY_RELEASE`. | proved | proved |
+| `INV-4` | Every move into `released` passes integrity and advisories, including `EARLY_RELEASE`. | proved | **fails**: `ADMIN_RELEASE` re-checks nothing |
 | `INV-6` | Hearing that the artifact isn't released leaves no bytes. | proved | **fails**: the bytes stay |
 | `SANITY` | Some run serves an artifact. | reachable | reachable |
 
@@ -83,7 +84,7 @@ What the proxy does with a request, by cache and by server state. Rows come from
 | 5 | `absent` | `quarantined` | missing from metadata; an older version resolves | `quarantine.rs::a_held_version_is_missing_from_*` |
 | 6 | `absent` | `recalled` or `blocked` | refused with the reason | `recall.rs::recalled_kept_never_served` |
 | 7 | `cached` | `unknown` | anomaly: deleted, logged, refetched through the server | none (#260) |
-| 8 | any | `blocked`, then restart or `sluis server release` | stays blocked; the command names the exception path | none (#260) |
+| 8 | any | `blocked`, then restart or `sluis server release` | stays blocked; the command refuses and names the exception path (today it releases) | none (#260) |
 | 9 | any | `blocked`, `EXCEPTION` | released with an approver and a log entry | none (#260) |
 | 10 | `absent` | `recalled`, then `UNRECALL` | fetched fresh and verified as on a first fetch | none (#260) |
 | 11 | `cached` | any, no answer for over *M* | refused, with the reason | `snapshot.rs::stale_fails_closed` checks uncached only; the *M* limit has none (#260) |
