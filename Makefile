@@ -197,6 +197,7 @@ sbom: ## SBOM of the server image (syft)
 	$(CONTAINER_ENGINE) save --format docker-archive -o deploy/podman/state/sluis-image.tar sluis:local
 	syft docker-archive:deploy/podman/state/sluis-image.tar -o cyclonedx-json=deploy/podman/state/sluis.cdx.json
 	@rm -f deploy/podman/state/sluis-image.tar
+	python3 tools/sbom_validate.py deploy/podman/state/sluis.cdx.json
 
 ##@ Support
 
