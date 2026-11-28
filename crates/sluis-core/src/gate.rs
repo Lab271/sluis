@@ -67,6 +67,7 @@ const MAX_REVIEWS: usize = 4;
 struct ReviewPlace(Arc<std::sync::atomic::AtomicUsize>);
 
 impl Drop for ReviewPlace {
+    #[mvl::total]
     fn drop(&mut self) {
         self.0.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
     }
