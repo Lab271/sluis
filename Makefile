@@ -197,8 +197,14 @@ stack-proxy: ## Run the proxy against the stack
 		--client-key deploy/podman/state/config/sluis/client/client.key $(ARGS)
 # Launch and test in one go; leaves the stack running.
 stack-test: up stack-smoke ## Start stack, run smoke check
+# syft reads a Docker daemon, not podman's store, so it gets the image as an
+# archive, which works with either engine.
 sbom: ## SBOM of the server image (syft)
-	syft sluis:local -o cyclonedx-json=deploy/podman/state/sluis.cdx.json
+	@mkdir -p deploy/podman/state
+	$(CONTAINER_ENGINE) save --format docker-archive -o deploy/podman/state/sluis-image.tar sluis:local
+	syft docker-archive:deploy/podman/state/sluis-image.tar -o cyclonedx-json=deploy/podman/state/sluis.cdx.json
+	@rm -f deploy/podman/state/sluis-image.tar
+	python3 tools/sbom_validate.py deploy/podman/state/sluis.cdx.json
 
 ##@ Support
 
