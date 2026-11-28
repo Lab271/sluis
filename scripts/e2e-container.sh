@@ -24,18 +24,7 @@ podman run -d --name "$NAME" -p "127.0.0.1:$PORT:3900" \
   -e GARAGE_RPC_SECRET="$SECRET" -e GARAGE_ADMIN_TOKEN="$(openssl rand -hex 16)" \
   "$IMAGE" >/dev/null
 
-garage() { podman exec -e RUST_LOG=warn "$NAME" /garage "$@"; }
-for _ in $(seq 1 60); do garage status >/dev/null 2>&1 && break; sleep 1; done
-garage status >/dev/null 2>&1 || { echo "e2e-container: Garage did not start" >&2; exit 1; }
-
-id=$(garage status | awk '/127.0.0.1:3901/{print $1}')
-garage layout assign -z dc1 -c 1G "$id" >/dev/null
-garage layout apply --version 1 >/dev/null
-garage key import --yes -n sluis-key "$ACCESS" "$SECRET_KEY" >/dev/null
-for bucket in sluis-quarantine sluis-released; do
-  garage bucket create "$bucket" >/dev/null
-  garage bucket allow --read --write --owner "$bucket" --key sluis-key >/dev/null
-done
+deploy/garage/init.sh "$NAME" "$ACCESS" "$SECRET_KEY"
 echo "e2e-container: Garage ready on 127.0.0.1:$PORT"
 
 export AWS_ACCESS_KEY_ID=$ACCESS AWS_SECRET_ACCESS_KEY=$SECRET_KEY
