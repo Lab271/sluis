@@ -86,7 +86,8 @@ lone new sluis container cannot reach Garage and exits with "Connection refused"
 `cargo auditable` (the dependency list is inside the binary), both base images
 pinned by digest. `make image` passes the commit's time as `SOURCE_DATE_EPOCH`,
 so the same commit gives the same image. `make sbom` writes a CycloneDX SBOM of
-it with syft (`deploy/podman/state/sluis.cdx.json`).
+it with syft (`deploy/podman/state/sluis.cdx.json`), reading the image as a
+archive so it works with podman as well as docker.
 
 `make stack-smoke` checks the page over HTTPS, the redirect, and the mTLS
 refusals and acceptance on the gate, and that the Garage buckets exist. `make stack-test` starts the stack and runs it; it is a local check, not part of CI.
