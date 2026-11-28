@@ -1,5 +1,7 @@
 # Fast documentation check: no Rust toolchain, no build. Runs when only docs
 # change (ci.yml's path filter skips those); `make check-docs` runs it locally.
+# It also runs when a .rs file changes, since the specs link requirements to
+# Rust functions and `make check-assurance` fails on a renamed one (ADR-0024).
 # Pinned by full commit SHA, never by tag (ADR-0007).
 
 name: docs
@@ -9,7 +11,10 @@ on:
     branches: [main]
     paths: &docs_paths
       - "**/*.md"
+      - "**/*.rs"
+      - "Makefile"
       - "scripts/check-docs.sh"
+      - "scripts/*.py"
       - "tools/state_model.py"
       - ".github/workflows/docs.yml"
   pull_request:
@@ -20,11 +25,12 @@ permissions:
 
 jobs:
   docs:
-    name: docs (ADR index, links, state model)
+    name: docs (ADR index, links, assurance, state model)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: make check-docs
+      - run: make check-assurance
       # The state model's Z3 proofs (#261); uv fetches the pinned z3-solver.
       - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
         with:

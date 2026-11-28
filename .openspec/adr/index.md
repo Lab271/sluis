@@ -25,3 +25,4 @@
 | [0021](0021-bucket-layout.md) | Bucket layout: a quarantine bucket and a released bucket, ecosystem as prefix; release copies, verifies and deletes; amends 0012 | Accepted |
 | [0022](0022-statistics-page-loopback-only.md) | The statistics page listens on loopback only, behind Caddy and an IP restriction; the dev page needs the per-user token; no exception to ADR-0007 | Accepted |
 | [0023](0023-log-tables.md) | The logs are db-core column tables (`upstream`, `decisions`, `downloads`, `served`), written in-process, local or in S3, queried with db-core; the gate logs who downloads; no JSON lines, no upload | Accepted |
+| [0024](0024-spec-assurance.md) | Spec assurance taken from FRANK (its ADR-021, -023, -025): `scripts/assurance.py` checks `**Implementation:**` and `**Tests:**` links, shows coverage, quality and MC/DC boxes; `make check-assurance` gates them | Accepted |

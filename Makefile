@@ -6,7 +6,11 @@
 
 .DEFAULT_GOAL := help
 
-.PHONY: help build serve check test test-unit test-integration test-split test-slow lint fmt version stop clean deny vet mvl-check tools mcdc-obligations check-mcdc-fresh test-mcdc e2e-container coverage popular-names check-docs check-state-model image image-build build-smoke up down trust untrust stack-smoke stack-test stack-proxy stack-reset sbom
+.PHONY: help build serve check test test-unit test-integration test-split test-slow lint fmt version stop clean deny vet mvl-check tools mcdc-obligations check-mcdc-fresh test-mcdc e2e-container coverage popular-names check-docs check-state-model assurance check-assurance quality quality-baseline image image-build build-smoke up down trust untrust stack-smoke stack-test stack-proxy stack-reset sbom
+
+# The listener flood test holds more than 256 sockets, in the test process and
+# in the server it spawns; macOS allows 256 open files per process by default.
+RAISE_FDS := ulimit -n 4096 2>/dev/null || true;
 
 # mvl-rust tools are not on crates.io: installed from the commit Cargo.toml pins.
 MVL_RUST_REV := $(shell sed -n 's/.*mvl-rust", rev = "\([0-9a-f]*\)".*/\1/p' Cargo.toml)
@@ -17,6 +21,10 @@ CARGO_VET_VERSION  := 0.10.2
 CARGO_LLVM_COV_VERSION := 0.8.7
 # Every product source file goes through the mvl-rust gate (spikes are exempt).
 MVL_FILES    := $(shell find src crates -name '*.rs' | LC_ALL=C sort)
+# Floor for `make check-assurance` (ADR-0024): the share of spec scenarios with a
+# resolving test link (59/80 = 73.75%; the rest are `(planned)`). Raise it as
+# tests land; never lower it to pass.
+ASSURANCE_MIN ?= 0.73
 
 ##@ Everyday
 
@@ -27,7 +35,7 @@ build: ## Build the release binary
 # ARGS=--offline or ARGS='--port 7281'.
 serve: build ## Run sluis dev
 	./target/release/sluis dev $(ARGS)
-check: lint deny vet mvl-check check-state-model test ## Run all CI gates
+check: lint deny vet mvl-check check-state-model check-assurance test ## Run all CI gates
 fmt: ## Format the code
 	cargo fmt
 version: ## Print the workspace version
@@ -39,31 +47,35 @@ test: test-unit test-integration test-split test-mcdc ## Unit + integration test
 test-unit: ## Unit tests (offline)
 	cargo test --locked --test unit
 test-integration: ## Integration tests
-	cargo test --locked --test integration
+	$(RAISE_FDS) cargo test --locked --test integration
 # The E1 and E2 integration suites again, with sluis run as `sluis server` and
 # `sluis proxy` instead of `sluis dev` (tests/integration/dev.rs, Topology).
 test-split: ## Integration tests, split server and proxy
-	SLUIS_TOPOLOGY=split cargo test --locked --test integration
+	$(RAISE_FDS) SLUIS_TOPOLOGY=split cargo test --locked --test integration
 # The same suites with the blobs in a throwaway Garage (S3) in podman, dev and
 # split topology; not part of `make test`, which needs no container. KEEP=1
 # leaves Garage running, TESTS=name filters. See scripts/e2e-container.sh.
 e2e-container: ## Integration tests against Garage
 	scripts/e2e-container.sh
 test-slow: ## Slow adversarial tests (macOS only, ~60s each)
-	cargo test --locked --test integration -- --ignored
+	$(RAISE_FDS) cargo test --locked --test integration -- --ignored
 test-mcdc: ## MC/DC discharge report (VERBOSE=1 for detail)
 	@command -v cargo-mvl-mcdc >/dev/null 2>&1 || { \
 		echo "cargo-mvl-mcdc not found — install with: make tools"; \
 		exit 1; \
 	}
+	@mkdir -p target/assurance
 	tools/cargo-test-mcdc-only.sh cargo-mvl-mcdc harvest --obligations=tests/mcdc/obligations.json --run-dir=. 2>/dev/null \
-		| python3 tools/mcdc_report.py $(if $(filter 1,$(VERBOSE)),--verbose,)
+		> target/assurance/mcdc.json.tmp; mv target/assurance/mcdc.json.tmp target/assurance/mcdc.json
+	@python3 scripts/mcdc_metrics.py target/assurance/mcdc.json $(if $(filter 1,$(VERBOSE)),-v,)
 coverage: ## Unit + integration test coverage report
 	@command -v cargo-llvm-cov >/dev/null 2>&1 || { \
 		echo "cargo-llvm-cov not found — install with: make tools"; \
 		exit 1; \
 	}
-	cargo llvm-cov --locked --workspace --test unit --test integration
+	$(RAISE_FDS) cargo llvm-cov --locked --workspace --test unit --test integration
+	@mkdir -p target/assurance
+	@cargo llvm-cov report --json --summary-only --output-path target/assurance/coverage.json
 
 ##@ Code quality
 
@@ -110,6 +122,35 @@ check-docs: ## Docs checks, no build
 # the pinned z3-solver; nothing lands in the Rust build.
 check-state-model: ## Prove state-model invariants
 	uv run tools/state_model.py
+
+# Spec traceability (ADR-0024, from FRANK's ADR-021): every **Implementation:**
+# and **Tests:** link in .openspec/specs must resolve, and every relative
+# Markdown link in the docs. V=1 lists each requirement, with its dead links.
+assurance: ## Spec traceability dashboard
+	@python3 scripts/assurance.py $(if $(filter 1,$(V)),-v,)
+
+# Coverage and code quality (ADR-0024): measured on their own into target/assurance/,
+# read by assurance and check-assurance. COVERAGE_MIN (lines, 0.0-1.0), CCN_MAX
+# and MCDC_MIN turn them into gates; unset, they are shown and never fail.
+LIZARD ?= uvx lizard==1.25.1
+# The functions allowed over CCN_MAX, at most at their CCN, until they are fixed.
+CCN_BASELINE ?= .openspec/quality-baseline.csv
+# The gate: no dead spec or doc links, tested scenarios >= ASSURANCE_MIN, and
+# COVERAGE_MIN / CCN_MAX / MCDC_MIN when set. Runs the checker's own tests first,
+# quietly unless they fail, so the dashboard comes first.
+check-assurance: ## Gate spec traceability
+	@out=$$(python3 -m unittest discover -q -s scripts -p 'test_*.py' 2>&1) || { echo "$$out"; exit 1; }
+	@python3 scripts/assurance.py --min $(ASSURANCE_MIN) $(if $(COVERAGE_MIN),--coverage-min $(COVERAGE_MIN),) $(if $(CCN_MAX),--ccn-max $(CCN_MAX) --ccn-baseline $(CCN_BASELINE),) $(if $(MCDC_MIN),--mcdc-min $(MCDC_MIN),)
+
+# lizard: CCN, function and file length.
+quality: ## Code quality metrics
+	@mkdir -p target/assurance
+	$(LIZARD) -l rust --csv src crates/*/src > target/assurance/lizard.csv.tmp
+	@mv target/assurance/lizard.csv.tmp target/assurance/lizard.csv
+
+# Every function over CCN_MAX (default 15), worst first.
+quality-baseline: quality ## Rewrite the CCN baseline
+	python3 scripts/quality_metrics.py target/assurance/lizard.csv --ccn-max $(or $(CCN_MAX),15) > $(CCN_BASELINE)
 
 deny: ## cargo-deny checks
 	cargo deny check
