@@ -10,6 +10,7 @@ on:
     paths: &docs_paths
       - "**/*.md"
       - "scripts/check-docs.sh"
+      - "tools/state_model.py"
       - ".github/workflows/docs.yml"
   pull_request:
     paths: *docs_paths
@@ -19,8 +20,14 @@ permissions:
 
 jobs:
   docs:
-    name: docs (ADR index, links)
+    name: docs (ADR index, links, state model)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: make check-docs
+      # The state model's Z3 proofs (#261); uv fetches the pinned z3-solver.
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        with:
+          version: "0.12.17"
+          enable-cache: false
+      - run: make check-state-model

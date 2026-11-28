@@ -6,7 +6,7 @@
 
 .DEFAULT_GOAL := help
 
-.PHONY: help build serve check test test-unit test-integration test-split test-slow lint fmt version stop clean deny vet mvl-check tools mcdc-obligations check-mcdc-fresh test-mcdc e2e-container coverage popular-names check-docs
+.PHONY: help build serve check test test-unit test-integration test-split test-slow lint fmt version stop clean deny vet mvl-check tools mcdc-obligations check-mcdc-fresh test-mcdc e2e-container coverage popular-names check-docs check-state-model
 
 # mvl-rust tools are not on crates.io: installed from the commit Cargo.toml pins.
 MVL_RUST_REV := $(shell sed -n 's/.*mvl-rust", rev = "\([0-9a-f]*\)".*/\1/p' Cargo.toml)
@@ -27,7 +27,7 @@ build: ## Build the release binary
 # ARGS=--offline or ARGS='--port 7281'.
 serve: build ## Run sluis dev
 	./target/release/sluis dev $(ARGS)
-check: lint deny vet mvl-check test ## Run all CI gates
+check: lint deny vet mvl-check check-state-model test ## Run all CI gates
 fmt: ## Format the code
 	cargo fmt
 version: ## Print the workspace version
@@ -103,6 +103,13 @@ check-mcdc-fresh: ## Obligations snapshot matches a fresh scan
 
 check-docs: ## Docs checks, no build
 	./scripts/check-docs.sh
+
+# The artifact state model (.openspec/state-model.md, #261): Z3 proves the
+# invariants for the target design, shows the pre-#260 behaviour failing three
+# of them, and shows each broken rule being caught. Run by uv, which fetches
+# the pinned z3-solver; nothing lands in the Rust build.
+check-state-model: ## Prove state-model invariants
+	uv run tools/state_model.py
 
 deny: ## cargo-deny checks
 	cargo deny check
