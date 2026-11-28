@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-fn mtls(name: &str) -> String {
+pub(crate) fn mtls(name: &str) -> String {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/mtls")
         .join(name)
@@ -22,13 +22,13 @@ fn mtls(name: &str) -> String {
         .into_owned()
 }
 
-fn free_port() -> u16 {
+pub(crate) fn free_port() -> u16 {
     let listener = ok(TcpListener::bind("127.0.0.1:0"));
     ok(listener.local_addr()).port()
 }
 
 /// A sandbox whose `server.toml` configures mTLS with the fixtures.
-fn tls_server_sandbox(tag: &str) -> XdgSandbox {
+pub(crate) fn tls_server_sandbox(tag: &str) -> XdgSandbox {
     let xdg = XdgSandbox::new(tag);
     let config = format!(
         "metadata-ttl-secs = 0\ntls-cert = \"{}\"\ntls-key = \"{}\"\nclient-ca = \"{}\"\nclient-crl = \"{}\"\n",
@@ -46,7 +46,7 @@ fn tls_server_sandbox(tag: &str) -> XdgSandbox {
 
 /// The proxy arguments for the server at `listen` over mTLS, as `who` (a
 /// fixture certificate).
-fn over_mtls(listen: u16, who: &str) -> Vec<String> {
+pub(crate) fn over_mtls(listen: u16, who: &str) -> Vec<String> {
     [
         "--server",
         &format!("https://127.0.0.1:{listen}"),
@@ -64,7 +64,7 @@ fn over_mtls(listen: u16, who: &str) -> Vec<String> {
     .collect()
 }
 
-fn wait_until(what: &str, mut condition: impl FnMut() -> bool) {
+pub(crate) fn wait_until(what: &str, mut condition: impl FnMut() -> bool) {
     let started = Instant::now();
     while !condition() {
         assert!(

@@ -4,7 +4,7 @@
 
 ## Context
 
-The server (layers 1 and 2) serves machines and people. Machines, meaning sluis downstreams on laptops, in CI jobs and in team deployments, fetch content, and also enroll, exchange CI tokens and have an SBOM reviewed. People, meaning the security team, team leads and auditors, manage quarantine, exclusions, the kill switch and incidents. Mixing all of this on one listener would put browser concerns next to the artifact path and let a hostile downstream reach state-changing endpoints.
+The server (layers 1 and 2) serves machines and people. Machines, meaning sluis downstreams on laptops, in CI jobs and in team deployments, fetch content, and also enroll and exchange CI tokens. People, meaning the security team, team leads and auditors, manage quarantine, exclusions, the kill switch and incidents. Mixing all of this on one listener would put browser concerns next to the artifact path and let a hostile downstream reach state-changing endpoints.
 
 Organizations differ in how they want people to reach a server: some only through the machine itself, some never over the public internet, some with local accounts, some through their identity provider. The first target organization uses **Okta**, a non-EU service, so management must keep working without it.
 
@@ -17,11 +17,15 @@ The server has two listeners in one process, with separate limits and threads:
 | | Data plane: proxy port (dedicated) | Control plane: management port (443) |
 |---|---|---|
 | Direction | **One way.** Content flows from upstream through the gate to downstreams | Both ways; every state change goes here |
-| Serves | Artifacts, metadata and snapshots. **`GET` and `HEAD` only**; every other method is refused | **Machine calls:** enrollment, the OIDC exchange for CI jobs, SBOM review, policy reload. **Human access:** the admin API for the CLI and a thin web interface, depending on the access level below |
+| Serves | Artifacts, metadata and snapshots. **`GET` and `HEAD` only**; every other method is refused | **Machine calls:** enrollment, the OIDC exchange for CI jobs, policy reload. **Human access:** the admin API for the CLI and a thin web interface, depending on the access level below |
 | Authentication | mTLS at the handshake, or a short-lived token from the OIDC exchange (ADR-0007) | Machine calls with a client certificate, an enrollment code or a CI job token; people according to the access level |
 | Browser surface | None: no cookies, no HTML | For the web interface only: sessions, CSRF protection, strict security headers (CSP, HSTS). The CLI uses bearer tokens, never cookies |
 
 A compromised or hostile downstream can only read on the data plane. Machine calls on the control plane are needed as soon as the server is shared, and don't depend on how people reach it.
+
+### SBOM review is a read (amendment, #268)
+
+Reviewing an SBOM changes no state, so it is on the data plane, not the control plane (#215 first put it there as `POST /control/v1/sbom`). `sluis sbom check` parses the CycloneDX or SPDX document itself and asks the gate per component with `GET /-/sluis/review?purls=a,b,…` (percent-encoded, at most 25 per request; at most 4 reviews are answered at once, with a `503` beyond, and the `downloads` table is read at most every 10 seconds, so a cheap `GET` can't cost a table scan). The gate answers each purl's state, advisories at fetch and now, first seen and user count from its book, advisory data and `downloads` table, and the client assembles the report and exit code. This is the same pattern as `npm audit` below: the document stays on the client, the server answers reads. The client takes mTLS only, with no plain `http://` and no default server, so the token never travels in the clear for it. The data plane stays `GET` and `HEAD` only, so any client the gate accepts can review an SBOM; the only caller left on the control plane is `sluis server reload`, which runs on the server itself, so that port can stay on loopback and unpublished until enrollment exists. "How many use it" still comes from the `downloads` table (#214 may replace the log scan).
 
 ### Layer 3's one exception: `npm audit`
 
@@ -68,7 +72,7 @@ OIDC and local accounts need JSON parsing, JWT validation, password hashing and 
 
 - A compromised or hostile downstream can only read on the data plane; every write passes the control plane's authentication, limits and audit.
 - Layer 3 reads request bodies (up to 16 MiB, decompressed with the in-tree `gunzip`) for `npm audit` alone. That parser is on loopback behind the token, and belongs in the fuzz targets (#13) and the security review of the listeners (E8).
-- The control plane exists from the moment writes do: it starts minimal, carrying only machine calls (a policy reload, an SBOM review), when the layers first split (plan, E3), and becomes complete with management and access (E7, E9).
+- The control plane exists from the moment writes do: it starts minimal, carrying only machine calls (a policy reload), when the layers first split (plan, E3), and becomes complete with management and access (E7, E9).
 - Browser vulnerabilities can't reach the artifact path, and a flood on one port can't starve the other.
 - A deployment exposes exactly the human surface it chose: at levels 0 and 1 there's no public login form at all.
 - Okta is a dependency for SSO and SSO-based enrollment, never for builds, and every lower level is a tested way around it.

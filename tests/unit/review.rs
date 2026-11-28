@@ -233,3 +233,43 @@ fn the_answer_and_its_text_say_the_same() {
     );
     assert_eq!(text(&fine, true), "");
 }
+
+#[test]
+fn a_gates_answer_round_trips_into_the_same_assessment() {
+    let purl = "pkg:npm/ms@2.1.3";
+    let before = Assessment {
+        purl: purl.to_string(),
+        target: target(purl),
+        known: Some(Known {
+            state: State::Recalled,
+            reason: "MAL-1".to_string(),
+            first_seen: 1_700_000_000,
+            advisories_then: vec!["GHSA-a".to_string()],
+            files: 2,
+        }),
+        now: Some(Now::Checked(vec![Advisory {
+            id: "GHSA-b".to_string(),
+            severity: Some(Severity::High),
+            withdrawn: false,
+            summary: "bad".to_string(),
+        }])),
+        users: 3,
+    };
+    let wire = ok(json::parse(
+        sluis_core::review::facts_json(&before).to_json().as_bytes(),
+    ));
+    assert_eq!(sluis_core::review::assessment(purl, &wire), before);
+    // Nothing known: the component never came through the gate.
+    let empty = sluis_core::review::assessment(purl, &json::Value::Object(Vec::new()));
+    assert!(empty.known.is_none() && empty.now.is_none() && empty.users == 0);
+}
+
+#[test]
+fn a_package_url_survives_the_query() {
+    let purl = "pkg:npm/%40scope/a%2Bb@1.0.0?x=1,2#sub";
+    assert_eq!(
+        sluis_core::review::decode(&sluis_core::review::encode(purl)).as_deref(),
+        Some(purl)
+    );
+    assert!(!sluis_core::review::encode(purl).contains(','));
+}

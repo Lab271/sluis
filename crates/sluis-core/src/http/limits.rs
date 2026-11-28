@@ -44,7 +44,6 @@ impl Limits {
     #[mvl::total]
     pub fn control() -> Limits {
         Limits {
-            // An SBOM to review can be a few megabytes.
             max_body_bytes: 16 * 1024 * 1024,
             io_timeout: Duration::from_secs(5),
             total_timeout: Duration::from_secs(30),

@@ -45,7 +45,7 @@ pub enum ServerError {
 
 impl Server {
     #[mvl::partial]
-    fn get(&self, path: &str) -> Result<Vec<u8>, ServerError> {
+    pub fn get(&self, path: &str) -> Result<Vec<u8>, ServerError> {
         let headers = forward_headers_as(&RequestHead::get(path), PROTOCOL_VERSION);
         let token = self.tls.is_none().then_some(self.token.as_str());
         let headers = with_authorization(&headers, token);

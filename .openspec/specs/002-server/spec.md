@@ -230,7 +230,7 @@ The gate SHOULD support an expedite request that, after approval by the security
 
 From its `downloads` log table, where the gate records each artifact it hands out and to whom (the client certificate's common name over mTLS, else the peer address; ADR-0023), and from the artifact records, the server SHOULD answer which machines, CI jobs and builds fetched a given artifact version and when, and whether it was already known to be bad when it was cached. It SHOULD offer an **SBOM enrichment** API that takes a build-time SBOM (Syft, cdxgen) and returns, per component, whether it came through sluis and with which facts; and it SHOULD feed Dependency-Track with those enriched SBOMs, so new advisories are correlated with deployed applications there rather than in sluis.
 
-**Implementation:** `crates/sluis-core/src/servedlog.rs` and `crates/sluis-core/src/http/server.rs` (the `downloads` log and who asked), `crates/sluis-core/src/review.rs` (reading SBOMs and package URLs, the findings), `crates/sluis-core/src/control.rs` (`POST /control/v1/sbom`), `src/cli/sbom.rs` (`sluis sbom check`); the blast-radius query is planned (#216)
+**Implementation:** `crates/sluis-core/src/servedlog.rs` and `crates/sluis-core/src/http/server.rs` (the `downloads` log and who asked), `crates/sluis-core/src/review.rs` (reading SBOMs and package URLs, the findings), `crates/sluis-core/src/gate.rs::Gate::review_answer` (`GET /-/sluis/review?purls=…` on the data plane, #268), `src/cli/sbom.rs` (`sluis sbom check` reads the SBOM and asks in batches); the blast-radius query is planned (#216)
 
 #### Scenario: the gate logs who downloads
 
@@ -300,7 +300,7 @@ The server SHALL publish policy, release state and facts as signed (Ed25519), ve
 
 ### Requirement 14: Two listeners [MUST]
 
-The server SHALL separate a **data plane** on a dedicated proxy port from a **control plane** on the management port (443), with separate limits and threads (ADR-0008). The data plane SHALL be one-way and read-only: it SHALL accept only `GET` and `HEAD` for artifacts, metadata and snapshots, SHALL NOT set cookies or serve HTML, and SHALL change no server state. Every state change SHALL go through the control plane: machine calls (enrollment, the OIDC exchange for CI jobs, SBOM review, policy reload) and human access at the deployment's access level (Req 15). Browser sessions SHALL use CSRF protection and strict security headers; the CLI SHALL use bearer tokens.
+The server SHALL separate a **data plane** on a dedicated proxy port from a **control plane** on the management port (443), with separate limits and threads (ADR-0008). The data plane SHALL be one-way and read-only: it SHALL accept only `GET` and `HEAD` for artifacts, metadata and snapshots, SHALL NOT set cookies or serve HTML, and SHALL change no server state. Every state change SHALL go through the control plane: machine calls (enrollment, the OIDC exchange for CI jobs, policy reload); an SBOM review is a read, so it is a `GET` on the data plane (#268) and human access at the deployment's access level (Req 15). Browser sessions SHALL use CSRF protection and strict security headers; the CLI SHALL use bearer tokens.
 
 **Implementation:** `crates/sluis-core/src/control.rs`, `crates/sluis-core/src/http/server.rs`, `crates/sluis-core/src/protocol.rs`, `crates/sluis-core/src/gate.rs::Gate::handle`
 
@@ -315,7 +315,7 @@ The server SHALL separate a **data plane** on a dedicated proxy port from a **co
 #### Scenario: a flood on the proxy port doesn't starve the management port
 
 - GIVEN the proxy port is saturated with connections
-- WHEN a client asks for an SBOM review on the management port
+- WHEN a client asks for a policy reload on the management port
 - THEN it's accepted promptly
 
 **Tests:** `tests/integration/listeners.rs::data_plane_flood_does_not_starve_control`
