@@ -8,7 +8,7 @@
 # `rust:alpine` is musl-native, so the binary links statically with no cross
 # toolchain. Both base images are pinned by digest (the tag is for reading);
 # bump them together on purpose, never by a floating tag.
-FROM docker.io/library/rust:alpine@sha256:18b6dc7bc111bde4e2fccf6c4ec95cc4a3486b41e4b090e9b0202eba9540023e AS build
+FROM docker.io/library/rust:alpine@sha256:8d0e82abfdf9a38071e07cabc5afba4ddbe077631a80e4e742a760c38beadc33 AS build
 
 # git: the mvl-rust dependency is a git dependency (#25). musl-dev and gcc: ring.
 RUN apk add --no-cache git musl-dev gcc

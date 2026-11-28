@@ -40,7 +40,7 @@ services:
       - "127.0.0.1:8081:8081"
 
   caddy:
-    image: docker.io/library/caddy:2-alpine@sha256:9ee998103a2bc0d4392bbe9738b4069da1562d6920b3cd8088cfd098a8270120
+    image: docker.io/library/caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
     container_name: sluis-caddy
     network_mode: "service:sluis"
     depends_on:
@@ -53,7 +53,7 @@ services:
   # The S3 store for the artifacts (ADR-0021), only with S3=1 (the default):
   # the `s3` profile. `make up` initialises it (deploy/garage/init.sh).
   garage:
-    image: docker.io/dxflrs/garage:v2.1.0@sha256:6d519fe5594953b11c197d090ca78db663f964a318b8915b4aa8298771efc799
+    image: docker.io/dxflrs/garage:v2.1.0@sha256:4c9b34c113e61358466e83fd6e7d66e6d18657ede14b776eb78a93ee8da7cf6a
     profiles: [s3]
     container_name: sluis-garage
     # sluis takes plain http to loopback only, so Garage shares its network
