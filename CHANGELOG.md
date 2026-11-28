@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+- `sluis sbom check` reads the SBOM itself and asks the gate per component with `GET /-/sluis/review?purls=…` (in batches of 50), on the data plane. It takes `--server URL` (default `http://127.0.0.1:7272`, or `https://` with the mTLS files like `sluis audit --server`) in place of `--control`. The report and exit codes are the same (#268).
+
+### Removed
+- `POST /control/v1/sbom`. The control plane has one call left, the policy reload, which runs on the server itself (#268).
+
 ## [0.31.0] - 2026-11-28
 
 ### Changed

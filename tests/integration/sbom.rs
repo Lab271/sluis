@@ -1,8 +1,8 @@
-//! `sluis sbom check` (E10 story 3, #215): an SBOM reviewed against a sluis
+//! `sluis sbom check` (E10 story 3, #215, #268), a read on the data plane: an SBOM reviewed against a sluis
 //! server, per component: came through sluis, its state, the advisories then
 //! and now, and how many users were served it.
 
-use crate::dev::{XdgSandbox, control_port, ok};
+use crate::dev::{XdgSandbox, ok};
 use crate::harness::get;
 use crate::record::{CRATE, CRATE_PURL, Stack, TARBALL, TARBALL_PURL, sluis, text};
 use sluis_core::json::{self, Value};
@@ -27,9 +27,9 @@ fn check(
     file: &std::path::Path,
     extra: &[&str],
 ) -> std::process::Output {
-    let control = format!("http://127.0.0.1:{}", control_port(&stack.server));
+    let server = format!("http://127.0.0.1:{}", stack.server.port);
     let file = file.to_string_lossy();
-    let mut args = vec!["sbom", "check", &file, "--control", &control];
+    let mut args = vec!["sbom", "check", &file, "--server", &server];
     args.extend_from_slice(extra);
     sluis(client, &args)
 }
@@ -144,4 +144,61 @@ fn what_cant_be_reviewed_says_why() {
     let missing = client.root.join("nowhere.json");
     assert_eq!(check(&stack, &client, &missing, &[]).status.code(), Some(2));
     assert_eq!(sluis(&client, &["sbom"]).status.code(), Some(2));
+}
+
+#[test]
+fn the_review_is_a_get_on_the_data_plane() {
+    let stack = Stack::start("sbom-get");
+    let path = format!(
+        "{}?purls={}",
+        sluis_core::review::REVIEW_PATH,
+        "pkg%3Anpm%2Fms%402.1.3"
+    );
+    let to_gate = [
+        ("Authorization", crate::dev::TEST_TOKEN),
+        (sluis_core::protocol::PROTOCOL_HEADER, "1"),
+    ];
+    let r = crate::listeners::raw_request(stack.server.port, "GET", &path, &to_gate, b"");
+    assert_eq!(r.status, 200);
+    assert!(
+        String::from_utf8_lossy(&r.body).contains("\"pkg:npm/ms@2.1.3\""),
+        "{}",
+        String::from_utf8_lossy(&r.body)
+    );
+    // A POST is refused on the data plane, and the control plane has no route.
+    let r = crate::listeners::raw_request(
+        stack.server.port,
+        "POST",
+        sluis_core::review::REVIEW_PATH,
+        &to_gate,
+        b"{}",
+    );
+    assert_ne!(r.status, 200);
+    let r = crate::listeners::raw_request(
+        crate::dev::control_port(&stack.server),
+        "POST",
+        "/control/v1/sbom",
+        &[("Authorization", crate::dev::TEST_TOKEN)],
+        b"{}",
+    );
+    assert_eq!(r.status, 404);
+}
+
+#[test]
+fn a_large_sbom_is_asked_in_batches() {
+    let stack = Stack::start("sbom-batches");
+    let client = XdgSandbox::new("sbom-batches-client");
+    let file = client.root.join("sbom.json");
+    let purls: Vec<String> = (0..130)
+        .map(|i| format!("pkg:npm/left-pad@1.0.{i}"))
+        .collect();
+    let refs: Vec<&str> = purls.iter().map(String::as_str).collect();
+    ok(fs::write(&file, sbom(&refs)));
+    let out = check(&stack, &client, &file, &[]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    assert!(
+        text(&out).contains("130 components · 0 through sluis"),
+        "{}",
+        text(&out)
+    );
 }

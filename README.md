@@ -213,7 +213,7 @@ crates/sluis-core/src/
   mirror.rs              layer 1's mirror: what was fetched, kept for as long as it is used
   record.rs book.rs keys.rs   the signed CycloneDX artifact record, the index built from it, the server key
   filter.rs facts.rs     metadata from the released set; publish time and licence
-  control.rs             the control plane: policy reload and SBOM review
+  control.rs             the control plane: policy reload
   logs.rs servedlog.rs objstore.rs   the log tables (db-core), what was served and downloaded, S3
   reverify.rs serverconfig.rs   periodic re-hashing, and server.toml
   references.rs          which hash current metadata or a lockfile gives an artifact

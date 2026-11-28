@@ -1,25 +1,32 @@
-//! `sluis sbom check FILE` (E10 story 3, #215): send a CycloneDX or SPDX SBOM
-//! to the sluis server's control plane and report, per component, whether it
-//! came through sluis, its state, and the advisories that applied when it was
-//! first fetched and now. Exit 0 when nothing fails, 1 when something does
-//! (recalled, blocked, unknown to sluis, malware now), 2 when it couldn't run.
+//! `sluis sbom check FILE` (E10 story 3, #215, #268): read a CycloneDX or SPDX
+//! SBOM here, ask the sluis server's gate about its components with `GET`s on
+//! the data plane (`/-/sluis/review?purls=…`, in batches), and report, per
+//! component, whether it came through sluis, its state, and the advisories
+//! that applied when it was first fetched and now. Exit 0 when nothing fails,
+//! 1 when something does (recalled, blocked, unknown to sluis, malware now),
+//! 2 when it couldn't run.
 
-use super::layers::{fail, open_token};
-use sluis_core::http::Limits;
-use sluis_core::http::client::post_plain;
-use sluis_core::protocol::{PROTOCOL_HEADER, PROTOCOL_VERSION};
-use sluis_core::review;
+use super::layers::{client_files, fail, token_path};
+use sluis_core::audit::server::Server;
+use sluis_core::http::tls::TlsClient;
+use sluis_core::json::{self, Value};
+use sluis_core::review::{self, REVIEW_PATH, Target};
 use sluis_core::upstream::Origin;
 use std::path::PathBuf;
 
-const USAGE: &str =
-    "usage: sluis sbom check FILE [--control http://127.0.0.1:7273] [--format text|json] [-q]";
+const USAGE: &str = "usage: sluis sbom check FILE [--server URL] [--server-ca FILE] [--client-cert FILE] [--client-key FILE] [--format text|json] [-q]";
+
+/// How many components one request asks about.
+const BATCH: usize = 50;
 
 /// What `sluis sbom check` was asked to do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Options {
     file: PathBuf,
-    control: (String, u16),
+    server: Origin,
+    server_ca: Option<PathBuf>,
+    client_cert: Option<PathBuf>,
+    client_key: Option<PathBuf>,
     json: bool,
     quiet: bool,
 }
@@ -34,23 +41,28 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
         return Err(USAGE.to_string());
     }
     let mut file = None;
-    let mut control = ("127.0.0.1".to_string(), 7273);
+    let mut server = Origin::parse("http://127.0.0.1:7272")?;
+    let mut server_ca = None;
+    let mut client_cert = None;
+    let mut client_key = None;
     let mut json = false;
     let mut quiet = false;
     let mut awaiting: Option<&str> = None;
     for arg in rest {
         match (awaiting.take(), arg.as_str()) {
-            (Some("--control"), value) => {
-                let origin = Origin::parse(value).map_err(|e| format!("--control: {e}"))?;
-                // The per-user token travels in the clear until E8 brings mTLS.
-                let loopback = matches!(origin.host.as_str(), "127.0.0.1" | "localhost" | "::1");
-                if [origin.tls, !loopback].contains(&true) {
+            (Some("--server"), value) => {
+                server = Origin::parse(value).map_err(|e| format!("--server: {e}"))?;
+                // The per-user token travels in the clear until mTLS.
+                let loopback = matches!(server.host.as_str(), "127.0.0.1" | "localhost" | "::1");
+                if ![server.tls, loopback].contains(&true) {
                     return Err(format!(
-                        "--control must be http:// on loopback until E8 brings mTLS: {value}"
+                        "--server off this machine is https:// (mTLS); http:// is for loopback: {value}"
                     ));
                 }
-                control = (origin.host, origin.port);
             }
+            (Some("--server-ca"), value) => server_ca = Some(PathBuf::from(value)),
+            (Some("--client-cert"), value) => client_cert = Some(PathBuf::from(value)),
+            (Some("--client-key"), value) => client_key = Some(PathBuf::from(value)),
             (Some(_), value) => {
                 json = match value {
                     "json" => true,
@@ -60,7 +72,10 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
                     }
                 };
             }
-            (None, flag @ ("--control" | "--format")) => awaiting = Some(flag),
+            (
+                None,
+                flag @ ("--server" | "--server-ca" | "--client-cert" | "--client-key" | "--format"),
+            ) => awaiting = Some(flag),
             (None, "-q" | "--quiet") => quiet = true,
             (None, flag) if flag.starts_with('-') => {
                 return Err(format!("unknown argument: {flag}"));
@@ -76,7 +91,10 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
     }
     Ok(Options {
         file: file.ok_or_else(|| USAGE.to_string())?,
-        control,
+        server,
+        server_ca,
+        client_cert,
+        client_key,
         json,
         quiet,
     })
@@ -102,37 +120,61 @@ pub fn command(args: &[String]) -> i32 {
 fn run(options: &Options) -> Result<i32, String> {
     let body = std::fs::read(&options.file)
         .map_err(|e| format!("cannot read {}: {e}", options.file.display()))?;
-    let token = open_token()?;
-    let headers = vec![
-        ("Authorization".to_string(), token),
-        (PROTOCOL_HEADER.to_string(), PROTOCOL_VERSION.to_string()),
-        ("Content-Type".to_string(), "application/json".to_string()),
-    ];
-    let (host, port) = &options.control;
-    let response = post_plain(
-        host,
-        *port,
-        sluis_core::control::SBOM_PATH,
-        &headers,
-        &body,
-        &Limits::control(),
-    )
-    .map_err(|e| {
-        format!("cannot reach the sluis server's control plane on {host}:{port} (is sluis server running?): {e:?}")
-    })?;
-    let answer = sluis_core::json::parse(&response.body).ok();
-    if response.status != 200 {
-        let why = answer
-            .as_ref()
-            .and_then(|a| a.get("error"))
-            .and_then(sluis_core::json::Value::as_str)
-            .map_or_else(
-                || format!("the server answered {}", response.status),
-                str::to_string,
-            );
-        return Err(why);
+    let purls = review::purls(&body).map_err(|why| format!("not an SBOM: {why}"))?;
+    // Over mTLS the certificate is the credential; on loopback, the token.
+    let (token, tls) = if options.server.tls {
+        let files = client_files(
+            options.server_ca.as_deref(),
+            options.client_cert.as_deref(),
+            options.client_key.as_deref(),
+        )?;
+        (String::new(), Some(TlsClient::with_pinned_ca(&files)?))
+    } else {
+        let token = token_path()
+            .ok()
+            .and_then(|p| sluis_core::guard::read_token(&p).ok().flatten())
+            .ok_or("no sluis token on this machine: --server http:// needs the per-user token")?;
+        (token, None)
+    };
+    let server = Server {
+        host: options.server.host.clone(),
+        port: options.server.port,
+        token,
+        tls,
+    };
+    // Only packages of registries sluis serves are asked about.
+    let asked: Vec<&String> = purls
+        .iter()
+        .filter(|p| matches!(review::target(p), Target::Package { .. }))
+        .collect();
+    let mut facts: Vec<(String, Value)> = Vec::new();
+    for batch in asked.chunks(BATCH) {
+        let list: Vec<String> = batch.iter().map(|p| review::encode(p)).collect();
+        let path = format!("{REVIEW_PATH}?purls={}", list.join(","));
+        let response = server.get(&path).map_err(|e| {
+            format!(
+                "cannot ask the sluis server on {}:{} (is sluis server running?): {e:?}",
+                options.server.host, options.server.port
+            )
+        })?;
+        let doc = json::parse(&response).map_err(|_| "the server's answer is not JSON")?;
+        if let Some(Value::Object(found)) = doc.get("purls") {
+            facts.extend(found.iter().cloned());
+        }
     }
-    let answer = answer.ok_or("the server's answer is not JSON")?;
+    let assessments: Vec<review::Assessment> = purls
+        .iter()
+        .map(|purl| {
+            let empty = Value::Object(Vec::new());
+            let found = facts.iter().find(|(p, _)| p == purl).map(|(_, v)| v);
+            let mut a = review::assessment(purl, found.unwrap_or(&empty));
+            if !matches!(a.target, Target::Package { .. }) {
+                a.now = None;
+            }
+            a
+        })
+        .collect();
+    let answer = review::answer(&assessments);
     if options.json {
         println!("{}", answer.to_json());
     } else {

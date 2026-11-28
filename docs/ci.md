@@ -200,7 +200,7 @@ write it), against the sluis server:
 
 ```sh
 syft dir:. -o cyclonedx-json > sbom.json
-sluis sbom check sbom.json --control http://127.0.0.1:7273
+sluis sbom check sbom.json --server http://127.0.0.1:7272
 ```
 
 Per component it says whether it came through sluis, its state on the
@@ -210,7 +210,7 @@ it. It fails (exit 1) on a component that is recalled, blocked, never came
 through sluis, or has a malware advisory now; a held version, a CVE (marked
 when it is new since the first fetch) and a package type sluis doesn't serve
 (Maven, Debian, …) are warnings. `--format json` gives the server's answer
-whole. It needs `sluis server` (the control plane), not `sluis dev`.
+whole. It reads the SBOM on your machine and asks the server's gate about its components with `GET`s (the data plane, so any client the gate accepts can do it; `--server https://…` with the mTLS files over the network). It needs `sluis server`, not `sluis dev`.
 
 ## What a failure means
 

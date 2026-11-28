@@ -453,7 +453,7 @@ fn start(options: &Options, config: ServerConfig) -> Result<(), String> {
     let control_addr = local(&control)?;
     let web = listen(&options.web.0, options.web.1)?;
     let web_addr = local(&web)?;
-    let plane = ControlPlane::new().with_downloads(std::sync::Arc::clone(&logs.downloads));
+    let plane = ControlPlane::new();
 
     println!("sluis server {}", sluis_core::VERSION);
     for registry in Registry::ALL {
@@ -470,7 +470,7 @@ fn start(options: &Options, config: ServerConfig) -> Result<(), String> {
     }
     // The gate's line comes last: tests wait for it, and read these too.
     println!(
-        "  control:  {scheme}://{}:{} (management: reload, SBOM review)",
+        "  control:  {scheme}://{}:{} (management: reload)",
         control_addr.host, control_addr.port
     );
     println!(
@@ -511,12 +511,7 @@ fn start(options: &Options, config: ServerConfig) -> Result<(), String> {
     spawn_control_plane(
         control,
         token,
-        plane
-            .with_reload(std::sync::Arc::clone(&policy), std::sync::Arc::clone(&book))
-            .with_review(
-                std::sync::Arc::clone(&book),
-                std::sync::Arc::clone(&advisories),
-            ),
+        plane.with_reload(std::sync::Arc::clone(&policy), std::sync::Arc::clone(&book)),
         listen_tls,
     );
     spawn_osv_refresh(

@@ -284,7 +284,8 @@ pub fn spawn_layers_1_and_2(
     let gate = Gate::in_front_of(layer1_addr, limits.in_front(), std::sync::Arc::clone(&book))
         .with_token(token)
         .with_watched_policy(policy)
-        .with_advisories(advisories);
+        .with_advisories(advisories)
+        .with_downloads(std::sync::Arc::clone(&downloads));
     std::thread::spawn(move || {
         serve_server_listener(layer2, limits, false, tls, guard, move |req| {
             let id = oplog::id_of(&req.head);
