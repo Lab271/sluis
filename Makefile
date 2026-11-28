@@ -173,7 +173,16 @@ stack-smoke: ## Check the running local stack
 # client certificate, and keeps its own keys and cache under state/proxy so it
 # trusts this stack's server key, not one pinned from another server. Pass flags
 # with ARGS, e.g. ARGS='--port 7281'.
-stack-proxy: build ## Run the proxy against the stack
+# DIRECT=1 builds with its own cargo home (state/proxy/cargo, no sluis setup
+# config), straight from crates.io: for when `sluis setup` points cargo at this
+# proxy and the proxy isn't running yet, so its own build can't depend on it.
+ifeq ($(DIRECT),1)
+PROXY_BUILD = CARGO_HOME=$(CURDIR)/deploy/podman/state/proxy/cargo cargo build --locked --release
+else
+PROXY_BUILD = cargo build --locked --release
+endif
+stack-proxy: ## Run the proxy against the stack
+	$(PROXY_BUILD)
 	XDG_DATA_HOME=$(CURDIR)/deploy/podman/state/proxy/data XDG_CACHE_HOME=$(CURDIR)/deploy/podman/state/proxy/cache XDG_STATE_HOME=$(CURDIR)/deploy/podman/state/proxy/state \
 		./target/release/sluis proxy --server https://localhost:7272 \
 		--server-ca deploy/podman/state/config/sluis/client/server-ca.pem \

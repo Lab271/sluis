@@ -48,7 +48,9 @@ sluis proxy --server https://localhost:7272 \
 
 `make stack-proxy` runs that with its own keys and cache under `state/proxy`
 (so it pins this stack's server key, not one from another server);
-`ARGS='--port 7281'` for flags.
+`ARGS='--port 7281'` for flags. `make stack-proxy DIRECT=1` builds the binary
+with its own cargo home, straight from crates.io, for when `sluis setup` has
+pointed cargo at this proxy and it isn't running yet.
 
 `state/` is git-ignored. Its keys are readable by every local user, because the
 container's user isn't the file's owner on the host; it is a laptop-only CA.
