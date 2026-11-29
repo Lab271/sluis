@@ -4250,9 +4250,9 @@
     "wildcard_risk": false
   },
   {
-    "id": "http_response_write_response_as_5695e1b6",
+    "id": "http_response_write_response_with_5695e1b6",
     "file": "crates/sluis-core/src/http/response.rs",
-    "line": 216,
+    "line": 229,
     "decision": "include_body",
     "conditions": 1,
     "vectors_required": 2,
@@ -4262,7 +4262,7 @@
   {
     "id": "http_server_who_d6f816c6",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 43,
+    "line": 44,
     "decision": "match (&self.subject, self.addr) {\n            (Some(subject), _) => subject.clone(),\n            (None, Some(addr)) => addr.ip().to_string(),\n            (None, None) => \"unknown\".to_string(),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -4272,7 +4272,7 @@
   {
     "id": "http_server_serve_tls_b000a02a",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 119,
+    "line": 120,
     "decision": "match tls.accept(stream, limits.io_timeout) {\n                Ok(stream) => {\n                    let who = Peer {\n                        addr: peer,\n                        subject: stream.client_subject(),\n                    };\n                    handle(stream, &limits, with_body, who, &handler)\n                }\n                Err(reason) => {\n                    let Some(peer) = peer else {\n                        return;\n                    };\n                    if let Some(left_out) = tls.refused(peer.ip()) {\n                        note(TlsNote::Handshake {\n                            peer: peer.to_string(),\n                            reason,\n                            left_out,\n                        });\n                    }\n                }\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -4282,7 +4282,7 @@
   {
     "id": "http_server_serve_tls_16c9c359",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 131,
+    "line": 132,
     "decision": "let Some(left_out) = tls.refused(peer.ip())",
     "conditions": 1,
     "vectors_required": 2,
@@ -4292,7 +4292,7 @@
   {
     "id": "http_server_accept_loop_0c193f5f",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 181,
+    "line": 182,
     "decision": "let Some((tls, note)) = &tls",
     "conditions": 1,
     "vectors_required": 2,
@@ -4302,7 +4302,7 @@
   {
     "id": "http_server_accept_loop_1c27d6d9",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 182,
+    "line": 183,
     "decision": "match tls.refresh() {\n                Refresh::Unchanged => {}\n                other => note(other),\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -4312,7 +4312,7 @@
   {
     "id": "http_server_accept_loop_03be81d8",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 187,
+    "line": 188,
     "decision": "active.fetch_add(1, Ordering::SeqCst) >= limits.max_connections",
     "conditions": 1,
     "vectors_required": 2,
@@ -4322,7 +4322,7 @@
   {
     "id": "http_server_accept_loop_081e5273",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 190,
+    "line": 191,
     "decision": "tls.is_none()",
     "conditions": 1,
     "vectors_required": 2,
@@ -4332,7 +4332,7 @@
   {
     "id": "http_server_accept_loop_095e1017",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 199,
+    "line": 200,
     "decision": "prepare(&stream, &limits).is_ok()",
     "conditions": 1,
     "vectors_required": 2,
@@ -4342,7 +4342,7 @@
   {
     "id": "http_server_refuse_busy_3d1763cb",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 253,
+    "line": 254,
     "decision": "stream\n        .set_write_timeout(Some(Duration::from_secs(1)))\n        .is_err()",
     "conditions": 1,
     "vectors_required": 2,
@@ -4352,7 +4352,7 @@
   {
     "id": "http_server_refuse_busy_12f11912",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 264,
+    "line": 265,
     "decision": "write_response(stream, &busy).is_err()",
     "conditions": 1,
     "vectors_required": 2,
@@ -4360,10 +4360,30 @@
     "wildcard_risk": false
   },
   {
-    "id": "http_server_handle_33810fc0",
+    "id": "http_server_handle_cb897e54",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 281,
-    "decision": "match read_request_head(&mut reader, limits).and_then(|h| parse_request_head(&h, limits)) {\n            Ok(head) => {\n                head_only = head.method == \"HEAD\";\n                let body = if with_body {\n                    read_request_body(&mut reader, &head, limits)\n                } else {\n                    Ok(Vec::new())\n                };\n                match body {\n                    Ok(body) => handler(Request { head, body, peer }),\n                    Err(e) => body_refusal(&e),\n                }\n            }\n            Err(HeadError::TooLarge | HeadError::TooManyHeaders) => text(\n                431,\n                \"Request Header Fields Too Large\",\n                \"request head too large\\n\",\n            ),\n            Err(HeadError::Closed | HeadError::Io(_)) => return,\n            Err(e) => text(400, \"Bad Request\", &format!(\"bad request: {e:?}\\n\")),\n        }",
+    "line": 289,
+    "decision": "!await_next_request(&mut reader, limits, served == 1)",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "http_server_handle_bd09a6a5",
+    "file": "crates/sluis-core/src/http/server.rs",
+    "line": 294,
+    "decision": "match read_request_head(&mut reader, limits) {\n                Ok(text_head) => {\n                    let http10 = text_head\n                        .lines()\n                        .next()\n                        .is_some_and(|line| line.ends_with(\"HTTP/1.0\"));\n                    match parse_request_head(&text_head, limits) {\n                        Ok(head) => {\n                            head_only = head.method == \"HEAD\";\n                            keep = keep && wants_keep_alive(&head, http10);\n                            let body = if with_body {\n                                read_request_body(&mut reader, &head, limits)\n                            } else {\n                                Ok(Vec::new())\n                            };\n                            match body {\n                                Ok(body) => handler(Request {\n                                    head,\n                                    body,\n                                    peer: peer.clone(),\n                                }),\n                                Err(e) => {\n                                    keep = false;\n                                    body_refusal(&e)\n                                }\n                            }\n                        }\n                        Err(e) => {\n                            keep = false;\n                            head_refusal(&e)\n                        }\n                    }\n                }\n                Err(HeadError::Closed | HeadError::Io(_)) => return,\n                Err(e) => {\n                    keep = false;\n                    head_refusal(&e)\n                }\n            }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "http_server_handle_db43d925",
+    "file": "crates/sluis-core/src/http/server.rs",
+    "line": 300,
+    "decision": "match parse_request_head(&text_head, limits) {\n                        Ok(head) => {\n                            head_only = head.method == \"HEAD\";\n                            keep = keep && wants_keep_alive(&head, http10);\n                            let body = if with_body {\n                                read_request_body(&mut reader, &head, limits)\n                            } else {\n                                Ok(Vec::new())\n                            };\n                            match body {\n                                Ok(body) => handler(Request {\n                                    head,\n                                    body,\n                                    peer: peer.clone(),\n                                }),\n                                Err(e) => {\n                                    keep = false;\n                                    body_refusal(&e)\n                                }\n                            }\n                        }\n                        Err(e) => {\n                            keep = false;\n                            head_refusal(&e)\n                        }\n                    }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
@@ -4372,7 +4392,7 @@
   {
     "id": "http_server_handle_34dda443",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 284,
+    "line": 304,
     "decision": "with_body",
     "conditions": 1,
     "vectors_required": 2,
@@ -4380,29 +4400,79 @@
     "wildcard_risk": false
   },
   {
-    "id": "http_server_handle_ec1c3687",
+    "id": "http_server_handle_572c36b4",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 289,
-    "decision": "match body {\n                    Ok(body) => handler(Request { head, body, peer }),\n                    Err(e) => body_refusal(&e),\n                }",
+    "line": 309,
+    "decision": "match body {\n                                Ok(body) => handler(Request {\n                                    head,\n                                    body,\n                                    peer: peer.clone(),\n                                }),\n                                Err(e) => {\n                                    keep = false;\n                                    body_refusal(&e)\n                                }\n                            }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
     "wildcard_risk": false
   },
   {
-    "id": "http_server_handle_89d6f4df",
+    "id": "http_server_handle_7aad5e36",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 303,
-    "decision": "write_response_as(&mut stream, &response, !head_only).is_err()",
+    "line": 333,
+    "decision": "write_response_with(reader.get_mut(), &response, !head_only, keep).is_err()",
     "conditions": 1,
     "vectors_required": 2,
     "compiler_void": false,
     "wildcard_risk": false
   },
   {
+    "id": "http_server_handle_30da15d4",
+    "file": "crates/sluis-core/src/http/server.rs",
+    "line": 337,
+    "decision": "!keep",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "http_server_wants_keep_alive_fe2a80cf",
+    "file": "crates/sluis-core/src/http/server.rs",
+    "line": 356,
+    "decision": "http10",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "http_server_await_next_request_10b8f03e",
+    "file": "crates/sluis-core/src/http/server.rs",
+    "line": 373,
+    "decision": "first",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "http_server_await_next_request_525ce859",
+    "file": "crates/sluis-core/src/http/server.rs",
+    "line": 376,
+    "decision": "reader\n        .get_ref()\n        .socket()\n        .set_read_timeout(Some(limits.keepalive_idle))\n        .is_err()",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "http_server_head_refusal_a0cd2b9e",
+    "file": "crates/sluis-core/src/http/server.rs",
+    "line": 396,
+    "decision": "match error {\n        HeadError::TooLarge | HeadError::TooManyHeaders => text(\n            431,\n            \"Request Header Fields Too Large\",\n            \"request head too large\\n\",\n        ),\n        e => text(400, \"Bad Request\", &format!(\"bad request: {e:?}\\n\")),\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
     "id": "http_server_linger_493c084b",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 320,
+    "line": 416,
     "decision": "stream.finish_writing().is_err()",
     "conditions": 1,
     "vectors_required": 2,
@@ -4412,7 +4482,7 @@
   {
     "id": "http_server_linger_8e8ef804",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 323,
+    "line": 419,
     "decision": "stream\n        .socket()\n        .set_read_timeout(Some(Duration::from_millis(200)))\n        .is_err()",
     "conditions": 1,
     "vectors_required": 2,
@@ -4422,7 +4492,7 @@
   {
     "id": "http_server_linger_2eba4a46",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 341,
+    "line": 437,
     "decision": "Instant::now() >= deadline",
     "conditions": 1,
     "vectors_required": 2,
@@ -4432,7 +4502,7 @@
   {
     "id": "http_server_linger_9fcfb9f5",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 344,
+    "line": 440,
     "decision": "match stream.read(&mut chunk) {\n            Ok(0) | Err(_) => return,\n            Ok(_) => {}\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -4442,7 +4512,7 @@
   {
     "id": "http_server_body_refusal_cfaee3db",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 354,
+    "line": 450,
     "decision": "match error {\n        BodyError::LengthRequired => text(\n            411,\n            \"Length Required\",\n            \"sluis: a request with a body needs Content-Length\\n\",\n        ),\n        BodyError::BadLength(value) => text(\n            400,\n            \"Bad Request\",\n            &format!(\"sluis: Content-Length is not a number: {value}\\n\"),\n        ),\n        BodyError::TooLarge => text(\n            413,\n            \"Content Too Large\",\n            \"sluis: the request body is larger than this listener accepts\\n\",\n        ),\n        BodyError::ChunkedUnsupported => text(\n            501,\n            \"Not Implemented\",\n            \"sluis: chunked request bodies are not accepted; send Content-Length\\n\",\n        ),\n        BodyError::Io(_) => text(\n            400,\n            \"Bad Request\",\n            \"sluis: the request body did not arrive\\n\",\n        ),\n    }",
     "conditions": 0,
     "vectors_required": 0,

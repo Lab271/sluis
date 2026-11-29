@@ -204,13 +204,26 @@ pub fn write_response_as<W: Write>(
     response: &Response,
     include_body: bool,
 ) -> io::Result<()> {
+    write_response_with(writer, response, include_body, false)
+}
+
+/// Like [`write_response_as`], announcing `Connection: keep-alive` when
+/// `keep_alive`, else `Connection: close`.
+#[mvl::partial]
+pub fn write_response_with<W: Write>(
+    writer: &mut W,
+    response: &Response,
+    include_body: bool,
+    keep_alive: bool,
+) -> io::Result<()> {
     let mut head = format!("HTTP/1.1 {} {}\r\n", response.status, response.reason);
     for (k, v) in &response.headers {
         head.push_str(&format!("{k}: {v}\r\n"));
     }
     head.push_str(&format!(
-        "Content-Length: {}\r\nConnection: close\r\n\r\n",
-        response.body.len()
+        "Content-Length: {}\r\nConnection: {}\r\n\r\n",
+        response.body.len(),
+        if keep_alive { "keep-alive" } else { "close" }
     ));
     writer.write_all(head.as_bytes())?;
     if include_body {

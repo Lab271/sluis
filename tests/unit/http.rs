@@ -396,3 +396,124 @@ fn a_peer_that_trickles_bytes_hits_the_overall_deadline() {
     let result = fetch_plain("127.0.0.1", port, "/", &[], &limits);
     assert!(result.is_err(), "got {result:?}");
 }
+
+// == keep-alive on the listeners (E8-S1, spike 005 P11) =====================
+
+fn keepalive_server(limits: Limits) -> u16 {
+    let listener = ok(TcpListener::bind("127.0.0.1:0"));
+    let port = ok(listener.local_addr()).port();
+    std::thread::spawn(move || serve(listener, limits, |req| text(200, "OK", &req.path)));
+    port
+}
+
+/// Send one request and read its answer: the body, and whether the server
+/// left the connection open for another.
+fn exchange(
+    stream: &mut BufReader<TcpStream>,
+    request: &str,
+    limits: &Limits,
+) -> std::io::Result<(String, bool)> {
+    stream.get_mut().write_all(request.as_bytes())?;
+    let (response, reusable) =
+        sluis_core::http::response::read_response_reusable(stream, limits, false)?;
+    Ok((
+        String::from_utf8_lossy(&response.body).into_owned(),
+        reusable,
+    ))
+}
+
+#[test]
+fn a_connection_serves_several_requests() {
+    let limits = Limits::standard();
+    let port = keepalive_server(limits);
+    let mut conn = BufReader::new(ok(TcpStream::connect(("127.0.0.1", port))));
+    for path in ["/a", "/b", "/c"] {
+        let (body, open) = ok(exchange(
+            &mut conn,
+            &format!("GET {path} HTTP/1.1\r\nHost: x\r\n\r\n"),
+            &limits,
+        ));
+        assert_eq!((body.as_str(), open), (path, true));
+    }
+}
+
+#[test]
+fn pipelined_requests_are_each_answered() {
+    let limits = Limits::standard();
+    let port = keepalive_server(limits);
+    let mut conn = BufReader::new(ok(TcpStream::connect(("127.0.0.1", port))));
+    ok(conn
+        .get_mut()
+        .write_all(b"GET /one HTTP/1.1\r\nHost: x\r\n\r\nGET /two HTTP/1.1\r\nHost: x\r\n\r\n"));
+    for path in ["/one", "/two"] {
+        let (r, _) = ok(sluis_core::http::response::read_response_reusable(
+            &mut conn, &limits, false,
+        ));
+        assert_eq!(r.body, path.as_bytes());
+    }
+}
+
+#[test]
+fn the_request_cap_closes_the_connection() {
+    let limits = Limits {
+        max_requests_per_conn: 2,
+        ..Limits::standard()
+    };
+    let port = keepalive_server(limits);
+    let mut conn = BufReader::new(ok(TcpStream::connect(("127.0.0.1", port))));
+    let request = "GET /x HTTP/1.1\r\nHost: x\r\n\r\n";
+    assert!(ok(exchange(&mut conn, request, &limits)).1);
+    assert!(
+        !ok(exchange(&mut conn, request, &limits)).1,
+        "second is the last"
+    );
+    assert!(exchange(&mut conn, request, &limits).is_err());
+}
+
+#[test]
+fn connection_close_and_http_1_0_end_the_connection() {
+    let limits = Limits::standard();
+    let port = keepalive_server(limits);
+    for request in [
+        "GET /x HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n",
+        "GET /x HTTP/1.0\r\n\r\n",
+    ] {
+        let mut conn = BufReader::new(ok(TcpStream::connect(("127.0.0.1", port))));
+        assert!(!ok(exchange(&mut conn, request, &limits)).1, "{request}");
+    }
+    let mut conn = BufReader::new(ok(TcpStream::connect(("127.0.0.1", port))));
+    let kept = "GET /x HTTP/1.0\r\nConnection: Keep-Alive\r\n\r\n";
+    assert!(ok(exchange(&mut conn, kept, &limits)).1);
+}
+
+#[test]
+fn a_refused_request_closes_the_connection() {
+    let limits = Limits::standard();
+    let port = keepalive_server(limits);
+    let mut conn = BufReader::new(ok(TcpStream::connect(("127.0.0.1", port))));
+    let (_, open) = ok(exchange(&mut conn, "NONSENSE\r\n\r\n", &limits));
+    assert!(!open);
+}
+
+#[test]
+fn an_idle_connection_is_closed_after_the_idle_timeout() {
+    let limits = Limits {
+        keepalive_idle: Duration::from_millis(300),
+        ..Limits::standard()
+    };
+    let port = keepalive_server(limits);
+    let mut conn = BufReader::new(ok(TcpStream::connect(("127.0.0.1", port))));
+    assert!(
+        ok(exchange(
+            &mut conn,
+            "GET /x HTTP/1.1\r\nHost: x\r\n\r\n",
+            &limits
+        ))
+        .1
+    );
+    std::thread::sleep(Duration::from_millis(900));
+    let mut rest = Vec::new();
+    // The server closed: a read ends at once, with nothing more to say.
+    ok(std::io::Read::read_to_end(&mut conn, &mut rest));
+    assert!(rest.is_empty());
+}

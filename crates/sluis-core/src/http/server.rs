@@ -1,5 +1,6 @@
 //! The server loop: one thread per connection, each request head read within
-//! limits and a read timeout, answered by a handler, then closed. A listener
+//! limits and a read timeout, answered by a handler; the connection is kept
+//! alive for a bounded number of requests, then closed. A listener
 //! serves at most `Limits::max_connections` connections at once; further ones
 //! get a quick `503`, so a flood on one listener can't starve another
 //! (ADR-0008: the data plane and the control plane are separate listeners).
@@ -9,9 +10,9 @@ use super::Limits;
 use super::request::{
     BodyError, HeadError, RequestHead, parse_request_head, read_request_body, read_request_head,
 };
-use super::response::{Response, write_response, write_response_as};
+use super::response::{Response, write_response, write_response_with};
 use super::tls::{Refresh, TlsNote, TlsServer, TlsServerStream};
-use std::io::{self, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -266,45 +267,140 @@ fn refuse_busy(stream: &mut TcpStream) {
     }
 }
 
-/// Answer one connection: read and parse the head (and the body, if the
-/// listener takes one), call the handler, write the response. A malformed or
-/// oversized head gets a 400 or 431, a bad or oversized body a 4xx.
+/// Answer one connection: for each request on it, read and parse the head
+/// (and the body, if the listener takes one), call the handler, write the
+/// response. The connection is kept alive (spike 005, P11: a handshake costs
+/// 13 to 26 ms and a resolve is many small requests) for at most
+/// `limits.max_requests_per_conn` requests, waiting `limits.keepalive_idle`
+/// for the next one. It is closed after a malformed or oversized head or
+/// body (a 400, 431 or other 4xx: the framing can't be trusted any more),
+/// when the client asks (`Connection: close`, or HTTP/1.0 without
+/// `keep-alive`), and after the last request allowed.
 #[mvl::partial]
 fn handle<S, F>(mut stream: S, limits: &Limits, with_body: bool, peer: Peer, handler: &F)
 where
     S: Connection,
     F: Fn(Request) -> Response,
 {
-    let mut head_only = false;
-    let response = {
+    {
         let mut reader = BufReader::new(&mut stream);
-        match read_request_head(&mut reader, limits).and_then(|h| parse_request_head(&h, limits)) {
-            Ok(head) => {
-                head_only = head.method == "HEAD";
-                let body = if with_body {
-                    read_request_body(&mut reader, &head, limits)
-                } else {
-                    Ok(Vec::new())
-                };
-                match body {
-                    Ok(body) => handler(Request { head, body, peer }),
-                    Err(e) => body_refusal(&e),
-                }
+        let allowed = limits.max_requests_per_conn.max(1);
+        for served in 1..=allowed {
+            if !await_next_request(&mut reader, limits, served == 1) {
+                return;
             }
-            Err(HeadError::TooLarge | HeadError::TooManyHeaders) => text(
-                431,
-                "Request Header Fields Too Large",
-                "request head too large\n",
-            ),
-            Err(HeadError::Closed | HeadError::Io(_)) => return,
-            Err(e) => text(400, "Bad Request", &format!("bad request: {e:?}\n")),
+            let mut head_only = false;
+            let mut keep = served < allowed;
+            let response = match read_request_head(&mut reader, limits) {
+                Ok(text_head) => {
+                    let http10 = text_head
+                        .lines()
+                        .next()
+                        .is_some_and(|line| line.ends_with("HTTP/1.0"));
+                    match parse_request_head(&text_head, limits) {
+                        Ok(head) => {
+                            head_only = head.method == "HEAD";
+                            keep = keep && wants_keep_alive(&head, http10);
+                            let body = if with_body {
+                                read_request_body(&mut reader, &head, limits)
+                            } else {
+                                Ok(Vec::new())
+                            };
+                            match body {
+                                Ok(body) => handler(Request {
+                                    head,
+                                    body,
+                                    peer: peer.clone(),
+                                }),
+                                Err(e) => {
+                                    keep = false;
+                                    body_refusal(&e)
+                                }
+                            }
+                        }
+                        Err(e) => {
+                            keep = false;
+                            head_refusal(&e)
+                        }
+                    }
+                }
+                Err(HeadError::Closed | HeadError::Io(_)) => return,
+                Err(e) => {
+                    keep = false;
+                    head_refusal(&e)
+                }
+            };
+            if write_response_with(reader.get_mut(), &response, !head_only, keep).is_err() {
+                // The client went away; nothing left to do for this connection.
+                return;
+            }
+            if !keep {
+                break;
+            }
         }
-    };
-    if write_response_as(&mut stream, &response, !head_only).is_err() {
-        // The client went away; nothing left to do for this connection.
-        return;
     }
     linger(&mut stream, limits);
+}
+
+/// Whether the client wants the connection kept for another request:
+/// HTTP/1.1 unless it says `Connection: close`, HTTP/1.0 only if it says
+/// `keep-alive`.
+#[mvl::total]
+fn wants_keep_alive(head: &RequestHead, http10: bool) -> bool {
+    let tokens = head.header("connection").unwrap_or("");
+    let has = |wanted: &str| {
+        tokens
+            .split(',')
+            .any(|t| t.trim().eq_ignore_ascii_case(wanted))
+    };
+    if http10 {
+        has("keep-alive") && !has("close")
+    } else {
+        !has("close")
+    }
+}
+
+/// Wait up to `limits.keepalive_idle` for the first byte of the next request
+/// on a kept-alive connection; false if the client closed or stayed silent.
+/// Afterwards reads are bounded by `io_timeout` again. The `first` request
+/// of a connection needs no waiting for.
+#[mvl::partial]
+fn await_next_request<S: Connection>(
+    reader: &mut BufReader<&mut S>,
+    limits: &Limits,
+    first: bool,
+) -> bool {
+    if first {
+        return true;
+    }
+    if reader
+        .get_ref()
+        .socket()
+        .set_read_timeout(Some(limits.keepalive_idle))
+        .is_err()
+    {
+        return false;
+    }
+    let arrived = matches!(reader.fill_buf(), Ok(buffered) if !buffered.is_empty());
+    arrived
+        && reader
+            .get_ref()
+            .socket()
+            .set_read_timeout(Some(limits.io_timeout))
+            .is_ok()
+}
+
+/// The answer to a request head that couldn't be read or parsed.
+#[mvl::total]
+fn head_refusal(error: &HeadError) -> Response {
+    match error {
+        HeadError::TooLarge | HeadError::TooManyHeaders => text(
+            431,
+            "Request Header Fields Too Large",
+            "request head too large\n",
+        ),
+        e => text(400, "Bad Request", &format!("bad request: {e:?}\n")),
+    }
 }
 
 /// How long a finished connection waits for the client to stop sending.
