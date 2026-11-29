@@ -44,6 +44,7 @@ mod registry;
 mod rescan;
 mod review;
 mod s3_blobs;
+mod served_screen;
 mod serverconfig;
 mod setup;
 mod snapshot;

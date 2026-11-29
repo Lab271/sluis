@@ -248,6 +248,7 @@ fn online_downstream(
             advisories: std::sync::Arc::clone(&advisories),
             decisions: std::sync::Arc::clone(&logs.decisions),
             served: Some(std::sync::Arc::clone(&wiring.served_log)),
+            packages: true,
         },
     );
     spawn_osv_refresh(

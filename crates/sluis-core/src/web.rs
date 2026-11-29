@@ -59,6 +59,8 @@ pub struct Stats {
     pub cuts: Vec<(String, String)>,
     /// Registries whose public upstream is cut off.
     pub registries_cut: Vec<String>,
+    /// The page links to the served screen.
+    pub packages: bool,
 }
 
 /// Where the numbers come from.
@@ -72,6 +74,9 @@ pub struct Sources {
     /// The table of artifacts handed out (the gate's `downloads`, or layer
     /// 3's `served`), if the mode has one.
     pub served: Option<Arc<Log>>,
+    /// Show package names on the served screen (`sluis dev`; the server
+    /// waits for sign-in, ADR-0022).
+    pub packages: bool,
 }
 
 /// The first second of the window ending `now`.
@@ -135,6 +140,7 @@ pub fn collect(sources: &Sources, now: i64) -> Stats {
         .served
         .as_ref()
         .map(|log| log.lines(from).unwrap_or_default());
+    stats.packages = sources.packages && sources.served.is_some();
     let (served_n, refused) = count_events(served.as_deref().unwrap_or(&[]), &decisions);
     stats.served_24h = served.map(|_| served_n);
     stats.refused_24h = Some(refused);
@@ -288,7 +294,11 @@ pub fn to_html(stats: &Stats) -> String {
             format_rfc3339(at)
         ));
     }
-    body.push_str("</table><h2>Kill switch</h2>");
+    if stats.packages {
+        body.push_str("</table><h2>Packages</h2><p><a href=\"/served\">recently served</a></p><h2>Kill switch</h2>");
+    } else {
+        body.push_str("</table><h2>Kill switch</h2>");
+    }
     if stats.cuts.is_empty() {
         body.push_str("<p>nothing is cut off</p>");
     } else {
@@ -347,6 +357,117 @@ impl<F: Fn(i64) -> Stats> Cache<F> {
     }
 }
 
+/// Rows on the served screen when `?limit=` says nothing, and at most.
+const SERVED_DEFAULT: usize = 50;
+const SERVED_MAX: usize = 200;
+
+/// One artifact handed out, as the served screen shows it: never who asked
+/// or from where (ADR-0022).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServedRow {
+    pub at: String,
+    pub ecosystem: String,
+    pub package: String,
+    pub version: String,
+    /// `hit`, `miss` or `offline`; the gate's `downloads` does not say.
+    pub cache: Option<String>,
+    pub state: Option<String>,
+}
+
+/// The `limit` of a query string: [`SERVED_DEFAULT`], at most [`SERVED_MAX`].
+#[mvl::total]
+pub fn limit_of(query: &str) -> usize {
+    query
+        .split('&')
+        .find_map(|pair| pair.strip_prefix("limit="))
+        .and_then(|n| n.parse::<usize>().ok())
+        .map_or(SERVED_DEFAULT, |n| n.clamp(1, SERVED_MAX))
+}
+
+/// The row for one logged event: its time, its package URL taken apart, and
+/// where the bytes came from. Nothing else of the event is read.
+#[mvl::total]
+pub fn served_row(event: &Value) -> Option<ServedRow> {
+    let text = |key: &str| event.get(key).and_then(Value::as_str).map(str::to_string);
+    let purl = text("purl")?;
+    let (ecosystem, rest) = purl.strip_prefix("pkg:")?.split_once('/')?;
+    let (package, version) = rest.split('?').next()?.rsplit_once('@')?;
+    Some(ServedRow {
+        at: text("ts").unwrap_or_default(),
+        ecosystem: ecosystem.to_string(),
+        package: package.to_string(),
+        version: version.to_string(),
+        cache: text("cache"),
+        state: text("state"),
+    })
+}
+
+/// The newest `limit` artifacts handed out, newest first.
+#[mvl::partial]
+#[mvl::effect(Fs)]
+pub fn served_rows(log: &Log, limit: usize) -> Vec<ServedRow> {
+    log.recent(limit)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(served_row)
+        .collect()
+}
+
+/// The served screen as JSON.
+#[mvl::total]
+pub fn served_json(rows: &[ServedRow]) -> String {
+    let text = |s: &str| Value::String(s.to_string());
+    let opt = |s: &Option<String>| s.as_deref().map_or(Value::Null, text);
+    Value::Object(vec![(
+        "served".to_string(),
+        Value::Array(
+            rows.iter()
+                .map(|r| {
+                    Value::Object(vec![
+                        ("at".to_string(), text(&r.at)),
+                        ("ecosystem".to_string(), text(&r.ecosystem)),
+                        ("package".to_string(), text(&r.package)),
+                        ("version".to_string(), text(&r.version)),
+                        ("cache".to_string(), opt(&r.cache)),
+                        ("state".to_string(), opt(&r.state)),
+                    ])
+                })
+                .collect(),
+        ),
+    )])
+    .to_json()
+}
+
+/// The served screen as an HTML page.
+#[mvl::total]
+pub fn served_html(rows: &[ServedRow]) -> String {
+    let cell = |s: &str| format!("<td>{}</td>", escape(s));
+    let body: String = rows
+        .iter()
+        .map(|r| {
+            format!(
+                "<tr>{}{}{}{}{}{}</tr>",
+                cell(&r.at),
+                cell(&r.ecosystem),
+                cell(&r.package),
+                cell(&r.version),
+                cell(r.cache.as_deref().unwrap_or("-")),
+                cell(r.state.as_deref().unwrap_or("-")),
+            )
+        })
+        .collect();
+    format!(
+        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
+<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
+<title>sluis: served</title><style>{STYLE}</style></head><body>\
+<div class=\"slash\" aria-hidden=\"true\"><i></i><i></i></div><main>\
+<h1>served</h1><p class=\"asof\"><a href=\"/\">statistics</a></p>\
+<h2>Last {} artifacts handed out</h2><table>{body}</table>\
+</main></body></html>",
+        rows.len()
+    )
+}
+
 /// The CSP: nothing is allowed except the page's own stylesheet, by hash.
 #[mvl::total]
 fn content_security_policy() -> String {
@@ -374,7 +495,21 @@ fn with_headers(mut response: Response) -> Response {
 
 /// Answer one request: GET and HEAD only, for `/` and `/stats.json`.
 #[mvl::partial]
+#[mvl::effect(Fs)]
 pub fn handle(request: RequestHead, cache: &Cache<impl Fn(i64) -> Stats>, now: i64) -> Response {
+    handle_with(request, cache, now, None)
+}
+
+/// [`handle`], and with a `served` table, the served screen: `/served` and
+/// `/served.json`, the newest artifacts handed out.
+#[mvl::partial]
+#[mvl::effect(Fs)]
+pub fn handle_with(
+    request: RequestHead,
+    cache: &Cache<impl Fn(i64) -> Stats>,
+    now: i64,
+    served: Option<&Log>,
+) -> Response {
     if !["GET", "HEAD"].contains(&request.method.as_str()) {
         let mut response = text(405, "Method Not Allowed", "sluis: this page is read-only\n");
         response
@@ -382,7 +517,7 @@ pub fn handle(request: RequestHead, cache: &Cache<impl Fn(i64) -> Stats>, now: i
             .push(("Allow".to_string(), "GET, HEAD".to_string()));
         return with_headers(response);
     }
-    let path = request.path.split('?').next().unwrap_or("");
+    let (path, query) = request.path.split_once('?').unwrap_or((&request.path, ""));
     let mut response = match path {
         "/" => {
             let mut r = text(200, "OK", &to_html(&cache.get(now)));
@@ -395,6 +530,17 @@ pub fn handle(request: RequestHead, cache: &Cache<impl Fn(i64) -> Stats>, now: i
         "/stats.json" => {
             let mut r = text(200, "OK", &to_json(&cache.get(now)));
             r.headers = vec![("Content-Type".to_string(), "application/json".to_string())];
+            r
+        }
+        "/served" | "/served.json" if served.is_some() => {
+            let rows = served.map_or_else(Vec::new, |log| served_rows(log, limit_of(query)));
+            let (body, kind) = if path == "/served" {
+                (served_html(&rows), "text/html; charset=utf-8")
+            } else {
+                (served_json(&rows), "application/json")
+            };
+            let mut r = text(200, "OK", &body);
+            r.headers = vec![("Content-Type".to_string(), kind.to_string())];
             r
         }
         _ => text(404, "Not Found", "sluis: not found\n"),

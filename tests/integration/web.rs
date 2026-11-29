@@ -74,6 +74,10 @@ fn the_server_serves_its_numbers_read_only() {
     assert_eq!(request(port, "POST", "/").status, 405);
     assert_eq!(request(port, "GET", "/nope").status, 404);
     assert!(request(port, "HEAD", "/").body.is_empty());
+    // Package names wait for sign-in (ADR-0022): no served screen, no link.
+    assert_eq!(request(port, "GET", "/served").status, 404);
+    assert_eq!(request(port, "GET", "/served.json").status, 404);
+    assert!(!text(&page).contains("/served"));
 }
 
 #[test]
@@ -102,4 +106,26 @@ fn dev_serves_the_page_without_a_token() {
     assert!(!text(&page).contains(TEST_TOKEN));
     assert_eq!(request(port, "GET", "/stats.json").status, 200);
     assert_eq!(request(port, "POST", "/").status, 405);
+}
+
+#[test]
+fn dev_serves_the_served_screen() {
+    if topology() == Topology::Split {
+        // Split runs a server, which this test does not start.
+        return;
+    }
+    let xdg = XdgSandbox::new("web-dev-served");
+    let mut command = sluis_dev(&[]);
+    command.envs(xdg.env());
+    let dev = spawn_dev(command);
+    let port = web_port(&dev);
+    assert!(text(&request(port, "GET", "/")).contains("href=\"/served\""));
+    let page = request(port, "GET", "/served");
+    assert_eq!(page.status, 200);
+    assert!(page.header("content-security-policy").is_some());
+    let json = request(port, "GET", "/served.json?limit=5");
+    assert_eq!(json.status, 200);
+    assert!(text(&json).contains("\"served\""));
+    assert_eq!(request(port, "POST", "/served").status, 405);
+    assert!(request(port, "HEAD", "/served").body.is_empty());
 }

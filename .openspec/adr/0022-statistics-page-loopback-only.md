@@ -1,6 +1,6 @@
 # 0022: The statistics page listens on loopback only, behind Caddy and an IP restriction
 
-**Status:** Accepted · **Date:** 2026-11-27 · **Issue:** #240
+**Status:** Accepted · **Date:** 2026-11-27 · **Issue:** #240, amended by #290
 
 ## Context
 
@@ -13,6 +13,7 @@ The first deployment of `sluis server` needs something visible at a public hostn
 - **Access is restricted to the administrator's IP in the security group** until Okta exists. This is the recommended option of the issue, and **it needs no exception to ADR-0007**: the page is not offered to anyone the network does not already admit.
 - `sluis dev --web` (default `127.0.0.1:7275`) is loopback too and needs no token (amended by #249: the developer's machine is already restrained, and the page is read-only aggregates). The accepted residual risk is that a local process or a browser page can read those aggregate numbers. It needs no exception to ADR-0007 either.
 - A figure a mode cannot know is left out of that page, never shown as zero.
+- **Amended by #290: package names on a second screen, in `sluis dev` only.** `GET /served` (and `/served.json`) lists the newest artifacts handed out: time, ecosystem, package, version, cache and state. It never shows who asked, an address or a certificate name. A package name is not a secret, but the page has no login, so `sluis dev` shows it (the developer's own machine and packages, the same reasoning as the amendment above) and `sluis server` answers 404 and does not link to it until sign-in (E9) exists. Turning it on for the server is a one-line change when that day comes, and then needs the access level of spec 002 Req 15.
 
 ## Consequences
 
