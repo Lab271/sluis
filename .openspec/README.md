@@ -55,5 +55,9 @@ See [adr/index.md](adr/index.md).
 |---|---|
 | [001-downstream](specs/001-downstream/spec.md) | Layer 3: registry protocols, universal hashes, cache, offline, team rules, lockfile audit, CI |
 | [002-server](specs/002-server/spec.md) | Layers 1 and 2: upstream and internal upstreams, quarantine, gates, facts, SBOM, identity, keys, backup, sovereignty |
+| [003-audit](specs/003-audit/spec.md) | `sluis audit` and `sluis sbom check`: lockfiles, OSV, modes, exit codes, the report |
+| [004-policy](specs/004-policy/spec.md) | The policy file and the baseline: rules, delay, advisories, rescan, look-alikes, kill switch, reload |
+| [005-operations](specs/005-operations/spec.md) | The command line: dev, server, proxy, prefetch, setup, record commands, control plane, statistics page |
+| [006-observability-and-storage](specs/006-observability-and-storage/spec.md) | Logs, blob storage, sidecars, snapshots, HTTP and TLS transport, in-tree parsers |
 
-Specs are in draft. `**Implementation:**` and `**Tests:**` lines name the *planned* paths; they become real links as the code lands.
+Specs are in draft. `**Implementation:**` and `**Tests:**` lines are real links, checked by `make check-assurance` (ADR-0024); `(planned)` marks what is not built.

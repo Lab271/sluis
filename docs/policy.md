@@ -63,7 +63,7 @@ refreshes them). When a look-alike is the package you meant, allow it:
 
 | Key | Value |
 |---|---|
-| `registry` | Required. `"cargo"` or `"npm"`. |
+| `registry` | Required. `"cargo"`, `"npm"`, `"pypi"` or `"go"`. |
 | `name` | Required. |
 | `reason` | Required. |
 
@@ -78,7 +78,7 @@ file fails at; the policy in force stays).
 
 | Key | Value |
 |---|---|
-| `registry` | `"cargo"` or `"npm"`: that registry's public upstream (its internal registries stay). |
+| `registry` | `"cargo"`, `"npm"`, `"pypi"` or `"go"`: that registry's public upstream (its internal registries stay). |
 | `host` | A host name: every origin on it. |
 | `jurisdiction` | Every origin there: crates.io and the npm registry are `"US"`; an internal registry's is its `jurisdiction`. |
 | `reason` | Required. Shown in every refusal. |
@@ -182,7 +182,7 @@ Comments start with `#`.
 
 | Key | Value |
 |---|---|
-| `registry` | Required. `"cargo"` or `"npm"`. |
+| `registry` | Required. `"cargo"`, `"npm"`, `"pypi"` or `"go"`. |
 | `name` | Required. |
 | `versions` | Optional. The excluded versions in the registry's own range syntax; absent means every version. |
 | `reason` | Required. Shown in the audit's one-line failure. |

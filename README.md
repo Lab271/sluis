@@ -64,11 +64,11 @@ This is the design; M1 builds the skeleton of all three layers and M2 fills in t
   | `sluis dev` | 1 + 2 + 3 | a single laptop, all in one process |
   | `sluis server` | 1 + 2 | the shared organization server |
   | `sluis proxy` | 3 | a developer machine in front of a server |
-  | `sluis ci` | 3 | a CI job in front of a server |
+  | `sluis ci` (planned) | 3 | a CI job in front of a server |
 
 - **Two planes** ([ADR-0008](.openspec/adr/0008-planes-and-access.md)):
   - **The data plane** is read-only, GET and HEAD only, on the proxy port.
-  - **The control plane** is on 443.
+  - **The control plane** is a separate port (default `127.0.0.1:7273`; 443 is the intended public deployment behind a reverse proxy).
   - **Human access** falls back in this order: Okta SSO (OIDC), local accounts with TOTP, private access, the configuration files.
 - **Never anonymous** ([ADR-0007](.openspec/adr/0007-public-server-identity-ci.md)):
   - A public server only talks to sluis clients: developers over mTLS, CI jobs through an OIDC exchange.
@@ -262,6 +262,10 @@ sluis is built **from working to working**: every MVP works end to end against t
 - Specs:
   - [001 downstream](.openspec/specs/001-downstream/spec.md)
   - [002 server](.openspec/specs/002-server/spec.md)
+  - [003 audit](.openspec/specs/003-audit/spec.md)
+  - [004 policy](.openspec/specs/004-policy/spec.md)
+  - [005 operations](.openspec/specs/005-operations/spec.md)
+  - [006 observability and storage](.openspec/specs/006-observability-and-storage/spec.md)
 - [Getting started](docs/onboarding.md): install, setup, and what every refusal means
 - [The audit in CI](docs/ci.md), [the policy file](docs/policy.md), [the audit's JSON](docs/audit-json.md), [the statistics page and its Caddy setup](docs/web.md) (`--web`), [the local stack](docs/local-stack.md) (`make up`), [container builds](docs/build-image.md) (`sluis-build`, `sluis proxy --no-cache`)
 

@@ -52,7 +52,7 @@ On the first request for an artifact on the data plane, layer 1 SHALL fetch it f
 
 ### Requirement 2: Rescan and recall [MUST]
 
-The gate SHALL rescan stored artifacts when advisory data changes and SHALL recall a released artifact (back to quarantine, or to blocked) when a new advisory applies. Recalls SHALL appear in the next release-state snapshot.
+The gate SHALL rescan stored artifacts when advisory data changes and SHALL recall a released artifact (state `recalled`: kept, never served, reversible) when a new advisory applies. Spec 004 has the rescan rules. Recalls SHALL appear in the next release-state snapshot.
 
 **Implementation:** `crates/sluis-core/src/rescan.rs`
 
@@ -80,7 +80,7 @@ The gate SHALL enforce the security baseline, loaded from a policy file kept in 
 
 ### Requirement 4: Baseline gates [MUST]
 
-The baseline SHALL support these gates: the **delay rule** as the quarantine period (a version is released only when it's at least *N* days old, and metadata downward omits younger versions with a changed ETag; publish time from the registry's metadata, cargo's `pubtime` in the index and npm's `time` map in the full packument, PyPI's file `upload-time`, and for Go the time index.golang.org first listed the version, not `.info`'s `Time`, which is the commit time an author can set; falling back to the time the gate first saw the version where a registry doesn't provide one, and for Go while the index is not yet read); an **exclusion list**, maintained through `sluis admin` and later the admin API (package, optional version range, reason, timestamp); **dependency confusion** (a name in an internal namespace never resolves from a public registry, only from the internal upstream, Req 20); **malware advisories** from OSV.dev (`MAL-`), always blocking; **vulnerabilities** from OSV.dev above a severity threshold; and a **typosquat score** (edit distance against the most popular names in that registry) above a threshold; Go has no such list (ADR-0017), and its exclusion ranges are written as npm writes them, with or without the `v`.
+The baseline SHALL support these gates: the **delay rule** as the quarantine period (a version is released only when it's at least *N* days old, and metadata downward omits younger versions with a changed ETag; publish time from the registry's metadata, cargo's `pubtime` in the index and npm's `time` map in the full packument, PyPI's file `upload-time`, and for Go the time index.golang.org first listed the version, not `.info`'s `Time`, which is the commit time an author can set; falling back to the time the gate first saw the version where a registry doesn't provide one, and for Go while the index is not yet read); an **exclusion list**, maintained through `sluis admin`, which edits the policy file (an admin API is planned, Req 16) (package, optional version range, reason, timestamp); **dependency confusion** (a name in an internal namespace never resolves from a public registry, only from the internal upstream, Req 20); **malware advisories** from OSV.dev (`MAL-`), always blocking; **vulnerabilities** from OSV.dev above a severity threshold; and a **look-alike check** (edit distance of at most `typosquat_distance` against the most popular names in that registry), which holds a look-alike for review until the policy allows the name rather than blocking it; Go has no such list (ADR-0017), and its exclusion ranges are written as npm writes them, with or without the `v`.
 
 **Implementation:** `crates/sluis-core/src/policy/baseline.rs`, `crates/sluis-core/src/gate.rs`, `src/cli/admin.rs`, `crates/sluis-core/src/registry/go/index.rs` (Go's publish time, ADR-0016)
 
@@ -140,7 +140,7 @@ The server SHALL be reachable over the public internet and SHALL refuse every un
 
 ### Requirement 6: Storage and the artifact record [MUST]
 
-The server SHALL store every artifact once, content-addressed, in a filesystem or S3-compatible backend. The signed sidecar SHALL be the source of truth for each artifact's record: a CycloneDX document next to the artifact, signed by the server, holding its hashes, package URL, origin, licence, first-seen and publish times, facts and current state (quarantined, released, recalled or blocked), rewritten and re-signed at every change. There SHALL be no database as the source of truth; history of state changes SHALL be kept in the decision log (ADR-0012). The server MAY keep a db-core row table as a derived query index of the sidecars, logs and OSV data: rebuildable at any time, written by the server alone, never consulted by the gate (ADR-0019). Stored artifacts SHALL be re-verified periodically against their recorded hashes.
+The server SHALL store every artifact once, content-addressed, in a filesystem or S3-compatible backend. The signed sidecar SHALL be the source of truth for each artifact's record: a CycloneDX document next to the artifact, signed by the server, holding its hashes, package URL, origin, licence, first-seen and publish times, facts and current state (quarantined, released, recalled or blocked), rewritten and re-signed at every change. There SHALL be no database as the source of truth; history of state changes SHALL be kept in the decision log (ADR-0012). The server MAY keep a db-core row table as a derived query index (planned, ADR-0019: today the book is an in-memory map rebuilt from the sidecars) of the sidecars, logs and OSV data: rebuildable at any time, written by the server alone, never consulted by the gate (ADR-0019). Stored artifacts SHALL be re-verified periodically against their recorded hashes.
 
 **Implementation:** `crates/sluis-core/src/mirror.rs` (blobs), `crates/sluis-core/src/record.rs` (the sidecar), `crates/sluis-core/src/book.rs` (writing, re-signing, the index), `crates/sluis-core/src/keys.rs`, `crates/sluis-core/src/reverify.rs`
 
@@ -214,7 +214,7 @@ Layer 1 SHALL allow the security team to cut an upstream per registry, per host 
 
 ### Requirement 9: Break glass [SHOULD]
 
-The gate SHOULD support an expedite request that, after approval by the security team, releases one artifact version before its delay has passed. Every other gate SHALL still apply, and the decision SHALL be logged.
+The gate SHOULD support an expedite request that, after approval by the security team, releases one artifact version before its delay has passed. Every other gate SHALL still apply, and the decision SHALL be logged. Not built. What exists is narrower: the exception that lifts a `blocked` version with one named approver and a reason (`sluis server release --exception-approved-by`, spec 005 Req 9); early release of a quarantined version and the second approver are planned.
 
 **Implementation:** (planned)
 
@@ -228,7 +228,7 @@ The gate SHOULD support an expedite request that, after approval by the security
 
 ### Requirement 10: Blast radius, history and SBOM [SHOULD]
 
-From its `downloads` log table, where the gate records each artifact it hands out and to whom (the client certificate's common name over mTLS, else the peer address; ADR-0023), and from the artifact records, the server SHOULD answer which machines, CI jobs and builds fetched a given artifact version and when, and whether it was already known to be bad when it was cached. It SHOULD offer an **SBOM enrichment** API that takes a build-time SBOM (Syft, cdxgen) and returns, per component, whether it came through sluis and with which facts; and it SHOULD feed Dependency-Track with those enriched SBOMs, so new advisories are correlated with deployed applications there rather than in sluis.
+From its `downloads` log table, where the gate records each artifact it hands out and to whom (the client certificate's common name over mTLS, else the peer address; ADR-0023), and from the artifact records, the server SHOULD answer which machines, CI jobs and builds fetched a given artifact version and when, and whether it was already known to be bad when it was cached. It SHOULD answer, per package URL, whether it came through sluis and with which facts: today `GET /-/sluis/review?purls=…` on the data plane, which the client calls with a list of package URLs, so the server never receives the SBOM itself. Taking a build-time SBOM and feeding Dependency-Track with enriched SBOMs, so new advisories are correlated with deployed applications there rather than in sluis, is planned (spec 003, Req 11).
 
 **Implementation:** `crates/sluis-core/src/servedlog.rs` and `crates/sluis-core/src/http/server.rs` (the downloads log and who asked), `crates/sluis-core/src/review.rs` (reading SBOMs and package URLs, the findings), `crates/sluis-core/src/gate.rs::review_answer` (GET /-/sluis/review?purls=… on the data plane, #268), `src/cli/sbom.rs` (sluis sbom check reads the SBOM and asks in batches); the blast-radius query is planned (#216)
 
@@ -272,7 +272,7 @@ Layer 1 MAY mirror CI actions, the git sources of direct dependencies (into Forg
 
 ### Requirement 12: The remaining facts [SHOULD]
 
-The gate SHOULD compute, once per artifact version, beyond the baseline facts of Req 4: install-time code (npm lifecycle scripts, Python build hooks and `.pth` files, Rust `build.rs`), OpenSSF Scorecard where available, licence, upstream publish time, and a risk score combining maintenance, CVE history and origin. Facts SHALL be recorded in the artifact record and published in signed fact snapshots, so downstreams can apply team rules over them.
+The gate SHOULD compute, once per artifact version, beyond the baseline facts of Req 4: install-time code, OpenSSF Scorecard where available, licence, upstream publish time, and a risk score combining maintenance, CVE history and origin. Facts SHALL be recorded in the artifact record, so downstreams can apply team rules over them. Built today: the publish time, licence and yanked flag (`facts.rs`), and install-time code for PyPI (sdists and `.pth` files, spec 004 Req 8); npm lifecycle scripts and Rust `build.rs` (spec 004 Req 9), Scorecard, the risk score and signed fact snapshots are planned.
 
 **Implementation:** `crates/sluis-core/src/facts.rs`
 
@@ -280,13 +280,13 @@ The gate SHOULD compute, once per artifact version, beyond the baseline facts of
 
 - GIVEN a Python wheel that contains a `.pth` file
 - WHEN it passes through quarantine
-- THEN its record and fact snapshot mark install-time code, naming the file
+- THEN its record marks install-time code, naming the file
 
 **Tests:** `tests/integration/facts.rs::pth_file_detected`
 
 ### Requirement 13: Snapshots [MUST]
 
-The server SHALL publish policy, release state and facts as signed (Ed25519), versioned snapshots with monotonically increasing sequence numbers, served as static, cacheable metadata with `ETag` for conditional polling (ADR-0002). What a snapshot holds, and how release state is asked for per package, is ADR-0013.
+The server SHALL publish a signed (Ed25519), versioned snapshot with a monotonically increasing sequence number, holding the withdrawn set (recalled and blocked artifacts) and a digest of the policy in force,  served as static, cacheable metadata with `ETag` for conditional polling (ADR-0002). What a snapshot holds, and how release state is asked for per package, is ADR-0013; spec 006 Req 6 covers signing, rollback and staleness.
 
 **Implementation:** `crates/sluis-core/src/snapshot.rs`
 
@@ -300,7 +300,7 @@ The server SHALL publish policy, release state and facts as signed (Ed25519), ve
 
 ### Requirement 14: Two listeners [MUST]
 
-The server SHALL separate a **data plane** on a dedicated proxy port from a **control plane** on the management port (443), with separate limits and threads (ADR-0008). The data plane SHALL be one-way and read-only: it SHALL accept only `GET` and `HEAD` for artifacts, metadata and snapshots, SHALL NOT set cookies or serve HTML, and SHALL change no server state. Every state change SHALL go through the control plane: machine calls (enrollment, the OIDC exchange for CI jobs, policy reload); an SBOM review is a read, so it is a `GET` on the data plane (#268) and human access at the deployment's access level (Req 15). Browser sessions SHALL use CSRF protection and strict security headers; the CLI SHALL use bearer tokens.
+The server SHALL separate a **data plane** on a dedicated proxy port from a **control plane** on the control port (default `127.0.0.1:7273`; the gate's data plane is 7272, the proxy's 7271 and the web pages 7274 and 7275), with separate limits and threads (ADR-0008). Port 443 for a public control plane is the intended deployment, behind a reverse proxy, not something the server binds. The data plane SHALL be one-way and read-only: it SHALL accept only `GET` and `HEAD` for artifacts, metadata and snapshots, SHALL NOT set cookies or serve HTML, and SHALL change no server state. Every state change SHALL go through the control plane: machine calls (enrollment and the OIDC exchange for CI jobs, planned; policy reload, built: its only route today is `POST /control/v1/reload`); an SBOM review is a read, so it is a `GET` on the data plane (#268) and human access at the deployment's access level (Req 15). Browser sessions SHALL use CSRF protection and strict security headers; the CLI SHALL use bearer tokens (planned: no browser session or bearer token exists yet).
 
 **Implementation:** `crates/sluis-core/src/control.rs`, `crates/sluis-core/src/http/server.rs`, `crates/sluis-core/src/protocol.rs`, `crates/sluis-core/src/gate.rs::handle`
 
@@ -400,9 +400,9 @@ The server SHALL support four levels of human access, chosen per deployment, eac
 
 ### Requirement 16: Management API [MUST]
 
-The management port SHALL expose an API, used by `sluis admin` and by a thin server-rendered web interface without a JavaScript framework, for: the quarantine view, incidents (recalls, integrity failures, affected teams and builds), exclusions, the kill switch, break-glass approvals with a second approver, audit-log search, reports, the CI trust configuration, and notifications to affected teams.
+The management port SHALL expose an API (planned: today `sluis admin` edits the policy file on the server's machine and calls no API, spec 005 Req 11), used by `sluis admin` and by a thin server-rendered web interface without a JavaScript framework, for: the quarantine view, incidents (recalls, integrity failures, affected teams and builds), exclusions, the kill switch, break-glass approvals with a second approver, audit-log search, reports, the CI trust configuration, and notifications to affected teams.
 
-**Implementation:** `src/cli/admin.rs`
+**Implementation:** (planned; the local policy editor is `src/cli/admin.rs`, spec 005 Req 11)
 
 #### Scenario: break glass needs two people
 
@@ -450,7 +450,7 @@ Every request between layers SHALL carry the protocol version. A downstream and 
 
 ### Requirement 19: Backup and restore [MUST]
 
-The server SHALL support a consistent backup as a copy of its files: the store with its sidecars (the artifact records), the upstream metadata, the snapshots, the configuration and the keys, plus the logs (ADR-0012), and a restore onto a new machine that downstreams accept without re-enrollment.
+The server SHALL support a consistent backup as a copy of its files: the store with its sidecars (the artifact records), the upstream metadata, the snapshots, the configuration and the keys, plus the log tables (db-core, ADR-0023; not JSONL files), and a restore onto a new machine that downstreams accept without re-enrollment.
 
 **Implementation:** (planned)
 

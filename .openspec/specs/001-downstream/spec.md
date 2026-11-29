@@ -7,13 +7,13 @@ date: 2026-09-26
 
 # 001: Downstream (layer 3)
 
-The downstream is what native package managers talk to: on a developer laptop, in every CI job (`sluis ci`), and in optional team deployments. It speaks the native registry protocols on loopback, keeps a content-addressed cache, works offline, applies team rules, audits lockfiles, and talks only to the layer above it (ADR-0003). It runs as `sluis proxy`, `sluis ci`, or inside `sluis dev` (ADR-0006). Each requirement links its code in `**Implementation:**` and each scenario its tests in `**Tests:**`; `(planned)` marks what is not built yet (ADR-0024, `make assurance`).
+The downstream is what native package managers talk to: on a developer laptop, in every CI job (`sluis ci`, planned), and in optional team deployments. It speaks the native registry protocols on loopback, keeps a content-addressed cache, works offline, applies team rules, audits lockfiles, and talks only to the layer above it (ADR-0003). It runs as `sluis proxy`, `sluis ci` (planned, Req 11), or inside `sluis dev` (ADR-0006). Each requirement links its code in `**Implementation:**` and each scenario its tests in `**Tests:**`; `(planned)` marks what is not built yet (ADR-0024, `make assurance`).
 
 ### Requirement 1: Native registry protocols [MUST]
 
 The downstream SHALL serve the cargo sparse index, the PyPI simple API (PEP 691 JSON and PEP 658/714 metadata files; not PEP 503 HTML, since uv and pip ask for JSON and the downstream always asks the index for it), the npm registry API (including scoped packages and abbreviated metadata) and the GOPROXY protocol (including `/sumdb/` proxying) on one loopback port, under `/cargo`, `/pypi`, `/npm` and `/go`. Metadata SHALL keep package managers going through the downstream without writing the downstream's address into lockfiles: cargo gets a local `config.json` whose `dl` points back at the downstream; npm metadata is served **unchanged** for `registry.npmjs.org` tarball URLs, because npm's default `replace-registry-host` routes them to the configured registry and the lockfile stays canonical and portable (spike 002, finding 3). URLs on other hosts SHALL be rewritten only where the client has no such mechanism. PyPI is that case: its file URLs are absolute and on `files.pythonhosted.org`, so they SHALL be rewritten to the downstream (as URLs relative to the project page, so no layer needs its own address), and `uv.lock` records the fixed loopback index URL (ADR-0014). Go needs no rewriting: `go.sum` records `h1:` hashes of contents and no URL, so it stays canonical and portable. But Go sends no credentials to a plain-HTTP URL, so the per-user token SHALL be the first path segment of the proxy URL, `GOPROXY=http://127.0.0.1:7271/go/<token>` (ADR-0015); `GOPROXY` SHALL name the downstream alone, with no `direct`; 404 and 410 SHALL be answered as Go's protocol defines them; and `/sumdb/sum.golang.org/` (`supported`, `lookup`, `tile`) SHALL be served, so that Go never contacts the checksum database itself. Cargo's `config.json` SHALL NOT carry an `api` URL (publishing is out of scope).
 
-**Implementation:** `crates/sluis-core/src/registry/cargo.rs`, `crates/sluis-core/src/registry/pypi.rs`, `crates/sluis-core/src/registry/npm.rs`, `crates/sluis-core/src/registry/go.rs` (ADR-0010), `crates/sluis-core/src/registry/go/sumdb.rs` (the checksum database), `crates/sluis-core/src/guard.rs` (the token in Go's path)
+**Implementation:** `crates/sluis-core/src/registry/cargo.rs`, `crates/sluis-core/src/registry/pypi.rs`, `crates/sluis-core/src/registry/npm.rs`, `crates/sluis-core/src/registry.rs` (the registry names and what they share), `crates/sluis-core/src/registry/go.rs` (ADR-0010), `crates/sluis-core/src/registry/go/sumdb.rs` (the checksum database), `crates/sluis-core/src/guard.rs` (the token in Go's path)
 
 #### Scenario: cargo fetches a crate through sluis
 
@@ -102,7 +102,7 @@ The downstream SHALL cache artifacts by SHA-256 digest under `$XDG_CACHE_HOME/sl
 
 ### Requirement 4: Offline mode [MUST]
 
-In offline mode (`sluis offline`) the downstream SHALL serve only cached, verified, released artifacts and SHALL NOT resolve anything new. `sluis prefetch` SHALL warm the cache from a project's lockfiles while online. Builds made offline SHALL be recorded as offline together with the snapshot version in force. On reconnect, every artifact served while offline SHALL be checked against the latest snapshots (ADR-0002).
+In offline mode (`--offline` on `sluis dev` and `sluis proxy`; there is no `sluis offline` command) the downstream SHALL serve only cached, verified, released artifacts and SHALL NOT resolve anything new. `sluis prefetch` SHALL warm the cache from a project's lockfiles while online. Builds made offline SHALL be recorded as offline together with the snapshot version in force. On reconnect, every artifact served while offline SHALL be checked against the latest snapshots (ADR-0002).
 
 **Implementation:** `src/cli/prefetch.rs`, `crates/sluis-core/src/lockfile.rs`, `crates/sluis-core/src/downstream.rs` (offline mode), `src/cli/layers.rs` (the retro-check, which reports in the log; reporting the affected builds and uploading the report to the server is planned)
 
@@ -132,9 +132,9 @@ In offline mode (`sluis offline`) the downstream SHALL serve only cached, verifi
 
 ### Requirement 5: Local protection [MUST]
 
-The downstream SHALL listen on loopback only, SHALL require a per-user token on every request, and SHALL reject any request whose `Host` header is not `127.0.0.1` or `localhost` (DNS rebinding).
+The downstream SHALL listen on loopback only, SHALL require a per-user token on every request, and SHALL reject any request whose `Host` header is not `127.0.0.1` or `localhost` (DNS rebinding). Two requests carry the token differently: cargo's `/cargo/index/config.json` is answered without it (cargo asks for the token only after reading that file), and Go, which cannot send credentials to a plain-HTTP URL, puts the token in the first path segment (`/go/<token>/…`), which the downstream moves to `Authorization` before anything logs the path (ADR-0015).
 
-**Implementation:** `crates/sluis-core/src/guard.rs`, `src/cli/setup.rs` (client configuration)
+**Implementation:** `crates/sluis-core/src/guard.rs` (the Host check, the token, the config.json exemption and Go's path token), `crates/sluis-core/src/downstream.rs` (where the guard runs), `src/cli/setup.rs` (client configuration)
 
 #### Scenario: a request without a token is refused
 
@@ -151,6 +151,14 @@ The downstream SHALL listen on loopback only, SHALL require a per-user token on 
 - THEN the downstream responds 421 and serves nothing
 
 **Tests:** `tests/integration/guard.rs::foreign_host_refused`
+
+#### Scenario: Go's path token is stripped before anything logs it
+
+- GIVEN a valid token
+- WHEN a Go client requests `/go/<token>/a.io/m/@v/list`
+- THEN the request is answered as `/go/a.io/m/@v/list` with the token as `Authorization`, and a wrong or missing path token is refused
+
+**Tests:** `tests/unit/go.rs::the_token_in_the_path_is_stripped_and_presented_as_authorization`, `tests/unit/go.rs::a_wrong_or_missing_path_token_is_refused`
 
 ### Requirement 6: Only the layer above [MUST]
 
@@ -250,9 +258,11 @@ The downstream SHALL apply its team's rules on top of what the gate released, as
 
 ### Requirement 10: Lockfile audit [MUST]
 
-`sluis audit` SHALL check every locked name, version and hash (`Cargo.lock`, `package-lock.json`, pnpm and yarn lockfiles, `uv.lock`, `pylock.toml`, hash-pinned `requirements.txt` and `go.sum`, with the `replace` directives of `go.mod`) and SHALL fail on any entry that is recalled, excluded, blocked, younger than the delay, or not known to the gate, even when every artifact is already cached. It SHALL flag cargo git dependencies and Go `replace` directives to a local path or another module, which bypass every registry (a vendored Go project is noted, not audited), and container image references without a digest in Dockerfiles, compose files and Kubernetes manifests. It SHALL work in two modes: against the latest snapshot from the server, and **standalone**, without a server, against OSV advisories, publish age and the exclusion list from the policy repository. It SHALL download no package: it reads lockfiles and asks only for metadata, so it can run as a CI step with no cache and no proxy (ADR-0007). Standalone advisories come from OSV.dev either online (`querybatch`, which sends the dependency list to api.osv.dev) or offline from bulk data that `sluis audit update-db` fetched earlier into the cache, which sends nothing; the audit itself never downloads the bulk data, and an ecosystem with no verified data fails the audit rather than pass it.
+`sluis audit` SHALL check every locked name, version and hash (`Cargo.lock`, `package-lock.json`, pnpm and yarn lockfiles, `uv.lock`, `pylock.toml`, hash-pinned `requirements.txt` and `go.sum`, with the `replace` directives of `go.mod`) and SHALL fail on any entry that is recalled, excluded, blocked, younger than the delay, or not known to the gate, even when every artifact is already cached. It SHALL flag lockfile entries whose source is not a registry (a `git+` source in `Cargo.lock`) and Go `replace` directives to a local path or another module, which bypass every registry (a vendored Go project is noted, not audited), and container image references without a digest in Dockerfiles, compose files and Kubernetes manifests. It SHALL work in two modes: by verifying the server's snapshot and asking the gate for each package's state, and **standalone**, without a server, against OSV advisories, publish age and the exclusion list from the policy repository. It SHALL download no package: it reads lockfiles and asks only for metadata, so it can run as a CI step with no cache and no proxy (ADR-0007). Standalone advisories come from OSV.dev either online (`querybatch`, which sends the dependency list to api.osv.dev) or offline from bulk data that `sluis audit update-db` fetched earlier into the cache, which sends nothing; the audit itself never downloads the bulk data, and an ecosystem with no verified data fails the audit rather than pass it.
 
-**Implementation:** `src/cli/audit.rs`, `crates/sluis-core/src/audit/server.rs`
+The full behaviour (flags, rule ids, modes, offline data, the report) is specified in spec 003; this requirement keeps the downstream's view of it.
+
+**Implementation:** `src/cli/audit.rs`, `crates/sluis-core/src/audit.rs`, `crates/sluis-core/src/audit/server.rs`, `crates/sluis-core/src/audit/lockfiles.rs`, `crates/sluis-core/src/audit/report.rs`, `crates/sluis-core/src/osv.rs` (see spec 003 for the complete list)
 
 #### Scenario: a recalled crate in a warm cache fails the audit
 
@@ -288,9 +298,9 @@ The downstream SHALL apply its team's rules on top of what the gate released, as
 
 #### Scenario: bypasses are flagged
 
-- GIVEN a `Cargo.toml` with a git dependency and a Dockerfile with `FROM debian:stable`
+- GIVEN a `Cargo.lock` with a `git+` source and a Dockerfile with `FROM debian:stable`
 - WHEN `sluis audit` runs
-- THEN both are reported, the git dependency as bypassing every registry and the image as not pinned by digest
+- THEN both are reported, the git source as bypassing every registry and the image as not pinned by digest
 
 **Tests:** `tests/integration/audit.rs::bypasses_flagged`
 
@@ -348,7 +358,7 @@ The downstream SHALL keep its files where the XDG Base Directory specification s
 
 The downstream SHALL identify every artifact by its own SHA-256 of the artifact's bytes, and SHALL record every native hash alongside: cargo's SHA-256 `cksum`, npm's SHA-512 `integrity`, PyPI's SHA-256 file hash, and Go's `h1:` hash, which sluis computes over the contents of the module zip. Store keys use the sluis hash; verification and the lockfile audit use each ecosystem's native hash.
 
-**Implementation:** `crates/sluis-core/src/hash.rs`, `crates/sluis-core/src/registry/go/h1.rs` (Go's h1 hash)
+**Implementation:** `crates/sluis-core/src/hash.rs`, `crates/sluis-core/src/registry/go/h1.rs` (Go's h1 hash), `crates/sluis-core/src/references.rs` (each version's native hash, recorded from the metadata a layer passes down and asked for when not seen)
 
 #### Scenario: one identity, native checks
 
