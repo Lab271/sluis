@@ -129,6 +129,8 @@ pub struct VersionFacts {
     pub licence: Option<String>,
     /// The registry withdrew it, and why if it says.
     pub yanked: Option<String>,
+    // The next four are input for rules still to come (#204, spec 004 Req 2):
+    // no adapter fills them and no rule reads them yet.
     /// The registry marks it deprecated (npm) or retracted (Go): the message.
     pub deprecated: Option<String>,
     /// Who published it, as the registry names them.

@@ -2,7 +2,7 @@
   {
     "id": "audit_run_7bb11863",
     "file": "crates/sluis-core/src/audit.rs",
-    "line": 130,
+    "line": 128,
     "decision": "match &options.osv {\n        OsvMode::Online(endpoint) => {\n            osv::audit_online(endpoint, &public, policy.cve_threshold).map_err(AuditError::Osv)?\n        }\n        OsvMode::Offline(root) => {\n            osv::db::audit(root, &public, policy.cve_threshold).map_err(AuditError::Osv)?\n        }\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12,7 +12,7 @@
   {
     "id": "audit_run_705046c3",
     "file": "crates/sluis-core/src/audit.rs",
-    "line": 142,
+    "line": 140,
     "decision": "match (&options.osv, policy.security_fixes) {\n        (OsvMode::Offline(root), Some(_)) => {\n            osv::db::fixes(root, &public).map_err(AuditError::Osv)?\n        }\n        _ => metadata::Fixes::new(),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -22,7 +22,7 @@
   {
     "id": "audit_sources_062007c4",
     "file": "crates/sluis-core/src/audit.rs",
-    "line": 188,
+    "line": 207,
     "decision": "!allowed",
     "conditions": 1,
     "vectors_required": 2,
@@ -32,7 +32,7 @@
   {
     "id": "audit_confusion_c7d361a9",
     "file": "crates/sluis-core/src/audit.rs",
-    "line": 255,
+    "line": 251,
     "decision": "*registry == Registry::Go",
     "conditions": 1,
     "vectors_required": 2,
@@ -42,7 +42,7 @@
   {
     "id": "audit_confusion_ecbba646",
     "file": "crates/sluis-core/src/audit.rs",
-    "line": 263,
+    "line": 259,
     "decision": "crate::policy::origin_key(bare) != crate::policy::origin_key(&internal.origin)",
     "conditions": 1,
     "vectors_required": 2,
@@ -52,7 +52,7 @@
   {
     "id": "audit_lookalikes_ff63a4be",
     "file": "crates/sluis-core/src/audit.rs",
-    "line": 287,
+    "line": 283,
     "decision": "policy.typosquat_distance == 0",
     "conditions": 1,
     "vectors_required": 2,
@@ -62,7 +62,7 @@
   {
     "id": "audit_lookalikes_c452e881",
     "file": "crates/sluis-core/src/audit.rs",
-    "line": 291,
+    "line": 287,
     "decision": "!matches!(entry.source, LockSource::Registry { .. })",
     "conditions": 1,
     "vectors_required": 2,
@@ -72,7 +72,7 @@
   {
     "id": "audit_lookalikes_ddeaa85a",
     "file": "crates/sluis-core/src/audit.rs",
-    "line": 301,
+    "line": 297,
     "decision": "!counts.contains(&false)",
     "conditions": 1,
     "vectors_required": 2,
@@ -82,7 +82,7 @@
   {
     "id": "audit_exclusions_603a7ea6",
     "file": "crates/sluis-core/src/audit.rs",
-    "line": 330,
+    "line": 326,
     "decision": "excluded.covers(*registry, &entry.name, &entry.version)",
     "conditions": 1,
     "vectors_required": 2,
@@ -92,7 +92,7 @@
   {
     "id": "audit_advisory_0d2a5411",
     "file": "crates/sluis-core/src/audit.rs",
-    "line": 354,
+    "line": 350,
     "decision": "match a.severity {\n        Some(s) => format!(\"{s:?}\").to_lowercase(),\n        None => \"severity unknown\".to_string(),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -102,7 +102,7 @@
   {
     "id": "audit_advisory_34943148",
     "file": "crates/sluis-core/src/audit.rs",
-    "line": 359,
+    "line": 355,
     "decision": "malware",
     "conditions": 1,
     "vectors_required": 2,
@@ -112,7 +112,7 @@
   {
     "id": "audit_advisory_e22d460a",
     "file": "crates/sluis-core/src/audit.rs",
-    "line": 364,
+    "line": 360,
     "decision": "a.summary.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -122,7 +122,7 @@
   {
     "id": "audit_advisory_34943148_2",
     "file": "crates/sluis-core/src/audit.rs",
-    "line": 369,
+    "line": 365,
     "decision": "malware",
     "conditions": 1,
     "vectors_required": 2,
@@ -132,7 +132,7 @@
   {
     "id": "audit_fact_d7b87001",
     "file": "crates/sluis-core/src/audit.rs",
-    "line": 380,
+    "line": 376,
     "decision": "match &found.issue {\n        Issue::TooYoung {\n            age_seconds,\n            delay_days,\n            fix: None,\n            ..\n        } => (\n            \"delay\",\n            format!(\n                \"published {}; the policy delay is {delay_days}d\",\n                age(*age_seconds)\n            ),\n            \"pin the previous version, or wait until the delay has passed\".to_string(),\n        ),\n        Issue::TooYoung {\n            age_seconds,\n            fix: Some((advisory, hours)),\n            ..\n        } => (\n            \"delay\",\n            format!(\n                \"published {}; it fixes {advisory}, so it waits {hours}h ([security_fixes])\",\n                age(*age_seconds)\n            ),\n            \"wait until it has waited its hours, or pin the previous version\".to_string(),\n        ),\n        Issue::ReleasedEarly { advisory, hours } => (\n            \"security-fix\",\n            format!(\n                \"younger than the delay, released after {hours}h: it fixes {advisory} ([security_fixes])\"\n            ),\n            \"nothing to do; it is a fix taken early by policy\".to_string(),\n        ),\n        Issue::HashMismatch { locked, registry } => (\n            \"hash\",\n            format!(\"the lockfile has {locked} but the registry has {registry}\"),\n            \"regenerate the lockfile from a trusted source: the lockfile was altered or the registry diverged\".to_string(),\n        ),\n        Issue::GoneUpstream { yanked } => (\n            \"yanked\",\n            if *yanked {\n                \"yanked by its publisher\".to_string()\n            } else {\n                \"no longer in the registry\".to_string()\n            },\n            \"move to a version the registry still lists\".to_string(),\n        ),\n        Issue::PackageMissing => (\n            \"missing\",\n            \"the registry has no package by this name\".to_string(),\n            \"check the name: a package the registry never heard of may be a substituted or private one\".to_string(),\n        ),\n        Issue::UnhashedFormat(note) => (\n            \"no-lock-hash\",\n            format!(\"{note}; checked by name and version only\"),\n            \"use a lockfile that records the registry's hash to have it cross-checked\".to_string(),\n        ),\n        Issue::NoLockHash => (\n            \"no-lock-hash\",\n            \"the lockfile records no hash for it, so nothing can be cross-checked\".to_string(),\n            \"regenerate the lockfile from a trusted source\".to_string(),\n        ),\n        Issue::NoPublishTime => (\n            \"no-publish-time\",\n            \"the registry gives no publish time, so the delay can't be applied\".to_string(),\n            \"none needed unless the delay matters for this package\".to_string(),\n        ),\n        Issue::NoRegistryHash => (\n            \"no-registry-hash\",\n            \"the registry gives no hash to compare the lockfile's with\".to_string(),\n            \"none needed\".to_string(),\n        ),\n        Issue::NotChecked { source } => (\n            \"not-checked\",\n            format!(\"from `{source}`, a registry this audit doesn't ask\"),\n            \"audit it through the sluis that fronts that registry\".to_string(),\n        ),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -142,7 +142,7 @@
   {
     "id": "audit_fact_0feb56d9",
     "file": "crates/sluis-core/src/audit.rs",
-    "line": 420,
+    "line": 416,
     "decision": "*yanked",
     "conditions": 1,
     "vectors_required": 2,
@@ -152,7 +152,7 @@
   {
     "id": "audit_age_9ca83c8e",
     "file": "crates/sluis-core/src/audit.rs",
-    "line": 473,
+    "line": 469,
     "decision": "match seconds {\n        s if s < 0 => \"in the future\".to_string(),\n        s if s < 3600 => format!(\"{}m ago\", s.div_euclid(60)),\n        s if s < 86_400 => format!(\"{}h ago\", s.div_euclid(3600)),\n        s => format!(\"{}d ago\", s.div_euclid(86_400)),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -162,7 +162,7 @@
   {
     "id": "audit_age_f5ea457e",
     "file": "crates/sluis-core/src/audit.rs",
-    "line": 474,
+    "line": 470,
     "decision": "s < 0",
     "conditions": 1,
     "vectors_required": 2,
@@ -172,7 +172,7 @@
   {
     "id": "audit_age_a611d817",
     "file": "crates/sluis-core/src/audit.rs",
-    "line": 475,
+    "line": 471,
     "decision": "s < 3600",
     "conditions": 1,
     "vectors_required": 2,
@@ -182,7 +182,7 @@
   {
     "id": "audit_age_22d6d909",
     "file": "crates/sluis-core/src/audit.rs",
-    "line": 476,
+    "line": 472,
     "decision": "s < 86_400",
     "conditions": 1,
     "vectors_required": 2,
@@ -6752,7 +6752,7 @@
   {
     "id": "policy_baseline_delay_start_cd5ac6a6",
     "file": "crates/sluis-core/src/policy/baseline.rs",
-    "line": 208,
+    "line": 210,
     "decision": "match (published_at, first_seen) {\n        (Some(published), _) => (published, \"published\"),\n        (None, Some(seen)) => (seen, \"first seen by this sluis server\"),\n        (None, None) => (now, \"first seen by this sluis server\"),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -6762,7 +6762,7 @@
   {
     "id": "policy_baseline_shortening_fix_bb94cd59",
     "file": "crates/sluis-core/src/policy/baseline.rs",
-    "line": 228,
+    "line": 230,
     "decision": "hours_in_seconds(rule.delay_hours) >= full_delay(policy)",
     "conditions": 1,
     "vectors_required": 2,
@@ -6772,7 +6772,7 @@
   {
     "id": "policy_baseline_released_early_72de3ef6",
     "file": "crates/sluis-core/src/policy/baseline.rs",
-    "line": 263,
+    "line": 265,
     "decision": "match delay(policy, &VersionFacts::from(candidate), None, now)? {\n        Ruling::Warn(note) => Some(note.reason),\n        _ => None,\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -6782,7 +6782,7 @@
   {
     "id": "policy_baseline_judge_4d20f442",
     "file": "crates/sluis-core/src/policy/baseline.rs",
-    "line": 296,
+    "line": 298,
     "decision": "match rule(policy, &facts, None, now)? {\n            // TODO(#185): carry the warning's reason to the record.\n            Ruling::Warn(_) => None,\n            Ruling::Hold(held) | Ruling::HoldUntil(_, held) | Ruling::HoldForReview(held) => {\n                Some(Verdict::Hold(held))\n            }\n            Ruling::Block(held) => Some(Verdict::Block(held)),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -6792,7 +6792,7 @@
   {
     "id": "policy_baseline_internal_namespace_ad957951",
     "file": "crates/sluis-core/src/policy/baseline.rs",
-    "line": 319,
+    "line": 321,
     "decision": "origin_key(url) == origin_key(&internal.origin)",
     "conditions": 1,
     "vectors_required": 2,
@@ -6802,7 +6802,7 @@
   {
     "id": "policy_baseline_advisories_16fbfac2",
     "file": "crates/sluis-core/src/policy/baseline.rs",
-    "line": 361,
+    "line": 363,
     "decision": "match &facts.advisories {\n        Advisories::Checked(found) => found,\n        Advisories::Unavailable(why) => {\n            return Some(Ruling::Hold(Held {\n                rule: \"advisories\",\n                reason: format!(\"its advisories can't be checked: {why}\"),\n            }));\n        }\n        Advisories::NotChecked => return None,\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -6812,7 +6812,7 @@
   {
     "id": "policy_baseline_advisories_94aba88c",
     "file": "crates/sluis-core/src/policy/baseline.rs",
-    "line": 379,
+    "line": 381,
     "decision": "match advisory.severity {\n        Some(s) => format!(\"{s:?}\").to_lowercase(),\n        None => \"severity unknown\".to_string(),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -6822,7 +6822,7 @@
   {
     "id": "policy_baseline_advisories_34943148",
     "file": "crates/sluis-core/src/policy/baseline.rs",
-    "line": 384,
+    "line": 386,
     "decision": "malware",
     "conditions": 1,
     "vectors_required": 2,
@@ -6832,7 +6832,7 @@
   {
     "id": "policy_baseline_typosquat_b0098980",
     "file": "crates/sluis-core/src/policy/baseline.rs",
-    "line": 451,
+    "line": 453,
     "decision": "near.contains(&false)",
     "conditions": 1,
     "vectors_required": 2,
@@ -6842,7 +6842,7 @@
   {
     "id": "policy_baseline_delay_bef29d05",
     "file": "crates/sluis-core/src/policy/baseline.rs",
-    "line": 479,
+    "line": 481,
     "decision": "match &fix {\n        Some((hours, advisory)) => format!(\n            \"the {hours}-hour wait for a fix of {} ({})\",\n            advisory.id,\n            severity_word(advisory)\n        ),\n        None => format!(\"the {}-day delay\", policy.delay_days),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -6852,7 +6852,7 @@
   {
     "id": "policy_baseline_delay_a4d250ac",
     "file": "crates/sluis-core/src/policy/baseline.rs",
-    "line": 487,
+    "line": 489,
     "decision": "now < until",
     "conditions": 1,
     "vectors_required": 2,
@@ -6862,7 +6862,7 @@
   {
     "id": "policy_baseline_delay_dcdd79ed",
     "file": "crates/sluis-core/src/policy/baseline.rs",
-    "line": 502,
+    "line": 504,
     "decision": "now >= full",
     "conditions": 1,
     "vectors_required": 2,
@@ -6872,7 +6872,7 @@
   {
     "id": "policy_baseline_severity_word_94aba88c",
     "file": "crates/sluis-core/src/policy/baseline.rs",
-    "line": 519,
+    "line": 521,
     "decision": "match advisory.severity {\n        Some(s) => format!(\"{s:?}\").to_lowercase(),\n        None => \"severity unknown\".to_string(),\n    }",
     "conditions": 0,
     "vectors_required": 0,

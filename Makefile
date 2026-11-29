@@ -131,15 +131,19 @@ assurance: ## Spec traceability dashboard
 	@python3 scripts/assurance.py $(if $(filter 1,$(V)),-v,)
 
 # Coverage and code quality (ADR-0024): measured on their own into target/assurance/,
-# read by assurance and check-assurance. COVERAGE_MIN (lines, 0.0-1.0), CCN_MAX
-# and MCDC_MIN turn them into gates; unset, they are shown and never fail.
+# read by assurance and check-assurance. COVERAGE_MIN (lines, 0.0-1.0) and MCDC_MIN
+# turn them into gates; unset, they are shown and never fail. CCN_MAX is set below.
 LIZARD ?= uvx lizard==1.25.1
-# The functions allowed over CCN_MAX, at most at their CCN, until they are fixed.
+# The gate on complexity (#283): no function over CCN_MAX, except those in
+# CCN_BASELINE, each at most at its recorded CCN, until they are fixed. A fixed
+# one must come off the baseline (make quality-baseline), so it only shrinks.
+CCN_MAX ?= 15
 CCN_BASELINE ?= .openspec/quality-baseline.csv
 # The gate: no dead spec or doc links, tested scenarios >= ASSURANCE_MIN, and
 # COVERAGE_MIN / CCN_MAX / MCDC_MIN when set. Runs the checker's own tests first,
-# quietly unless they fail, so the dashboard comes first.
-check-assurance: ## Gate spec traceability
+# quietly unless they fail, so the dashboard comes first. Needs `quality` for
+# the CCN gate, so it depends on it.
+check-assurance: quality ## Gate spec traceability
 	@out=$$(python3 -m unittest discover -q -s scripts -p 'test_*.py' 2>&1) || { echo "$$out"; exit 1; }
 	@python3 scripts/assurance.py --min $(ASSURANCE_MIN) $(if $(COVERAGE_MIN),--coverage-min $(COVERAGE_MIN),) $(if $(CCN_MAX),--ccn-max $(CCN_MAX) --ccn-baseline $(CCN_BASELINE),) $(if $(MCDC_MIN),--mcdc-min $(MCDC_MIN),)
 
@@ -151,7 +155,7 @@ quality: ## Code quality metrics
 
 # Every function over CCN_MAX (default 15), worst first.
 quality-baseline: quality ## Rewrite the CCN baseline
-	python3 scripts/quality_metrics.py target/assurance/lizard.csv --ccn-max $(or $(CCN_MAX),15) > $(CCN_BASELINE)
+	python3 scripts/quality_metrics.py target/assurance/lizard.csv --ccn-max $(CCN_MAX) > $(CCN_BASELINE)
 
 deny: ## cargo-deny checks
 	cargo deny check
