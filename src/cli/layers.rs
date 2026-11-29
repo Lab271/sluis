@@ -423,13 +423,15 @@ pub fn parse_web(value: &str) -> Result<(String, u16), String> {
 pub fn spawn_web(listener: TcpListener, sources: sluis_core::web::Sources) {
     let served = sources.served.clone().filter(|_| sources.packages);
     let queries = sources.packages.then(|| {
-        let mut tables = vec![(
-            "decisions".to_string(),
-            std::sync::Arc::clone(&sources.decisions),
-        )];
+        // Each table under its log's own name: the engine matches the SQL to it.
+        let mut tables = Vec::new();
         if let Some(log) = &sources.served {
-            tables.push(("served".to_string(), std::sync::Arc::clone(log)));
+            tables.push((log.name().to_string(), std::sync::Arc::clone(log)));
         }
+        tables.push((
+            sources.decisions.name().to_string(),
+            std::sync::Arc::clone(&sources.decisions),
+        ));
         sluis_core::web::Queries::new(tables)
     });
     let cache = sluis_core::web::cache_over(sources);

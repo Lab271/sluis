@@ -35,7 +35,7 @@ fn log_of(dir: &TempDir, n: i64) -> Arc<Log> {
 }
 
 fn queries(log: Arc<Log>) -> Queries {
-    Queries::new(vec![("served".to_string(), log)])
+    Queries::new(vec![(log.name().to_string(), log)])
 }
 
 fn get(queries: Option<&Queries>, path: &str) -> Response {
@@ -101,6 +101,25 @@ fn a_select_over_the_table_answers_with_rows() {
     assert_eq!(page.status, 200);
     assert!(body(&page).contains("iniconfig"), "{}", body(&page));
     assert!(page.header("content-security-policy").is_some());
+}
+
+#[test]
+fn the_table_is_named_as_its_log_whatever_that_is() {
+    let dir = TempDir::new("query-screen-downloads");
+    let log = ok(Log::open(dir.path(), "downloads", SyncPolicy::Every));
+    ok(log.append_at(1_000, vec![]));
+    let q = queries(Arc::new(log));
+    let page = get(Some(&q), "/query");
+    assert!(
+        body(&page).contains("<option selected>downloads</option>"),
+        "{}",
+        body(&page)
+    );
+    let r = get(
+        Some(&q),
+        "/query.json?table=downloads&sql=SELECT+%22at%22+FROM+downloads",
+    );
+    assert_eq!(r.status, 200, "{}", body(&r));
 }
 
 #[test]

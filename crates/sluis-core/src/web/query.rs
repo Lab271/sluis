@@ -52,6 +52,12 @@ impl Queries {
         self
     }
 
+    /// The names of the tables, in the order given.
+    #[mvl::total]
+    pub fn names(&self) -> Vec<&str> {
+        self.tables.iter().map(|(n, _)| n.as_str()).collect()
+    }
+
     #[mvl::total]
     fn table(&self, name: &str) -> Option<&Arc<Log>> {
         self.tables.iter().find(|(n, _)| n == name).map(|(_, l)| l)
@@ -237,14 +243,8 @@ pub fn to_json(outcome: &Outcome) -> String {
     .to_json()
 }
 
-/// The two example queries shown with an empty form.
-pub const EXAMPLES: [(&str, &str); 2] = [
-    (
-        "served",
-        "SELECT \"at\", \"fields\" FROM served ORDER BY \"at\" DESC LIMIT 20",
-    ),
-    (
-        "decisions",
-        "SELECT \"at\", \"fields\" FROM decisions ORDER BY \"at\" DESC LIMIT 20",
-    ),
-];
+/// The example query shown for `table`.
+#[mvl::total]
+pub fn example(table: &str) -> String {
+    format!("SELECT \"at\", \"fields\" FROM {table} ORDER BY \"at\" DESC LIMIT 20")
+}

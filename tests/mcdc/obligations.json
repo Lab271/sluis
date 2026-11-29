@@ -12742,7 +12742,7 @@
   {
     "id": "web_query_response_9d64c8fc",
     "file": "crates/sluis-core/src/web.rs",
-    "line": 579,
+    "line": 582,
     "decision": "html",
     "conditions": 1,
     "vectors_required": 2,
@@ -12752,7 +12752,7 @@
   {
     "id": "web_query_html_9a926e07",
     "file": "crates/sluis-core/src/web.rs",
-    "line": 600,
+    "line": 608,
     "decision": "name == table",
     "conditions": 1,
     "vectors_required": 2,
@@ -12760,10 +12760,10 @@
     "wildcard_risk": false
   },
   {
-    "id": "web_query_html_29457d56",
+    "id": "web_query_html_34f7c0f5",
     "file": "crates/sluis-core/src/web.rs",
-    "line": 611,
-    "decision": "match outcome {\n        None => {\n            body.push_str(\"<h2>Examples</h2><table>\");\n            for (t, example) in query::EXAMPLES {\n                body.push_str(&format!(\n                    \"<tr><td class=\\\"q\\\"><a href=\\\"/query?table={t}&amp;sql={}\\\">{t}</a></td><td class=\\\"q\\\">{}</td></tr>\",\n                    example.replace(' ', \"+\").replace('\"', \"%22\"),\n                    escape(example)\n                ));\n            }\n            body.push_str(\"</table>\");\n        }\n        Some(query::Outcome::Rows {\n            columns,\n            rows,\n            truncated,\n        }) => {\n            body.push_str(\"<h2>Result</h2><table><tr>\");\n            for c in columns {\n                body.push_str(&format!(\"<td>{}</td>\", escape(c)));\n            }\n            body.push_str(\"</tr>\");\n            for row in rows {\n                body.push_str(\"<tr>\");\n                for c in row {\n                    body.push_str(&format!(\"<td class=\\\"q\\\">{}</td>\", escape(c)));\n                }\n                body.push_str(\"</tr>\");\n            }\n            body.push_str(\"</table>\");\n            if *truncated {\n                body.push_str(&format!(\n                    \"<p class=\\\"note\\\">truncated: the first {} rows</p>\",\n                    query::ROWS_MAX\n                ));\n            }\n        }\n        Some(other) => {\n            let why = match other {\n                query::Outcome::Refused(why) => why.as_str(),\n                query::Outcome::Busy => \"another query is running\",\n                _ => \"the query took too long\",\n            };\n            body.push_str(&format!(\"<h2>Not run</h2><p>{}</p>\", escape(why)));\n        }\n    }",
+    "line": 618,
+    "decision": "match outcome {\n        None => {\n            body.push_str(\"<h2>Examples</h2><table>\");\n            for t in names {\n                let example = query::example(t);\n                body.push_str(&format!(\n                    \"<tr><td class=\\\"q\\\"><a href=\\\"/query?table={t}&amp;sql={}\\\">{t}</a></td><td class=\\\"q\\\">{}</td></tr>\",\n                    example.replace(' ', \"+\").replace('\"', \"%22\"),\n                    escape(&example)\n                ));\n            }\n            body.push_str(\"</table>\");\n        }\n        Some(query::Outcome::Rows {\n            columns,\n            rows,\n            truncated,\n        }) => {\n            body.push_str(\"<h2>Result</h2><table><tr>\");\n            for c in columns {\n                body.push_str(&format!(\"<td>{}</td>\", escape(c)));\n            }\n            body.push_str(\"</tr>\");\n            for row in rows {\n                body.push_str(\"<tr>\");\n                for c in row {\n                    body.push_str(&format!(\"<td class=\\\"q\\\">{}</td>\", escape(c)));\n                }\n                body.push_str(\"</tr>\");\n            }\n            body.push_str(\"</table>\");\n            if *truncated {\n                body.push_str(&format!(\n                    \"<p class=\\\"note\\\">truncated: the first {} rows</p>\",\n                    query::ROWS_MAX\n                ));\n            }\n        }\n        Some(other) => {\n            let why = match other {\n                query::Outcome::Refused(why) => why.as_str(),\n                query::Outcome::Busy => \"another query is running\",\n                _ => \"the query took too long\",\n            };\n            body.push_str(&format!(\"<h2>Not run</h2><p>{}</p>\", escape(why)));\n        }\n    }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
@@ -12772,7 +12772,7 @@
   {
     "id": "web_query_html_8541bb96",
     "file": "crates/sluis-core/src/web.rs",
-    "line": 641,
+    "line": 649,
     "decision": "*truncated",
     "conditions": 1,
     "vectors_required": 2,
@@ -12782,7 +12782,7 @@
   {
     "id": "web_query_html_7682ed81",
     "file": "crates/sluis-core/src/web.rs",
-    "line": 649,
+    "line": 657,
     "decision": "match other {\n                query::Outcome::Refused(why) => why.as_str(),\n                query::Outcome::Busy => \"another query is running\",\n                _ => \"the query took too long\",\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12792,7 +12792,7 @@
   {
     "id": "web_query_check_sql_756af920",
     "file": "crates/sluis-core/src/web/query.rs",
-    "line": 84,
+    "line": 90,
     "decision": "sql.len() > SQL_MAX",
     "conditions": 1,
     "vectors_required": 2,
@@ -12802,7 +12802,7 @@
   {
     "id": "web_query_check_sql_af74a61d",
     "file": "crates/sluis-core/src/web/query.rs",
-    "line": 88,
+    "line": 94,
     "decision": "sql.contains(';')",
     "conditions": 1,
     "vectors_required": 2,
@@ -12812,7 +12812,7 @@
   {
     "id": "web_query_check_sql_afd55ae8",
     "file": "crates/sluis-core/src/web/query.rs",
-    "line": 92,
+    "line": 98,
     "decision": "!first.eq_ignore_ascii_case(\"select\")",
     "conditions": 1,
     "vectors_required": 2,
@@ -12822,7 +12822,7 @@
   {
     "id": "web_query_decode_139a874f",
     "file": "crates/sluis-core/src/web/query.rs",
-    "line": 116,
+    "line": 122,
     "decision": "match byte {\n            Some(b) => {\n                out.push(b);\n                out.extend_from_slice(part.get(2..).unwrap_or(\"\").as_bytes());\n            }\n            None => {\n                out.push(b'%');\n                out.extend_from_slice(part.as_bytes());\n            }\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12832,7 +12832,7 @@
   {
     "id": "web_query_cell_text_6608f70a",
     "file": "crates/sluis-core/src/web/query.rs",
-    "line": 132,
+    "line": 138,
     "decision": "match cell {\n        Cell::Null => \"NULL\".to_string(),\n        Cell::Int(n) => n.to_string(),\n        Cell::Real(x) => x.to_string(),\n        Cell::Bool(b) => b.to_string(),\n        Cell::Text(s) => s.clone(),\n        Cell::Blob(b) => format!(\"<{} bytes>\", b.len()),\n        other => format!(\"{other:?}\"),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12842,7 +12842,7 @@
   {
     "id": "web_query_bounded_a87b6c22",
     "file": "crates/sluis-core/src/web/query.rs",
-    "line": 152,
+    "line": 158,
     "decision": "busy.swap(true, Ordering::SeqCst)",
     "conditions": 1,
     "vectors_required": 2,
@@ -12852,7 +12852,7 @@
   {
     "id": "web_query_bounded_6e5b1955",
     "file": "crates/sluis-core/src/web/query.rs",
-    "line": 163,
+    "line": 169,
     "decision": "match rx.recv_timeout(timeout) {\n        Ok(Ok(result)) => {\n            let truncated = result.rows.len() > ROWS_MAX;\n            Outcome::Rows {\n                columns: result.columns,\n                rows: result\n                    .rows\n                    .iter()\n                    .take(ROWS_MAX)\n                    .map(|cells| cells.iter().map(cell_text).collect())\n                    .collect(),\n                truncated,\n            }\n        }\n        Ok(Err(e)) => Outcome::Refused(e.to_string()),\n        Err(_) => Outcome::TimedOut,\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12862,7 +12862,7 @@
   {
     "id": "web_query_run_bbe5ea41",
     "file": "crates/sluis-core/src/web/query.rs",
-    "line": 189,
+    "line": 195,
     "decision": "match check_sql(sql) {\n        Ok(sql) => sql,\n        Err(why) => return Outcome::Refused(why),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12872,7 +12872,7 @@
   {
     "id": "web_query_status_6cb1567d",
     "file": "crates/sluis-core/src/web/query.rs",
-    "line": 200,
+    "line": 206,
     "decision": "match outcome {\n        Outcome::Rows { .. } => (200, \"OK\"),\n        Outcome::Refused(_) => (400, \"Bad Request\"),\n        Outcome::Busy => (429, \"Too Many Requests\"),\n        Outcome::TimedOut => (504, \"Gateway Timeout\"),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12882,7 +12882,7 @@
   {
     "id": "web_query_to_json_1f9c3c1f",
     "file": "crates/sluis-core/src/web/query.rs",
-    "line": 213,
+    "line": 219,
     "decision": "match outcome {\n        Outcome::Rows {\n            columns,\n            rows,\n            truncated,\n        } => Value::Object(vec![\n            (\n                \"columns\".to_string(),\n                Value::Array(columns.iter().map(|c| text(c)).collect()),\n            ),\n            (\n                \"rows\".to_string(),\n                Value::Array(\n                    rows.iter()\n                        .map(|r| Value::Array(r.iter().map(|c| text(c)).collect()))\n                        .collect(),\n                ),\n            ),\n            (\"truncated\".to_string(), Value::Bool(*truncated)),\n        ]),\n        Outcome::Refused(why) => error(why),\n        Outcome::Busy => error(\"another query is running\"),\n        Outcome::TimedOut => error(\"the query took too long\"),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -13832,7 +13832,7 @@
   {
     "id": "cli_layers_spawn_web_07ee26f2",
     "file": "src/cli/layers.rs",
-    "line": 430,
+    "line": 428,
     "decision": "let Some(log) = &sources.served",
     "conditions": 1,
     "vectors_required": 2,
@@ -13842,7 +13842,7 @@
   {
     "id": "cli_layers_open_book_f07c3bf7",
     "file": "src/cli/layers.rs",
-    "line": 471,
+    "line": 473,
     "decision": "match blob_store {\n        Some(location) => sluis_core::objstore::open(location)\n            .and_then(|store| sluis_core::mirror::Mirror::open_with(root.clone(), store))\n            .and_then(|mirror| match released_blob_store {\n                Some(released) => {\n                    sluis_core::objstore::open(released).map(|store| mirror.with_released(store))\n                }\n                None => Ok(mirror),\n            }),\n        None => sluis_core::mirror::Mirror::open(root.clone()),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -13852,7 +13852,7 @@
   {
     "id": "cli_layers_open_book_da9f5327",
     "file": "src/cli/layers.rs",
-    "line": 474,
+    "line": 476,
     "decision": "match released_blob_store {\n                Some(released) => {\n                    sluis_core::objstore::open(released).map(|store| mirror.with_released(store))\n                }\n                None => Ok(mirror),\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -13862,7 +13862,7 @@
   {
     "id": "cli_layers_open_book_3fff63a9",
     "file": "src/cli/layers.rs",
-    "line": 486,
+    "line": 488,
     "decision": "admin",
     "conditions": 1,
     "vectors_required": 2,
@@ -13872,7 +13872,7 @@
   {
     "id": "cli_layers_load_policy_1daad952",
     "file": "src/cli/layers.rs",
-    "line": 520,
+    "line": 522,
     "decision": "match path {\n        Some(path) => (path.to_path_buf(), true),\n        None => (policy_path()?, false),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -13882,7 +13882,7 @@
   {
     "id": "cli_layers_describe_policy_18074b4f",
     "file": "src/cli/layers.rs",
-    "line": 541,
+    "line": 543,
     "decision": "match policy.path() {\n        Some(path) if path.exists() => path.display().to_string(),\n        Some(path) => format!(\"{} (absent: the defaults)\", path.display()),\n        None => \"the defaults\".to_string(),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -13892,7 +13892,7 @@
   {
     "id": "cli_layers_describe_policy_5062c324",
     "file": "src/cli/layers.rs",
-    "line": 542,
+    "line": 544,
     "decision": "path.exists()",
     "conditions": 1,
     "vectors_required": 2,
@@ -13902,7 +13902,7 @@
   {
     "id": "cli_layers_describe_advisories_19da11ad",
     "file": "src/cli/layers.rs",
-    "line": 564,
+    "line": 566,
     "decision": "states.iter().all(|(_, s)| s.is_ok())",
     "conditions": 1,
     "vectors_required": 2,
@@ -13912,7 +13912,7 @@
   {
     "id": "cli_layers_describe_advisories_e37d7095",
     "file": "src/cli/layers.rs",
-    "line": 571,
+    "line": 573,
     "decision": "match s {\n            Ok(days) => format!(\"{} {days}d\", r.name()),\n            Err(why) => format!(\"{} {why}\", r.name()),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -13922,7 +13922,7 @@
   {
     "id": "cli_layers_config_path_555a5ff8",
     "file": "src/cli/layers.rs",
-    "line": 584,
+    "line": 586,
     "decision": "match given {\n        Some(path) => Ok(path.to_path_buf()),\n        None => dirs::config_dir()\n            .map(|d| d.join(\"server.toml\"))\n            .ok_or_else(|| \"$HOME is not set; no place for the configuration\".to_string()),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -13932,7 +13932,7 @@
   {
     "id": "cli_layers_describe_places_9b0cd4ba",
     "file": "src/cli/layers.rs",
-    "line": 602,
+    "line": 604,
     "decision": "match &config {\n        Some(path) if path.exists() => \"\",\n        _ => \" (absent: the defaults)\",\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -13942,7 +13942,7 @@
   {
     "id": "cli_layers_describe_places_5062c324",
     "file": "src/cli/layers.rs",
-    "line": 603,
+    "line": 605,
     "decision": "path.exists()",
     "conditions": 1,
     "vectors_required": 2,
@@ -13952,7 +13952,7 @@
   {
     "id": "cli_layers_load_config_8f81fa26",
     "file": "src/cli/layers.rs",
-    "line": 630,
+    "line": 632,
     "decision": "![given.is_some(), !path.exists()].contains(&false)",
     "conditions": 1,
     "vectors_required": 2,
@@ -13962,7 +13962,7 @@
   {
     "id": "cli_layers_spawn_osv_refresh_746a3ccd",
     "file": "src/cli/layers.rs",
-    "line": 661,
+    "line": 663,
     "decision": "config.osv_refresh_secs == 0",
     "conditions": 1,
     "vectors_required": 2,
@@ -13972,7 +13972,7 @@
   {
     "id": "cli_layers_spawn_osv_refresh_dcfdcc7e",
     "file": "src/cli/layers.rs",
-    "line": 673,
+    "line": 675,
     "decision": "recent",
     "conditions": 1,
     "vectors_required": 2,
@@ -13982,7 +13982,7 @@
   {
     "id": "cli_layers_spawn_osv_refresh_d16f3d62",
     "file": "src/cli/layers.rs",
-    "line": 674,
+    "line": 676,
     "decision": "match advisories.check(registry) {\n                        Ok(()) => continue,\n                        Err(e) => oplog::emit(\n                            Level::Warn,\n                            Layer::Server,\n                            \"advisories-unusable\",\n                            &[\n                                (\"registry\", registry.name().to_string()),\n                                (\"error\", format!(\"{e:?}\")),\n                                (\"note\", \"fetching it again\".to_string()),\n                            ],\n                        ),\n                    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -13992,7 +13992,7 @@
   {
     "id": "cli_layers_spawn_osv_refresh_4ba1bbbd",
     "file": "src/cli/layers.rs",
-    "line": 688,
+    "line": 690,
     "decision": "match db::update(advisories.root(), registry, &bulk_endpoint()) {\n                    Ok(report) => {\n                        oplog::emit(\n                            Level::Info,\n                            Layer::Server,\n                            \"advisories-updated\",\n                            &[\n                                (\"registry\", registry.name().to_string()),\n                                (\"advisories\", report.advisories.to_string()),\n                            ],\n                        );\n                        let scope: Option<Vec<(Registry, String)>> = report\n                            .changed\n                            .map(|names| names.into_iter().map(|n| (registry, n)).collect());\n                        rescan(&book, &advisories, &policy.in_force(), scope.as_deref());\n                    }\n                    Err(e) => oplog::emit(\n                        Level::Error,\n                        Layer::Server,\n                        \"advisories-update-failed\",\n                        &[\n                            (\"registry\", registry.name().to_string()),\n                            (\"error\", format!(\"{e:?}\")),\n                            (\"note\", \"the data in force stays\".to_string()),\n                        ],\n                    ),\n                }",
     "conditions": 0,
     "vectors_required": 0,
@@ -14002,7 +14002,7 @@
   {
     "id": "cli_layers_rescan_32046829",
     "file": "src/cli/layers.rs",
-    "line": 731,
+    "line": 733,
     "decision": "match sluis_core::rescan::run(\n        book,\n        advisories,\n        policy,\n        scope,\n        sluis_core::clock::now_unix(),\n    ) {\n        Ok(report) => {\n            for (purl, reason) in &report.recalled {\n                oplog::emit(\n                    Level::Warn,\n                    Layer::Server,\n                    \"recalled\",\n                    &[(\"purl\", purl.to_string()), (\"reason\", reason.to_string())],\n                );\n            }\n            for purl in &report.lifted {\n                oplog::emit(\n                    Level::Info,\n                    Layer::Server,\n                    \"released-again\",\n                    &[\n                        (\"purl\", purl.to_string()),\n                        (\"reason\", \"its advisory no longer applies\".to_string()),\n                    ],\n                );\n            }\n            for (purl, why) in &report.unchecked {\n                oplog::emit(\n                    Level::Warn,\n                    Layer::Server,\n                    \"rescan-unchecked\",\n                    &[(\"purl\", purl.to_string()), (\"reason\", why.to_string())],\n                );\n            }\n            oplog::emit(\n                Level::Info,\n                Layer::Server,\n                \"rescan\",\n                &[\n                    (\"checked\", report.checked.to_string()),\n                    (\"recalled\", report.recalled.len().to_string()),\n                    (\"released-again\", report.lifted.len().to_string()),\n                ],\n            );\n            Some(report)\n        }\n        Err(e) => {\n            oplog::emit(\n                Level::Error,\n                Layer::Server,\n                \"rescan-failed\",\n                &[(\"error\", e.to_string())],\n            );\n            None\n        }\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -14012,7 +14012,7 @@
   {
     "id": "cli_layers_spawn_reverify_4bcf4b8f",
     "file": "src/cli/layers.rs",
-    "line": 799,
+    "line": 801,
     "decision": "config.verify_interval_secs == 0",
     "conditions": 1,
     "vectors_required": 2,
@@ -14022,7 +14022,7 @@
   {
     "id": "cli_layers_spawn_reverify_f83481cb",
     "file": "src/cli/layers.rs",
-    "line": 805,
+    "line": 807,
     "decision": "match sluis_core::reverify::run(&book, config.verify_rate_bytes_per_sec) {\n                Ok(report) => {\n                    for (purl, reason) in &report.failed {\n                        oplog::emit(\n                            Level::Error,\n                            Layer::Server,\n                            \"integrity-incident\",\n                            &[(\"purl\", purl.to_string()), (\"detail\", reason.to_string())],\n                        );\n                    }\n                    oplog::emit(\n                        Level::Info,\n                        Layer::Server,\n                        \"reverification\",\n                        &[\n                            (\"checked\", report.checked.to_string()),\n                            (\"failed\", report.failed.len().to_string()),\n                        ],\n                    );\n                }\n                Err(e) => oplog::emit(\n                    Level::Error,\n                    Layer::Server,\n                    \"reverification-failed\",\n                    &[(\"error\", e.to_string())],\n                ),\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -14032,7 +14032,7 @@
   {
     "id": "cli_layers_record_download_db3aba79",
     "file": "src/cli/layers.rs",
-    "line": 895,
+    "line": 897,
     "decision": "response.status != 200",
     "conditions": 1,
     "vectors_required": 2,
@@ -14042,7 +14042,7 @@
   {
     "id": "cli_layers_open_follower_4038ba44",
     "file": "src/cli/layers.rs",
-    "line": 927,
+    "line": 929,
     "decision": "in_memory",
     "conditions": 1,
     "vectors_required": 2,
@@ -14052,7 +14052,7 @@
   {
     "id": "cli_layers_spawn_snapshot_follower_15e29790",
     "file": "src/cli/layers.rs",
-    "line": 963,
+    "line": 965,
     "decision": "match follow_once(&follower, &gate, tls.as_ref(), &token) {\n                Ok(Some(snapshot)) => {\n                    oplog::emit(\n                        Level::Info,\n                        Layer::Three,\n                        \"snapshot\",\n                        &[\n                            (\"sequence\", snapshot.sequence.to_string()),\n                            (\"withdrawn\", snapshot.withdrawn.len().to_string()),\n                        ],\n                    );\n                    purge(purger.as_ref());\n                    let checked = served\n                        .as_deref()\n                        .map(|log| retro_check(log, &snapshot))\n                        .unwrap_or_default();\n                    for line in checked {\n                        if reported.insert(line.clone()) {\n                            oplog::emit(\n                                Level::Warn,\n                                Layer::Three,\n                                \"retro-check\",\n                                &[(\"detail\", line)],\n                            );\n                        }\n                    }\n                    complaint = None;\n                }\n                Ok(None) => complaint = None,\n                Err(why) => {\n                    if complaint.as_ref() != Some(&why) {\n                        oplog::emit(\n                            Level::Warn,\n                            Layer::Three,\n                            \"snapshot-failed\",\n                            &[(\"reason\", why.clone())],\n                        );\n                        complaint = Some(why);\n                    }\n                }\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -14062,7 +14062,7 @@
   {
     "id": "cli_layers_spawn_snapshot_follower_7864b518",
     "file": "src/cli/layers.rs",
-    "line": 980,
+    "line": 982,
     "decision": "reported.insert(line.clone())",
     "conditions": 1,
     "vectors_required": 2,
@@ -14072,7 +14072,7 @@
   {
     "id": "cli_layers_spawn_snapshot_follower_6297b501",
     "file": "src/cli/layers.rs",
-    "line": 993,
+    "line": 995,
     "decision": "complaint.as_ref() != Some(&why)",
     "conditions": 1,
     "vectors_required": 2,
@@ -14082,7 +14082,7 @@
   {
     "id": "cli_layers_follow_once_e97a87cd",
     "file": "src/cli/layers.rs",
-    "line": 1053,
+    "line": 1055,
     "decision": "follower.key().is_none()",
     "conditions": 1,
     "vectors_required": 2,
@@ -14092,7 +14092,7 @@
   {
     "id": "cli_layers_follow_once_bc1b4cfc",
     "file": "src/cli/layers.rs",
-    "line": 1055,
+    "line": 1057,
     "decision": "key.status != 200",
     "conditions": 1,
     "vectors_required": 2,
@@ -14102,7 +14102,7 @@
   {
     "id": "cli_layers_follow_once_5259d76e",
     "file": "src/cli/layers.rs",
-    "line": 1070,
+    "line": 1072,
     "decision": "match response.status {\n        304 => {\n            follower.confirm();\n            Ok(None)\n        }\n        200 => match follower.accept(&String::from_utf8_lossy(&response.body)) {\n            Ok(Accepted::Newer(snapshot)) => Ok(Some(snapshot)),\n            Ok(Accepted::Same) => Ok(None),\n            Err(e) => Err(format!(\"REJECTED, the snapshot held stays in force: {e:?}\")),\n        },\n        other => Err(format!(\"the server answered {other} for the snapshot\")),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -14112,7 +14112,7 @@
   {
     "id": "cli_layers_follow_once_9aa87af0",
     "file": "src/cli/layers.rs",
-    "line": 1075,
+    "line": 1077,
     "decision": "match follower.accept(&String::from_utf8_lossy(&response.body)) {\n            Ok(Accepted::Newer(snapshot)) => Ok(Some(snapshot)),\n            Ok(Accepted::Same) => Ok(None),\n            Err(e) => Err(format!(\"REJECTED, the snapshot held stays in force: {e:?}\")),\n        }",
     "conditions": 0,
     "vectors_required": 0,
