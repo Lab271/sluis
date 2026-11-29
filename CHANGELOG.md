@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.34.0] - 2026-11-29
+
+### Added
+- `make assurance` and `make check-assurance` (ADR-0024): each spec requirement links its code and each scenario its tests, and the checker proves the links resolve. Coverage, code quality and MC/DC are shown on the dashboard.
+
 ## [0.33.1] - 2026-11-28
 
 ### Fixed
