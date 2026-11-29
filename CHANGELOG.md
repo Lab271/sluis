@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.38.2] - 2026-11-29
+
+### Added
+- `sluis server`: the served screen (`/served`) and the query screen (`/query`) are on the statistics page too, for the operator behind the reverse proxy's login (#295).
+
 ## [0.38.1] - 2026-11-29
 
 ### Added
