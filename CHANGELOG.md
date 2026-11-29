@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.35.0] - 2026-11-29
+
+### Added
+- Keep-alive on the listeners: a connection serves up to 100 requests and closes on `Connection: close`, HTTP/1.0, or 5 s idle (#141).
+
 ## [0.34.0] - 2026-11-29
 
 ### Added
