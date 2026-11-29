@@ -1,14 +1,19 @@
 # The sluis and sluis-build images, and a project built through them (#266).
 # Builds both from deploy/podman/Containerfile and runs `make build-smoke`:
 # a server on 127.0.0.1:7272, and a container build that reaches crates.io only
-# through `sluis proxy --no-cache` copied from the sluis-build image. Nothing is
-# pushed: there is no published image yet.
+# through `sluis proxy --no-cache` copied from the sluis-build image.
+#
+# On main (and by hand, for a commit the path filter skipped) the server image
+# is then pushed to ghcr.io/<owner>/sluis:<commit sha>, the tag a deployment
+# pins (deployments/sluis, settings.yml: sluis_image). Only the sha tag: no
+# `latest`, nothing mutable. The sluis-build image is not published.
 #
 # Every action is pinned by full commit SHA, never by tag (ADR-0007).
 
 name: image
 
 on:
+  workflow_dispatch:
   push:
     branches: [main]
     paths: &image_paths
@@ -35,3 +40,31 @@ jobs:
         with:
           persist-credentials: false
       - run: make build-smoke CONTAINER_ENGINE=podman
+
+  # Runs only on main, after the smoke test, with the one permission it needs.
+  # podman logs in with the job's token: no third-party action to pin.
+  publish:
+    name: publish (sluis image to ghcr.io)
+    needs: smoke
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: build and push
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+          ref="ghcr.io/${OWNER,,}/sluis:${GITHUB_SHA}"
+          make image CONTAINER_ENGINE=podman
+          podman tag sluis:local "$ref"
+          printf '%s' "$GH_TOKEN" | podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          podman push "$ref"
+          echo "published $ref" >> "$GITHUB_STEP_SUMMARY"

@@ -55,6 +55,8 @@ The gate SHALL judge every version with the same list of rules, in this order: i
 
 The same judgement SHALL apply to an artifact about to be released and to every version listed in the metadata the gate serves. In metadata, the advisories that cannot be read count as not checked, and the typosquat and install-code rules are not applied: those are decided when the artifact is asked for.
 
+The facts of a version also carry a licence and a yank note, and four fields no adapter fills yet and no rule reads: deprecation, publisher, provenance and dependencies. They are the input for rules that are planned (#204), not part of the judgement today.
+
 **Implementation:** `crates/sluis-core/src/policy/baseline.rs::judge`, `crates/sluis-core/src/policy/baseline.rs::rulings`, `crates/sluis-core/src/gate.rs::judged`, `crates/sluis-core/src/gate.rs::refused_by_baseline`
 
 #### Scenario: the first rule that decides wins
