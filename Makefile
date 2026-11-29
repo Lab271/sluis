@@ -22,9 +22,10 @@ CARGO_LLVM_COV_VERSION := 0.8.7
 # Every product source file goes through the mvl-rust gate (spikes are exempt).
 MVL_FILES    := $(shell find src crates -name '*.rs' | LC_ALL=C sort)
 # Floor for `make check-assurance` (ADR-0024): the share of spec scenarios with a
-# resolving test link (59/80 = 73.75%; the rest are `(planned)`). Raise it as
+# resolving test link (222/250 = 88.8% across six specs; the rest are `(planned)`
+# or untested). Raise it as
 # tests land; never lower it to pass.
-ASSURANCE_MIN ?= 0.73
+ASSURANCE_MIN ?= 0.88
 
 ##@ Everyday
 
