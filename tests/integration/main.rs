@@ -23,6 +23,7 @@ mod internal_upstream;
 mod killswitch;
 mod listeners;
 mod mtls;
+mod mtls_tools;
 mod no_cache;
 mod npm;
 mod offline;

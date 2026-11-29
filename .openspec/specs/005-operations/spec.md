@@ -105,7 +105,7 @@ Whatever leaves the machine SHALL go over mTLS. A server with `tls-cert`, `tls-k
 - WHEN the proxy is asked for a crate and a tarball
 - THEN both are served
 
-**Tests:** `tests/integration/mtls.rs::a_proxy_resolves_through_a_server_over_mtls`
+**Tests:** `tests/integration/mtls.rs::a_proxy_resolves_through_a_server_over_mtls`, `tests/integration/mtls_tools.rs::cargo_fetches_through_the_proxy_over_mtls`, `tests/integration/mtls_tools.rs::npm_installs_through_the_proxy_over_mtls`, `tests/integration/mtls_tools.rs::uv_syncs_through_the_proxy_over_mtls`, `tests/integration/mtls_tools.rs::pip_installs_through_the_proxy_over_mtls`
 
 #### Scenario: no certificate, no service
 
