@@ -277,6 +277,31 @@ impl Log {
         Ok(lines)
     }
 
+    /// The newest `n` events, newest first, as they were logged. A log held
+    /// by another process has only its table on disk, which is read whole.
+    #[mvl::partial]
+    #[mvl::effect(Fs)]
+    pub fn recent(&self, n: usize) -> io::Result<Vec<Value>> {
+        match &self.backend {
+            Backend::Table(table) => {
+                let sql = format!(
+                    "SELECT \"fields\" FROM {} ORDER BY \"at\" DESC LIMIT {n}",
+                    self.name
+                );
+                let result = table
+                    .query(&sql)
+                    .map_err(|e| io::Error::other(format!("{}: {e}", self.name)))?;
+                Ok(events(&result.rows))
+            }
+            Backend::Spool(_) => {
+                let mut all = self.lines(0)?;
+                all.reverse();
+                all.truncate(n);
+                Ok(all)
+            }
+        }
+    }
+
     /// Run one SQL `SELECT` over the table, which is named after the log.
     #[mvl::partial]
     #[mvl::effect(Fs)]

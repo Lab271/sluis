@@ -393,7 +393,9 @@ The control plane SHALL have one endpoint, `POST /control/v1/reload`, which read
 
 `sluis server` (`--web`, default `127.0.0.1:7274`) and `sluis dev` (`--web`, default `127.0.0.1:7275`) SHALL serve a read-only statistics page on a listener of its own: `GET /` as HTML and `GET /stats.json` as JSON, `HEAD` for both, 405 for any other method and 404 for any other path, with security headers, no cookies and no login of its own. `--web` SHALL take a loopback address only (`127.0.0.1` or `localhost`) and be refused otherwise (exit 2); access from elsewhere is the job of a reverse proxy (ADR-0022). The dev banner prints the page's address as `/<token>/` and says it needs the token; the page does not ask for one and answers on `/` only.
 
-**Implementation:** `crates/sluis-core/src/web.rs::handle`, `crates/sluis-core/src/web.rs::to_json`, `crates/sluis-core/src/web.rs::to_html`, `src/cli/layers.rs::parse_web`, `src/cli/layers.rs::spawn_web`
+`sluis dev` SHALL also serve a served screen: `GET /served` as HTML and `GET /served.json` as JSON, the newest artifacts handed out, newest first (`?limit=`, default 50, at most 200), each with its time, ecosystem, package, version, cache and state, and never who asked, an address or a certificate name. `sluis server` SHALL answer 404 there, and its page SHALL NOT link to it, until sign-in exists (E9, ADR-0022). The screen is read-only on the same terms as the page.
+
+**Implementation:** `crates/sluis-core/src/web.rs::handle_with`, `crates/sluis-core/src/web.rs::served_row`, `crates/sluis-core/src/web.rs::limit_of`, `crates/sluis-core/src/logs.rs::recent`, `crates/sluis-core/src/web.rs::handle`, `crates/sluis-core/src/web.rs::to_json`, `crates/sluis-core/src/web.rs::to_html`, `src/cli/layers.rs::parse_web`, `src/cli/layers.rs::spawn_web`
 
 #### Scenario: the server serves its numbers read-only
 
@@ -410,6 +412,30 @@ The control plane SHALL have one endpoint, `POST /control/v1/reload`, which read
 - THEN both are served, the token is not on the page, and a POST gets 405
 
 **Tests:** `tests/integration/web.rs::dev_serves_the_page_without_a_token`
+
+#### Scenario: the newest artifacts served, without who or where
+
+- GIVEN a served log with five artifacts, each handed to a named user at an address
+- WHEN `/served` and `/served.json?limit=2` are requested
+- THEN the two newest come first with their ecosystem, package, version and cache, and neither the user nor the address is anywhere in either response
+
+**Tests:** `tests/unit/served_screen.rs::the_newest_artifacts_come_first_and_the_limit_cuts`, `tests/unit/served_screen.rs::neither_who_nor_an_address_is_shown`
+
+#### Scenario: the limit has a default and a cap
+
+- GIVEN `?limit=` absent, zero, huge or not a number
+- WHEN the served screen reads it
+- THEN it shows 50, 1, 200 and 50 rows at most
+
+**Tests:** `tests/unit/served_screen.rs::the_limit_has_a_default_and_a_cap`, `tests/unit/served_screen.rs::an_event_without_a_package_url_is_left_out`
+
+#### Scenario: dev serves the served screen and the server does not
+
+- GIVEN `sluis dev` and `sluis server`
+- WHEN `/served` and `/served.json` are requested on each page
+- THEN dev answers 200 with the security headers (POST gets 405, HEAD no body) and links to it from `/`, and the server answers 404 and has no link
+
+**Tests:** `tests/integration/web.rs::dev_serves_the_served_screen`, `tests/unit/served_screen.rs::without_a_served_table_the_screen_is_not_there`, `tests/integration/web.rs::the_server_serves_its_numbers_read_only`
 
 #### Scenario: a non-loopback web address is refused
 

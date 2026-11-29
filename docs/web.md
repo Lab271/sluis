@@ -8,7 +8,7 @@ never shows package names, users or IPs. A figure a mode cannot know is left
 out, not shown as zero. The numbers are cached for 30 seconds.
 
 `GET /` is HTML, `GET /stats.json` the same numbers as JSON. Any other method
-is refused. The page is a placeholder until Okta sign-in (E9).
+is refused. `sluis dev` also has [the served screen](#the-served-screen). The page is a placeholder until Okta sign-in (E9).
 
 | Command | Flag | Default | Access |
 |---|---|---|---|
@@ -17,6 +17,18 @@ is refused. The page is a placeholder until Okta sign-in (E9).
 
 `ADDR` must be loopback; anything else is refused at startup (ADR-0022).
 sluis never binds ports 80 or 443.
+
+## The served screen
+
+`GET /served` lists the newest artifacts handed out: time, ecosystem,
+package, version, cache (`hit`, `miss`, `offline`) and state, newest first.
+`GET /served.json` is the same rows. `?limit=` sets how many (default 50, at
+most 200). It never shows who asked, an address or a certificate name.
+
+Only `sluis dev` has it: the page there is on your own machine, for your own
+packages. `sluis server` answers 404 and does not link to it until sign-in
+(E9) exists (ADR-0022). The gate's `downloads` log does not record the cache
+or state, so a server would show `-` there.
 
 ## Caddy in front of `sluis server`
 

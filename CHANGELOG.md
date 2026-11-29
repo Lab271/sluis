@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.37.0] - 2026-11-29
+
+### Added
+- `sluis dev`: a served screen at `/served` and `/served.json` on the statistics page, listing the newest artifacts handed out (package, version, cache, state), never who asked (#290).
+
 ## [0.36.0] - 2026-11-29
 
 ### Added
