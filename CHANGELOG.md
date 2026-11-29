@@ -7,9 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-### Added
-- Keep-alive on the listeners (#141, spike 005 P11): a connection serves up to 100 requests and closes on `Connection: close`, HTTP/1.0, or 5 s idle. Head, body and timeout limits are unchanged.
-
 ## [0.34.0] - 2026-11-29
 
 ### Added
