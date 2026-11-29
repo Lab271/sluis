@@ -12792,7 +12792,7 @@
   {
     "id": "web_query_check_sql_756af920",
     "file": "crates/sluis-core/src/web/query.rs",
-    "line": 81,
+    "line": 84,
     "decision": "sql.len() > SQL_MAX",
     "conditions": 1,
     "vectors_required": 2,
@@ -12802,7 +12802,7 @@
   {
     "id": "web_query_check_sql_af74a61d",
     "file": "crates/sluis-core/src/web/query.rs",
-    "line": 85,
+    "line": 88,
     "decision": "sql.contains(';')",
     "conditions": 1,
     "vectors_required": 2,
@@ -12812,7 +12812,7 @@
   {
     "id": "web_query_check_sql_afd55ae8",
     "file": "crates/sluis-core/src/web/query.rs",
-    "line": 89,
+    "line": 92,
     "decision": "!first.eq_ignore_ascii_case(\"select\")",
     "conditions": 1,
     "vectors_required": 2,
@@ -12822,7 +12822,7 @@
   {
     "id": "web_query_decode_139a874f",
     "file": "crates/sluis-core/src/web/query.rs",
-    "line": 113,
+    "line": 116,
     "decision": "match byte {\n            Some(b) => {\n                out.push(b);\n                out.extend_from_slice(part.get(2..).unwrap_or(\"\").as_bytes());\n            }\n            None => {\n                out.push(b'%');\n                out.extend_from_slice(part.as_bytes());\n            }\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12832,7 +12832,7 @@
   {
     "id": "web_query_cell_text_6608f70a",
     "file": "crates/sluis-core/src/web/query.rs",
-    "line": 129,
+    "line": 132,
     "decision": "match cell {\n        Cell::Null => \"NULL\".to_string(),\n        Cell::Int(n) => n.to_string(),\n        Cell::Real(x) => x.to_string(),\n        Cell::Bool(b) => b.to_string(),\n        Cell::Text(s) => s.clone(),\n        Cell::Blob(b) => format!(\"<{} bytes>\", b.len()),\n        other => format!(\"{other:?}\"),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12842,7 +12842,7 @@
   {
     "id": "web_query_bounded_a87b6c22",
     "file": "crates/sluis-core/src/web/query.rs",
-    "line": 149,
+    "line": 152,
     "decision": "busy.swap(true, Ordering::SeqCst)",
     "conditions": 1,
     "vectors_required": 2,
@@ -12852,7 +12852,7 @@
   {
     "id": "web_query_bounded_6e5b1955",
     "file": "crates/sluis-core/src/web/query.rs",
-    "line": 160,
+    "line": 163,
     "decision": "match rx.recv_timeout(timeout) {\n        Ok(Ok(result)) => {\n            let truncated = result.rows.len() > ROWS_MAX;\n            Outcome::Rows {\n                columns: result.columns,\n                rows: result\n                    .rows\n                    .iter()\n                    .take(ROWS_MAX)\n                    .map(|cells| cells.iter().map(cell_text).collect())\n                    .collect(),\n                truncated,\n            }\n        }\n        Ok(Err(e)) => Outcome::Refused(e.to_string()),\n        Err(_) => Outcome::TimedOut,\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12862,7 +12862,7 @@
   {
     "id": "web_query_run_bbe5ea41",
     "file": "crates/sluis-core/src/web/query.rs",
-    "line": 186,
+    "line": 189,
     "decision": "match check_sql(sql) {\n        Ok(sql) => sql,\n        Err(why) => return Outcome::Refused(why),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12872,7 +12872,7 @@
   {
     "id": "web_query_status_6cb1567d",
     "file": "crates/sluis-core/src/web/query.rs",
-    "line": 197,
+    "line": 200,
     "decision": "match outcome {\n        Outcome::Rows { .. } => (200, \"OK\"),\n        Outcome::Refused(_) => (400, \"Bad Request\"),\n        Outcome::Busy => (429, \"Too Many Requests\"),\n        Outcome::TimedOut => (504, \"Gateway Timeout\"),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12882,7 +12882,7 @@
   {
     "id": "web_query_to_json_1f9c3c1f",
     "file": "crates/sluis-core/src/web/query.rs",
-    "line": 210,
+    "line": 213,
     "decision": "match outcome {\n        Outcome::Rows {\n            columns,\n            rows,\n            truncated,\n        } => Value::Object(vec![\n            (\n                \"columns\".to_string(),\n                Value::Array(columns.iter().map(|c| text(c)).collect()),\n            ),\n            (\n                \"rows\".to_string(),\n                Value::Array(\n                    rows.iter()\n                        .map(|r| Value::Array(r.iter().map(|c| text(c)).collect()))\n                        .collect(),\n                ),\n            ),\n            (\"truncated\".to_string(), Value::Bool(*truncated)),\n        ]),\n        Outcome::Refused(why) => error(why),\n        Outcome::Busy => error(\"another query is running\"),\n        Outcome::TimedOut => error(\"the query took too long\"),\n    }",
     "conditions": 0,
     "vectors_required": 0,
