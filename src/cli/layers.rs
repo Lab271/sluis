@@ -422,10 +422,26 @@ pub fn parse_web(value: &str) -> Result<(String, u16), String> {
 #[mvl::effect(Fs, Clock)]
 pub fn spawn_web(listener: TcpListener, sources: sluis_core::web::Sources) {
     let served = sources.served.clone().filter(|_| sources.packages);
+    let queries = sources.packages.then(|| {
+        let mut tables = vec![(
+            "decisions".to_string(),
+            std::sync::Arc::clone(&sources.decisions),
+        )];
+        if let Some(log) = &sources.served {
+            tables.push(("served".to_string(), std::sync::Arc::clone(log)));
+        }
+        sluis_core::web::Queries::new(tables)
+    });
     let cache = sluis_core::web::cache_over(sources);
     std::thread::spawn(move || {
         serve(listener, Limits::standard(), move |req| {
-            sluis_core::web::handle_with(req, &cache, sluis_core::web::now(), served.as_deref())
+            sluis_core::web::handle_with(
+                req,
+                &cache,
+                sluis_core::web::now(),
+                served.as_deref(),
+                queries.as_ref(),
+            )
         })
     });
 }

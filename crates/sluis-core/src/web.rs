@@ -30,6 +30,9 @@ use crate::time::format_rfc3339;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
+pub mod query;
+pub use query::Queries;
+
 /// How long the numbers are kept before the logs are read again.
 pub const CACHE_SECONDS: i64 = 30;
 
@@ -264,6 +267,9 @@ table{width:100%;border-collapse:collapse;background:var(--panel);border:1px sol
 td{padding:8px 14px;border-top:1px solid var(--line);font:13px/1.4 'Courier New',ui-monospace,monospace;word-break:break-word}\
 tr:first-child td{border-top:0}\
 td:last-child{text-align:right}\
+textarea,select,button{font:13px/1.4 'Courier New',ui-monospace,monospace;color:var(--text);background:var(--panel);border:1px solid var(--line);padding:8px 14px}\
+textarea{width:100%;min-height:96px}\
+td.q{text-align:left}\
 ";
 
 /// The numbers as an HTML page.
@@ -295,7 +301,7 @@ pub fn to_html(stats: &Stats) -> String {
         ));
     }
     if stats.packages {
-        body.push_str("</table><h2>Packages</h2><p><a href=\"/served\">recently served</a></p><h2>Kill switch</h2>");
+        body.push_str("</table><h2>Packages</h2><p><a href=\"/served\">recently served</a> · <a href=\"/query\">query</a></p><h2>Kill switch</h2>");
     } else {
         body.push_str("</table><h2>Kill switch</h2>");
     }
@@ -497,11 +503,12 @@ fn with_headers(mut response: Response) -> Response {
 #[mvl::partial]
 #[mvl::effect(Fs)]
 pub fn handle(request: RequestHead, cache: &Cache<impl Fn(i64) -> Stats>, now: i64) -> Response {
-    handle_with(request, cache, now, None)
+    handle_with(request, cache, now, None, None)
 }
 
 /// [`handle`], and with a `served` table, the served screen: `/served` and
-/// `/served.json`, the newest artifacts handed out.
+/// `/served.json`, the newest artifacts handed out; and with `queries`, the
+/// query screen: `/query` and `/query.json`.
 #[mvl::partial]
 #[mvl::effect(Fs)]
 pub fn handle_with(
@@ -509,6 +516,7 @@ pub fn handle_with(
     cache: &Cache<impl Fn(i64) -> Stats>,
     now: i64,
     served: Option<&Log>,
+    queries: Option<&Queries>,
 ) -> Response {
     if !["GET", "HEAD"].contains(&request.method.as_str()) {
         let mut response = text(405, "Method Not Allowed", "sluis: this page is read-only\n");
@@ -543,12 +551,115 @@ pub fn handle_with(
             r.headers = vec![("Content-Type".to_string(), kind.to_string())];
             r
         }
+        "/query" | "/query.json" if queries.is_some() => {
+            let Some(queries) = queries else {
+                return with_headers(text(404, "Not Found", "sluis: not found\n"));
+            };
+            query_response(queries, path == "/query", query)
+        }
         _ => text(404, "Not Found", "sluis: not found\n"),
     };
     if request.method == "HEAD" {
         response.body.clear();
     }
     with_headers(response)
+}
+
+/// The query screen's answer to `query`, the request's query string. With no
+/// `sql` the form alone is shown.
+#[mvl::partial]
+#[mvl::effect(Fs)]
+fn query_response(queries: &Queries, html: bool, query: &str) -> Response {
+    let table = query::param(query, "table").unwrap_or_else(|| "served".to_string());
+    let sql = query::param(query, "sql").unwrap_or_default();
+    let outcome = (!sql.trim().is_empty()).then(|| query::run(queries, &table, &sql));
+    let (code, reason) = outcome.as_ref().map_or((200, "OK"), query::status);
+    let (body, kind) = if html {
+        (
+            query_html(&table, &sql, outcome.as_ref()),
+            "text/html; charset=utf-8",
+        )
+    } else {
+        let json = outcome
+            .as_ref()
+            .map_or_else(|| "{\"error\":\"no sql\"}".to_string(), query::to_json);
+        (json, "application/json")
+    };
+    let mut r = text(code, reason, &body);
+    r.headers = vec![("Content-Type".to_string(), kind.to_string())];
+    r
+}
+
+/// The query screen as an HTML page: the form, the examples when nothing was
+/// asked, and the outcome.
+#[mvl::total]
+pub fn query_html(table: &str, sql: &str, outcome: Option<&query::Outcome>) -> String {
+    let option = |name: &str| {
+        let chosen = if name == table { " selected" } else { "" };
+        format!("<option{chosen}>{name}</option>")
+    };
+    let mut body = format!(
+        "<form method=\"get\" action=\"/query\"><p><select name=\"table\">{}{}</select></p>\
+<p><textarea name=\"sql\" maxlength=\"{}\">{}</textarea></p><p><button>run</button></p></form>",
+        option("served"),
+        option("decisions"),
+        query::SQL_MAX,
+        escape(sql)
+    );
+    match outcome {
+        None => {
+            body.push_str("<h2>Examples</h2><table>");
+            for (t, example) in query::EXAMPLES {
+                body.push_str(&format!(
+                    "<tr><td class=\"q\"><a href=\"/query?table={t}&amp;sql={}\">{t}</a></td><td class=\"q\">{}</td></tr>",
+                    example.replace(' ', "+").replace('"', "%22"),
+                    escape(example)
+                ));
+            }
+            body.push_str("</table>");
+        }
+        Some(query::Outcome::Rows {
+            columns,
+            rows,
+            truncated,
+        }) => {
+            body.push_str("<h2>Result</h2><table><tr>");
+            for c in columns {
+                body.push_str(&format!("<td>{}</td>", escape(c)));
+            }
+            body.push_str("</tr>");
+            for row in rows {
+                body.push_str("<tr>");
+                for c in row {
+                    body.push_str(&format!("<td class=\"q\">{}</td>", escape(c)));
+                }
+                body.push_str("</tr>");
+            }
+            body.push_str("</table>");
+            if *truncated {
+                body.push_str(&format!(
+                    "<p class=\"note\">truncated: the first {} rows</p>",
+                    query::ROWS_MAX
+                ));
+            }
+        }
+        Some(other) => {
+            let why = match other {
+                query::Outcome::Refused(why) => why.as_str(),
+                query::Outcome::Busy => "another query is running",
+                _ => "the query took too long",
+            };
+            body.push_str(&format!("<h2>Not run</h2><p>{}</p>", escape(why)));
+        }
+    }
+    format!(
+        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
+<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
+<title>sluis: query</title><style>{STYLE}</style></head><body>\
+<div class=\"slash\" aria-hidden=\"true\"><i></i><i></i></div><main>\
+<h1>query</h1><p class=\"asof\"><a href=\"/\">statistics</a></p>{body}\
+</main></body></html>"
+    )
 }
 
 /// The cache over `sources`, reading the clock.
