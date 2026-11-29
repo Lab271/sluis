@@ -82,8 +82,19 @@ class DeadReason(Tree):
             "mod inner { pub fn twice() {} }",
             "#[test]",
             "fn twice() {}",
+            "#[test]",
+            "#[allow(",
+            "    non_snake_case,",
+            "    reason = \"naming convention\"",
+            ")]",
+            "fn mcdc__shape() {}",
+            "impl Book {",
+            "    #[test]",
+            "    fn method() {}",
+            "}",
         ]) + "\n")
-        for name in ("plain", "on_tokio", "slow", "twice"):
+        self.assertIsNone(assurance.dead_reason("tests/api.rs::Book::method", self.root, test=True))
+        for name in ("plain", "on_tokio", "slow", "twice", "mcdc__shape"):
             self.assertIsNone(assurance.dead_reason(f"tests/api.rs::{name}", self.root, test=True), name)
         self.assertEqual(assurance.dead_reason("tests/api.rs::harness", self.root, test=True),
                          "fn harness is not a test")
