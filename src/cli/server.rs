@@ -263,7 +263,7 @@ fn init_tls(args: &[String]) -> i32 {
 #[mvl::effect(Fs)]
 fn write_tls(request: &InitTls, now: i64) -> Result<Vec<String>, String> {
     use sluis_core::fsutil::{create_private_dir, write_atomic};
-    use sluis_core::x509::{Ca, SERVER_DAYS};
+    use sluis_core::x509::Ca;
     let ca_key = match &request.ca_key {
         Some(path) => path.clone(),
         None => default_ca_key(&request.dir)?,
@@ -274,9 +274,48 @@ fn write_tls(request: &InitTls, now: i64) -> Result<Vec<String>, String> {
         ("server.key", request.dir.join("server.key")),
         ("ca.crl", request.dir.join("ca.crl")),
     ];
-    // Nothing is touched if any of the five exists: a second run must never
-    // replace a key a server is running with, or a CA key kept for later.
-    for path in files.iter().map(|(_, path)| path).chain([&ca_key]) {
+    check_init_tls(request, &files, &ca_key)?;
+    let ca = Ca::generate("sluis CA", now)?;
+    let server = ca.issue_server(&request.names, now)?;
+    let crl = ca.empty_crl_pem(now)?;
+    let io = |path: &std::path::Path, e: std::io::Error| format!("{}: {e}", path.display());
+    write_ca_key(&ca_key, ca.key_pem().as_bytes())?;
+    create_private_dir(&request.dir).map_err(|e| io(&request.dir, e))?;
+    for (name, path) in &files {
+        let content = match *name {
+            "ca.pem" => ca.certificate_pem(),
+            "server.pem" => server.certificate_pem.clone(),
+            "server.key" => server.key_pem.clone(),
+            _ => crl.clone(),
+        };
+        write_atomic(path, content.as_bytes()).map_err(|e| io(path, e))?;
+    }
+    Ok(tls_report(request, &ca_key, now))
+}
+
+/// Write the CA's key into its own private directory, apart from the files a
+/// server mounts.
+#[mvl::partial]
+#[mvl::effect(Fs)]
+fn write_ca_key(path: &std::path::Path, pem: &[u8]) -> Result<(), String> {
+    let dir = path
+        .parent()
+        .ok_or_else(|| format!("{} has no directory", path.display()))?;
+    sluis_core::fsutil::create_private_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    sluis_core::fsutil::write_atomic(path, pem).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Refuse a request that would replace a file, or has a name with spaces
+/// around it. Nothing is touched if any of the five exists: a second run must
+/// never replace a key a server is running with, or a CA key kept for later.
+#[mvl::partial]
+#[mvl::effect(Fs)]
+fn check_init_tls(
+    request: &InitTls,
+    files: &[(&str, std::path::PathBuf)],
+    ca_key: &std::path::Path,
+) -> Result<(), String> {
+    for path in files.iter().map(|(_, path)| path.as_path()).chain([ca_key]) {
         if path.exists() {
             return Err(format!("{} exists; not overwriting it", path.display()));
         }
@@ -288,27 +327,15 @@ fn write_tls(request: &InitTls, now: i64) -> Result<Vec<String>, String> {
     {
         return Err(format!("{name:?} has spaces around it"));
     }
-    let ca = Ca::generate("sluis CA", now)?;
-    let server = ca.issue_server(&request.names, now)?;
-    let crl = ca.empty_crl_pem(now)?;
-    let io = |path: &std::path::Path, e: std::io::Error| format!("{}: {e}", path.display());
-    let ca_dir = ca_key
-        .parent()
-        .ok_or_else(|| format!("{} has no directory", ca_key.display()))?;
-    create_private_dir(ca_dir).map_err(|e| io(ca_dir, e))?;
-    write_atomic(&ca_key, ca.key_pem().as_bytes()).map_err(|e| io(&ca_key, e))?;
-    create_private_dir(&request.dir).map_err(|e| io(&request.dir, e))?;
-    for (name, path) in &files {
-        let content = match *name {
-            "ca.pem" => ca.certificate_pem(),
-            "server.pem" => server.certificate_pem.clone(),
-            "server.key" => server.key_pem.clone(),
-            _ => crl.clone(),
-        };
-        write_atomic(path, content.as_bytes()).map_err(|e| io(path, e))?;
-    }
+    Ok(())
+}
+
+/// What `init-tls` says it did, and the lines to put in `server.toml`.
+#[mvl::total]
+fn tls_report(request: &InitTls, ca_key: &std::path::Path, now: i64) -> Vec<String> {
+    use sluis_core::x509::SERVER_DAYS;
     let dir = request.dir.display();
-    Ok(vec![
+    vec![
         format!("wrote {dir}/ca.pem, server.pem, server.key and ca.crl"),
         format!(
             "server certificate for {}: valid {SERVER_DAYS} days, until {}",
@@ -331,7 +358,7 @@ fn write_tls(request: &InitTls, now: i64) -> Result<Vec<String>, String> {
         "Proxies get ca.pem as their --server-ca. Client certificates are issued apart from this"
             .to_string(),
         "command (docs/mtls.md); this one issues none.".to_string(),
-    ])
+    ]
 }
 
 /// `sluis server check [--policy FILE] [--config FILE]`: read the policy and
