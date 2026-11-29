@@ -13,6 +13,7 @@
 //! security group's IP restriction, and `sluis dev` listens on loopback on a
 //! restrained developer machine (ADR-0022).
 
+use crate::VERSION;
 use crate::book::Book;
 use crate::clock::now_unix;
 use crate::http::request::RequestHead;
@@ -191,6 +192,7 @@ fn map_json(map: &BTreeMap<String, u64>) -> Value {
 #[mvl::total]
 pub fn to_json(stats: &Stats) -> String {
     let mut fields = vec![
+        ("version".to_string(), Value::String(VERSION.to_string())),
         (
             "taken".to_string(),
             Value::String(format_rfc3339(stats.taken)),
@@ -323,7 +325,7 @@ pub fn to_html(stats: &Stats) -> String {
 <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
 <title>sluis</title><style>{STYLE}</style></head><body>\
 <div class=\"slash\" aria-hidden=\"true\"><i></i><i></i></div><main>\
-<h1>sluis</h1><p class=\"asof\">as of {}</p>{body}\
+<h1>sluis</h1><p class=\"asof\">version {VERSION} · as of {}</p>{body}\
 <p class=\"note\"><strong>Placeholder:</strong> a read-only statistics page until Okta sign-in (E9) exists.</p>\
 </main></body></html>",
         format_rfc3339(stats.taken)
@@ -745,11 +747,16 @@ mod tests {
         let html = handle(RequestHead::get("/"), &cache, 1_000);
         assert_eq!(html.status, 200);
         assert!(String::from_utf8_lossy(&html.body).contains("Placeholder"));
+        assert!(String::from_utf8_lossy(&html.body).contains(&format!("version {VERSION}")));
         assert!(html.header("content-security-policy").is_some());
         assert_eq!(html.header("x-content-type-options"), Some("nosniff"));
         assert_eq!(html.header("referrer-policy"), Some("no-referrer"));
         let json = handle(RequestHead::get("/stats.json"), &cache, 1_000);
         let value = crate::json::parse(&json.body).expect("json");
+        assert_eq!(
+            value.get("version").map(Value::to_json),
+            Some(format!("\"{VERSION}\""))
+        );
         assert_eq!(
             value.get("served_24h").map(Value::to_json),
             Some("7".to_string())

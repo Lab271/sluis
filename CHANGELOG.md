@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.38.1] - 2026-11-29
+
+### Added
+- The statistics page and `/stats.json` show the running sluis version.
+
 ## [0.38.0] - 2026-11-29
 
 ### Added
