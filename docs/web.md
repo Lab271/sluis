@@ -7,7 +7,8 @@ the policy digest, the last snapshot time and what the kill switch cuts. It
 never shows package names, users or IPs. A figure a mode cannot know is left
 out, not shown as zero. The numbers are cached for 30 seconds.
 
-`GET /` is HTML, `GET /stats.json` the same numbers as JSON. Any other method
+`GET /` is HTML, `GET /stats.json` the same numbers as JSON. Both show the running sluis
+version, so a deployment can be checked at a glance. Any other method
 is refused. `sluis dev` also has [the served screen](#the-served-screen) and [the query screen](#the-query-screen). The page is a placeholder until Okta sign-in (E9).
 
 | Command | Flag | Default | Access |
