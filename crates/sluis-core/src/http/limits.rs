@@ -20,6 +20,11 @@ pub struct Limits {
     /// How many connections a listener serves at once; further ones get a
     /// quick `503`, so a flood on one listener can't exhaust the machine.
     pub max_connections: usize,
+    /// How many requests one connection serves before it is closed.
+    pub max_requests_per_connection: usize,
+    /// How long an idle connection waits for its next request. Short, since
+    /// an idle connection holds one of `max_connections`.
+    pub idle_timeout: Duration,
 }
 
 impl Limits {
@@ -35,6 +40,8 @@ impl Limits {
             io_timeout: Duration::from_secs(10),
             total_timeout: Duration::from_secs(120),
             max_connections: 256,
+            max_requests_per_connection: 100,
+            idle_timeout: Duration::from_secs(5),
         }
     }
 
@@ -48,6 +55,8 @@ impl Limits {
             io_timeout: Duration::from_secs(5),
             total_timeout: Duration::from_secs(30),
             max_connections: 8,
+            max_requests_per_connection: 100,
+            idle_timeout: Duration::from_secs(5),
             ..Limits::standard()
         }
     }
