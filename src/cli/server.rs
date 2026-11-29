@@ -700,7 +700,7 @@ fn start(options: &Options, config: ServerConfig) -> Result<(), String> {
             advisories: std::sync::Arc::clone(&advisories),
             decisions: std::sync::Arc::clone(&logs.decisions),
             served: Some(std::sync::Arc::clone(&logs.downloads)),
-            packages: false,
+            packages: true,
         },
     );
     spawn_control_plane(

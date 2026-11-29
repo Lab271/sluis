@@ -9,7 +9,7 @@ out, not shown as zero. The numbers are cached for 30 seconds.
 
 `GET /` is HTML, `GET /stats.json` the same numbers as JSON. Both show the running sluis
 version, so a deployment can be checked at a glance. Any other method
-is refused. `sluis dev` also has [the served screen](#the-served-screen) and [the query screen](#the-query-screen). The page is a placeholder until Okta sign-in (E9).
+is refused. `sluis dev` and `sluis server` also have [the served screen](#the-served-screen) and [the query screen](#the-query-screen). The page is a placeholder until Okta sign-in (E9).
 
 | Command | Flag | Default | Access |
 |---|---|---|---|
@@ -26,9 +26,8 @@ package, version, cache (`hit`, `miss`, `offline`) and state, newest first.
 `GET /served.json` is the same rows. `?limit=` sets how many (default 50, at
 most 200). It never shows who asked, an address or a certificate name.
 
-Only `sluis dev` has it: the page there is on your own machine, for your own
-packages. `sluis server` answers 404 and does not link to it until sign-in
-(E9) exists (ADR-0022). The gate's `downloads` log does not record the cache
+`sluis dev` and `sluis server` both have it. On a server the page has no login of its own:
+restrict it at the network and behind Caddy's login (below) until sign-in (E9) exists (ADR-0022). The gate's `downloads` log does not record the cache
 or state, so a server would show `-` there.
 
 ## The query screen
@@ -50,9 +49,10 @@ like get 400 and change nothing); at most 500 rows come back, marked
 truncated; a query over 5 seconds gets 504; a second query while one runs
 gets 429.
 
-Only `sluis dev` has it, on the same terms as the served screen. Unlike that
-screen it can show `who` and addresses, because it shows the raw rows: it is
-your machine and your own log. `sluis server` answers 404 until sign-in (E9).
+`sluis dev` and `sluis server` both have it. Unlike the served screen it can
+show `who` and addresses, because it shows the raw rows. On a server, anyone
+who can open the page can read them: keep the page behind Caddy's login and
+the network until sign-in (E9) and a column policy exist.
 
 ## Caddy in front of `sluis server`
 
