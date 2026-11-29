@@ -294,14 +294,15 @@ where
             }
         }
         let head_text = read_request_head(&mut reader, limits);
-        if served > 0
-            && reader
+        if served > 0 {
+            if reader
                 .get_ref()
                 .socket()
                 .set_read_timeout(Some(limits.io_timeout))
                 .is_err()
-        {
-            return;
+            {
+                return;
+            }
         }
         let mut head_only = false;
         let mut keep = false;
