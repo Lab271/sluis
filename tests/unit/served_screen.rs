@@ -52,7 +52,7 @@ fn cache() -> Cache<impl Fn(i64) -> Stats> {
 }
 
 fn get(log: Option<&Log>, path: &str) -> Response {
-    web::handle_with(RequestHead::get(path), &cache(), 2_000, log)
+    web::handle_with(RequestHead::get(path), &cache(), 2_000, log, None)
 }
 
 fn body(r: &Response) -> String {

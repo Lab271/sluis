@@ -1,6 +1,6 @@
 # 0022: The statistics page listens on loopback only, behind Caddy and an IP restriction
 
-**Status:** Accepted · **Date:** 2026-11-27 · **Issue:** #240, amended by #290
+**Status:** Accepted · **Date:** 2026-11-27 · **Issue:** #240, amended by #290 and #291
 
 ## Context
 
@@ -19,3 +19,4 @@ The first deployment of `sluis server` needs something visible at a public hostn
 
 - A public, unrestricted page would need its own ADR amending ADR-0007; this one does not allow it.
 - The control plane's port (7273) is unaffected: whether it stays on loopback or moves to the mTLS port is still open (ADR-0008) and decides the deployment's firewall, not this page's.
+- **Amended by #291: a query screen, in `sluis dev` only.** `GET /query` runs one bounded SQL `SELECT` over the `served` or `decisions` table (text 2 KB, one statement, 500 rows, 5 s, one at a time). It shows raw rows, so `who` and addresses can appear: acceptable only because `sluis dev` is the developer's own machine and log. `sluis server` answers 404 until sign-in (E9) and the access level of spec 002 Req 15, and must then decide which columns a query may see.

@@ -8,7 +8,7 @@ never shows package names, users or IPs. A figure a mode cannot know is left
 out, not shown as zero. The numbers are cached for 30 seconds.
 
 `GET /` is HTML, `GET /stats.json` the same numbers as JSON. Any other method
-is refused. `sluis dev` also has [the served screen](#the-served-screen). The page is a placeholder until Okta sign-in (E9).
+is refused. `sluis dev` also has [the served screen](#the-served-screen) and [the query screen](#the-query-screen). The page is a placeholder until Okta sign-in (E9).
 
 | Command | Flag | Default | Access |
 |---|---|---|---|
@@ -29,6 +29,29 @@ Only `sluis dev` has it: the page there is on your own machine, for your own
 packages. `sluis server` answers 404 and does not link to it until sign-in
 (E9) exists (ADR-0022). The gate's `downloads` log does not record the cache
 or state, so a server would show `-` there.
+
+## The query screen
+
+`GET /query` is a form: pick a table (`served` or `decisions`), type one SQL
+`SELECT`, run it. `GET /query.json?table=served&sql=...` answers the same as
+JSON. The engine is db-core's column engine over the log tables (ADR-0023),
+which hold one event per row: `at` (time) and `fields` (the event as JSON,
+which has every field of the log, `who` and `peer` too).
+
+```sql
+SELECT "at", "fields" FROM served ORDER BY "at" DESC LIMIT 20
+SELECT "at", "fields" FROM decisions ORDER BY "at" DESC LIMIT 20
+```
+
+Limits, because the engine has none of its own: the text is at most 2048
+bytes and one statement starting with `SELECT` (INSERT, DROP, `;` and the
+like get 400 and change nothing); at most 500 rows come back, marked
+truncated; a query over 5 seconds gets 504; a second query while one runs
+gets 429.
+
+Only `sluis dev` has it, on the same terms as the served screen. Unlike that
+screen it can show `who` and addresses, because it shows the raw rows: it is
+your machine and your own log. `sluis server` answers 404 until sign-in (E9).
 
 ## Caddy in front of `sluis server`
 

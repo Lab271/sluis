@@ -1,0 +1,250 @@
+//! The query screen (#291): one read-only SQL `SELECT` over a log table,
+//! run by db-core's column engine, `sluis dev` only.
+//!
+//! The engine parses the text as a `SELECT` and nothing else, but it has no
+//! row cap and no timeout, so the screen adds its own: the text is at most
+//! [`SQL_MAX`] bytes and one statement, the answer is cut at [`ROWS_MAX`]
+//! rows, a query gets [`TIMEOUT`] before the request gives up, and one query
+//! runs at a time. A query that outlives its timeout finishes in its thread
+//! and keeps the slot until then.
+
+use crate::json::Value;
+use crate::logs::Log;
+use db_core::engine::{Cell, QueryResult};
+use std::io;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
+use std::time::Duration;
+
+/// The longest SQL text accepted, in bytes.
+pub const SQL_MAX: usize = 2048;
+
+/// The most rows an answer shows.
+pub const ROWS_MAX: usize = 500;
+
+/// How long a request waits for a query.
+pub const TIMEOUT: Duration = Duration::from_secs(5);
+
+/// The tables that can be queried, and the one-at-a-time slot.
+pub struct Queries {
+    tables: Vec<(String, Arc<Log>)>,
+    busy: Arc<AtomicBool>,
+    timeout: Duration,
+}
+
+impl Queries {
+    /// Queries over `tables`, each named as its log (and its table).
+    #[must_use]
+    #[mvl::partial]
+    pub fn new(tables: Vec<(String, Arc<Log>)>) -> Queries {
+        Queries {
+            tables,
+            busy: Arc::new(AtomicBool::new(false)),
+            timeout: TIMEOUT,
+        }
+    }
+
+    /// The same, with another time limit.
+    #[must_use]
+    #[mvl::total]
+    pub fn with_timeout(mut self, timeout: Duration) -> Queries {
+        self.timeout = timeout;
+        self
+    }
+
+    #[mvl::total]
+    fn table(&self, name: &str) -> Option<&Arc<Log>> {
+        self.tables.iter().find(|(n, _)| n == name).map(|(_, l)| l)
+    }
+}
+
+/// What a query came to.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// Columns and rows as text, and whether the rows were cut at [`ROWS_MAX`].
+    Rows {
+        columns: Vec<String>,
+        rows: Vec<Vec<String>>,
+        truncated: bool,
+    },
+    /// The request was refused before it ran, or the engine rejected it.
+    Refused(String),
+    /// Another query is running.
+    Busy,
+    /// The query did not finish in time.
+    TimedOut,
+}
+
+/// The one statement to run: at most [`SQL_MAX`] bytes, starting with
+/// `SELECT`, one trailing `;` allowed and no other. A `;` inside a string
+/// literal is refused too: the check is conservative, not a parser.
+#[mvl::total]
+pub fn check_sql(sql: &str) -> Result<String, String> {
+    let sql = sql.trim();
+    if sql.len() > SQL_MAX {
+        return Err(format!("the query is longer than {SQL_MAX} bytes"));
+    }
+    let sql = sql.strip_suffix(';').unwrap_or(sql).trim_end();
+    if sql.contains(';') {
+        return Err("one statement only".to_string());
+    }
+    let first = sql.split_whitespace().next().unwrap_or("");
+    if !first.eq_ignore_ascii_case("select") {
+        return Err("only SELECT is accepted".to_string());
+    }
+    Ok(sql.to_string())
+}
+
+/// The value of `key` in a query string, percent-decoded (`+` is a space).
+#[mvl::total]
+pub fn param(query: &str, key: &str) -> Option<String> {
+    let raw = query
+        .split('&')
+        .find_map(|pair| pair.strip_prefix(key)?.strip_prefix('='))?;
+    Some(decode(raw))
+}
+
+#[mvl::total]
+fn decode(raw: &str) -> String {
+    let spaced = raw.replace('+', " ");
+    let mut parts = spaced.split('%');
+    let mut out: Vec<u8> = parts.next().unwrap_or("").as_bytes().to_vec();
+    for part in parts {
+        let byte = part
+            .get(..2)
+            .and_then(|hex| u8::from_str_radix(hex, 16).ok());
+        match byte {
+            Some(b) => {
+                out.push(b);
+                out.extend_from_slice(part.get(2..).unwrap_or("").as_bytes());
+            }
+            None => {
+                out.push(b'%');
+                out.extend_from_slice(part.as_bytes());
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+#[mvl::total]
+fn cell_text(cell: &Cell) -> String {
+    match cell {
+        Cell::Null => "NULL".to_string(),
+        Cell::Int(n) => n.to_string(),
+        Cell::Real(x) => x.to_string(),
+        Cell::Bool(b) => b.to_string(),
+        Cell::Text(s) => s.clone(),
+        Cell::Blob(b) => format!("<{} bytes>", b.len()),
+        other => format!("{other:?}"),
+    }
+}
+
+/// Run `work` on its own thread and wait `timeout` for it. The slot `busy`
+/// is taken for as long as the thread runs, even past the timeout.
+#[mvl::partial]
+#[mvl::effect(Fs)]
+pub fn bounded(
+    busy: &Arc<AtomicBool>,
+    timeout: Duration,
+    work: impl FnOnce() -> io::Result<QueryResult> + Send + 'static,
+) -> Outcome {
+    if busy.swap(true, Ordering::SeqCst) {
+        return Outcome::Busy;
+    }
+    let (tx, rx) = mpsc::channel();
+    let slot = Arc::clone(busy);
+    std::thread::spawn(move || {
+        let result = work();
+        slot.store(false, Ordering::SeqCst);
+        // The receiver is gone after a timeout; nobody wants the answer.
+        tx.send(result).ok();
+    });
+    match rx.recv_timeout(timeout) {
+        Ok(Ok(result)) => {
+            let truncated = result.rows.len() > ROWS_MAX;
+            Outcome::Rows {
+                columns: result.columns,
+                rows: result
+                    .rows
+                    .iter()
+                    .take(ROWS_MAX)
+                    .map(|cells| cells.iter().map(cell_text).collect())
+                    .collect(),
+                truncated,
+            }
+        }
+        Ok(Err(e)) => Outcome::Refused(e.to_string()),
+        Err(_) => Outcome::TimedOut,
+    }
+}
+
+/// Check and run `sql` over `table`.
+#[mvl::partial]
+#[mvl::effect(Fs)]
+pub fn run(queries: &Queries, table: &str, sql: &str) -> Outcome {
+    let Some(log) = queries.table(table) else {
+        return Outcome::Refused(format!("no such table: {table}"));
+    };
+    let sql = match check_sql(sql) {
+        Ok(sql) => sql,
+        Err(why) => return Outcome::Refused(why),
+    };
+    let log = Arc::clone(log);
+    bounded(&queries.busy, queries.timeout, move || log.query(&sql))
+}
+
+/// The HTTP status of an outcome.
+#[mvl::total]
+pub fn status(outcome: &Outcome) -> (u16, &'static str) {
+    match outcome {
+        Outcome::Rows { .. } => (200, "OK"),
+        Outcome::Refused(_) => (400, "Bad Request"),
+        Outcome::Busy => (429, "Too Many Requests"),
+        Outcome::TimedOut => (504, "Gateway Timeout"),
+    }
+}
+
+/// An outcome as JSON.
+#[mvl::total]
+pub fn to_json(outcome: &Outcome) -> String {
+    let text = |s: &str| Value::String(s.to_string());
+    let error = |why: &str| Value::Object(vec![("error".to_string(), text(why))]);
+    match outcome {
+        Outcome::Rows {
+            columns,
+            rows,
+            truncated,
+        } => Value::Object(vec![
+            (
+                "columns".to_string(),
+                Value::Array(columns.iter().map(|c| text(c)).collect()),
+            ),
+            (
+                "rows".to_string(),
+                Value::Array(
+                    rows.iter()
+                        .map(|r| Value::Array(r.iter().map(|c| text(c)).collect()))
+                        .collect(),
+                ),
+            ),
+            ("truncated".to_string(), Value::Bool(*truncated)),
+        ]),
+        Outcome::Refused(why) => error(why),
+        Outcome::Busy => error("another query is running"),
+        Outcome::TimedOut => error("the query took too long"),
+    }
+    .to_json()
+}
+
+/// The two example queries shown with an empty form.
+pub const EXAMPLES: [(&str, &str); 2] = [
+    (
+        "served",
+        "SELECT \"at\", \"fields\" FROM served ORDER BY \"at\" DESC LIMIT 20",
+    ),
+    (
+        "decisions",
+        "SELECT \"at\", \"fields\" FROM decisions ORDER BY \"at\" DESC LIMIT 20",
+    ),
+];

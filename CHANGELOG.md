@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.38.0] - 2026-11-29
+
+### Added
+- `sluis dev`: a query screen at `/query` and `/query.json`, one read-only SELECT over the served or decisions table, limited to 2 KB of SQL, 500 rows and 5 seconds (#291).
+
 ## [0.37.0] - 2026-11-29
 
 ### Added

@@ -395,7 +395,9 @@ The control plane SHALL have one endpoint, `POST /control/v1/reload`, which read
 
 `sluis dev` SHALL also serve a served screen: `GET /served` as HTML and `GET /served.json` as JSON, the newest artifacts handed out, newest first (`?limit=`, default 50, at most 200), each with its time, ecosystem, package, version, cache and state, and never who asked, an address or a certificate name. `sluis server` SHALL answer 404 there, and its page SHALL NOT link to it, until sign-in exists (E9, ADR-0022). The screen is read-only on the same terms as the page.
 
-**Implementation:** `crates/sluis-core/src/web.rs::handle_with`, `crates/sluis-core/src/web.rs::served_row`, `crates/sluis-core/src/web.rs::limit_of`, `crates/sluis-core/src/logs.rs::recent`, `crates/sluis-core/src/web.rs::handle`, `crates/sluis-core/src/web.rs::to_json`, `crates/sluis-core/src/web.rs::to_html`, `src/cli/layers.rs::parse_web`, `src/cli/layers.rs::spawn_web`
+`sluis dev` SHALL also serve a query screen: `GET /query` as HTML and `GET /query.json` as JSON, running one SQL `SELECT` (`?table=served|decisions&sql=...`) over that log table with db-core's column engine. The text SHALL be at most 2048 bytes, one statement and start with `SELECT`; anything else (INSERT, DROP, several statements) is refused with 400 and changes nothing. The answer is cut at 500 rows and says so, a query that takes more than 5 seconds gets 504, and a second query while one runs gets 429. With no `sql` the page shows the form and two example queries. `sluis server` SHALL answer 404 and not link to it, for the same reason as the served screen.
+
+**Implementation:** `crates/sluis-core/src/web/query.rs::run`, `crates/sluis-core/src/web/query.rs::check_sql`, `crates/sluis-core/src/web/query.rs::bounded`, `crates/sluis-core/src/web/query.rs::param`, `crates/sluis-core/src/web.rs::query_response`, `crates/sluis-core/src/web.rs::query_html`,  `crates/sluis-core/src/web.rs::handle_with`, `crates/sluis-core/src/web.rs::served_row`, `crates/sluis-core/src/web.rs::limit_of`, `crates/sluis-core/src/logs.rs::recent`, `crates/sluis-core/src/web.rs::handle`, `crates/sluis-core/src/web.rs::to_json`, `crates/sluis-core/src/web.rs::to_html`, `src/cli/layers.rs::parse_web`, `src/cli/layers.rs::spawn_web`
 
 #### Scenario: the server serves its numbers read-only
 
@@ -436,6 +438,30 @@ The control plane SHALL have one endpoint, `POST /control/v1/reload`, which read
 - THEN dev answers 200 with the security headers (POST gets 405, HEAD no body) and links to it from `/`, and the server answers 404 and has no link
 
 **Tests:** `tests/integration/web.rs::dev_serves_the_served_screen`, `tests/unit/served_screen.rs::without_a_served_table_the_screen_is_not_there`, `tests/integration/web.rs::the_server_serves_its_numbers_read_only`
+
+#### Scenario: a query is one SELECT, and nothing else runs
+
+- GIVEN a served table with three events
+- WHEN INSERT, DROP, `SELECT 1; DROP ...`, an empty text, a text over 2048 bytes and an unknown table are sent to `/query.json`
+- THEN each gets 400 and the table still answers a SELECT with its three rows
+
+**Tests:** `tests/unit/query_screen.rs::only_one_select_statement_is_accepted`, `tests/unit/query_screen.rs::writes_and_several_statements_are_refused_and_change_nothing`, `tests/unit/query_screen.rs::a_query_string_is_percent_decoded`
+
+#### Scenario: a query is bounded in rows, time and number
+
+- GIVEN a table of 600 events and a query that does not finish
+- WHEN `SELECT "at" FROM served` is run, and when a second query arrives during the slow one
+- THEN 500 rows come back marked truncated, the slow query times out (504), the second gets 429, and the slot is free again when the slow one ends
+
+**Tests:** `tests/unit/query_screen.rs::the_rows_are_cut_at_the_cap`, `tests/unit/query_screen.rs::a_slow_query_times_out_and_holds_the_slot_until_it_ends`, `tests/unit/query_screen.rs::a_select_over_the_table_answers_with_rows`
+
+#### Scenario: dev serves the query screen and the server does not
+
+- GIVEN `sluis dev` and `sluis server`
+- WHEN `/query` and `/query.json` are requested on each
+- THEN dev answers 200 with the form (POST gets 405) and links to it from `/`, and the server answers 404 and has no link
+
+**Tests:** `tests/integration/web.rs::dev_serves_the_query_screen`, `tests/unit/query_screen.rs::an_empty_form_shows_examples_and_without_queries_there_is_no_screen`, `tests/integration/web.rs::the_server_serves_its_numbers_read_only`
 
 #### Scenario: a non-loopback web address is refused
 

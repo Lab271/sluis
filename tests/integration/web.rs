@@ -77,6 +77,9 @@ fn the_server_serves_its_numbers_read_only() {
     // Package names wait for sign-in (ADR-0022): no served screen, no link.
     assert_eq!(request(port, "GET", "/served").status, 404);
     assert_eq!(request(port, "GET", "/served.json").status, 404);
+    assert_eq!(request(port, "GET", "/query").status, 404);
+    assert_eq!(request(port, "GET", "/query.json").status, 404);
+    assert!(!text(&page).contains("/query"));
     assert!(!text(&page).contains("/served"));
 }
 
@@ -128,4 +131,36 @@ fn dev_serves_the_served_screen() {
     assert!(text(&json).contains("\"served\""));
     assert_eq!(request(port, "POST", "/served").status, 405);
     assert!(request(port, "HEAD", "/served").body.is_empty());
+}
+
+#[test]
+fn dev_serves_the_query_screen() {
+    if topology() == Topology::Split {
+        // Split runs a server, which this test does not start.
+        return;
+    }
+    let xdg = XdgSandbox::new("web-dev-query");
+    let mut command = sluis_dev(&[]);
+    command.envs(xdg.env());
+    let dev = spawn_dev(command);
+    let port = web_port(&dev);
+    assert!(text(&request(port, "GET", "/")).contains("href=\"/query\""));
+    let form = request(port, "GET", "/query");
+    assert_eq!(form.status, 200);
+    assert!(text(&form).contains("<textarea"));
+    assert!(form.header("content-security-policy").is_some());
+    let rows = request(
+        port,
+        "GET",
+        "/query.json?table=decisions&sql=SELECT+%22at%22+FROM+decisions+LIMIT+1",
+    );
+    assert_eq!(rows.status, 200, "{}", text(&rows));
+    assert!(text(&rows).contains("\"columns\""));
+    let refused = request(
+        port,
+        "GET",
+        "/query.json?table=decisions&sql=DROP+TABLE+decisions",
+    );
+    assert_eq!(refused.status, 400);
+    assert_eq!(request(port, "POST", "/query").status, 405);
 }
