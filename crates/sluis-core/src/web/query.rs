@@ -35,6 +35,7 @@ pub struct Queries {
 impl Queries {
     /// Queries over `tables`, each named as its log (and its table).
     #[must_use]
+    #[mvl::partial]
     pub fn new(tables: Vec<(String, Arc<Log>)>) -> Queries {
         Queries {
             tables,
@@ -45,11 +46,13 @@ impl Queries {
 
     /// The same, with another time limit.
     #[must_use]
+    #[mvl::total]
     pub fn with_timeout(mut self, timeout: Duration) -> Queries {
         self.timeout = timeout;
         self
     }
 
+    #[mvl::total]
     fn table(&self, name: &str) -> Option<&Arc<Log>> {
         self.tables.iter().find(|(n, _)| n == name).map(|(_, l)| l)
     }
