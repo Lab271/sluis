@@ -115,10 +115,8 @@ pub fn run(
     options: &Options,
 ) -> Result<Report, AuditError> {
     let policy = &options.policy;
-    let mut findings = sources(locked, policy);
+    let mut findings = local_findings(locked, policy);
     findings.extend(exclusions(locked, policy));
-    findings.extend(confusion(locked, policy));
-    findings.extend(lookalikes(locked, policy));
     // Internal packages are checked against their own registry's origin
     // only: asking the public registries or OSV about them would tell them
     // the internal names, and compare against whatever they have instead.
@@ -148,6 +146,27 @@ pub fn run(
     let facts = metadata::check(&options.origin, &public, policy, &fixes, options.now)
         .map_err(AuditError::Metadata)?;
     findings.extend(facts.iter().map(fact));
+    Ok(report(locked, lockfiles, policy, findings))
+}
+
+/// What the lockfile and the local policy alone decide, for both modes:
+/// non-registry sources, dependency confusion and look-alikes.
+#[mvl::partial]
+fn local_findings(locked: &[(Registry, LockfileEntry)], policy: &Policy) -> Vec<Finding> {
+    let mut findings = sources(locked, policy);
+    findings.extend(confusion(locked, policy));
+    findings.extend(lookalikes(locked, policy));
+    findings
+}
+
+/// The findings in report order, without repeats, and the package count.
+#[mvl::partial]
+fn report(
+    locked: &[(Registry, LockfileEntry)],
+    lockfiles: usize,
+    policy: &Policy,
+    mut findings: Vec<Finding>,
+) -> Report {
     findings.sort_by(|a, b| {
         (&a.name, &a.version, a.registry.name(), a.rule).cmp(&(
             &b.name,
@@ -163,13 +182,13 @@ pub fn run(
         .collect();
     packages.sort();
     packages.dedup();
-    Ok(Report {
+    Report {
         lockfiles,
         packages: packages.len(),
         delay_days: policy.delay_days,
         findings,
         images: Vec::new(),
-    })
+    }
 }
 
 /// A package fetched from outside the registry fails unless the policy
@@ -213,32 +232,9 @@ pub fn run_server(
     server: &server::Server,
     follower: &crate::snapshot::Follower,
 ) -> Result<Report, AuditError> {
-    let mut findings = sources(locked, policy);
-    findings.extend(confusion(locked, policy));
-    findings.extend(lookalikes(locked, policy));
+    let mut findings = local_findings(locked, policy);
     findings.extend(server::check(server, follower, locked).map_err(AuditError::Server)?);
-    findings.sort_by(|a, b| {
-        (&a.name, &a.version, a.registry.name(), a.rule).cmp(&(
-            &b.name,
-            &b.version,
-            b.registry.name(),
-            b.rule,
-        ))
-    });
-    findings.dedup();
-    let mut packages: Vec<(&str, &str, &str)> = locked
-        .iter()
-        .map(|(r, e)| (r.name(), e.name.as_str(), e.version.as_str()))
-        .collect();
-    packages.sort();
-    packages.dedup();
-    Ok(Report {
-        lockfiles,
-        packages: packages.len(),
-        delay_days: policy.delay_days,
-        findings,
-        images: Vec::new(),
-    })
+    Ok(report(locked, lockfiles, policy, findings))
 }
 
 /// A locked name in an internal namespace that the lockfile records
