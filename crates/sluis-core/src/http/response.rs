@@ -198,18 +198,32 @@ pub fn write_response<W: Write>(writer: &mut W, response: &Response) -> io::Resu
 
 /// Write `response`; with `include_body` false only the head (a `HEAD`
 /// request's answer), still with the `Content-Length` the body would have.
+/// Always `Connection: close`; see [`write_response_keep`].
 #[mvl::partial]
 pub fn write_response_as<W: Write>(
     writer: &mut W,
     response: &Response,
     include_body: bool,
 ) -> io::Result<()> {
+    write_response_keep(writer, response, include_body, false)
+}
+
+/// Like [`write_response_as`], saying `Connection: keep-alive` when
+/// `keep_alive` and `Connection: close` otherwise.
+#[mvl::partial]
+pub fn write_response_keep<W: Write>(
+    writer: &mut W,
+    response: &Response,
+    include_body: bool,
+    keep_alive: bool,
+) -> io::Result<()> {
+    let connection = if keep_alive { "keep-alive" } else { "close" };
     let mut head = format!("HTTP/1.1 {} {}\r\n", response.status, response.reason);
     for (k, v) in &response.headers {
         head.push_str(&format!("{k}: {v}\r\n"));
     }
     head.push_str(&format!(
-        "Content-Length: {}\r\nConnection: close\r\n\r\n",
+        "Content-Length: {}\r\nConnection: {connection}\r\n\r\n",
         response.body.len()
     ));
     writer.write_all(head.as_bytes())?;

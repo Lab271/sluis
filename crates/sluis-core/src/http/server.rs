@@ -1,5 +1,5 @@
 //! The server loop: one thread per connection, each request head read within
-//! limits and a read timeout, answered by a handler, then closed. A listener
+//! limits and a read timeout, answered by a handler, then kept open for the next request or closed. A listener
 //! serves at most `Limits::max_connections` connections at once; further ones
 //! get a quick `503`, so a flood on one listener can't starve another
 //! (ADR-0008: the data plane and the control plane are separate listeners).
@@ -9,7 +9,7 @@ use super::Limits;
 use super::request::{
     BodyError, HeadError, RequestHead, parse_request_head, read_request_body, read_request_head,
 };
-use super::response::{Response, write_response, write_response_as};
+use super::response::{Response, write_response, write_response_keep};
 use super::tls::{Refresh, TlsNote, TlsServer, TlsServerStream};
 use std::io::{self, BufReader, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
@@ -266,28 +266,71 @@ fn refuse_busy(stream: &mut TcpStream) {
     }
 }
 
-/// Answer one connection: read and parse the head (and the body, if the
-/// listener takes one), call the handler, write the response. A malformed or
-/// oversized head gets a 400 or 431, a bad or oversized body a 4xx.
+/// Answer a connection: for each request read and parse the head (and the
+/// body, if the listener takes one), call the handler, write the response.
+/// The connection stays open for the next request (keep-alive, spike 005
+/// P11) until the client says `Connection: close`, speaks HTTP/1.0, has had
+/// `limits.max_requests_per_connection` answers, or is idle for
+/// `limits.idle_timeout`. A malformed or oversized head gets a 400 or 431,
+/// a bad or oversized body a 4xx, and the connection is closed after it.
 #[mvl::partial]
 fn handle<S, F>(mut stream: S, limits: &Limits, with_body: bool, peer: Peer, handler: &F)
 where
     S: Connection,
     F: Fn(Request) -> Response,
 {
-    let mut head_only = false;
-    let response = {
-        let mut reader = BufReader::new(&mut stream);
-        match read_request_head(&mut reader, limits).and_then(|h| parse_request_head(&h, limits)) {
-            Ok(head) => {
+    let mut reader = BufReader::new(&mut stream);
+    let mut served = 0usize;
+    loop {
+        if served > 0 {
+            // Waiting for a next request: don't hold the slot for long.
+            if reader
+                .get_ref()
+                .socket()
+                .set_read_timeout(Some(limits.idle_timeout))
+                .is_err()
+            {
+                return;
+            }
+        }
+        let head_text = read_request_head(&mut reader, limits);
+        if served > 0 {
+            if reader
+                .get_ref()
+                .socket()
+                .set_read_timeout(Some(limits.io_timeout))
+                .is_err()
+            {
+                return;
+            }
+        }
+        let mut head_only = false;
+        let mut keep = false;
+        let response = match head_text.and_then(|h| {
+            let http11 = h.lines().next().is_some_and(|l| l.ends_with("HTTP/1.1"));
+            parse_request_head(&h, limits).map(|head| (head, http11))
+        }) {
+            Ok((head, http11)) => {
                 head_only = head.method == "HEAD";
+                let wants_close = head
+                    .header("connection")
+                    .is_some_and(|v| v.split(',').any(|t| t.trim().eq_ignore_ascii_case("close")));
                 let body = if with_body {
                     read_request_body(&mut reader, &head, limits)
                 } else {
                     Ok(Vec::new())
                 };
                 match body {
-                    Ok(body) => handler(Request { head, body, peer }),
+                    Ok(body) => {
+                        served = served.saturating_add(1);
+                        keep =
+                            http11 && !wants_close && served < limits.max_requests_per_connection;
+                        handler(Request {
+                            head,
+                            body,
+                            peer: peer.clone(),
+                        })
+                    }
                     Err(e) => body_refusal(&e),
                 }
             }
@@ -298,12 +341,16 @@ where
             ),
             Err(HeadError::Closed | HeadError::Io(_)) => return,
             Err(e) => text(400, "Bad Request", &format!("bad request: {e:?}\n")),
+        };
+        if write_response_keep(reader.get_mut(), &response, !head_only, keep).is_err() {
+            // The client went away; nothing left to do for this connection.
+            return;
         }
-    };
-    if write_response_as(&mut stream, &response, !head_only).is_err() {
-        // The client went away; nothing left to do for this connection.
-        return;
+        if !keep {
+            break;
+        }
     }
+    drop(reader);
     linger(&mut stream, limits);
 }
 

@@ -8,7 +8,7 @@ use sluis_core::http::request::{HeadError, parse_request_head, read_request_head
 use sluis_core::http::response::{Response, parse_status_line, read_response, write_response};
 use sluis_core::http::server::{serve, text};
 use sluis_core::http::tls::TlsClient;
-use std::io::{BufReader, Cursor, Write};
+use std::io::{BufReader, Cursor, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::time::{Duration, Instant};
 
@@ -279,6 +279,84 @@ fn server_refuses_malformed_and_oversized_heads() {
         "a".repeat(Limits::standard().max_head_bytes)
     );
     assert_eq!(raw_request(port, big.as_bytes()).status, 431);
+}
+
+fn server_with(limits: Limits) -> u16 {
+    let listener = ok(TcpListener::bind("127.0.0.1:0"));
+    let port = ok(listener.local_addr()).port();
+    std::thread::spawn(move || {
+        serve(listener, limits, |req| {
+            text(200, "OK", &format!("{} {}", req.method, req.path))
+        })
+    });
+    port
+}
+
+fn connection_header(r: &Response) -> Option<&str> {
+    r.headers
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("connection"))
+        .map(|(_, v)| v.as_str())
+}
+
+#[test]
+fn keep_alive_serves_several_requests_on_one_connection() {
+    let port = start_server();
+    let stream = ok(TcpStream::connect(("127.0.0.1", port)));
+    let mut writer = ok(stream.try_clone());
+    let mut reader = BufReader::new(stream);
+    for path in ["/a", "/b", "/c"] {
+        ok(writer.write_all(format!("GET {path} HTTP/1.1\r\nHost: x\r\n\r\n").as_bytes()));
+        let r = ok(read_response(&mut reader, &Limits::standard(), false));
+        assert_eq!(r.body, format!("GET {path}").into_bytes());
+        assert_eq!(connection_header(&r), Some("keep-alive"));
+    }
+}
+
+#[test]
+fn keep_alive_ends_on_connection_close_http_1_0_and_the_request_cap() {
+    let port = start_server();
+    let r = raw_request(port, b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n");
+    assert_eq!(connection_header(&r), Some("close"));
+    let r = raw_request(port, b"GET / HTTP/1.0\r\n\r\n");
+    assert_eq!(connection_header(&r), Some("close"));
+
+    let port = server_with(Limits {
+        max_requests_per_connection: 2,
+        ..Limits::standard()
+    });
+    let stream = ok(TcpStream::connect(("127.0.0.1", port)));
+    let mut writer = ok(stream.try_clone());
+    let mut reader = BufReader::new(stream);
+    let mut seen = Vec::new();
+    for _ in 0..2 {
+        ok(writer.write_all(b"GET / HTTP/1.1\r\n\r\n"));
+        let r = ok(read_response(&mut reader, &Limits::standard(), false));
+        seen.push(connection_header(&r).map(str::to_string));
+    }
+    assert_eq!(
+        seen,
+        vec![Some("keep-alive".to_string()), Some("close".to_string())]
+    );
+}
+
+#[test]
+fn an_idle_keep_alive_connection_is_closed() {
+    let port = server_with(Limits {
+        idle_timeout: Duration::from_millis(200),
+        ..Limits::standard()
+    });
+    let stream = ok(TcpStream::connect(("127.0.0.1", port)));
+    let mut writer = ok(stream.try_clone());
+    let mut reader = BufReader::new(stream);
+    ok(writer.write_all(b"GET / HTTP/1.1\r\n\r\n"));
+    ok(read_response(&mut reader, &Limits::standard(), false));
+    let mut rest = Vec::new();
+    ok(reader
+        .get_ref()
+        .set_read_timeout(Some(Duration::from_secs(3))));
+    // The server closes without another answer.
+    assert_eq!(ok(reader.read_to_end(&mut rest)), 0);
 }
 
 // == fail fast ==============================================================
