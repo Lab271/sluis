@@ -81,18 +81,54 @@ const LOCATOR64_SIG: u32 = 0x0706_4b50;
 const CENTRAL_SIG: u32 = 0x0201_4b50;
 const LOCAL_SIG: u32 = 0x0403_4b50;
 
+/// The zip64 end record's (entry count, directory size, directory offset), found
+/// through the locator just before the end record at `eocd_at`.
+#[mvl::partial]
+fn zip64_directory<R: Read + Seek>(
+    reader: &mut R,
+    eocd_at: u64,
+) -> Result<(u64, u64, u64), ZipError> {
+    let locator_at = eocd_at
+        .checked_sub(20)
+        .ok_or(ZipError::Malformed("no zip64 locator"))?;
+    let mut locator = [0u8; 20];
+    reader.seek(SeekFrom::Start(locator_at)).map_err(io_error)?;
+    reader.read_exact(&mut locator).map_err(io_error)?;
+    if u32_at(&locator, 0) != Some(LOCATOR64_SIG) {
+        return Err(ZipError::Malformed("no zip64 locator"));
+    }
+    let record_at = u64_at(&locator, 8).ok_or(ZipError::Malformed("short"))?;
+    let mut record = [0u8; 56];
+    reader.seek(SeekFrom::Start(record_at)).map_err(io_error)?;
+    reader.read_exact(&mut record).map_err(io_error)?;
+    if u32_at(&record, 0) != Some(EOCD64_SIG) {
+        return Err(ZipError::Malformed("bad zip64 end record"));
+    }
+    Ok((
+        u64_at(&record, 32).ok_or(ZipError::Malformed("short"))?,
+        u64_at(&record, 40).ok_or(ZipError::Malformed("short"))?,
+        u64_at(&record, 48).ok_or(ZipError::Malformed("short"))?,
+    ))
+}
+
+/// The last bytes of the archive, where the end record lives, and where they start.
+#[mvl::partial]
+fn read_tail<R: Read + Seek>(reader: &mut R, length: u64) -> Result<(Vec<u8>, u64), ZipError> {
+    // The end record is 22 bytes plus a comment of at most 65,535.
+    let tail_len = length.min(22 + 65_535);
+    let start = length.saturating_sub(tail_len);
+    reader.seek(SeekFrom::Start(start)).map_err(io_error)?;
+    let mut tail = vec![0u8; usize::try_from(tail_len).map_err(|_| ZipError::TooLarge)?];
+    reader.read_exact(&mut tail).map_err(io_error)?;
+    Ok((tail, start))
+}
+
 impl<R: Read + Seek> Archive<R> {
     /// Read the directory of the archive in `reader`.
     #[mvl::partial]
     pub fn open(mut reader: R) -> Result<Archive<R>, ZipError> {
         let length = reader.seek(SeekFrom::End(0)).map_err(io_error)?;
-        // The end record is 22 bytes plus a comment of at most 65,535.
-        let tail_len = length.min(22 + 65_535);
-        reader
-            .seek(SeekFrom::Start(length.saturating_sub(tail_len)))
-            .map_err(io_error)?;
-        let mut tail = vec![0u8; usize::try_from(tail_len).map_err(|_| ZipError::TooLarge)?];
-        reader.read_exact(&mut tail).map_err(io_error)?;
+        let (tail, tail_start) = read_tail(&mut reader, length)?;
         let eocd = (0..tail.len().saturating_sub(21))
             .rev()
             .find(|i| u32_at(&tail, *i) == Some(EOCD_SIG))
@@ -103,28 +139,10 @@ impl<R: Read + Seek> Archive<R> {
             u64::from(u32_at(&tail, eocd.saturating_add(12)).ok_or(ZipError::Malformed("short"))?);
         let mut dir_offset =
             u64::from(u32_at(&tail, eocd.saturating_add(16)).ok_or(ZipError::Malformed("short"))?);
-        let eocd_at = length.saturating_sub(tail_len).saturating_add(eocd as u64);
+        let eocd_at = tail_start.saturating_add(eocd as u64);
         let needs64 = count == 0xFFFF || dir_size == 0xFFFF_FFFF || dir_offset == 0xFFFF_FFFF;
         if needs64 {
-            let locator_at = eocd_at
-                .checked_sub(20)
-                .ok_or(ZipError::Malformed("no zip64 locator"))?;
-            let mut locator = [0u8; 20];
-            reader.seek(SeekFrom::Start(locator_at)).map_err(io_error)?;
-            reader.read_exact(&mut locator).map_err(io_error)?;
-            if u32_at(&locator, 0) != Some(LOCATOR64_SIG) {
-                return Err(ZipError::Malformed("no zip64 locator"));
-            }
-            let record_at = u64_at(&locator, 8).ok_or(ZipError::Malformed("short"))?;
-            let mut record = [0u8; 56];
-            reader.seek(SeekFrom::Start(record_at)).map_err(io_error)?;
-            reader.read_exact(&mut record).map_err(io_error)?;
-            if u32_at(&record, 0) != Some(EOCD64_SIG) {
-                return Err(ZipError::Malformed("bad zip64 end record"));
-            }
-            count = u64_at(&record, 32).ok_or(ZipError::Malformed("short"))?;
-            dir_size = u64_at(&record, 40).ok_or(ZipError::Malformed("short"))?;
-            dir_offset = u64_at(&record, 48).ok_or(ZipError::Malformed("short"))?;
+            (count, dir_size, dir_offset) = zip64_directory(&mut reader, eocd_at)?;
         }
         if [count > MAX_ENTRIES, dir_size > MAX_DIRECTORY].contains(&true) {
             return Err(ZipError::TooLarge);
