@@ -7,9 +7,45 @@ the TLS handshake before the server reads any HTTP. This covers the gate and
 the control plane. Over mTLS the certificate is the credential, so the
 per-user token stays on each machine.
 
-For now you issue the certificates by hand. Enrollment by one-time code
+Client certificates are issued by hand for now. Enrollment by one-time code
 (#139) and through Okta (E9) will issue the same certificates later.
 Nothing about the server or proxy changes when they do.
+
+## Quick start: `sluis server init-tls`
+
+```sh
+sluis server init-tls ./tls --name sluis.example.org --name 10.1.2.3
+```
+
+It writes a new CA and everything a server needs to listen beyond loopback:
+
+| File | What | Where |
+|---|---|---|
+| `ca.pem` | the CA certificate, public: every proxy gets a copy | `./tls` |
+| `server.pem`, `server.key` | the server certificate for the given names (DNS names and IP addresses; the first is also the common name), and its key | `./tls` |
+| `ca.crl` | an empty CRL, until something is revoked | `./tls` |
+| `ca.key` | the CA's private key | `./ca-private/` (or `--ca-key FILE`) |
+
+`./tls` is the directory to mount into a container. **`ca.key` is written
+apart from it, on purpose: it signs every certificate and CRL, so move it
+off this machine, to a vault or an offline disk, and never mount it into the
+server.** The command refuses to run if any of the five files exists, so it
+can't replace a key a server is running with. It prints the four
+`server.toml` lines to paste (step 2 below).
+
+The keys are ECDSA P-256, as in steps 1 and 2. The CA certificate is valid
+for 5 years. **The server certificate is valid for 365 days** and the
+command takes no other lifetime. It's the longest sluis issues for a
+server: renew it before it expires (see Renewing). Names the proxies and
+`sluis server reload` use must be among the `--name`s: add `--name
+127.0.0.1` if `reload` runs on the server itself.
+
+The command issues no client certificate; see step 3, or enrollment (#139).
+Everything it writes is user-only (0700 and 0600), so a container that runs
+as another user needs the files `chown`ed to it.
+
+The rest of this page is the same thing by hand, with `openssl`, which
+stays valid beside it as long as the certificates come from the same CA.
 
 ## 1. The CA (once, kept offline)
 
@@ -122,6 +158,20 @@ Issue a new certificate from a new CSR before the old one expires, and
 replace `client.pem` (and `client.key`, if the key is new). Restart
 `sluis proxy` to pick it up. The server's certificate is renewed the same
 way, and the server picks it up at the next connection.
+
+`init-tls` doesn't renew: it won't reuse an existing CA, and running it
+again makes a new CA that no proxy trusts. For a server certificate it made,
+fetch the CA key back from where you keep it and sign a new certificate
+with `openssl x509 -req`:
+
+```sh
+openssl req -new -key server.key -subj "/CN=sluis.example.org" -out server.csr
+openssl x509 -req -in server.csr -CA ca.pem -CAkey ca.key -days 365 \
+  -extfile <(printf 'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:sluis.example.org') \
+  -out server.pem
+```
+
+A renewal inside sluis comes with key management (#140).
 
 ## Dogfooding: one box and a few laptops
 
