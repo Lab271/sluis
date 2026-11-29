@@ -126,7 +126,10 @@ fn a_recall_deletes_the_proxys_bytes_and_a_release_brings_them_back() {
     );
     assert_eq!(out.status.code(), Some(0), "{}", text(&out));
     wait_for("the proxy to delete its cached copy", || !blob.exists());
-    assert!(logged(&proxy, "event=purged"));
+    // The proxy logs the purge after it deletes the blob, so wait for it.
+    wait_for("the proxy to log the purge", || {
+        logged(&proxy, "event=purged")
+    });
     assert_eq!(get(proxy.port, CRATE).status, 403);
 
     // A recall can be undone: the proxy downloads it again.

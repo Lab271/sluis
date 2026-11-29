@@ -7,13 +7,13 @@ date: 2026-09-26
 
 # 001: Downstream (layer 3)
 
-The downstream is what native package managers talk to: on a developer laptop, in every CI job (`sluis ci`), and in optional team deployments. It speaks the native registry protocols on loopback, keeps a content-addressed cache, works offline, applies team rules, audits lockfiles, and talks only to the layer above it (ADR-0003). It runs as `sluis proxy`, `sluis ci`, or inside `sluis dev` (ADR-0006). Paths in `**Implementation:**` and `**Tests:**` are planned.
+The downstream is what native package managers talk to: on a developer laptop, in every CI job (`sluis ci`), and in optional team deployments. It speaks the native registry protocols on loopback, keeps a content-addressed cache, works offline, applies team rules, audits lockfiles, and talks only to the layer above it (ADR-0003). It runs as `sluis proxy`, `sluis ci`, or inside `sluis dev` (ADR-0006). Each requirement links its code in `**Implementation:**` and each scenario its tests in `**Tests:**`; `(planned)` marks what is not built yet (ADR-0024, `make assurance`).
 
 ### Requirement 1: Native registry protocols [MUST]
 
 The downstream SHALL serve the cargo sparse index, the PyPI simple API (PEP 691 JSON and PEP 658/714 metadata files; not PEP 503 HTML, since uv and pip ask for JSON and the downstream always asks the index for it), the npm registry API (including scoped packages and abbreviated metadata) and the GOPROXY protocol (including `/sumdb/` proxying) on one loopback port, under `/cargo`, `/pypi`, `/npm` and `/go`. Metadata SHALL keep package managers going through the downstream without writing the downstream's address into lockfiles: cargo gets a local `config.json` whose `dl` points back at the downstream; npm metadata is served **unchanged** for `registry.npmjs.org` tarball URLs, because npm's default `replace-registry-host` routes them to the configured registry and the lockfile stays canonical and portable (spike 002, finding 3). URLs on other hosts SHALL be rewritten only where the client has no such mechanism. PyPI is that case: its file URLs are absolute and on `files.pythonhosted.org`, so they SHALL be rewritten to the downstream (as URLs relative to the project page, so no layer needs its own address), and `uv.lock` records the fixed loopback index URL (ADR-0014). Go needs no rewriting: `go.sum` records `h1:` hashes of contents and no URL, so it stays canonical and portable. But Go sends no credentials to a plain-HTTP URL, so the per-user token SHALL be the first path segment of the proxy URL, `GOPROXY=http://127.0.0.1:7271/go/<token>` (ADR-0015); `GOPROXY` SHALL name the downstream alone, with no `direct`; 404 and 410 SHALL be answered as Go's protocol defines them; and `/sumdb/sum.golang.org/` (`supported`, `lookup`, `tile`) SHALL be served, so that Go never contacts the checksum database itself. Cargo's `config.json` SHALL NOT carry an `api` URL (publishing is out of scope).
 
-**Implementation:** `crates/sluis-core/src/registry/cargo.rs`, `…/pypi.rs`, `…/npm.rs`, `…/go.rs` (ADR-0010), `…/go/sumdb.rs` (the checksum database), `crates/sluis-core/src/guard.rs` (the token in Go's path)
+**Implementation:** `crates/sluis-core/src/registry/cargo.rs`, `crates/sluis-core/src/registry/pypi.rs`, `crates/sluis-core/src/registry/npm.rs`, `crates/sluis-core/src/registry/go.rs` (ADR-0010), `crates/sluis-core/src/registry/go/sumdb.rs` (the checksum database), `crates/sluis-core/src/guard.rs` (the token in Go's path)
 
 #### Scenario: cargo fetches a crate through sluis
 
@@ -21,7 +21,7 @@ The downstream SHALL serve the cargo sparse index, the PyPI simple API (PEP 691 
 - WHEN `cargo fetch` runs for a real project
 - THEN it succeeds and every request went through the downstream and the gate
 
-**Tests:** `tests/integration/cargo.rs::fetch_through_sluis`
+**Tests:** `tests/integration/cargo.rs::a_real_cargo_fetch_and_build_go_through_sluis_dev`
 
 #### Scenario: uv and pip install through sluis
 
@@ -38,15 +38,15 @@ The downstream SHALL serve the cargo sparse index, the PyPI simple API (PEP 691 
 - WHEN `npm ci` runs for a project with a scoped dependency
 - THEN the install succeeds, every tarball is fetched through the downstream, and `package-lock.json` records `https://registry.npmjs.org/` URLs
 
+**Tests:** `tests/integration/npm.rs::a_real_npm_ci_with_a_scoped_dependency_goes_through_sluis_dev`
+
 #### Scenario: a lockfile written through sluis installs without sluis
 
 - GIVEN a `package-lock.json` written by `npm install` through sluis
 - WHEN `npm ci` runs on a machine without sluis
 - THEN it installs the same versions from the public registry, with the same `integrity` hashes
 
-**Tests:** `tests/integration/npm.rs::lockfile_portable_without_sluis`
-
-**Tests:** `tests/integration/npm.rs::scoped_package_install`
+**Tests:** (planned)
 
 #### Scenario: go downloads a module and verifies its checksum through sluis
 
@@ -76,7 +76,7 @@ The downstream SHALL serve the cargo sparse index, the PyPI simple API (PEP 691 
 - WHEN `sluis setup` and then `sluis setup --undo` run
 - THEN every configuration file is byte-identical to its original
 
-**Tests:** `tests/integration/setup.rs::setup_undo_round_trip`
+**Tests:** `tests/integration/setup.rs::setup_and_undo_round_trip_byte_identical`
 
 ### Requirement 3: Content-addressed cache [MUST]
 
@@ -104,7 +104,7 @@ The downstream SHALL cache artifacts by SHA-256 digest under `$XDG_CACHE_HOME/sl
 
 In offline mode (`sluis offline`) the downstream SHALL serve only cached, verified, released artifacts and SHALL NOT resolve anything new. `sluis prefetch` SHALL warm the cache from a project's lockfiles while online. Builds made offline SHALL be recorded as offline together with the snapshot version in force. On reconnect, every artifact served while offline SHALL be checked against the latest snapshots (ADR-0002).
 
-**Implementation:** `src/cli/prefetch.rs`, `crates/sluis-core/src/lockfile.rs`, `crates/sluis-core/src/downstream.rs` (offline mode); the retro-check is planned for E3/E4
+**Implementation:** `src/cli/prefetch.rs`, `crates/sluis-core/src/lockfile.rs`, `crates/sluis-core/src/downstream.rs` (offline mode), `src/cli/layers.rs` (the retro-check, which reports in the log; reporting the affected builds and uploading the report to the server is planned)
 
 #### Scenario: a prefetched build works on a plane
 
@@ -128,7 +128,7 @@ In offline mode (`sluis offline`) the downstream SHALL serve only cached, verifi
 - WHEN the downstream reconnects and pulls the latest snapshot
 - THEN it reports the artifact and the affected builds, and uploads the report to the server
 
-**Tests:** `tests/integration/offline.rs::retro_check_on_reconnect`
+**Tests:** `tests/integration/snapshot.rs::what_was_served_offline_is_checked_again_on_reconnect` (the artifact is reported in the log; the builds and the upload are planned)
 
 ### Requirement 5: Local protection [MUST]
 
@@ -156,7 +156,7 @@ The downstream SHALL listen on loopback only, SHALL require a per-user token on 
 
 The downstream SHALL NOT contact any public registry. It SHALL fetch artifacts, metadata, snapshots and facts only from the layer above: a gate, or another downstream it's stacked on. In shared deployments it SHALL authenticate with a client certificate or a short-lived token (ADR-0007).
 
-**Implementation:** `crates/sluis-core/src/upstream_client.rs`, `crates/sluis-core/src/tls/client.rs`
+**Implementation:** `crates/sluis-core/src/http/client.rs`, `crates/sluis-core/src/http/tls.rs`
 
 #### Scenario: no direct registry traffic
 
@@ -164,7 +164,7 @@ The downstream SHALL NOT contact any public registry. It SHALL fetch artifacts, 
 - WHEN the full end-to-end suite runs
 - THEN it passes, proving that no client or downstream needs direct registry access
 
-**Tests:** `tests/egress/suite.sh`
+**Tests:** (planned)
 
 ### Requirement 7: Snapshot pull and staleness [MUST]
 
@@ -202,7 +202,7 @@ The downstream SHALL poll the layer above for policy, release-state and fact sna
 - WHEN a client requests it
 - THEN the downstream refuses it with the reason, and serves it again once the server answers `released`
 
-**Tests:** planned with #260 (state model rows 11 and 12)
+**Tests:** (planned), state model rows 11 and 12
 
 #### Scenario: a cached artifact the server doesn't know is deleted
 
@@ -210,7 +210,7 @@ The downstream SHALL poll the layer above for policy, release-state and fact sna
 - WHEN the downstream checks it against the server
 - THEN it deletes the bytes and their aliases, logs an anomaly, and a later request fetches it through the server like a first fetch
 
-**Tests:** planned with #260 (state model row 7)
+**Tests:** (planned), state model row 7
 
 ### Requirement 8: Served log [SHOULD]
 
@@ -230,7 +230,7 @@ The downstream SHOULD record every artifact it serves (what, when, which snapsho
 
 The downstream SHALL apply its team's rules on top of what the gate released, as a pure function of facts, policy and the current time (ADR-0003, ADR-0004). A team rule that would loosen the security baseline SHALL be rejected when the policy is loaded, and the previous policy SHALL stay in force. One downstream instance serves one team.
 
-**Implementation:** `crates/sluis-core/src/policy/team.rs`
+**Implementation:** (planned)
 
 #### Scenario: a loosening rule is rejected
 
@@ -238,7 +238,7 @@ The downstream SHALL apply its team's rules on top of what the gate released, as
 - WHEN a team policy sets a delay of 1 day
 - THEN loading fails with an error naming the rule, and the previous policy stays in force
 
-**Tests:** `tests/unit/policy_team.rs::loosening_rejected`
+**Tests:** (planned)
 
 #### Scenario: a stricter rule applies to that team only
 
@@ -246,7 +246,7 @@ The downstream SHALL apply its team's rules on top of what the gate released, as
 - WHEN both resolve a version that is 5 days old
 - THEN team A's downstream hides it and team B's serves it
 
-**Tests:** `tests/integration/team_rules.rs::stricter_team_rule`
+**Tests:** (planned)
 
 ### Requirement 10: Lockfile audit [MUST]
 
@@ -298,7 +298,7 @@ The downstream SHALL apply its team's rules on top of what the gate released, as
 
 The lockfile audit (Req 10) is what protects CI; `sluis ci` adds survival when upstream is gone, speed and one identity per job (ADR-0007). `sluis ci` SHALL, in one step: verify its own binary digest and signature; exchange the job's OIDC token for a short-lived server token on the control plane; restore its store from the CI platform's cache; start the downstream on loopback and configure the job's tools; run the lockfile audit; and return only when the downstream answers. It SHALL save its store to the CI cache only from trusted branches.
 
-**Implementation:** `src/ci.rs`
+**Implementation:** (planned)
 
 #### Scenario: a job fails fast on a recalled dependency
 
@@ -306,7 +306,7 @@ The lockfile audit (Req 10) is what protects CI; `sluis ci` adds survival when u
 - WHEN `sluis ci` runs as the job's first step
 - THEN the job fails before the build starts, with the audit's explanation
 
-**Tests:** `tests/integration/ci.rs::recalled_dependency_fails_job`
+**Tests:** (planned)
 
 #### Scenario: no cache is saved from an untrusted branch
 
@@ -314,13 +314,13 @@ The lockfile audit (Req 10) is what protects CI; `sluis ci` adds survival when u
 - WHEN the job finishes
 - THEN `sluis ci` has restored the store but not saved it
 
-**Tests:** `tests/integration/ci.rs::no_save_on_untrusted_branch`
+**Tests:** (planned)
 
 ### Requirement 12: Fail fast, explain every refusal [MUST]
 
 The downstream SHALL NOT let a client hang: every call to the layer above has a timeout, and a stalled layer above results in an error within seconds. Every refusal SHALL carry a body that states the reason (delay, exclusion, advisory, recall, kill switch, staleness, upstream failure), because that text is what the package manager shows the developer.
 
-**Implementation:** `crates/sluis-core/src/http/`, `crates/sluis-core/src/refusal.rs`
+**Implementation:** `crates/sluis-core/src/http.rs`, `crates/sluis-core/src/refusal.rs`
 
 #### Scenario: a stalled layer above
 
@@ -328,7 +328,7 @@ The downstream SHALL NOT let a client hang: every call to the layer above has a 
 - WHEN cargo resolves a new crate
 - THEN it fails within 10 seconds with an error naming the stalled layer, not after cargo's own retries
 
-**Tests:** `tests/integration/fail_fast.rs::stalled_layer_above`
+**Tests:** `tests/integration/adversarial.rs::a_stalled_upstream_fails_within_the_timeouts_with_an_explaining_refusal`
 
 ### Requirement 13: XDG file locations [MUST]
 
@@ -342,13 +342,13 @@ The downstream SHALL keep its files where the XDG Base Directory specification s
 - WHEN setup, a fetch, offline mode and an audit run
 - THEN every file sluis created itself lies under those directories; only the tools' own configuration files are written elsewhere, and all of them are recorded for undo
 
-**Tests:** `tests/integration/dirs.rs::only_xdg_directories`
+**Tests:** `tests/integration/setup.rs::every_file_sluis_creates_lies_under_the_xdg_directories`, `tests/unit/dirs.rs::every_directory_is_a_sluis_directory`
 
 ### Requirement 14: Universal hashes [MUST]
 
 The downstream SHALL identify every artifact by its own SHA-256 of the artifact's bytes, and SHALL record every native hash alongside: cargo's SHA-256 `cksum`, npm's SHA-512 `integrity`, PyPI's SHA-256 file hash, and Go's `h1:` hash, which sluis computes over the contents of the module zip. Store keys use the sluis hash; verification and the lockfile audit use each ecosystem's native hash.
 
-**Implementation:** `crates/sluis-core/src/hash.rs`, `crates/sluis-core/src/registry/go/h1.rs` (Go's `h1:`)
+**Implementation:** `crates/sluis-core/src/hash.rs`, `crates/sluis-core/src/registry/go/h1.rs` (Go's h1 hash)
 
 #### Scenario: one identity, native checks
 
