@@ -890,9 +890,9 @@
     "wildcard_risk": false
   },
   {
-    "id": "audit_ranges_lower_da9a7b58",
+    "id": "audit_ranges_resolve_op_da9a7b58",
     "file": "crates/sluis-core/src/audit/ranges.rs",
-    "line": 138,
+    "line": 135,
     "decision": "match (op, registry) {\n        // `1.2.*` is `~1.2` in cargo, not a caret.\n        (Op::Bare, Registry::Cargo) if term.contains('*') => Op::Tilde,\n        (Op::Bare, Registry::Cargo) => Op::Caret,\n        (Op::Bare, Registry::Npm) => Op::Eq,\n        (other, _) => other,\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -900,9 +900,9 @@
     "wildcard_risk": false
   },
   {
-    "id": "audit_ranges_lower_8253da84",
+    "id": "audit_ranges_resolve_op_8253da84",
     "file": "crates/sluis-core/src/audit/ranges.rs",
-    "line": 140,
+    "line": 137,
     "decision": "term.contains('*')",
     "conditions": 1,
     "vectors_required": 2,
@@ -910,40 +910,30 @@
     "wildcard_risk": false
   },
   {
-    "id": "audit_ranges_lower_80fede79",
+    "id": "audit_ranges_against_644a8513",
     "file": "crates/sluis-core/src/audit/ranges.rs",
-    "line": 145,
-    "decision": "match op {\n        Op::Eq | Op::Bare => match &p.full {\n            Some(full) => Some(vec![bound(Cmp::Eq, Some(full.clone()))?]),\n            None => Some(vec![bound(Cmp::Ge, lowest(&p))?, bound(Cmp::Lt, past(&p))?]),\n        },\n        Op::Ge => Some(vec![bound(Cmp::Ge, lowest(&p))?]),\n        Op::Gt => match &p.full {\n            Some(full) => Some(vec![bound(Cmp::Gt, Some(full.clone()))?]),\n            None => Some(vec![bound(Cmp::Ge, past(&p))?]),\n        },\n        Op::Lt => Some(vec![bound(Cmp::Lt, lowest(&p))?]),\n        Op::Le => match &p.full {\n            Some(full) => Some(vec![bound(Cmp::Le, Some(full.clone()))?]),\n            None => Some(vec![bound(Cmp::Lt, past(&p))?]),\n        },\n        Op::Tilde => Some(vec![bound(Cmp::Ge, lowest(&p))?, bound(Cmp::Lt, past(&p))?]),\n        Op::Caret => Some(vec![\n            bound(Cmp::Ge, lowest(&p))?,\n            bound(Cmp::Lt, caret_upper(&p))?,\n        ]),\n        // `Bare` was resolved above.\n    }",
+    "line": 153,
+    "decision": "match &p.full {\n        Some(full) => Some(vec![bound(full_cmp, Some(full.clone()))?]),\n        None => Some(vec![partial_bound?]),\n    }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
     "wildcard_risk": false
   },
   {
-    "id": "audit_ranges_lower_fa5c8968",
+    "id": "audit_ranges_lower_ab586acd",
     "file": "crates/sluis-core/src/audit/ranges.rs",
-    "line": 146,
-    "decision": "match &p.full {\n            Some(full) => Some(vec![bound(Cmp::Eq, Some(full.clone()))?]),\n            None => Some(vec![bound(Cmp::Ge, lowest(&p))?, bound(Cmp::Lt, past(&p))?]),\n        }",
+    "line": 165,
+    "decision": "match resolve_op(op, registry, term) {\n        Op::Eq | Op::Bare => match &p.full {\n            Some(_) => against(&p, Cmp::Eq, None),\n            None => span(&p),\n        },\n        Op::Ge => Some(vec![bound(Cmp::Ge, lowest(&p))?]),\n        Op::Gt => against(&p, Cmp::Gt, bound(Cmp::Ge, past(&p))),\n        Op::Lt => Some(vec![bound(Cmp::Lt, lowest(&p))?]),\n        Op::Le => against(&p, Cmp::Le, bound(Cmp::Lt, past(&p))),\n        Op::Tilde => span(&p),\n        Op::Caret => Some(vec![\n            bound(Cmp::Ge, lowest(&p))?,\n            bound(Cmp::Lt, caret_upper(&p))?,\n        ]),\n    }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
     "wildcard_risk": false
   },
   {
-    "id": "audit_ranges_lower_acd3dfce",
+    "id": "audit_ranges_lower_bbe1ad1f",
     "file": "crates/sluis-core/src/audit/ranges.rs",
-    "line": 151,
-    "decision": "match &p.full {\n            Some(full) => Some(vec![bound(Cmp::Gt, Some(full.clone()))?]),\n            None => Some(vec![bound(Cmp::Ge, past(&p))?]),\n        }",
-    "conditions": 0,
-    "vectors_required": 0,
-    "compiler_void": true,
-    "wildcard_risk": false
-  },
-  {
-    "id": "audit_ranges_lower_1da81dda",
-    "file": "crates/sluis-core/src/audit/ranges.rs",
-    "line": 156,
-    "decision": "match &p.full {\n            Some(full) => Some(vec![bound(Cmp::Le, Some(full.clone()))?]),\n            None => Some(vec![bound(Cmp::Lt, past(&p))?]),\n        }",
+    "line": 166,
+    "decision": "match &p.full {\n            Some(_) => against(&p, Cmp::Eq, None),\n            None => span(&p),\n        }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
@@ -952,7 +942,7 @@
   {
     "id": "audit_ranges_split_op_05623aef",
     "file": "crates/sluis-core/src/audit/ranges.rs",
-    "line": 181,
+    "line": 194,
     "decision": "let Some(rest) = text.strip_prefix(prefix)",
     "conditions": 1,
     "vectors_required": 2,
@@ -962,7 +952,7 @@
   {
     "id": "audit_ranges_holds_f9a9c4ff",
     "file": "crates/sluis-core/src/audit/ranges.rs",
-    "line": 190,
+    "line": 203,
     "decision": "match b.cmp {\n        Cmp::Ge => *version >= b.version,\n        Cmp::Gt => *version > b.version,\n        Cmp::Lt => *version < b.version,\n        Cmp::Le => *version <= b.version,\n        Cmp::Eq => *version == b.version,\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -972,7 +962,7 @@
   {
     "id": "audit_ranges_cargo_bounds_2af97394",
     "file": "crates/sluis-core/src/audit/ranges.rs",
-    "line": 205,
+    "line": 218,
     "decision": "comparator.trim().is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -982,7 +972,7 @@
   {
     "id": "audit_ranges_npm_alternative_bb813159",
     "file": "crates/sluis-core/src/audit/ranges.rs",
-    "line": 219,
+    "line": 232,
     "decision": "token\n            .chars()\n            .all(|c| matches!(c, '<' | '>' | '=' | '~' | '^'))",
     "conditions": 1,
     "vectors_required": 2,
@@ -992,7 +982,7 @@
   {
     "id": "audit_ranges_npm_alternative_e86b88e4",
     "file": "crates/sluis-core/src/audit/ranges.rs",
-    "line": 229,
+    "line": 242,
     "decision": "!pending.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -1002,7 +992,7 @@
   {
     "id": "audit_ranges_npm_alternative_dbb860b2",
     "file": "crates/sluis-core/src/audit/ranges.rs",
-    "line": 232,
+    "line": 245,
     "decision": "let [from, dash, to] = tokens.as_slice()",
     "conditions": 1,
     "vectors_required": 2,
@@ -1012,7 +1002,7 @@
   {
     "id": "audit_ranges_npm_alternative_a2fba5b7",
     "file": "crates/sluis-core/src/audit/ranges.rs",
-    "line": 233,
+    "line": 246,
     "decision": "dash == \"-\"",
     "conditions": 1,
     "vectors_required": 2,
@@ -1022,7 +1012,7 @@
   {
     "id": "audit_ranges_readable_d190a76b",
     "file": "crates/sluis-core/src/audit/ranges.rs",
-    "line": 251,
+    "line": 264,
     "decision": "match registry {\n        Registry::Cargo => cargo_bounds(range).is_some(),\n        Registry::Npm => npm_readable(range),\n        Registry::Pypi => pep440::specifier_readable(range),\n        // Go has no range syntax of its own: an exclusion is written as npm\n        // writes ranges, with or without the `v` Go puts before a version.\n        Registry::Go => npm_readable(&go_as_npm(range)),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -1032,7 +1022,7 @@
   {
     "id": "audit_ranges_matches_bc9460e2",
     "file": "crates/sluis-core/src/audit/ranges.rs",
-    "line": 293,
+    "line": 306,
     "decision": "match registry {\n        Registry::Go => semver_matches(Registry::Npm, &go_as_npm(range), version),\n        Registry::Pypi => {\n            // PEP 440, not semver: `1.0a1` and `1!2.0` are PyPI versions.\n            pep440::specifier_matches(range, version).unwrap_or(true)\n        }\n        Registry::Cargo | Registry::Npm => semver_matches(registry, range, version),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -1042,7 +1032,7 @@
   {
     "id": "audit_ranges_semver_matches_5e6bb3a5",
     "file": "crates/sluis-core/src/audit/ranges.rs",
-    "line": 310,
+    "line": 323,
     "decision": "match registry {\n        Registry::Cargo => match cargo_bounds(range) {\n            Some(bounds) => holds(&bounds, &version),\n            None => true,\n        },\n        Registry::Npm => {\n            let mut readable = false;\n            for alternative in range.split(\"||\") {\n                match npm_alternative(alternative) {\n                    Some(bounds) if holds(&bounds, &version) => return true,\n                    Some(_) => readable = true,\n                    None => return true,\n                }\n            }\n            !readable\n        }\n        // Read above, as PEP 440.\n        Registry::Pypi => true,\n        // Read above, as npm.\n        Registry::Go => true,\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -1052,7 +1042,7 @@
   {
     "id": "audit_ranges_semver_matches_ee506477",
     "file": "crates/sluis-core/src/audit/ranges.rs",
-    "line": 311,
+    "line": 324,
     "decision": "match cargo_bounds(range) {\n            Some(bounds) => holds(&bounds, &version),\n            None => true,\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -1062,7 +1052,7 @@
   {
     "id": "audit_ranges_semver_matches_eedc4f10",
     "file": "crates/sluis-core/src/audit/ranges.rs",
-    "line": 318,
+    "line": 331,
     "decision": "match npm_alternative(alternative) {\n                    Some(bounds) if holds(&bounds, &version) => return true,\n                    Some(_) => readable = true,\n                    None => return true,\n                }",
     "conditions": 0,
     "vectors_required": 0,
@@ -1072,7 +1062,7 @@
   {
     "id": "audit_ranges_semver_matches_ae331997",
     "file": "crates/sluis-core/src/audit/ranges.rs",
-    "line": 319,
+    "line": 332,
     "decision": "holds(&bounds, &version)",
     "conditions": 1,
     "vectors_required": 2,
@@ -4750,19 +4740,9 @@
     "wildcard_risk": true
   },
   {
-    "id": "inflate_dynamic_codes_d802fd33",
+    "id": "inflate_code_lengths_8a815829",
     "file": "crates/sluis-core/src/inflate.rs",
-    "line": 251,
-    "decision": "[nlen > 286, ndist > 30].contains(&true)",
-    "conditions": 1,
-    "vectors_required": 2,
-    "compiler_void": false,
-    "wildcard_risk": false
-  },
-  {
-    "id": "inflate_dynamic_codes_8a815829",
-    "file": "crates/sluis-core/src/inflate.rs",
-    "line": 263,
+    "line": 260,
     "decision": "lengths.len() >= total",
     "conditions": 1,
     "vectors_required": 2,
@@ -4770,9 +4750,9 @@
     "wildcard_risk": false
   },
   {
-    "id": "inflate_dynamic_codes_232114ff",
+    "id": "inflate_code_lengths_232114ff",
     "file": "crates/sluis-core/src/inflate.rs",
-    "line": 267,
+    "line": 264,
     "decision": "match symbol {\n            0..=15 => (\n                u8::try_from(symbol).map_err(|_| InflateError::BadCode)?,\n                1u32,\n            ),\n            16 => (\n                *lengths.last().ok_or(InflateError::BadBlock)?,\n                bits.take(2)?.saturating_add(3),\n            ),\n            17 => (0, bits.take(3)?.saturating_add(3)),\n            _ => (0, bits.take(7)?.saturating_add(11)),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -4780,9 +4760,9 @@
     "wildcard_risk": true
   },
   {
-    "id": "inflate_dynamic_codes_328f1ecd",
+    "id": "inflate_code_lengths_328f1ecd",
     "file": "crates/sluis-core/src/inflate.rs",
-    "line": 279,
+    "line": 276,
     "decision": "lengths\n            .len()\n            .saturating_add(usize::try_from(repeat).unwrap_or(usize::MAX))\n            > total",
     "conditions": 1,
     "vectors_required": 2,
@@ -4790,10 +4770,20 @@
     "wildcard_risk": false
   },
   {
-    "id": "inflate_dynamic_codes_0e8d5480",
+    "id": "inflate_code_lengths_0e8d5480",
     "file": "crates/sluis-core/src/inflate.rs",
-    "line": 290,
+    "line": 287,
     "decision": "lengths.len() != total",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "inflate_dynamic_codes_d802fd33",
+    "file": "crates/sluis-core/src/inflate.rs",
+    "line": 304,
+    "decision": "[nlen > 286, ndist > 30].contains(&true)",
     "conditions": 1,
     "vectors_required": 2,
     "compiler_void": false,
@@ -4802,7 +4792,7 @@
   {
     "id": "inflate_dynamic_codes_63a56b4a",
     "file": "crates/sluis-core/src/inflate.rs",
-    "line": 295,
+    "line": 311,
     "decision": "lit.get(256).copied().unwrap_or(0) == 0",
     "conditions": 1,
     "vectors_required": 2,
@@ -4812,7 +4802,7 @@
   {
     "id": "inflate_codes_d77c3993",
     "file": "crates/sluis-core/src/inflate.rs",
-    "line": 312,
+    "line": 328,
     "decision": "symbol < 256",
     "conditions": 1,
     "vectors_required": 2,
@@ -4822,7 +4812,7 @@
   {
     "id": "inflate_codes_af3aeeee",
     "file": "crates/sluis-core/src/inflate.rs",
-    "line": 313,
+    "line": 329,
     "decision": "out.len() >= max_out",
     "conditions": 1,
     "vectors_required": 2,
@@ -4832,7 +4822,7 @@
   {
     "id": "inflate_codes_4fa1d0bc",
     "file": "crates/sluis-core/src/inflate.rs",
-    "line": 317,
+    "line": 333,
     "decision": "symbol == 256",
     "conditions": 1,
     "vectors_required": 2,
@@ -4842,7 +4832,7 @@
   {
     "id": "inflate_codes_435c7a2d",
     "file": "crates/sluis-core/src/inflate.rs",
-    "line": 328,
+    "line": 344,
     "decision": "distance > out.len()",
     "conditions": 1,
     "vectors_required": 2,
@@ -4852,7 +4842,7 @@
   {
     "id": "inflate_codes_2420da83",
     "file": "crates/sluis-core/src/inflate.rs",
-    "line": 331,
+    "line": 347,
     "decision": "out.len().saturating_add(length) > max_out",
     "conditions": 1,
     "vectors_required": 2,
@@ -4862,7 +4852,7 @@
   {
     "id": "inflate_gunzip_307374c2",
     "file": "crates/sluis-core/src/inflate.rs",
-    "line": 350,
+    "line": 366,
     "decision": "[byte(0)? != 0x1f, byte(1)? != 0x8b, byte(2)? != 8].contains(&true)",
     "conditions": 1,
     "vectors_required": 2,
@@ -4872,7 +4862,7 @@
   {
     "id": "inflate_gunzip_9245d5ee",
     "file": "crates/sluis-core/src/inflate.rs",
-    "line": 356,
+    "line": 372,
     "decision": "flags & 0x04 != 0",
     "conditions": 1,
     "vectors_required": 2,
@@ -4882,7 +4872,7 @@
   {
     "id": "inflate_gunzip_1c0273b6",
     "file": "crates/sluis-core/src/inflate.rs",
-    "line": 362,
+    "line": 378,
     "decision": "flags & flag != 0",
     "conditions": 1,
     "vectors_required": 2,
@@ -4892,7 +4882,7 @@
   {
     "id": "inflate_gunzip_da1d109a",
     "file": "crates/sluis-core/src/inflate.rs",
-    "line": 371,
+    "line": 387,
     "decision": "flags & 0x02 != 0",
     "conditions": 1,
     "vectors_required": 2,
@@ -4902,7 +4892,7 @@
   {
     "id": "inflate_gunzip_35a3eb2e",
     "file": "crates/sluis-core/src/inflate.rs",
-    "line": 384,
+    "line": 400,
     "decision": "[word(trailer)? != crc32(&out), !length_matches].contains(&true)",
     "conditions": 1,
     "vectors_required": 2,
@@ -10560,19 +10550,29 @@
     "wildcard_risk": false
   },
   {
-    "id": "serverconfig_parse_3386fd3e",
+    "id": "serverconfig_parse_773c266e",
     "file": "crates/sluis-core/src/serverconfig.rs",
-    "line": 112,
-    "decision": "let Some(slot) = TLS_KEYS\n                    .iter()\n                    .position(|k| *k == field.key)\n                    .and_then(|i| tls.get_mut(i))",
+    "line": 116,
+    "decision": "let (Some(_), None) = (&config.released_blob_store, &config.blob_store)",
     "conditions": 1,
     "vectors_required": 2,
     "compiler_void": false,
     "wildcard_risk": false
   },
   {
-    "id": "serverconfig_parse_264365ed",
+    "id": "serverconfig_apply_3386fd3e",
     "file": "crates/sluis-core/src/serverconfig.rs",
-    "line": 123,
+    "line": 125,
+    "decision": "let Some(slot) = TLS_KEYS\n            .iter()\n            .position(|k| *k == field.key)\n            .and_then(|i| tls.get_mut(i))",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "serverconfig_apply_264365ed",
+    "file": "crates/sluis-core/src/serverconfig.rs",
+    "line": 136,
     "decision": "matches!(field.key.as_str(), \"blob-store\" | \"released-blob-store\")",
     "conditions": 1,
     "vectors_required": 2,
@@ -10580,9 +10580,9 @@
     "wildcard_risk": false
   },
   {
-    "id": "serverconfig_parse_194c23c6",
+    "id": "serverconfig_apply_194c23c6",
     "file": "crates/sluis-core/src/serverconfig.rs",
-    "line": 130,
+    "line": 143,
     "decision": "!location.starts_with(\"s3://\")",
     "conditions": 1,
     "vectors_required": 2,
@@ -10590,9 +10590,9 @@
     "wildcard_risk": false
   },
   {
-    "id": "serverconfig_parse_95d7de48",
+    "id": "serverconfig_apply_95d7de48",
     "file": "crates/sluis-core/src/serverconfig.rs",
-    "line": 136,
+    "line": 149,
     "decision": "field.key == \"blob-store\"",
     "conditions": 1,
     "vectors_required": 2,
@@ -10600,9 +10600,9 @@
     "wildcard_risk": false
   },
   {
-    "id": "serverconfig_parse_6d66e45f",
+    "id": "serverconfig_apply_6d66e45f",
     "file": "crates/sluis-core/src/serverconfig.rs",
-    "line": 143,
+    "line": 156,
     "decision": "field.key == \"log-store\"",
     "conditions": 1,
     "vectors_required": 2,
@@ -10610,40 +10610,20 @@
     "wildcard_risk": false
   },
   {
-    "id": "serverconfig_parse_a35f3776",
+    "id": "serverconfig_apply_number_8e9469c6",
     "file": "crates/sluis-core/src/serverconfig.rs",
-    "line": 158,
-    "decision": "match field.key.as_str() {\n                    \"verify-interval-secs\" => config.verify_interval_secs = unsigned,\n                    \"osv-refresh-secs\" => config.osv_refresh_secs = unsigned,\n                    \"verify-rate-bytes-per-sec\" if unsigned > 0 => {\n                        config.verify_rate_bytes_per_sec = unsigned;\n                    }\n                    \"verify-rate-bytes-per-sec\" => {\n                        return Err(format!(\n                            \"line {}: {} must be above 0\",\n                            field.line, field.key\n                        ));\n                    }\n                    \"metadata-ttl-secs\" => config.metadata_ttl_secs = unsigned,\n                    \"log-retention-days\" => {\n                        config.log_retention_days = u32::try_from(unsigned).map_err(|_| {\n                            format!(\"line {}: {} is too large\", field.line, field.key)\n                        })?;\n                    }\n                    other => return Err(format!(\"line {}: unknown key {other}\", field.line)),\n                }",
+    "line": 177,
+    "decision": "match field.key.as_str() {\n            \"verify-interval-secs\" => self.verify_interval_secs = unsigned,\n            \"osv-refresh-secs\" => self.osv_refresh_secs = unsigned,\n            \"verify-rate-bytes-per-sec\" if unsigned > 0 => {\n                self.verify_rate_bytes_per_sec = unsigned;\n            }\n            \"verify-rate-bytes-per-sec\" => {\n                return Err(format!(\n                    \"line {}: {} must be above 0\",\n                    field.line, field.key\n                ));\n            }\n            \"metadata-ttl-secs\" => self.metadata_ttl_secs = unsigned,\n            \"log-retention-days\" => {\n                self.log_retention_days = u32::try_from(unsigned)\n                    .map_err(|_| format!(\"line {}: {} is too large\", field.line, field.key))?;\n            }\n            other => return Err(format!(\"line {}: unknown key {other}\", field.line)),\n        }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
     "wildcard_risk": false
   },
   {
-    "id": "serverconfig_parse_90e46ecb",
-    "file": "crates/sluis-core/src/serverconfig.rs",
-    "line": 161,
-    "decision": "unsigned > 0",
-    "conditions": 1,
-    "vectors_required": 2,
-    "compiler_void": false,
-    "wildcard_risk": false
-  },
-  {
-    "id": "serverconfig_parse_41f6b893",
+    "id": "serverconfig_apply_number_90e46ecb",
     "file": "crates/sluis-core/src/serverconfig.rs",
     "line": 180,
-    "decision": "match tls {\n            [Some(cert), Some(key), Some(client_ca), Some(client_crl)] => Some(ServerFiles {\n                cert,\n                key,\n                client_ca,\n                client_crl,\n            }),\n            [None, None, None, None] => None,\n            given => {\n                let missing: Vec<&str> = TLS_KEYS\n                    .iter()\n                    .zip(given.iter())\n                    .filter(|(_, file)| file.is_none())\n                    .map(|(key, _)| *key)\n                    .collect();\n                return Err(format!(\n                    \"{} go together; missing {}\",\n                    TLS_KEYS.join(\", \"),\n                    missing.join(\", \")\n                ));\n            }\n        }",
-    "conditions": 0,
-    "vectors_required": 0,
-    "compiler_void": true,
-    "wildcard_risk": false
-  },
-  {
-    "id": "serverconfig_parse_773c266e",
-    "file": "crates/sluis-core/src/serverconfig.rs",
-    "line": 202,
-    "decision": "let (Some(_), None) = (&config.released_blob_store, &config.blob_store)",
+    "decision": "unsigned > 0",
     "conditions": 1,
     "vectors_required": 2,
     "compiler_void": false,
@@ -10652,11 +10632,21 @@
   {
     "id": "serverconfig_relative_to_212689a1",
     "file": "crates/sluis-core/src/serverconfig.rs",
-    "line": 219,
+    "line": 210,
     "decision": "location.starts_with(\"s3://\")",
     "conditions": 1,
     "vectors_required": 2,
     "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "serverconfig_tls_files_0cb61d06",
+    "file": "crates/sluis-core/src/serverconfig.rs",
+    "line": 227,
+    "decision": "match tls {\n        [Some(cert), Some(key), Some(client_ca), Some(client_crl)] => Ok(Some(ServerFiles {\n            cert,\n            key,\n            client_ca,\n            client_crl,\n        })),\n        [None, None, None, None] => Ok(None),\n        given => {\n            let missing: Vec<&str> = TLS_KEYS\n                .iter()\n                .zip(given.iter())\n                .filter(|(_, file)| file.is_none())\n                .map(|(key, _)| *key)\n                .collect();\n            Err(format!(\n                \"{} go together; missing {}\",\n                TLS_KEYS.join(\", \"),\n                missing.join(\", \")\n            ))\n        }\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
     "wildcard_risk": false
   },
   {
@@ -12640,19 +12630,9 @@
     "wildcard_risk": false
   },
   {
-    "id": "zip_open_0b4317df",
+    "id": "zip_zip64_directory_bf9cd5a4",
     "file": "crates/sluis-core/src/zip.rs",
-    "line": 108,
-    "decision": "needs64",
-    "conditions": 1,
-    "vectors_required": 2,
-    "compiler_void": false,
-    "wildcard_risk": false
-  },
-  {
-    "id": "zip_open_bf9cd5a4",
-    "file": "crates/sluis-core/src/zip.rs",
-    "line": 115,
+    "line": 97,
     "decision": "u32_at(&locator, 0) != Some(LOCATOR64_SIG)",
     "conditions": 1,
     "vectors_required": 2,
@@ -12660,10 +12640,20 @@
     "wildcard_risk": false
   },
   {
-    "id": "zip_open_8fc1e65c",
+    "id": "zip_zip64_directory_8fc1e65c",
     "file": "crates/sluis-core/src/zip.rs",
-    "line": 122,
+    "line": 104,
     "decision": "u32_at(&record, 0) != Some(EOCD64_SIG)",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "zip_open_0b4317df",
+    "file": "crates/sluis-core/src/zip.rs",
+    "line": 144,
+    "decision": "needs64",
     "conditions": 1,
     "vectors_required": 2,
     "compiler_void": false,
@@ -12672,7 +12662,7 @@
   {
     "id": "zip_open_74a4d85f",
     "file": "crates/sluis-core/src/zip.rs",
-    "line": 129,
+    "line": 147,
     "decision": "[count > MAX_ENTRIES, dir_size > MAX_DIRECTORY].contains(&true)",
     "conditions": 1,
     "vectors_required": 2,
@@ -12682,7 +12672,7 @@
   {
     "id": "zip_open_59cd06bd",
     "file": "crates/sluis-core/src/zip.rs",
-    "line": 132,
+    "line": 150,
     "decision": "dir_offset.saturating_add(dir_size) > length",
     "conditions": 1,
     "vectors_required": 2,
@@ -12692,7 +12682,7 @@
   {
     "id": "zip_read_eb464934",
     "file": "crates/sluis-core/src/zip.rs",
-    "line": 151,
+    "line": 169,
     "decision": "[\n            entry.size > MAX_ENTRY_BYTES,\n            entry.compressed > MAX_ENTRY_BYTES,\n        ]\n        .contains(&true)",
     "conditions": 1,
     "vectors_required": 2,
@@ -12702,7 +12692,7 @@
   {
     "id": "zip_read_2eca2206",
     "file": "crates/sluis-core/src/zip.rs",
-    "line": 164,
+    "line": 182,
     "decision": "u32_at(&header, 0) != Some(LOCAL_SIG)",
     "conditions": 1,
     "vectors_required": 2,
@@ -12712,7 +12702,7 @@
   {
     "id": "zip_read_657a182c",
     "file": "crates/sluis-core/src/zip.rs",
-    "line": 179,
+    "line": 197,
     "decision": "match entry.method {\n            0 => data,\n            8 => inflate(\n                &data,\n                usize::try_from(entry.size).map_err(|_| ZipError::TooLarge)?,\n            )\n            .map_err(ZipError::Inflate)?,\n            _ => return Err(ZipError::Unsupported(\"compression method\")),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12722,7 +12712,7 @@
   {
     "id": "zip_read_e60faa06",
     "file": "crates/sluis-core/src/zip.rs",
-    "line": 188,
+    "line": 206,
     "decision": "[bytes.len() as u64 != entry.size, crc32(&bytes) != entry.crc].contains(&true)",
     "conditions": 1,
     "vectors_required": 2,
@@ -12732,7 +12722,7 @@
   {
     "id": "zip_read_directory_b23733fa",
     "file": "crates/sluis-core/src/zip.rs",
-    "line": 201,
+    "line": 219,
     "decision": "u32_at(directory, at) != Some(CENTRAL_SIG)",
     "conditions": 1,
     "vectors_required": 2,
@@ -12742,7 +12732,7 @@
   {
     "id": "zip_read_directory_153d6b33",
     "file": "crates/sluis-core/src/zip.rs",
-    "line": 205,
+    "line": 223,
     "decision": "flags & 1 != 0",
     "conditions": 1,
     "vectors_required": 2,
@@ -12752,7 +12742,7 @@
   {
     "id": "zip_read_directory_775bdf3f",
     "file": "crates/sluis-core/src/zip.rs",
-    "line": 217,
+    "line": 235,
     "decision": "[compressed, size, offset].contains(&0xFFFF_FFFF)",
     "conditions": 1,
     "vectors_required": 2,
@@ -13270,9 +13260,9 @@
     "wildcard_risk": false
   },
   {
-    "id": "cli_dev_start_543d512f",
+    "id": "cli_dev_build_upstream_543d512f",
     "file": "src/cli/dev.rs",
-    "line": 148,
+    "line": 157,
     "decision": "match &options.sumdb_key {\n        Some(key) => upstream.with_sumdb_key(key)?,\n        None => upstream,\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -13282,7 +13272,7 @@
   {
     "id": "cli_dev_start_c0f1b944",
     "file": "src/cli/dev.rs",
-    "line": 187,
+    "line": 312,
     "decision": "options.offline",
     "conditions": 1,
     "vectors_required": 2,
@@ -13292,7 +13282,7 @@
   {
     "id": "cli_dev_start_0462b997",
     "file": "src/cli/dev.rs",
-    "line": 267,
+    "line": 323,
     "decision": "let Some(gate) = snapshots",
     "conditions": 1,
     "vectors_required": 2,
@@ -13302,7 +13292,7 @@
   {
     "id": "cli_dev_start_c0f1b944_2",
     "file": "src/cli/dev.rs",
-    "line": 278,
+    "line": 334,
     "decision": "options.offline",
     "conditions": 1,
     "vectors_required": 2,
@@ -13312,7 +13302,7 @@
   {
     "id": "cli_dev_start_c0f1b944_3",
     "file": "src/cli/dev.rs",
-    "line": 289,
+    "line": 345,
     "decision": "options.offline",
     "conditions": 1,
     "vectors_required": 2,

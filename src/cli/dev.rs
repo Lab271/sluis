@@ -128,16 +128,25 @@ pub fn command(args: &[String]) -> i32 {
     }
 }
 
-/// Bind the three layers and serve until stopped.
+/// What both modes of `start` share once layer 3 is bound.
+struct Wiring {
+    limits: Limits,
+    token: String,
+    served_log: std::sync::Arc<sluis_core::logs::Log>,
+    served: ServedLog,
+    port: u16,
+    layer3_addr: LayerAddr,
+    /// Each layer waits longer than the one behind it, so a stalled registry's
+    /// refusal from layer 1 reaches the client instead of a layer-2 timeout.
+    gate_limits: Limits,
+}
+
+/// The upstream (layer 1's client) and the config it reads, from the options.
 #[mvl::partial]
-#[mvl::effect(Console)]
-fn start(options: &Options) -> Result<(), String> {
-    warn_plaintext("sluis dev", &options.origins);
-    let limits = Limits::standard();
-    let store_root =
-        dirs::store_dir().ok_or_else(|| "$HOME is not set; no place for the cache".to_string())?;
-    let store = Store::open(store_root.clone())
-        .map_err(|e| format!("cannot open the cache at {}: {e}", store_root.display()))?;
+fn build_upstream(
+    options: &Options,
+    limits: Limits,
+) -> Result<(Upstream, sluis_core::serverconfig::ServerConfig), String> {
     let tls = TlsClient::with_mozilla_roots()?;
     let upstream = options
         .origins
@@ -153,9 +162,121 @@ fn start(options: &Options) -> Result<(), String> {
     let upstream = upstream
         .with_metadata_ttl(Duration::from_secs(config.metadata_ttl_secs))
         .with_log(open_log("upstream", SyncPolicy::BATCHED, &config)?);
-    let served_log = open_log("served", SyncPolicy::BATCHED, &config)?;
-    let served = ServedLog::new(std::sync::Arc::clone(&served_log), local_user());
+    Ok((upstream, config))
+}
 
+/// Offline, layers 2 and 1 aren't started at all: layer 3 never contacts them,
+/// so nothing listens that could reach a registry.
+#[mvl::partial]
+#[mvl::effect(Console)]
+fn offline_downstream(options: &Options, wiring: &Wiring) -> Downstream {
+    for line in describe_places(options.config.as_deref()) {
+        println!("{line}");
+    }
+    println!(
+        "  proxy:    http://127.0.0.1:{} (layer 3, offline: layers 2 and 1 not started)",
+        wiring.port
+    );
+    let unused = LayerAddr {
+        host: "127.0.0.1".to_string(),
+        port: 0,
+    };
+    Downstream::in_front_of(
+        unused,
+        wiring.layer3_addr.clone(),
+        wiring.gate_limits.in_front(),
+    )
+}
+
+/// Start layers 2 and 1 and the web page; returns layer 3's downstream and the
+/// gate to poll for snapshots.
+#[mvl::partial]
+#[mvl::effect(Console)]
+fn online_downstream(
+    options: &Options,
+    upstream: Upstream,
+    config: sluis_core::serverconfig::ServerConfig,
+    wiring: &Wiring,
+) -> Result<(Downstream, LayerAddr), String> {
+    let layer1 = listen("127.0.0.1", 0)?;
+    let layer1_addr = local(&layer1)?;
+    let layer2 = listen("127.0.0.1", 0)?;
+    let layer2_addr = local(&layer2)?;
+    let policy = load_policy(options.policy.as_deref())?;
+    let advisories = open_advisories()?;
+    println!("{}", describe_policy(&policy));
+    println!("{}", describe_advisories(&advisories));
+    for line in describe_places(options.config.as_deref()) {
+        println!("{line}");
+    }
+    let web = listen(&options.web.0, options.web.1)?;
+    println!(
+        "  web:      http://127.0.0.1:{}/<token>/ (statistics page, read-only, needs the token)",
+        local(&web)?.port
+    );
+    println!(
+        "  upstream: 127.0.0.1:{} (layer 1, internal)",
+        layer1_addr.port
+    );
+    println!(
+        "  gate:     127.0.0.1:{} (layer 2, internal)",
+        layer2_addr.port
+    );
+    println!(
+        "  proxy:    http://127.0.0.1:{} (layer 3: package managers, set up by sluis setup)",
+        wiring.port
+    );
+    let logs = ServerLogs::open(&config)?;
+    let book = spawn_layers_1_and_2(
+        upstream,
+        wiring.token.clone(),
+        wiring.limits,
+        std::sync::Arc::clone(&policy),
+        std::sync::Arc::clone(&advisories),
+        layer1,
+        layer2,
+        None,
+        &logs,
+        config.blob_store.as_deref(),
+        config.released_blob_store.as_deref(),
+    )?;
+    spawn_web(
+        web,
+        sluis_core::web::Sources {
+            book: std::sync::Arc::clone(&book),
+            policy: std::sync::Arc::clone(&policy),
+            advisories: std::sync::Arc::clone(&advisories),
+            decisions: std::sync::Arc::clone(&logs.decisions),
+            served: Some(std::sync::Arc::clone(&wiring.served_log)),
+        },
+    );
+    spawn_osv_refresh(
+        advisories,
+        std::sync::Arc::clone(&book),
+        policy,
+        config.clone(),
+    );
+    spawn_reverify(book, config);
+    let downstream = Downstream::in_front_of(
+        layer2_addr.clone(),
+        wiring.layer3_addr.clone(),
+        wiring.gate_limits.in_front(),
+    );
+    Ok((downstream, layer2_addr))
+}
+
+/// Bind the three layers and serve until stopped.
+#[mvl::partial]
+#[mvl::effect(Console)]
+fn start(options: &Options) -> Result<(), String> {
+    warn_plaintext("sluis dev", &options.origins);
+    let limits = Limits::standard();
+    let store_root =
+        dirs::store_dir().ok_or_else(|| "$HOME is not set; no place for the cache".to_string())?;
+    let store = Store::open(store_root.clone())
+        .map_err(|e| format!("cannot open the cache at {}: {e}", store_root.display()))?;
+    let (upstream, config) = build_upstream(options, limits)?;
+    let served_log = open_log("served", SyncPolicy::BATCHED, &config)?;
     let token = open_token()?;
     let guard = Guard::new(token.clone());
     let follower = open_follower(None, options.snapshot_max_age, false)?;
@@ -163,13 +284,18 @@ fn start(options: &Options) -> Result<(), String> {
     // The port layer 3 really got: `--port 0` asks the system for a free one,
     // and everything below (config.json, the log) must name the real port.
     let port = local(&layer3)?.port;
-    let layer3_addr = LayerAddr {
-        host: "127.0.0.1".to_string(),
+    let wiring = Wiring {
+        limits,
+        token: token.clone(),
+        served: ServedLog::new(std::sync::Arc::clone(&served_log), local_user()),
+        served_log,
         port,
+        layer3_addr: LayerAddr {
+            host: "127.0.0.1".to_string(),
+            port,
+        },
+        gate_limits: limits.in_front(),
     };
-    // Each layer waits longer than the one behind it, so a stalled registry's
-    // refusal from layer 1 reaches the client instead of a layer-2 timeout.
-    let gate_limits = limits.in_front();
 
     println!("sluis dev {}", sluis_core::VERSION);
     for registry in Registry::ALL {
@@ -183,95 +309,25 @@ fn start(options: &Options) -> Result<(), String> {
     }
 
     // The gate to poll for snapshots, once the downstream exists to purge.
-    let mut snapshots: Option<LayerAddr> = None;
-    let mut downstream = if options.offline {
-        // Offline, layers 2 and 1 aren't started at all: layer 3 never
-        // contacts them, so nothing listens that could reach a registry.
-        for line in describe_places(options.config.as_deref()) {
-            println!("{line}");
-        }
-        println!(
-            "  proxy:    http://127.0.0.1:{port} (layer 3, offline: layers 2 and 1 not started)"
-        );
-        let unused = LayerAddr {
-            host: "127.0.0.1".to_string(),
-            port: 0,
-        };
-        Downstream::in_front_of(unused, layer3_addr, gate_limits.in_front())
+    let (downstream, snapshots) = if options.offline {
+        (offline_downstream(options, &wiring), None)
     } else {
-        let layer1 = listen("127.0.0.1", 0)?;
-        let layer1_addr = local(&layer1)?;
-        let layer2 = listen("127.0.0.1", 0)?;
-        let layer2_addr = local(&layer2)?;
-        let policy = load_policy(options.policy.as_deref())?;
-        let advisories = open_advisories()?;
-        println!("{}", describe_policy(&policy));
-        println!("{}", describe_advisories(&advisories));
-        for line in describe_places(options.config.as_deref()) {
-            println!("{line}");
-        }
-        let web = listen(&options.web.0, options.web.1)?;
-        println!(
-            "  web:      http://127.0.0.1:{}/<token>/ (statistics page, read-only, needs the token)",
-            local(&web)?.port
-        );
-        println!(
-            "  upstream: 127.0.0.1:{} (layer 1, internal)",
-            layer1_addr.port
-        );
-        println!(
-            "  gate:     127.0.0.1:{} (layer 2, internal)",
-            layer2_addr.port
-        );
-        println!(
-            "  proxy:    http://127.0.0.1:{port} (layer 3: package managers, set up by sluis setup)"
-        );
-        let logs = ServerLogs::open(&config)?;
-        let book = spawn_layers_1_and_2(
-            upstream,
-            token.clone(),
-            limits,
-            std::sync::Arc::clone(&policy),
-            std::sync::Arc::clone(&advisories),
-            layer1,
-            layer2,
-            None,
-            &logs,
-            config.blob_store.as_deref(),
-            config.released_blob_store.as_deref(),
-        )?;
-        spawn_web(
-            web,
-            sluis_core::web::Sources {
-                book: std::sync::Arc::clone(&book),
-                policy: std::sync::Arc::clone(&policy),
-                advisories: std::sync::Arc::clone(&advisories),
-                decisions: std::sync::Arc::clone(&logs.decisions),
-                served: Some(std::sync::Arc::clone(&served_log)),
-            },
-        );
-        spawn_osv_refresh(
-            advisories,
-            std::sync::Arc::clone(&book),
-            policy,
-            config.clone(),
-        );
-        spawn_reverify(book, config);
-        snapshots = Some(layer2_addr.clone());
-        Downstream::in_front_of(layer2_addr, layer3_addr, gate_limits.in_front())
-    }
-    .with_store(store)
-    .with_guard(guard)
-    .with_served_log(served)
-    .with_follower(std::sync::Arc::clone(&follower));
+        let (d, gate) = online_downstream(options, upstream, config, &wiring)?;
+        (d, Some(gate))
+    };
+    let mut downstream = downstream
+        .with_store(store)
+        .with_guard(guard)
+        .with_served_log(wiring.served)
+        .with_follower(std::sync::Arc::clone(&follower));
     if let Some(gate) = snapshots {
         spawn_snapshot_follower(
             follower,
             gate,
             None,
-            token.clone(),
+            token,
             options.snapshot_interval,
-            Some(std::sync::Arc::clone(&served_log)),
+            Some(wiring.served_log),
             downstream.purger(),
         );
     }

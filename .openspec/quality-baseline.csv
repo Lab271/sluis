@@ -1,9 +1,4 @@
 file,function,ccn
-src/cli/dev.rs,start,32
-crates/sluis-core/src/inflate.rs,dynamic_codes,30
-crates/sluis-core/src/audit/ranges.rs,lower,29
-crates/sluis-core/src/zip.rs,open,29
-crates/sluis-core/src/serverconfig.rs,parse,27
 src/cli/audit.rs,take_value,27
 crates/sluis-core/src/time.rs,parse_rfc3339,26
 src/cli/proxy.rs,start,25
@@ -34,6 +29,8 @@ crates/sluis-core/src/registry/pypi.rs,same_origin_path,18
 crates/sluis-core/src/json.rs,parse_string,17
 crates/sluis-core/src/record.rs,from_document,17
 crates/sluis-core/src/registry/cargo.rs,cargo_lock,17
+crates/sluis-core/src/zip.rs,open,17
+src/cli/dev.rs,start,17
 src/cli/server.rs,parse_options,17
 crates/sluis-core/src/audit/metadata.rs,evaluate,16
 crates/sluis-core/src/json.rs,parse_number,16

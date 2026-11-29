@@ -23,7 +23,7 @@
 //! A relative path is relative to the directory `server.toml` is in.
 
 use crate::http::tls::ServerFiles;
-use crate::toml::{self, Value};
+use crate::toml::{self, Field, Value};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -109,100 +109,91 @@ impl ServerConfig {
                 ));
             }
             for field in &table.fields {
-                if let Some(slot) = TLS_KEYS
-                    .iter()
-                    .position(|k| *k == field.key)
-                    .and_then(|i| tls.get_mut(i))
-                {
-                    let Value::Str(file) = &field.value else {
-                        return Err(format!("line {}: {} takes a path", field.line, field.key));
-                    };
-                    *slot = Some(PathBuf::from(file));
-                    continue;
-                }
-                if matches!(field.key.as_str(), "blob-store" | "released-blob-store") {
-                    let Value::Str(location) = &field.value else {
-                        return Err(format!(
-                            "line {}: {} takes an s3:// location",
-                            field.line, field.key
-                        ));
-                    };
-                    if !location.starts_with("s3://") {
-                        return Err(format!(
-                            "line {}: {} takes an s3:// location",
-                            field.line, field.key
-                        ));
-                    }
-                    if field.key == "blob-store" {
-                        config.blob_store = Some(location.clone());
-                    } else {
-                        config.released_blob_store = Some(location.clone());
-                    }
-                    continue;
-                }
-                if field.key == "log-store" {
-                    let Value::Str(location) = &field.value else {
-                        return Err(format!(
-                            "line {}: {} takes a location",
-                            field.line, field.key
-                        ));
-                    };
-                    config.log_store = Some(location.clone());
-                    continue;
-                }
-                let Value::Int(number) = &field.value else {
-                    return Err(format!("line {}: {} takes a number", field.line, field.key));
-                };
-                let unsigned = u64::try_from(*number)
-                    .map_err(|_| format!("line {}: {} can't be negative", field.line, field.key))?;
-                match field.key.as_str() {
-                    "verify-interval-secs" => config.verify_interval_secs = unsigned,
-                    "osv-refresh-secs" => config.osv_refresh_secs = unsigned,
-                    "verify-rate-bytes-per-sec" if unsigned > 0 => {
-                        config.verify_rate_bytes_per_sec = unsigned;
-                    }
-                    "verify-rate-bytes-per-sec" => {
-                        return Err(format!(
-                            "line {}: {} must be above 0",
-                            field.line, field.key
-                        ));
-                    }
-                    "metadata-ttl-secs" => config.metadata_ttl_secs = unsigned,
-                    "log-retention-days" => {
-                        config.log_retention_days = u32::try_from(unsigned).map_err(|_| {
-                            format!("line {}: {} is too large", field.line, field.key)
-                        })?;
-                    }
-                    other => return Err(format!("line {}: unknown key {other}", field.line)),
-                }
+                config.apply(field, &mut tls)?;
             }
         }
-        config.tls = match tls {
-            [Some(cert), Some(key), Some(client_ca), Some(client_crl)] => Some(ServerFiles {
-                cert,
-                key,
-                client_ca,
-                client_crl,
-            }),
-            [None, None, None, None] => None,
-            given => {
-                let missing: Vec<&str> = TLS_KEYS
-                    .iter()
-                    .zip(given.iter())
-                    .filter(|(_, file)| file.is_none())
-                    .map(|(key, _)| *key)
-                    .collect();
-                return Err(format!(
-                    "{} go together; missing {}",
-                    TLS_KEYS.join(", "),
-                    missing.join(", ")
-                ));
-            }
-        };
+        config.tls = tls_files(tls)?;
         if let (Some(_), None) = (&config.released_blob_store, &config.blob_store) {
             return Err("released-blob-store needs blob-store (the quarantine)".to_string());
         }
         Ok(config)
+    }
+
+    /// Set what one `key = value` line names; a TLS file goes into `tls`.
+    #[mvl::total]
+    fn apply(&mut self, field: &Field, tls: &mut [Option<PathBuf>; 4]) -> Result<(), String> {
+        if let Some(slot) = TLS_KEYS
+            .iter()
+            .position(|k| *k == field.key)
+            .and_then(|i| tls.get_mut(i))
+        {
+            let Value::Str(file) = &field.value else {
+                return Err(format!("line {}: {} takes a path", field.line, field.key));
+            };
+            *slot = Some(PathBuf::from(file));
+            return Ok(());
+        }
+        if matches!(field.key.as_str(), "blob-store" | "released-blob-store") {
+            let Value::Str(location) = &field.value else {
+                return Err(format!(
+                    "line {}: {} takes an s3:// location",
+                    field.line, field.key
+                ));
+            };
+            if !location.starts_with("s3://") {
+                return Err(format!(
+                    "line {}: {} takes an s3:// location",
+                    field.line, field.key
+                ));
+            }
+            if field.key == "blob-store" {
+                self.blob_store = Some(location.clone());
+            } else {
+                self.released_blob_store = Some(location.clone());
+            }
+            return Ok(());
+        }
+        if field.key == "log-store" {
+            let Value::Str(location) = &field.value else {
+                return Err(format!(
+                    "line {}: {} takes a location",
+                    field.line, field.key
+                ));
+            };
+            self.log_store = Some(location.clone());
+            return Ok(());
+        }
+        self.apply_number(field)
+    }
+
+    /// Set a numeric key.
+    #[mvl::total]
+    fn apply_number(&mut self, field: &Field) -> Result<(), String> {
+        let Value::Int(number) = &field.value else {
+            return Err(format!("line {}: {} takes a number", field.line, field.key));
+        };
+        let unsigned = u64::try_from(*number)
+            .map_err(|_| format!("line {}: {} can't be negative", field.line, field.key))?;
+        match field.key.as_str() {
+            "verify-interval-secs" => self.verify_interval_secs = unsigned,
+            "osv-refresh-secs" => self.osv_refresh_secs = unsigned,
+            "verify-rate-bytes-per-sec" if unsigned > 0 => {
+                self.verify_rate_bytes_per_sec = unsigned;
+            }
+            "verify-rate-bytes-per-sec" => {
+                return Err(format!(
+                    "line {}: {} must be above 0",
+                    field.line, field.key
+                ));
+            }
+            "metadata-ttl-secs" => self.metadata_ttl_secs = unsigned,
+            "log-retention-days" => {
+                self.log_retention_days = u32::try_from(unsigned)
+                    .map_err(|_| format!("line {}: {} is too large", field.line, field.key))?;
+            }
+            other => return Err(format!("line {}: unknown key {other}", field.line)),
+        }
+        Ok(())
     }
 
     /// The same configuration, with relative TLS paths taken from `dir`.
@@ -226,6 +217,33 @@ impl ServerConfig {
             tls,
             log_store,
             ..self
+        }
+    }
+}
+
+/// The four TLS files: all given, or none.
+#[mvl::total]
+fn tls_files(tls: [Option<PathBuf>; 4]) -> Result<Option<ServerFiles>, String> {
+    match tls {
+        [Some(cert), Some(key), Some(client_ca), Some(client_crl)] => Ok(Some(ServerFiles {
+            cert,
+            key,
+            client_ca,
+            client_crl,
+        })),
+        [None, None, None, None] => Ok(None),
+        given => {
+            let missing: Vec<&str> = TLS_KEYS
+                .iter()
+                .zip(given.iter())
+                .filter(|(_, file)| file.is_none())
+                .map(|(key, _)| *key)
+                .collect();
+            Err(format!(
+                "{} go together; missing {}",
+                TLS_KEYS.join(", "),
+                missing.join(", ")
+            ))
         }
     }
 }

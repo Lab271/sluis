@@ -129,40 +129,53 @@ fn bound(cmp: Cmp, version: Option<Version>) -> Option<Bound> {
     version.map(|version| Bound { cmp, version })
 }
 
+/// Bare comparators mean different things per registry.
+#[mvl::total]
+fn resolve_op(op: Op, registry: Registry, term: &str) -> Op {
+    match (op, registry) {
+        // `1.2.*` is `~1.2` in cargo, not a caret.
+        (Op::Bare, Registry::Cargo) if term.contains('*') => Op::Tilde,
+        (Op::Bare, Registry::Cargo) => Op::Caret,
+        (Op::Bare, Registry::Npm) => Op::Eq,
+        (other, _) => other,
+    }
+}
+
+/// `[lowest, past)`: what a partial version like `1.2` spans.
+#[mvl::total]
+fn span(p: &Partial) -> Option<Vec<Bound>> {
+    Some(vec![bound(Cmp::Ge, lowest(p))?, bound(Cmp::Lt, past(p))?])
+}
+
+/// A comparison against a full version, or against what a partial one spans.
+#[mvl::total]
+fn against(p: &Partial, full_cmp: Cmp, partial_bound: Option<Bound>) -> Option<Vec<Bound>> {
+    match &p.full {
+        Some(full) => Some(vec![bound(full_cmp, Some(full.clone()))?]),
+        None => Some(vec![partial_bound?]),
+    }
+}
+
 /// The bounds `op term` stands for; empty for a wildcard.
 #[mvl::total]
 fn lower(registry: Registry, op: Op, term: &str) -> Option<Vec<Bound>> {
     let Some(p) = partial(term)? else {
         return Some(Vec::new());
     };
-    let op = match (op, registry) {
-        // `1.2.*` is `~1.2` in cargo, not a caret.
-        (Op::Bare, Registry::Cargo) if term.contains('*') => Op::Tilde,
-        (Op::Bare, Registry::Cargo) => Op::Caret,
-        (Op::Bare, Registry::Npm) => Op::Eq,
-        (other, _) => other,
-    };
-    match op {
+    match resolve_op(op, registry, term) {
         Op::Eq | Op::Bare => match &p.full {
-            Some(full) => Some(vec![bound(Cmp::Eq, Some(full.clone()))?]),
-            None => Some(vec![bound(Cmp::Ge, lowest(&p))?, bound(Cmp::Lt, past(&p))?]),
+            Some(_) => against(&p, Cmp::Eq, None),
+            None => span(&p),
         },
         Op::Ge => Some(vec![bound(Cmp::Ge, lowest(&p))?]),
-        Op::Gt => match &p.full {
-            Some(full) => Some(vec![bound(Cmp::Gt, Some(full.clone()))?]),
-            None => Some(vec![bound(Cmp::Ge, past(&p))?]),
-        },
+        Op::Gt => against(&p, Cmp::Gt, bound(Cmp::Ge, past(&p))),
         Op::Lt => Some(vec![bound(Cmp::Lt, lowest(&p))?]),
-        Op::Le => match &p.full {
-            Some(full) => Some(vec![bound(Cmp::Le, Some(full.clone()))?]),
-            None => Some(vec![bound(Cmp::Lt, past(&p))?]),
-        },
-        Op::Tilde => Some(vec![bound(Cmp::Ge, lowest(&p))?, bound(Cmp::Lt, past(&p))?]),
+        Op::Le => against(&p, Cmp::Le, bound(Cmp::Lt, past(&p))),
+        Op::Tilde => span(&p),
         Op::Caret => Some(vec![
             bound(Cmp::Ge, lowest(&p))?,
             bound(Cmp::Lt, caret_upper(&p))?,
         ]),
-        // `Bare` was resolved above.
     }
 }
 

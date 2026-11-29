@@ -237,27 +237,24 @@ fn fixed_codes() -> Result<(Huffman, Huffman), InflateError> {
     Ok((Huffman::new(&lengths)?, Huffman::new(&[5u8; 30])?))
 }
 
+/// The code-length alphabet's symbols, read for a dynamic block.
 #[mvl::total]
-fn dynamic_codes(bits: &mut Bits) -> Result<(Huffman, Huffman), InflateError> {
-    let nlen = usize::try_from(bits.take(5)?)
-        .map_err(|_| InflateError::BadBlock)?
-        .saturating_add(257);
-    let ndist = usize::try_from(bits.take(5)?)
-        .map_err(|_| InflateError::BadBlock)?
-        .saturating_add(1);
-    let ncode = usize::try_from(bits.take(4)?)
-        .map_err(|_| InflateError::BadBlock)?
-        .saturating_add(4);
-    if [nlen > 286, ndist > 30].contains(&true) {
-        return Err(InflateError::BadBlock);
-    }
+fn code_length_code(bits: &mut Bits, ncode: usize) -> Result<Huffman, InflateError> {
     let mut clen = [0u8; 19];
     for slot in CLEN_ORDER.iter().take(ncode) {
         let cell = clen.get_mut(*slot).ok_or(InflateError::BadBlock)?;
         *cell = u8::try_from(bits.take(3)?).map_err(|_| InflateError::BadBlock)?;
     }
-    let clen_code = Huffman::new(&clen)?;
-    let total = nlen.saturating_add(ndist);
+    Huffman::new(&clen)
+}
+
+/// The `total` literal/length and distance code lengths of a dynamic block.
+#[mvl::total]
+fn code_lengths(
+    bits: &mut Bits,
+    clen_code: &Huffman,
+    total: usize,
+) -> Result<Vec<u8>, InflateError> {
     let mut lengths: Vec<u8> = Vec::new();
     for _ in 0..total {
         if lengths.len() >= total {
@@ -290,6 +287,25 @@ fn dynamic_codes(bits: &mut Bits) -> Result<(Huffman, Huffman), InflateError> {
     if lengths.len() != total {
         return Err(InflateError::BadBlock);
     }
+    Ok(lengths)
+}
+
+#[mvl::total]
+fn dynamic_codes(bits: &mut Bits) -> Result<(Huffman, Huffman), InflateError> {
+    let nlen = usize::try_from(bits.take(5)?)
+        .map_err(|_| InflateError::BadBlock)?
+        .saturating_add(257);
+    let ndist = usize::try_from(bits.take(5)?)
+        .map_err(|_| InflateError::BadBlock)?
+        .saturating_add(1);
+    let ncode = usize::try_from(bits.take(4)?)
+        .map_err(|_| InflateError::BadBlock)?
+        .saturating_add(4);
+    if [nlen > 286, ndist > 30].contains(&true) {
+        return Err(InflateError::BadBlock);
+    }
+    let clen_code = code_length_code(bits, ncode)?;
+    let lengths = code_lengths(bits, &clen_code, nlen.saturating_add(ndist))?;
     let (lit, dist) = lengths.split_at(nlen);
     // Symbol 256 (end of block) must have a code.
     if lit.get(256).copied().unwrap_or(0) == 0 {
