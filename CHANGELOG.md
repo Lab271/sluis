@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.39.1] - 2026-11-30
+
+### Fixed
+
+- Okta sign-in works: the token exchange no longer sends two `Content-Type` headers, which Okta answered with a 400.
+- The sign-in refusal log names the provider's error code when the token exchange fails.
+
 ## [0.39.0] - 2026-11-30
 
 ### Added

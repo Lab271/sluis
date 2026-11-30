@@ -211,9 +211,15 @@ fn request_head(
         crate::VERSION
     );
     if method == "POST" {
-        request.push_str(&format!(
-            "Content-Type: application/json\r\nContent-Length: {body_len}\r\n"
-        ));
+        // JSON unless the caller names its own type (a form post): two
+        // Content-Type headers are a 400 at most servers.
+        if !headers
+            .iter()
+            .any(|(k, _)| k.eq_ignore_ascii_case("content-type"))
+        {
+            request.push_str("Content-Type: application/json\r\n");
+        }
+        request.push_str(&format!("Content-Length: {body_len}\r\n"));
     }
     for (k, v) in headers {
         request.push_str(&format!("{k}: {v}\r\n"));
@@ -441,5 +447,26 @@ impl Default for Pool {
     #[mvl::total]
     fn default() -> Pool {
         Pool::empty()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[mvl::total]
+    fn a_post_names_one_content_type() {
+        let json = request_head("POST", "h", "/p", &[], 2, false);
+        assert_eq!(json.matches("Content-Type").count(), 1);
+        assert!(json.contains("Content-Type: application/json"));
+        let form = [(
+            "Content-Type".to_string(),
+            "application/x-www-form-urlencoded".to_string(),
+        )];
+        let head = request_head("POST", "h", "/p", &form, 2, false);
+        assert_eq!(head.matches("Content-Type").count(), 1);
+        assert!(head.contains("x-www-form-urlencoded"));
+        assert!(head.contains("Content-Length: 2"));
     }
 }

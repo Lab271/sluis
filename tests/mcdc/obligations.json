@@ -3870,9 +3870,19 @@
     "wildcard_risk": false
   },
   {
+    "id": "http_client_request_head_fbc6160f",
+    "file": "crates/sluis-core/src/http/client.rs",
+    "line": 216,
+    "decision": "!headers\n            .iter()\n            .any(|(k, _)| k.eq_ignore_ascii_case(\"content-type\"))",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
     "id": "http_client_connect_69f4f7c2",
     "file": "crates/sluis-core/src/http/client.rs",
-    "line": 234,
+    "line": 240,
     "decision": "match TcpStream::connect_timeout(&addr, limits.connect_timeout) {\n            Ok(sock) => {\n                // A request is written in pieces (head, then body): without\n                // this, the second piece waits for the first to be\n                // acknowledged, which costs up to 40 ms a request.\n                sock.set_nodelay(true).map_err(io_error)?;\n                sock.set_read_timeout(Some(limits.io_timeout))\n                    .map_err(io_error)?;\n                sock.set_write_timeout(Some(limits.io_timeout))\n                    .map_err(io_error)?;\n                return Ok(sock);\n            }\n            Err(e) => last = format!(\"{addr}: {e}\"),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -3882,7 +3892,7 @@
   {
     "id": "http_client_io_error_5f44bd34",
     "file": "crates/sluis-core/src/http/client.rs",
-    "line": 255,
+    "line": 261,
     "decision": "match e.kind() {\n        io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock => FetchError::Timeout,\n        _ => FetchError::Io(e.to_string()),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -3892,7 +3902,7 @@
   {
     "id": "http_client_read_b533ef26",
     "file": "crates/sluis-core/src/http/client.rs",
-    "line": 270,
+    "line": 276,
     "decision": "match self {\n            Conn::Plain(s) => s.read(buf),\n            Conn::Tls(s) => s.read(buf),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -3902,7 +3912,7 @@
   {
     "id": "http_client_write_202de320",
     "file": "crates/sluis-core/src/http/client.rs",
-    "line": 280,
+    "line": 286,
     "decision": "match self {\n            Conn::Plain(s) => s.write(buf),\n            Conn::Tls(s) => s.write(buf),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -3912,7 +3922,7 @@
   {
     "id": "http_client_flush_ad1e069a",
     "file": "crates/sluis-core/src/http/client.rs",
-    "line": 288,
+    "line": 294,
     "decision": "match self {\n            Conn::Plain(s) => s.flush(),\n            Conn::Tls(s) => s.flush(),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -3922,7 +3932,7 @@
   {
     "id": "http_client_get_acbcf22d",
     "file": "crates/sluis-core/src/http/client.rs",
-    "line": 351,
+    "line": 357,
     "decision": "let Some(conn) = self.take(&key)",
     "conditions": 1,
     "vectors_required": 2,
@@ -3932,7 +3942,7 @@
   {
     "id": "http_client_get_3a37ce00",
     "file": "crates/sluis-core/src/http/client.rs",
-    "line": 352,
+    "line": 358,
     "decision": "match self.exchange(conn, &key, host, path, headers, limits) {\n                Ok(response) => return Ok(response),\n                // An idle connection can be closed under us; that says\n                // nothing about the origin. Once more on a fresh one.\n                Err(FetchError::Io(_)) => {}\n                Err(other) => return Err(other),\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -3942,7 +3952,7 @@
   {
     "id": "http_client_take_67c35bfb",
     "file": "crates/sluis-core/src/http/client.rs",
-    "line": 368,
+    "line": 374,
     "decision": "let Some(candidate) = conns.pop()",
     "conditions": 1,
     "vectors_required": 2,
@@ -3952,7 +3962,7 @@
   {
     "id": "http_client_take_345bc0de",
     "file": "crates/sluis-core/src/http/client.rs",
-    "line": 369,
+    "line": 375,
     "decision": "candidate.since.elapsed() < IDLE_TTL",
     "conditions": 1,
     "vectors_required": 2,
@@ -3962,7 +3972,7 @@
   {
     "id": "http_client_connect_e73a58eb",
     "file": "crates/sluis-core/src/http/client.rs",
-    "line": 385,
+    "line": 391,
     "decision": "match tls {\n            Some(tls) => Conn::Tls(Box::new(tls.connect(host, sock).map_err(FetchError::Tls)?)),\n            None => Conn::Plain(sock),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -3972,7 +3982,7 @@
   {
     "id": "http_client_exchange_45377a71",
     "file": "crates/sluis-core/src/http/client.rs",
-    "line": 418,
+    "line": 424,
     "decision": "let (true, true) = (reusable, reader.buffer().is_empty())",
     "conditions": 1,
     "vectors_required": 2,
@@ -3982,7 +3992,7 @@
   {
     "id": "http_client_put_bcfd5119",
     "file": "crates/sluis-core/src/http/client.rs",
-    "line": 431,
+    "line": 437,
     "decision": "conns.len() < MAX_IDLE_PER_ORIGIN",
     "conditions": 1,
     "vectors_required": 2,
@@ -11302,7 +11312,7 @@
   {
     "id": "sso_form_encode_e1b8c051",
     "file": "crates/sluis-core/src/sso.rs",
-    "line": 247,
+    "line": 258,
     "decision": "matches!(b, b'0'..=b'9' | b'a'..=b'z' | b'A'..=b'Z' | b'-' | b'.' | b'_' | b'~')",
     "conditions": 1,
     "vectors_required": 2,
@@ -11312,7 +11322,7 @@
   {
     "id": "sso_provider_60e16550",
     "file": "crates/sluis-core/src/sso.rs",
-    "line": 366,
+    "line": 377,
     "decision": "let Some(found) = locked(&self.provider).clone()",
     "conditions": 1,
     "vectors_required": 2,
@@ -11322,7 +11332,7 @@
   {
     "id": "sso_provider_a6dda2a0",
     "file": "crates/sluis-core/src/sso.rs",
-    "line": 385,
+    "line": 396,
     "decision": "named.trim_end_matches('/') != issuer",
     "conditions": 1,
     "vectors_required": 2,
@@ -11332,7 +11342,7 @@
   {
     "id": "sso_begin_037832bc",
     "file": "crates/sluis-core/src/sso.rs",
-    "line": 407,
+    "line": 418,
     "decision": "logins.len() >= MAX_LOGINS",
     "conditions": 1,
     "vectors_required": 2,
@@ -11342,7 +11352,7 @@
   {
     "id": "sso_begin_13230088",
     "file": "crates/sluis-core/src/sso.rs",
-    "line": 419,
+    "line": 430,
     "decision": "provider.authorize.contains('?')",
     "conditions": 1,
     "vectors_required": 2,
@@ -11352,7 +11362,7 @@
   {
     "id": "sso_finish_25a07b27",
     "file": "crates/sluis-core/src/sso.rs",
-    "line": 438,
+    "line": 449,
     "decision": "login.expires <= now",
     "conditions": 1,
     "vectors_required": 2,
@@ -11362,7 +11372,7 @@
   {
     "id": "sso_finish_603098bb",
     "file": "crates/sluis-core/src/sso.rs",
-    "line": 467,
+    "line": 478,
     "decision": "match claims.get(\"groups\") {\n            Some(Value::Array(items)) => items.iter().filter_map(Value::as_str).collect(),\n            _ => Vec::new(),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -11372,7 +11382,7 @@
   {
     "id": "sso_finish_393d4693",
     "file": "crates/sluis-core/src/sso.rs",
-    "line": 471,
+    "line": 482,
     "decision": "!groups.contains(&self.config.admin_group.as_str())",
     "conditions": 1,
     "vectors_required": 2,
@@ -11382,7 +11392,7 @@
   {
     "id": "sso_finish_b1ec8916",
     "file": "crates/sluis-core/src/sso.rs",
-    "line": 477,
+    "line": 488,
     "decision": "sessions.len() >= MAX_SESSIONS",
     "conditions": 1,
     "vectors_required": 2,
@@ -11392,7 +11402,7 @@
   {
     "id": "sso_verify_98304d7f",
     "file": "crates/sluis-core/src/sso.rs",
-    "line": 518,
+    "line": 529,
     "decision": "header.get(\"alg\").and_then(Value::as_str) != Some(\"RS256\")",
     "conditions": 1,
     "vectors_required": 2,
@@ -11402,7 +11412,7 @@
   {
     "id": "sso_key_93497a1c",
     "file": "crates/sluis-core/src/sso.rs",
-    "line": 545,
+    "line": 556,
     "decision": "match kid {\n            Some(kid) => set.keys.iter().find(|k| k.kid == kid).cloned(),\n            None => (set.keys.len() == 1)\n                .then(|| set.keys.first().cloned())\n                .flatten(),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -11412,7 +11422,7 @@
   {
     "id": "sso_key_d27791fe",
     "file": "crates/sluis-core/src/sso.rs",
-    "line": 553,
+    "line": 564,
     "decision": "let Some(key) = find(&set)",
     "conditions": 1,
     "vectors_required": 2,
@@ -11422,7 +11432,7 @@
   {
     "id": "sso_key_9412f4ba",
     "file": "crates/sluis-core/src/sso.rs",
-    "line": 556,
+    "line": 567,
     "decision": "set\n                .fetched\n                .is_some_and(|at| now < at.saturating_add(KEYS_REFETCH_SECS))",
     "conditions": 1,
     "vectors_required": 2,
@@ -11432,7 +11442,7 @@
   {
     "id": "sso_key_3dfbda1d",
     "file": "crates/sluis-core/src/sso.rs",
-    "line": 565,
+    "line": 576,
     "decision": "match doc.get(\"keys\") {\n            Some(Value::Array(items)) => items.iter().filter_map(read_key).collect(),\n            _ => Vec::new(),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -11442,7 +11452,7 @@
   {
     "id": "sso_check_claims_1b5e7d79",
     "file": "crates/sluis-core/src/sso.rs",
-    "line": 585,
+    "line": 596,
     "decision": "text(\"iss\").map(|v| v.trim_end_matches('/')) != Some(issuer)",
     "conditions": 1,
     "vectors_required": 2,
@@ -11452,7 +11462,7 @@
   {
     "id": "sso_check_claims_2f6f11bc",
     "file": "crates/sluis-core/src/sso.rs",
-    "line": 590,
+    "line": 601,
     "decision": "text(\"nonce\") != Some(nonce)",
     "conditions": 1,
     "vectors_required": 2,
@@ -11462,7 +11472,7 @@
   {
     "id": "sso_check_claims_bafc887c",
     "file": "crates/sluis-core/src/sso.rs",
-    "line": 593,
+    "line": 604,
     "decision": "text(\"sub\").is_none_or(str::is_empty)",
     "conditions": 1,
     "vectors_required": 2,
@@ -11472,7 +11482,7 @@
   {
     "id": "sso_check_audience_56bcde91",
     "file": "crates/sluis-core/src/sso.rs",
-    "line": 605,
+    "line": 616,
     "decision": "match claims.get(\"aud\") {\n        Some(Value::String(one)) => one.as_str() == client,\n        Some(Value::Array(many)) => many.iter().any(|v| v.as_str() == Some(client)),\n        _ => false,\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -11482,7 +11492,7 @@
   {
     "id": "sso_check_audience_2a859ee8",
     "file": "crates/sluis-core/src/sso.rs",
-    "line": 610,
+    "line": 621,
     "decision": "!audience",
     "conditions": 1,
     "vectors_required": 2,
@@ -11492,7 +11502,7 @@
   {
     "id": "sso_check_audience_5d78209c",
     "file": "crates/sluis-core/src/sso.rs",
-    "line": 613,
+    "line": 624,
     "decision": "let Some(Value::Array(many)) = claims.get(\"aud\")",
     "conditions": 1,
     "vectors_required": 2,
@@ -11502,7 +11512,7 @@
   {
     "id": "sso_check_audience_88f16077",
     "file": "crates/sluis-core/src/sso.rs",
-    "line": 614,
+    "line": 625,
     "decision": "many.len() > 1",
     "conditions": 1,
     "vectors_required": 2,
@@ -11512,7 +11522,7 @@
   {
     "id": "sso_check_audience_cf3e6ef4",
     "file": "crates/sluis-core/src/sso.rs",
-    "line": 615,
+    "line": 626,
     "decision": "azp.is_none()",
     "conditions": 1,
     "vectors_required": 2,
@@ -11522,7 +11532,7 @@
   {
     "id": "sso_check_audience_d4672941",
     "file": "crates/sluis-core/src/sso.rs",
-    "line": 620,
+    "line": 631,
     "decision": "azp.is_some_and(|azp| azp != client)",
     "conditions": 1,
     "vectors_required": 2,
@@ -11532,7 +11542,7 @@
   {
     "id": "sso_check_times_d2e05d98",
     "file": "crates/sluis-core/src/sso.rs",
-    "line": 632,
+    "line": 643,
     "decision": "match claims.get(\"exp\") {\n        Some(Value::Number(n)) => *n as i64,\n        _ => return Err(bad(\"no exp\")),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -11542,7 +11552,7 @@
   {
     "id": "sso_check_times_9f1209f7",
     "file": "crates/sluis-core/src/sso.rs",
-    "line": 636,
+    "line": 647,
     "decision": "expires <= now",
     "conditions": 1,
     "vectors_required": 2,
@@ -11552,7 +11562,7 @@
   {
     "id": "sso_check_times_8821386f",
     "file": "crates/sluis-core/src/sso.rs",
-    "line": 639,
+    "line": 650,
     "decision": "let Some(Value::Number(n)) = claims.get(\"nbf\")",
     "conditions": 1,
     "vectors_required": 2,
@@ -11562,7 +11572,7 @@
   {
     "id": "sso_check_times_1acea6a5",
     "file": "crates/sluis-core/src/sso.rs",
-    "line": 640,
+    "line": 651,
     "decision": "*n as i64 > now.saturating_add(60)",
     "conditions": 1,
     "vectors_required": 2,
@@ -11572,7 +11582,7 @@
   {
     "id": "sso_read_key_47e6d9db",
     "file": "crates/sluis-core/src/sso.rs",
-    "line": 651,
+    "line": 662,
     "decision": "text(\"kty\") != Some(\"RSA\")",
     "conditions": 1,
     "vectors_required": 2,
@@ -11582,7 +11592,7 @@
   {
     "id": "sso_read_key_6bb51319",
     "file": "crates/sluis-core/src/sso.rs",
-    "line": 654,
+    "line": 665,
     "decision": "let Some(usage) = text(\"use\")",
     "conditions": 1,
     "vectors_required": 2,
@@ -11592,7 +11602,7 @@
   {
     "id": "sso_read_key_787c2ba8",
     "file": "crates/sluis-core/src/sso.rs",
-    "line": 655,
+    "line": 666,
     "decision": "usage != \"sig\"",
     "conditions": 1,
     "vectors_required": 2,
@@ -11602,7 +11612,7 @@
   {
     "id": "sso_read_key_bcff625a",
     "file": "crates/sluis-core/src/sso.rs",
-    "line": 660,
+    "line": 671,
     "decision": "kid.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -11612,7 +11622,7 @@
   {
     "id": "sso_get_cc1912ac",
     "file": "crates/sluis-core/src/sso.rs",
-    "line": 737,
+    "line": 748,
     "decision": "url.ends_with(\"/jwks\")",
     "conditions": 1,
     "vectors_required": 2,

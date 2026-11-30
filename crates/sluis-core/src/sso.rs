@@ -234,8 +234,19 @@ impl Http for Network {
         let answer = client::post_via(tls, &host, port, &path, &headers, body.as_bytes(), &limits)
             .map_err(|e| format!("{e:?}"))?;
         (answer.status == 200)
-            .then_some(answer.body)
-            .ok_or_else(|| format!("status {}", answer.status))
+            .then_some(answer.body.clone())
+            .ok_or_else(|| {
+                // The provider's error code (invalid_grant, ...) says why; it
+                // never carries the secret.
+                let why = json::parse(&answer.body)
+                    .ok()
+                    .and_then(|d| d.get("error").and_then(Value::as_str).map(str::to_string))
+                    .filter(|e| {
+                        e.len() <= 40 && e.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
+                    })
+                    .map_or(String::new(), |e| format!(" {e}"));
+                format!("status {}{why}", answer.status)
+            })
     }
 }
 
