@@ -14,10 +14,12 @@ use sluis_core::control::ControlPlane;
 use sluis_core::http::Limits;
 use sluis_core::http::tls::{TlsClient, TlsServer};
 use sluis_core::logs::SyncPolicy;
+use sluis_core::protocol::LayerAddr;
 use sluis_core::registry::Registry;
 use sluis_core::serverconfig::ServerConfig;
 use sluis_core::upstream::{Origin, Upstream};
 use std::io::Write;
+use std::net::TcpListener;
 use std::time::Duration;
 
 /// Options for `sluis server`.
@@ -608,7 +610,7 @@ fn reload(args: &[String]) -> i32 {
 }
 
 #[mvl::partial]
-#[mvl::effect(Console)]
+#[mvl::effect(Console, Fs)]
 fn start(options: &Options, config: ServerConfig) -> Result<(), String> {
     warn_plaintext("sluis server", &options.origins);
     let listen_tls = match &config.tls {
@@ -645,8 +647,7 @@ fn start(options: &Options, config: ServerConfig) -> Result<(), String> {
     let layer1_addr = local(&layer1)?;
     let control = listen(&options.control.0, options.control.1)?;
     let control_addr = local(&control)?;
-    let web = listen(&options.web.0, options.web.1)?;
-    let web_addr = local(&web)?;
+    let (web, web_addr, sso) = open_web(&options.web, &config)?;
     let plane = ControlPlane::new();
 
     println!("sluis server {}", sluis_core::VERSION);
@@ -671,6 +672,7 @@ fn start(options: &Options, config: ServerConfig) -> Result<(), String> {
         "  web:      http://{}:{} (statistics page, read-only: put Caddy in front)",
         web_addr.host, web_addr.port
     );
+    announce_sso(&sso);
     println!(
         "  upstream: {}:{} (layer 1, internal: only the gate talks to it)",
         layer1_addr.host, layer1_addr.port
@@ -702,6 +704,7 @@ fn start(options: &Options, config: ServerConfig) -> Result<(), String> {
             served: Some(std::sync::Arc::clone(&logs.downloads)),
             packages: true,
         },
+        sso,
     );
     spawn_control_plane(
         control,
@@ -721,4 +724,75 @@ fn start(options: &Options, config: ServerConfig) -> Result<(), String> {
     loop {
         std::thread::park();
     }
+}
+
+/// Okta sign-in from `server.toml` (#236): the secret is read from its file
+/// here, so a missing or empty file stops the start, never a half-open page.
+#[mvl::partial]
+#[mvl::effect(Fs)]
+/// Okta sign-in, when the config asks for it.
+type OpenSso = Option<std::sync::Arc<sluis_core::sso::Sso<sluis_core::sso::Network>>>;
+
+/// The web listener, its address and the Okta sign-in settings, if any.
+#[mvl::partial]
+#[mvl::effect(Fs)]
+fn open_web(
+    address: &(String, u16),
+    config: &ServerConfig,
+) -> Result<(TcpListener, LayerAddr, OpenSso), String> {
+    let web = listen(&address.0, address.1)?;
+    let addr = local(&web)?;
+    Ok((web, addr, open_sso(config)?))
+}
+
+/// The banner line for Okta sign-in, when it is on.
+#[mvl::partial]
+#[mvl::effect(Console)]
+fn announce_sso(sso: &OpenSso) {
+    if let Some(sso) = sso {
+        println!(
+            "  sso:      Okta sign-in, group {} (callback {})",
+            sso.config().admin_group,
+            sso.config().redirect_url
+        );
+    }
+}
+
+#[mvl::partial]
+#[mvl::effect(Fs)]
+fn open_sso(config: &ServerConfig) -> Result<OpenSso, String> {
+    let Some(settings) = &config.sso else {
+        return Ok(None);
+    };
+    let secret = std::fs::read_to_string(&settings.secret_file).map_err(|e| {
+        format!(
+            "sso-client-secret-file {}: {e}",
+            settings.secret_file.display()
+        )
+    })?;
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&settings.secret_file)
+            .map_err(|e| format!("sso-client-secret-file: {e}"))?
+            .permissions()
+            .mode();
+        if mode & 0o077 != 0 {
+            return Err(format!(
+                "sso-client-secret-file {} must not be readable by group or others (chmod 600)",
+                settings.secret_file.display()
+            ));
+        }
+    }
+    let sso_config = sluis_core::sso::Config {
+        issuer: settings.issuer.clone(),
+        client_id: settings.client_id.clone(),
+        client_secret: sluis_core::sso::Credential::new(secret.trim()),
+        redirect_url: settings.redirect_url.clone(),
+        admin_group: settings.admin_group.clone(),
+    };
+    sso_config.check()?;
+    let network = sluis_core::sso::Network::new()?;
+    Ok(Some(std::sync::Arc::new(sluis_core::sso::Sso::new(
+        sso_config, network,
+    ))))
 }

@@ -68,3 +68,27 @@ sluis.example.com {
 Until Okta exists, let only the administrator's address reach port 443 in the
 security group. Ports 7272 (data plane, mTLS) and 7273 (control plane) are
 sluis's own; see [mtls.md](mtls.md).
+
+## Okta sign-in
+
+With the `sso-*` keys in `server.toml`, `sluis server` signs people in with
+Okta (ADR-0025) and Caddy needs no login: it is a plain `reverse_proxy`.
+
+```toml
+sso-issuer = "https://example.okta.com/oauth2/default"
+sso-client-id = "0oa..."
+sso-client-secret-file = "sso-client-secret"   # beside server.toml, 0600
+sso-redirect-url = "https://sluis.example.com/sso/callback"
+sso-admin-group = "sluis-admins"               # optional, this is the default
+```
+
+The first four go together or not at all; a missing or empty secret file stops
+the start. Every screen needs a session: a browser is sent to Okta, comes back
+to `/sso/callback`, and gets an 8 h cookie if its ID token carries the admin
+group in `groups` (anything else is a 403). `POST /sso/logout` ends the session.
+Without the keys the page is served as before, so remove Caddy's basic auth in
+the same change that turns SSO on.
+
+In Okta: an OIDC web app with the authorization-code grant, PKCE required, the
+redirect URI above, assigned to the admin group; the authorization server's
+`groups` claim must include that group.

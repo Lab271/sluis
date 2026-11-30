@@ -1,0 +1,127 @@
+//! The sign-in in front of the web screens (#236): `/sso/login`,
+//! `/sso/callback` and `/sso/logout`, and a session check on everything else.
+//! Modelled on FRANK: an opaque `HttpOnly` cookie, `SameSite=Lax`, and an
+//! `Origin` check on every request that is not a plain read.
+
+use super::query::param;
+use crate::http::request::RequestHead;
+use crate::http::response::Response;
+use crate::http::server::{Request, text};
+use crate::sso::{Http, Refusal, SESSION_SECS, Sso};
+
+const SESSION: &str = "sluis_session";
+const STATE: &str = "sluis_sso_state";
+
+/// The value of one cookie.
+#[mvl::total]
+fn cookie(head: &RequestHead, name: &str) -> Option<String> {
+    head.header("Cookie")?
+        .split(';')
+        .find_map(|pair| pair.trim().strip_prefix(name)?.strip_prefix('='))
+        .map(str::to_string)
+}
+
+/// A cookie line: `HttpOnly`, `SameSite=Lax`, `Secure` over https.
+#[mvl::total]
+fn set_cookie(secure: bool, name: &str, value: &str, path: &str, max_age: i64) -> (String, String) {
+    let secure = if secure { "; Secure" } else { "" };
+    (
+        "Set-Cookie".to_string(),
+        format!("{name}={value}; HttpOnly; SameSite=Lax; Path={path}; Max-Age={max_age}{secure}"),
+    )
+}
+
+/// A redirect that also sets cookies.
+#[mvl::total]
+fn redirect(to: &str, cookies: Vec<(String, String)>) -> Response {
+    let mut r = text(303, "See Other", "");
+    r.headers = vec![("Location".to_string(), to.to_string())];
+    r.headers.extend(cookies);
+    super::with_headers(r)
+}
+
+/// Answer one request: the sign-in routes, or `inner` for a signed-in
+/// session, or a redirect to sign in. `note` hears why a sign-in failed (never
+/// the code or a cookie).
+#[mvl::partial]
+pub fn guard<H: Http>(
+    sso: &Sso<H>,
+    request: &Request,
+    now: i64,
+    note: &impl Fn(&str),
+    inner: impl Fn(RequestHead) -> Response,
+) -> Response {
+    let head = &request.head;
+    let (path, query) = head.path.split_once('?').unwrap_or((&head.path, ""));
+    let reading = matches!(head.method.as_str(), "GET" | "HEAD");
+    let secure = sso.config().secure();
+    let state_gone = set_cookie(secure, STATE, "", "/sso", 0);
+    match (path, reading) {
+        ("/sso/login", true) => match sso.begin(now) {
+            Ok((url, state)) => {
+                redirect(&url, vec![set_cookie(secure, STATE, &state, "/sso", 600)])
+            }
+            Err(why) => refused(note, &why),
+        },
+        ("/sso/callback", true) => {
+            let (state, code) = (param(query, "state"), param(query, "code"));
+            let bound = cookie(head, STATE);
+            // The browser must be the one that began this sign-in.
+            let (Some(state), Some(code), true) = (
+                state.as_deref(),
+                code.as_deref(),
+                bound.is_some() && bound == param(query, "state"),
+            ) else {
+                return refused(note, &Refusal::State);
+            };
+            match sso.finish(state, code, now) {
+                Ok(token) => redirect(
+                    "/",
+                    vec![
+                        set_cookie(secure, SESSION, &token, "/", SESSION_SECS),
+                        state_gone,
+                    ],
+                ),
+                Err(why) => refused(note, &why),
+            }
+        }
+        ("/sso/logout", false) if head.method == "POST" => {
+            if head.header("Origin") != Some(sso.config().origin().as_str()) {
+                return super::with_headers(text(403, "Forbidden", "sluis: wrong origin\n"));
+            }
+            if let Some(token) = cookie(head, SESSION) {
+                sso.end(&token);
+            }
+            redirect("/", vec![set_cookie(secure, SESSION, "", "/", 0)])
+        }
+        _ => {
+            let signed_in = cookie(head, SESSION).is_some_and(|t| sso.allows(&t, now));
+            if !signed_in {
+                return if path.ends_with(".json") {
+                    super::with_headers(text(401, "Unauthorized", "sluis: sign in first\n"))
+                } else {
+                    redirect("/sso/login", Vec::new())
+                };
+            }
+            // A write with a session needs this site's own Origin (CSRF).
+            if !reading {
+                if head.header("Origin") != Some(sso.config().origin().as_str()) {
+                    return super::with_headers(text(403, "Forbidden", "sluis: wrong origin\n"));
+                }
+            }
+            inner(head.clone())
+        }
+    }
+}
+
+/// The answer to a refused sign-in: the browser learns it was refused, the
+/// log learns why.
+#[mvl::total]
+fn refused(note: &impl Fn(&str), why: &Refusal) -> Response {
+    note(&why.to_string());
+    let body = match why {
+        Refusal::NotInGroup => "sluis: your account is not in the admin group\n",
+        _ => "sluis: sign-in refused\n",
+    };
+    super::with_headers(text(403, "Forbidden", body))
+}

@@ -32,6 +32,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 pub mod query;
+pub mod signin;
 pub use query::Queries;
 
 /// How long the numbers are kept before the logs are read again.
@@ -488,7 +489,7 @@ fn content_security_policy() -> String {
 
 /// Security headers on every response.
 #[mvl::total]
-fn with_headers(mut response: Response) -> Response {
+pub(crate) fn with_headers(mut response: Response) -> Response {
     let policy = content_security_policy();
     for (k, v) in [
         ("Content-Security-Policy", policy.as_str()),

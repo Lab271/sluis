@@ -25,6 +25,7 @@ fn no_file_means_the_defaults_and_keys_override_them() {
             metadata_ttl_secs: 0,
             osv_refresh_secs: 0,
             tls: None,
+            sso: None,
         })
     );
 }

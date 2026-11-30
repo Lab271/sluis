@@ -38,6 +38,7 @@ mod sbom;
 mod setup;
 mod snapshot;
 mod split;
+mod sso;
 #[path = "../unit/sumdb_log.rs"]
 mod sumdb_log;
 mod upstream_server;

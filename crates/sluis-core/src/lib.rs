@@ -57,6 +57,8 @@ pub mod rescan;
 pub mod reverify;
 #[cfg(any(feature = "downstream", feature = "gate"))]
 pub mod servedlog;
+#[cfg(feature = "gate")]
+pub mod sso;
 #[cfg(feature = "upstream")]
 pub mod upstream;
 #[cfg(feature = "gate")]
@@ -65,4 +67,4 @@ pub mod web;
 /// The version of sluis. Kept equal to `version` in Cargo.toml: both change in
 /// one release commit, and `tests/unit/version.rs` fails if they drift.
 /// (A literal, because `env!` is outside rust-limit's macro allowlist.)
-pub const VERSION: &str = "0.38.2";
+pub const VERSION: &str = "0.39.0";
