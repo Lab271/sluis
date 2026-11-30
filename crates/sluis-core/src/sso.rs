@@ -534,49 +534,7 @@ impl<H: Http> Sso<H> {
         let claims = unb64url(body)
             .and_then(|b| json::parse(&b).ok())
             .ok_or_else(|| bad("claims unreadable"))?;
-        let text = |name: &str| claims.get(name).and_then(Value::as_str);
-        let issuer = self.config.issuer.trim_end_matches('/');
-        if text("iss").map(|v| v.trim_end_matches('/')) != Some(issuer) {
-            return Err(bad("wrong issuer"));
-        }
-        let client = self.config.client_id.as_str();
-        let audience = match claims.get("aud") {
-            Some(Value::String(one)) => one.as_str() == client,
-            Some(Value::Array(many)) => many.iter().any(|v| v.as_str() == Some(client)),
-            _ => false,
-        };
-        if !audience {
-            return Err(bad("wrong audience"));
-        }
-        if let Some(Value::Array(many)) = claims.get("aud") {
-            if many.len() > 1 {
-                if text("azp").is_none() {
-                    return Err(bad("several audiences and no azp"));
-                }
-            }
-        }
-        if text("azp").is_some_and(|azp| azp != client) {
-            return Err(bad("wrong authorized party"));
-        }
-        // `as` from f64: a huge or negative exp saturates, and fails the next test.
-        let expires = match claims.get("exp") {
-            Some(Value::Number(n)) => *n as i64,
-            _ => return Err(bad("no exp")),
-        };
-        if expires <= now {
-            return Err(bad("expired"));
-        }
-        if let Some(Value::Number(n)) = claims.get("nbf") {
-            if *n as i64 > now.saturating_add(60) {
-                return Err(bad("not yet valid"));
-            }
-        }
-        if text("nonce") != Some(nonce) {
-            return Err(bad("wrong nonce"));
-        }
-        if text("sub").is_none_or(str::is_empty) {
-            return Err(bad("no sub"));
-        }
+        check_claims(&self.config, &claims, nonce, now)?;
         Ok(claims)
     }
 
@@ -615,6 +573,75 @@ impl<H: Http> Sso<H> {
         };
         find(&set).ok_or_else(|| Refusal::Token("unknown signing key".into()))
     }
+}
+
+/// The ID token's claims against this client: issuer, audience, authorized
+/// party, times, nonce and subject.
+#[mvl::total]
+fn check_claims(config: &Config, claims: &Value, nonce: &str, now: i64) -> Result<(), Refusal> {
+    let bad = |why: &str| Refusal::Token(why.to_string());
+    let text = |name: &str| claims.get(name).and_then(Value::as_str);
+    let issuer = config.issuer.trim_end_matches('/');
+    if text("iss").map(|v| v.trim_end_matches('/')) != Some(issuer) {
+        return Err(bad("wrong issuer"));
+    }
+    check_audience(claims, config.client_id.as_str())?;
+    check_times(claims, now)?;
+    if text("nonce") != Some(nonce) {
+        return Err(bad("wrong nonce"));
+    }
+    if text("sub").is_none_or(str::is_empty) {
+        return Err(bad("no sub"));
+    }
+    Ok(())
+}
+
+/// `aud` names the client; with several audiences `azp` must be there and be
+/// the client too.
+#[mvl::total]
+fn check_audience(claims: &Value, client: &str) -> Result<(), Refusal> {
+    let bad = |why: &str| Refusal::Token(why.to_string());
+    let azp = claims.get("azp").and_then(Value::as_str);
+    let audience = match claims.get("aud") {
+        Some(Value::String(one)) => one.as_str() == client,
+        Some(Value::Array(many)) => many.iter().any(|v| v.as_str() == Some(client)),
+        _ => false,
+    };
+    if !audience {
+        return Err(bad("wrong audience"));
+    }
+    if let Some(Value::Array(many)) = claims.get("aud") {
+        if many.len() > 1 {
+            if azp.is_none() {
+                return Err(bad("several audiences and no azp"));
+            }
+        }
+    }
+    if azp.is_some_and(|azp| azp != client) {
+        return Err(bad("wrong authorized party"));
+    }
+    Ok(())
+}
+
+/// `exp` is there and in the future; `nbf`, when there, is not (beyond a
+/// minute of skew) in the future.
+#[mvl::total]
+fn check_times(claims: &Value, now: i64) -> Result<(), Refusal> {
+    let bad = |why: &str| Refusal::Token(why.to_string());
+    // `as` from f64: a huge or negative exp saturates, and fails the next test.
+    let expires = match claims.get("exp") {
+        Some(Value::Number(n)) => *n as i64,
+        _ => return Err(bad("no exp")),
+    };
+    if expires <= now {
+        return Err(bad("expired"));
+    }
+    if let Some(Value::Number(n)) = claims.get("nbf") {
+        if *n as i64 > now.saturating_add(60) {
+            return Err(bad("not yet valid"));
+        }
+    }
+    Ok(())
 }
 
 /// One RSA signing key from a key set; anything else is left out.
