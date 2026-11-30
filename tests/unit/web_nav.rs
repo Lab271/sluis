@@ -264,3 +264,20 @@ fn logout_from_another_origin_is_refused() {
     );
     assert_eq!(through_guard("POST", "/sso/logout", None).status, 403);
 }
+
+#[test]
+fn a_lookalike_cookie_does_not_show_sign_out() {
+    let html = body(&get(None, "/", Some("x_sluis_session=tok")));
+    assert!(!html.contains("Sign out"));
+}
+
+#[test]
+fn the_artifact_page_says_how_much_history_it_searched() {
+    let (_dir, d) = fixture();
+    let html = body(&get(
+        Some(&d),
+        "/artifact?eco=npm&package=%40scope%2Fpkg&version=1.0.0",
+        None,
+    ));
+    assert!(html.contains("from the newest 1000 logged events"));
+}

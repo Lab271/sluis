@@ -20,6 +20,9 @@ use std::sync::Arc;
 /// The most rows a list shows.
 pub const LIST_MAX: usize = 200;
 
+/// How many of the newest `decisions` events an artifact page searches.
+pub const HISTORY_EVENTS: usize = 1000;
+
 /// What the detail screens read.
 #[derive(Clone)]
 pub struct Details {
@@ -97,7 +100,7 @@ pub fn list_html(records: &[Record], state: &str, eco: &str) -> String {
 #[mvl::partial]
 #[mvl::effect(Fs)]
 pub fn history(log: &Log, purl: &str) -> Vec<Value> {
-    log.recent(1000)
+    log.recent(HISTORY_EVENTS)
         .unwrap_or_default()
         .into_iter()
         .rev()
@@ -148,7 +151,7 @@ pub fn artifact_html(r: &Record, history: &[Value]) -> String {
         .collect();
     format!(
         "<h1>{}</h1><p class=\"asof\">{} {} · <a href=\"/artifacts?state={}\">more {}</a></p>\
-<h2>Record</h2><table>{facts}</table><h2>History</h2><table>{events}</table>",
+<h2>Record</h2><table>{facts}</table><h2>History</h2><p class=\"note\">from the newest {HISTORY_EVENTS} logged events</p><table>{events}</table>",
         escape(&r.package),
         escape(r.registry.name()),
         escape(&r.version),

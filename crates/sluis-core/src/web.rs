@@ -667,9 +667,7 @@ pub fn handle_full(
             .and_then(|d| detail::answer(d, path, query))
             .unwrap_or_else(|| text(404, "Not Found", "sluis: not found\n")),
     };
-    let signed_in = request
-        .header("Cookie")
-        .is_some_and(|c| c.contains("sluis_session="));
+    let signed_in = signin::cookie(&request, "sluis_session").is_some();
     response = with_nav(
         response,
         &nav(path, served.is_some(), queries.is_some(), signed_in),

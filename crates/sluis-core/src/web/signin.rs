@@ -14,7 +14,7 @@ const STATE: &str = "sluis_sso_state";
 
 /// The value of one cookie.
 #[mvl::total]
-fn cookie(head: &RequestHead, name: &str) -> Option<String> {
+pub(super) fn cookie(head: &RequestHead, name: &str) -> Option<String> {
     head.header("Cookie")?
         .split(';')
         .find_map(|pair| pair.trim().strip_prefix(name)?.strip_prefix('='))
