@@ -85,15 +85,8 @@ pub fn guard<H: Http>(
                 Err(why) => refused(note, &why),
             }
         }
-        ("/sso/logout", false) if head.method == "POST" => {
-            if head.header("Origin") != Some(sso.config().origin().as_str()) {
-                return super::with_headers(text(403, "Forbidden", "sluis: wrong origin\n"));
-            }
-            if let Some(token) = cookie(head, SESSION) {
-                sso.end(&token);
-            }
-            redirect("/", vec![set_cookie(secure, SESSION, "", "/", 0)])
-        }
+        ("/sso/logout", false) if head.method == "POST" => logout(sso, head),
+        ("/signed-out", true) => signed_out(),
         _ => {
             let signed_in = cookie(head, SESSION).is_some_and(|t| sso.allows(&t, now));
             if !signed_in {
@@ -124,4 +117,29 @@ fn refused(note: &impl Fn(&str), why: &Refusal) -> Response {
         _ => "sluis: sign-in refused\n",
     };
     super::with_headers(text(403, "Forbidden", body))
+}
+
+/// Sign out: end the session, clear the cookie, and go to the page that needs
+/// none (a redirect to `/` would sign the browser straight back in).
+#[mvl::partial]
+fn logout<H: Http>(sso: &Sso<H>, head: &RequestHead) -> Response {
+    if head.header("Origin") != Some(sso.config().origin().as_str()) {
+        return super::with_headers(text(403, "Forbidden", "sluis: wrong origin\n"));
+    }
+    if let Some(token) = cookie(head, SESSION) {
+        sso.end(&token);
+    }
+    let gone = set_cookie(sso.config().secure(), SESSION, "", "/", 0);
+    redirect("/signed-out", vec![gone])
+}
+
+/// The signed-out page.
+#[mvl::total]
+fn signed_out() -> Response {
+    let mut r = text(200, "OK", &super::signed_out_html());
+    r.headers = vec![(
+        "Content-Type".to_string(),
+        "text/html; charset=utf-8".to_string(),
+    )];
+    super::with_headers(r)
 }

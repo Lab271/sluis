@@ -31,8 +31,10 @@ use crate::time::format_rfc3339;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
+pub mod detail;
 pub mod query;
 pub mod signin;
+pub use detail::Details;
 pub use query::Queries;
 
 /// How long the numbers are kept before the logs are read again.
@@ -243,8 +245,22 @@ fn escape(s: &str) -> String {
 
 #[mvl::total]
 fn rows(map: &BTreeMap<String, u64>) -> String {
+    linked_rows(map, None)
+}
+
+/// [`rows`], each name a link to the artifacts list filtered by `filter`
+/// (`state` or `eco`) when there is one.
+#[mvl::total]
+fn linked_rows(map: &BTreeMap<String, u64>, filter: Option<&str>) -> String {
     map.iter()
-        .map(|(k, v)| format!("<tr><td>{}</td><td>{v}</td></tr>", escape(k)))
+        .map(|(k, v)| match filter {
+            Some(f) => format!(
+                "<tr><td><a href=\"/artifacts?{f}={}\">{}</a></td><td>{v}</td></tr>",
+                detail::enc(k),
+                escape(k)
+            ),
+            None => format!("<tr><td>{}</td><td>{v}</td></tr>", escape(k)),
+        })
         .collect()
 }
 
@@ -273,6 +289,10 @@ td:last-child{text-align:right}\
 textarea,select,button{font:13px/1.4 'Courier New',ui-monospace,monospace;color:var(--text);background:var(--panel);border:1px solid var(--line);padding:8px 14px}\
 textarea{width:100%;min-height:96px}\
 td.q{text-align:left}\
+nav{display:flex;flex-wrap:wrap;gap:4px 20px;margin:0 0 32px;font:13px/1.4 'Courier New',ui-monospace,monospace}\
+nav a,nav button{color:var(--tq);text-decoration:none;background:none;border:0;padding:0;font:inherit;cursor:pointer}\
+nav a.here{color:var(--text);font-weight:700}\
+nav form{margin:0 0 0 auto}\
 ";
 
 /// The numbers as an HTML page.
@@ -280,9 +300,15 @@ td.q{text-align:left}\
 pub fn to_html(stats: &Stats) -> String {
     let mut body = String::new();
     body.push_str("<h2>Artifacts by state</h2><table>");
-    body.push_str(&rows(&stats.by_state));
+    body.push_str(&linked_rows(
+        &stats.by_state,
+        stats.packages.then_some("state"),
+    ));
     body.push_str("</table><h2>Artifacts by ecosystem</h2><table>");
-    body.push_str(&rows(&stats.by_ecosystem));
+    body.push_str(&linked_rows(
+        &stats.by_ecosystem,
+        stats.packages.then_some("eco"),
+    ));
     body.push_str("</table><h2>Last 24 hours</h2><table>");
     if let Some(n) = stats.served_24h {
         body.push_str(&format!("<tr><td>served</td><td>{n}</td></tr>"));
@@ -477,12 +503,74 @@ pub fn served_html(rows: &[ServedRow]) -> String {
     )
 }
 
+/// A whole page around `body`.
+#[mvl::total]
+pub(crate) fn page(title: &str, body: &str) -> String {
+    format!(
+        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
+<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
+<title>{}</title><style>{STYLE}</style></head><body>\
+<div class=\"slash\" aria-hidden=\"true\"><i></i><i></i></div><main>{body}</main></body></html>",
+        escape(title)
+    )
+}
+
+/// The page shown after signing out; the one page that needs no session.
+#[mvl::total]
+pub fn signed_out_html() -> String {
+    page(
+        "sluis: signed out",
+        "<h1>signed out</h1><p><a href=\"/sso/login\">Sign in again</a></p>",
+    )
+}
+
+/// The menu on top of every page. `path` marks the current page; Sign out is
+/// shown only to a browser holding a session cookie, so `sluis dev` (no
+/// sign-in) has none. It is a POST form: the logout route checks the Origin.
+#[mvl::total]
+fn nav(path: &str, served: bool, queries: bool, signed_in: bool) -> String {
+    let item = |href: &str, label: &str, on: bool| {
+        let here = if on { " class=\"here\"" } else { "" };
+        format!("<a href=\"{href}\"{here}>{label}</a>")
+    };
+    let mut out = String::from("<nav>");
+    out.push_str(&item("/", "Overview", path == "/"));
+    if served {
+        out.push_str(&item("/served", "Served", path == "/served"));
+    }
+    if queries {
+        out.push_str(&item("/query", "Query", path == "/query"));
+    }
+    if signed_in {
+        out.push_str(
+            "<form method=\"post\" action=\"/sso/logout\"><button>Sign out</button></form>",
+        );
+    }
+    out.push_str("</nav>");
+    out
+}
+
+/// Put the menu at the top of an HTML response's `<main>`.
+#[mvl::total]
+fn with_nav(mut response: Response, menu: &str) -> Response {
+    let html = response
+        .headers
+        .iter()
+        .any(|(k, v)| k == "Content-Type" && v.starts_with("text/html"));
+    if html {
+        let body =
+            String::from_utf8_lossy(&response.body).replacen("<main>", &format!("<main>{menu}"), 1);
+        response.body = body.into_bytes();
+    }
+    response
+}
+
 /// The CSP: nothing is allowed except the page's own stylesheet, by hash.
 #[mvl::total]
 fn content_security_policy() -> String {
     let digest = ring::digest::digest(&ring::digest::SHA256, STYLE.as_bytes());
     format!(
-        "default-src 'none'; style-src 'sha256-{}'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+        "default-src 'none'; style-src 'sha256-{}'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
         crate::hash::base64_standard(digest.as_ref())
     )
 }
@@ -520,6 +608,21 @@ pub fn handle_with(
     now: i64,
     served: Option<&Log>,
     queries: Option<&Queries>,
+) -> Response {
+    handle_full(request, cache, now, served, queries, None)
+}
+
+/// [`handle_with`], and with `details`, the artifact list and detail screens
+/// (`/artifacts`, `/artifact`). Every HTML page gets the menu.
+#[mvl::partial]
+#[mvl::effect(Fs)]
+pub fn handle_full(
+    request: RequestHead,
+    cache: &Cache<impl Fn(i64) -> Stats>,
+    now: i64,
+    served: Option<&Log>,
+    queries: Option<&Queries>,
+    details: Option<&Details>,
 ) -> Response {
     if !["GET", "HEAD"].contains(&request.method.as_str()) {
         let mut response = text(405, "Method Not Allowed", "sluis: this page is read-only\n");
@@ -560,8 +663,17 @@ pub fn handle_with(
             };
             query_response(queries, path == "/query", query)
         }
-        _ => text(404, "Not Found", "sluis: not found\n"),
+        _ => details
+            .and_then(|d| detail::answer(d, path, query))
+            .unwrap_or_else(|| text(404, "Not Found", "sluis: not found\n")),
     };
+    let signed_in = request
+        .header("Cookie")
+        .is_some_and(|c| c.contains("sluis_session="));
+    response = with_nav(
+        response,
+        &nav(path, served.is_some(), queries.is_some(), signed_in),
+    );
     if request.method == "HEAD" {
         response.body.clear();
     }

@@ -19,6 +19,16 @@ is refused. `sluis dev` and `sluis server` also have [the served screen](#the-se
 `ADDR` must be loopback; anything else is refused at startup (ADR-0022).
 sluis never binds ports 80 or 443.
 
+## The menu, artifact lists and sign-out
+
+Every page has a menu on top: Overview, Served and Query (where the mode has
+them) and, behind sign-in, Sign out. Where the served screen is on, a state or
+ecosystem on the overview links to `GET /artifacts?state=blocked` or
+`?eco=npm` (the newest 200 changes), and an artifact in that list to
+`GET /artifact?eco=&package=&version=`, which shows its record and its
+history in the `decisions` log. Sign-out posts to `/sso/logout` and lands on
+`/signed-out`, which needs no session.
+
 ## The served screen
 
 `GET /served` lists the newest artifacts handed out: time, ecosystem,
