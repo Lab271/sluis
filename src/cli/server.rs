@@ -608,7 +608,7 @@ fn reload(args: &[String]) -> i32 {
 }
 
 #[mvl::partial]
-#[mvl::effect(Console)]
+#[mvl::effect(Console, Fs)]
 fn start(options: &Options, config: ServerConfig) -> Result<(), String> {
     warn_plaintext("sluis server", &options.origins);
     let listen_tls = match &config.tls {
@@ -648,6 +648,7 @@ fn start(options: &Options, config: ServerConfig) -> Result<(), String> {
     let web = listen(&options.web.0, options.web.1)?;
     let web_addr = local(&web)?;
     let plane = ControlPlane::new();
+    let sso = open_sso(&config)?;
 
     println!("sluis server {}", sluis_core::VERSION);
     for registry in Registry::ALL {
@@ -671,6 +672,13 @@ fn start(options: &Options, config: ServerConfig) -> Result<(), String> {
         "  web:      http://{}:{} (statistics page, read-only: put Caddy in front)",
         web_addr.host, web_addr.port
     );
+    if let Some(sso) = &sso {
+        println!(
+            "  sso:      Okta sign-in, group {} (callback {})",
+            sso.config().admin_group,
+            sso.config().redirect_url
+        );
+    }
     println!(
         "  upstream: {}:{} (layer 1, internal: only the gate talks to it)",
         layer1_addr.host, layer1_addr.port
@@ -702,6 +710,7 @@ fn start(options: &Options, config: ServerConfig) -> Result<(), String> {
             served: Some(std::sync::Arc::clone(&logs.downloads)),
             packages: true,
         },
+        sso,
     );
     spawn_control_plane(
         control,
@@ -721,4 +730,47 @@ fn start(options: &Options, config: ServerConfig) -> Result<(), String> {
     loop {
         std::thread::park();
     }
+}
+
+/// Okta sign-in from `server.toml` (#236): the secret is read from its file
+/// here, so a missing or empty file stops the start, never a half-open page.
+#[mvl::partial]
+#[mvl::effect(Fs)]
+fn open_sso(
+    config: &ServerConfig,
+) -> Result<Option<std::sync::Arc<sluis_core::sso::Sso<sluis_core::sso::Network>>>, String> {
+    let Some(settings) = &config.sso else {
+        return Ok(None);
+    };
+    let secret = std::fs::read_to_string(&settings.secret_file).map_err(|e| {
+        format!(
+            "sso-client-secret-file {}: {e}",
+            settings.secret_file.display()
+        )
+    })?;
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&settings.secret_file)
+            .map_err(|e| format!("sso-client-secret-file: {e}"))?
+            .permissions()
+            .mode();
+        if mode & 0o077 != 0 {
+            return Err(format!(
+                "sso-client-secret-file {} must not be readable by group or others (chmod 600)",
+                settings.secret_file.display()
+            ));
+        }
+    }
+    let sso_config = sluis_core::sso::Config {
+        issuer: settings.issuer.clone(),
+        client_id: settings.client_id.clone(),
+        client_secret: sluis_core::sso::Credential::new(secret.trim()),
+        redirect_url: settings.redirect_url.clone(),
+        admin_group: settings.admin_group.clone(),
+    };
+    sso_config.check()?;
+    let network = sluis_core::sso::Network::new()?;
+    Ok(Some(std::sync::Arc::new(sluis_core::sso::Sso::new(
+        sso_config, network,
+    ))))
 }

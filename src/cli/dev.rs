@@ -250,6 +250,7 @@ fn online_downstream(
             served: Some(std::sync::Arc::clone(&wiring.served_log)),
             packages: true,
         },
+        None,
     );
     spawn_osv_refresh(
         advisories,

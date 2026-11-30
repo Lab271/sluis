@@ -12,7 +12,7 @@ use std::net::TcpStream;
 use std::time::{Duration, Instant};
 
 /// The port of the `web:` line the process printed.
-fn web_port(process: &Spawned) -> u16 {
+pub(crate) fn web_port(process: &Spawned) -> u16 {
     let started = Instant::now();
     loop {
         let found = process

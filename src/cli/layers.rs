@@ -5,7 +5,7 @@
 use sluis_core::dirs;
 use sluis_core::downstream::{CACHE_HEADER, Downstream, STORE_ERROR_HEADER};
 use sluis_core::http::Limits;
-use sluis_core::http::server::{Request, serve, serve_requests, serve_tls};
+use sluis_core::http::server::{Request, serve, serve_requests, serve_tls, serve_with};
 use sluis_core::http::tls::{ClientFiles, Refresh, TlsClient, TlsNote, TlsServer};
 use sluis_core::oplog::{self, Layer, Level};
 use sluis_core::protocol::LayerAddr;
@@ -417,10 +417,16 @@ pub fn parse_web(value: &str) -> Result<(String, u16), String> {
     Ok((host.to_string(), port))
 }
 
-/// Serve the statistics page on `listener`.
+/// Serve the statistics page on `listener`; with `sso`, only to a person who
+/// signed in with Okta (#236), and otherwise to whoever reaches it (the
+/// proxy in front is then the login).
 #[mvl::partial]
-#[mvl::effect(Fs, Clock)]
-pub fn spawn_web(listener: TcpListener, sources: sluis_core::web::Sources) {
+#[mvl::effect(Console, Fs, Clock)]
+pub fn spawn_web(
+    listener: TcpListener,
+    sources: sluis_core::web::Sources,
+    sso: Option<std::sync::Arc<sluis_core::sso::Sso<sluis_core::sso::Network>>>,
+) {
     let served = sources.served.clone().filter(|_| sources.packages);
     let queries = sources.packages.then(|| {
         // Each table under its log's own name: the engine matches the SQL to it.
@@ -435,16 +441,28 @@ pub fn spawn_web(listener: TcpListener, sources: sluis_core::web::Sources) {
         sluis_core::web::Queries::new(tables)
     });
     let cache = sluis_core::web::cache_over(sources);
-    std::thread::spawn(move || {
-        serve(listener, Limits::standard(), move |req| {
-            sluis_core::web::handle_with(
-                req,
-                &cache,
-                sluis_core::web::now(),
-                served.as_deref(),
-                queries.as_ref(),
-            )
-        })
+    let answer = move |req: sluis_core::http::request::RequestHead| {
+        sluis_core::web::handle_with(
+            req,
+            &cache,
+            sluis_core::web::now(),
+            served.as_deref(),
+            queries.as_ref(),
+        )
+    };
+    std::thread::spawn(move || match sso {
+        None => serve(listener, Limits::standard(), answer),
+        Some(sso) => serve_with(listener, Limits::standard(), false, move |req: Request| {
+            let note = |why: &str| {
+                oplog::emit(
+                    Level::Warn,
+                    Layer::Three,
+                    "sso-refused",
+                    &[("why", why.to_string())],
+                );
+            };
+            sluis_core::web::signin::guard(&sso, &req, sluis_core::web::now(), &note, &answer)
+        }),
     });
 }
 

@@ -57,6 +57,8 @@ pub mod rescan;
 pub mod reverify;
 #[cfg(any(feature = "downstream", feature = "gate"))]
 pub mod servedlog;
+#[cfg(feature = "gate")]
+pub mod sso;
 #[cfg(feature = "upstream")]
 pub mod upstream;
 #[cfg(feature = "gate")]

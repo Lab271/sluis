@@ -1,0 +1,362 @@
+//! Okta sign-in in front of the server's web page (#236): a stand-in
+//! identity provider on the loopback, the real server, a browser's steps.
+
+use crate::dev::{XdgSandbox, ok, spawn_server};
+use crate::web::web_port;
+use ring::rand::SystemRandom;
+use ring::signature::{RSA_PKCS1_SHA256, RsaKeyPair};
+use sluis_core::hash::to_base64;
+use sluis_core::http::Limits;
+use sluis_core::http::response::{Response, read_response};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::sync::{Arc, Mutex};
+
+const CLIENT: &str = "client-1";
+const SECRET: &str = "s3cret-value";
+
+fn b64url(bytes: &[u8]) -> String {
+    to_base64(bytes)
+        .trim_end_matches('=')
+        .replace('+', "-")
+        .replace('/', "_")
+}
+
+/// What the stand-in identity provider will say about the next person.
+struct Person {
+    groups: &'static str,
+    nonce: String,
+}
+
+fn now() -> u64 {
+    ok(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)).as_secs()
+}
+
+fn id_token(issuer: &str, person: &Person) -> String {
+    let der = include_bytes!("../fixtures/sso-test-key.pk8");
+    let pair = ok(RsaKeyPair::from_pkcs8(der).map_err(|e| e.to_string()));
+    let head = b64url(br#"{"alg":"RS256","kid":"k1"}"#);
+    let claims = format!(
+        "{{\"iss\":\"{issuer}\",\"aud\":\"{CLIENT}\",\"exp\":{},\"nonce\":\"{}\",\"sub\":\"u1\",\"groups\":{}}}",
+        now().saturating_add(300),
+        person.nonce,
+        person.groups
+    );
+    let body = b64url(claims.as_bytes());
+    let mut sig = vec![0u8; pair.public().modulus_len()];
+    ok(pair
+        .sign(
+            &RSA_PKCS1_SHA256,
+            &SystemRandom::new(),
+            format!("{head}.{body}").as_bytes(),
+            &mut sig,
+        )
+        .map_err(|e| e.to_string()));
+    format!("{head}.{body}.{}", b64url(&sig))
+}
+
+/// The stand-in provider: discovery, keys, and a token endpoint that checks
+/// the client's Basic credentials. Returns its issuer.
+fn identity_provider(person: Arc<Mutex<Person>>, token_calls: Arc<Mutex<Vec<String>>>) -> String {
+    let listener = ok(TcpListener::bind("127.0.0.1:0"));
+    let port = ok(listener.local_addr()).port();
+    let issuer = format!("http://127.0.0.1:{port}/oauth2/default");
+    let served_issuer = issuer.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut reader = BufReader::new(ok(stream.try_clone()));
+            let mut line = String::new();
+            ok(reader.read_line(&mut line));
+            let mut length = 0usize;
+            let mut authorization = String::new();
+            loop {
+                let mut header = String::new();
+                if reader.read_line(&mut header).unwrap_or(0) <= 2 {
+                    break;
+                }
+                let lower = header.to_ascii_lowercase();
+                if let Some(v) = lower.strip_prefix("content-length:") {
+                    length = v.trim().parse().unwrap_or(0);
+                }
+                if lower.starts_with("authorization:") {
+                    authorization = header.trim().to_string();
+                }
+            }
+            let mut body = vec![0u8; length];
+            ok(reader.read_exact(&mut body));
+            let base = format!("http://127.0.0.1:{port}");
+            let answer = if line.contains("openid-configuration") {
+                format!(
+                    "{{\"issuer\":\"{served_issuer}\",\"authorization_endpoint\":\"{base}/authorize\",\"token_endpoint\":\"{base}/token\",\"jwks_uri\":\"{base}/keys\"}}"
+                )
+            } else if line.contains("/keys") {
+                let der = include_bytes!("../fixtures/sso-test-key.pk8");
+                let pair = ok(RsaKeyPair::from_pkcs8(der).map_err(|e| e.to_string()));
+                let parts: ring::rsa::PublicKeyComponents<Vec<u8>> = pair.public().into();
+                format!(
+                    "{{\"keys\":[{{\"kty\":\"RSA\",\"use\":\"sig\",\"kid\":\"k1\",\"n\":\"{}\",\"e\":\"{}\"}}]}}",
+                    b64url(&parts.n),
+                    b64url(&parts.e)
+                )
+            } else if line.contains("/token") {
+                if let Ok(mut c) = token_calls.lock() {
+                    c.push(format!(
+                        "{authorization}|{}",
+                        String::from_utf8_lossy(&body)
+                    ));
+                }
+                let person = ok(person.lock().map_err(|e| e.to_string()));
+                format!("{{\"id_token\":\"{}\"}}", id_token(&served_issuer, &person))
+            } else {
+                String::new()
+            };
+            let mut stream = stream;
+            ok(write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}",
+                answer.len()
+            ));
+        }
+    });
+    issuer
+}
+
+fn get(port: u16, path: &str, cookie: Option<&str>) -> Response {
+    let mut stream = ok(TcpStream::connect(("127.0.0.1", port)));
+    let cookie = cookie.map_or(String::new(), |c| format!("Cookie: {c}\r\n"));
+    ok(stream.write_all(
+        format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\n{cookie}Connection: close\r\n\r\n")
+            .as_bytes(),
+    ));
+    ok(read_response(
+        &mut BufReader::new(stream),
+        &Limits::standard(),
+        false,
+    ))
+}
+
+fn post(port: u16, path: &str, cookie: &str, origin: &str) -> Response {
+    let mut stream = ok(TcpStream::connect(("127.0.0.1", port)));
+    ok(stream.write_all(
+        format!("POST {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nCookie: {cookie}\r\nOrigin: {origin}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            .as_bytes(),
+    ));
+    ok(read_response(
+        &mut BufReader::new(stream),
+        &Limits::standard(),
+        false,
+    ))
+}
+
+/// The `name=value` of a cookie the response sets.
+fn set_cookie(r: &Response, name: &str) -> Option<String> {
+    r.headers
+        .iter()
+        .filter(|(k, _)| k.eq_ignore_ascii_case("set-cookie"))
+        .find_map(|(_, v)| {
+            v.strip_prefix(name)
+                .and_then(|rest| rest.strip_prefix('='))
+                .map(|rest| format!("{name}={}", rest.split(';').next().unwrap_or("")))
+        })
+}
+
+fn param(url: &str, key: &str) -> String {
+    url.split(&format!("{key}="))
+        .nth(1)
+        .and_then(|rest| rest.split('&').next())
+        .unwrap_or("")
+        .to_string()
+}
+
+/// A server with Okta sign-in against the stand-in; returns its web port.
+fn server_with_sso(
+    tag: &str,
+    person: Arc<Mutex<Person>>,
+    calls: Arc<Mutex<Vec<String>>>,
+) -> (crate::dev::Spawned, u16, XdgSandbox) {
+    let issuer = identity_provider(person, calls);
+    let xdg = XdgSandbox::new(tag);
+    let config = xdg.root.join("xdg-config/sluis");
+    ok(std::fs::write(
+        config.join("sso-client-secret"),
+        format!("{SECRET}\n"),
+    ));
+    ok(std::fs::set_permissions(
+        config.join("sso-client-secret"),
+        std::os::unix::fs::PermissionsExt::from_mode(0o600),
+    ));
+    let toml = config.join("server.toml");
+    let mut text = ok(std::fs::read_to_string(&toml));
+    text.push_str(&format!(
+        "sso-issuer = \"{issuer}\"\nsso-client-id = \"{CLIENT}\"\nsso-client-secret-file = \"sso-client-secret\"\nsso-redirect-url = \"http://127.0.0.1/sso/callback\"\n"
+    ));
+    ok(std::fs::write(&toml, text));
+    let server = spawn_server(&xdg, &[]);
+    let port = web_port(&server);
+    (server, port, xdg)
+}
+
+/// The browser's steps: start, learn the nonce, tell the provider, come back.
+fn sign_in(port: u16, person: &Mutex<Person>) -> Response {
+    let start = get(port, "/sso/login", None);
+    assert_eq!(start.status, 303);
+    let to = start.header("location").unwrap_or("").to_string();
+    assert!(to.contains("code_challenge_method=S256"), "{to}");
+    let state_cookie = set_cookie(&start, "sluis_sso_state").unwrap_or_default();
+    assert!(state_cookie.starts_with("sluis_sso_state="));
+    ok(person.lock().map_err(|e| e.to_string())).nonce = param(&to, "nonce");
+    get(
+        port,
+        &format!("/sso/callback?code=abc&state={}", param(&to, "state")),
+        Some(&state_cookie),
+    )
+}
+
+#[test]
+fn an_admin_signs_in_sees_the_screens_and_signs_out() {
+    let person = Arc::new(Mutex::new(Person {
+        groups: "[\"sluis-admins\"]",
+        nonce: String::new(),
+    }));
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let (_server, port, _xdg) =
+        server_with_sso("sso-admin", Arc::clone(&person), Arc::clone(&calls));
+    // Nobody gets in without signing in.
+    for path in ["/", "/served", "/query"] {
+        let r = get(port, path, None);
+        assert_eq!(r.status, 303, "{path}");
+        assert_eq!(r.header("location"), Some("/sso/login"));
+    }
+    for path in ["/stats.json", "/served.json", "/query.json"] {
+        assert_eq!(get(port, path, None).status, 401, "{path}");
+    }
+    assert_eq!(get(port, "/sso/callback?code=x&state=y", None).status, 403);
+    assert_eq!(
+        get(
+            port,
+            "/sso/callback?code=x&state=y",
+            Some("sluis_session=zzz")
+        )
+        .status,
+        403
+    );
+    let back = sign_in(port, &person);
+    assert_eq!(back.status, 303, "{}", String::from_utf8_lossy(&back.body));
+    assert_eq!(back.header("location"), Some("/"));
+    let session = set_cookie(&back, "sluis_session").unwrap_or_default();
+    assert!(session.len() > "sluis_session=".len());
+    let cookie_line = back
+        .headers
+        .iter()
+        .find(|(_, v)| v.starts_with("sluis_session="))
+        .map(|(_, v)| v.clone())
+        .unwrap_or_default();
+    assert!(cookie_line.contains("HttpOnly") && cookie_line.contains("SameSite=Lax"));
+    for path in ["/", "/served", "/query", "/stats.json"] {
+        assert_eq!(get(port, path, Some(&session)).status, 200, "{path}");
+    }
+    // The secret went in Basic auth, never in the form.
+    let seen = ok(calls.lock().map_err(|e| e.to_string())).clone();
+    let (auth, form) = seen
+        .first()
+        .cloned()
+        .unwrap_or_default()
+        .split_once('|')
+        .map(|(a, f)| (a.to_string(), f.to_string()))
+        .unwrap_or_default();
+    assert!(
+        auth.to_ascii_lowercase()
+            .starts_with("authorization: basic "),
+        "{auth}"
+    );
+    assert!(
+        !form.contains(SECRET) && form.contains("code_verifier="),
+        "{form}"
+    );
+    // A write with a foreign Origin is refused; the right one signs out.
+    assert_eq!(
+        post(port, "/sso/logout", &session, "http://evil.example").status,
+        403
+    );
+    assert_eq!(get(port, "/", Some(&session)).status, 200);
+    assert_eq!(
+        post(port, "/sso/logout", &session, "http://127.0.0.1").status,
+        303
+    );
+    assert_eq!(get(port, "/", Some(&session)).status, 303);
+}
+
+#[test]
+fn someone_outside_the_admin_group_is_refused() {
+    let person = Arc::new(Mutex::new(Person {
+        groups: "[\"frank-admins\"]",
+        nonce: String::new(),
+    }));
+    let (_server, port, _xdg) =
+        server_with_sso("sso-outsider", Arc::clone(&person), Arc::default());
+    let back = sign_in(port, &person);
+    assert_eq!(back.status, 403);
+    assert!(set_cookie(&back, "sluis_session").is_none());
+    assert_eq!(get(port, "/", None).status, 303);
+}
+
+#[test]
+fn a_server_without_sso_keeps_the_page_as_before() {
+    let server = spawn_server(&XdgSandbox::new("sso-off"), &[]);
+    let port = web_port(&server);
+    assert_eq!(get(port, "/", None).status, 200);
+    assert_eq!(get(port, "/sso/login", None).status, 404);
+}
+
+#[test]
+fn a_missing_secret_file_stops_the_start() {
+    let xdg = XdgSandbox::new("sso-nosecret");
+    let toml = xdg.root.join("xdg-config/sluis/server.toml");
+    let mut text = ok(std::fs::read_to_string(&toml));
+    text.push_str("sso-issuer = \"https://idp.test\"\nsso-client-id = \"c\"\nsso-client-secret-file = \"missing\"\nsso-redirect-url = \"https://s.test/sso/callback\"\n");
+    ok(std::fs::write(&toml, text));
+    let out = ok(std::process::Command::new(env!("CARGO_BIN_EXE_sluis"))
+        .args([
+            "server",
+            "--web",
+            "127.0.0.1:0",
+            "--listen",
+            "127.0.0.1:0",
+            "--control",
+            "127.0.0.1:0",
+        ])
+        .envs(xdg.env())
+        .output());
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("sso-client-secret-file"));
+}
+
+#[test]
+fn a_world_readable_secret_file_stops_the_start() {
+    let xdg = XdgSandbox::new("sso-openmode");
+    let config = xdg.root.join("xdg-config/sluis");
+    let secret = config.join("sso-client-secret");
+    ok(std::fs::write(&secret, "s3cret\n"));
+    ok(std::fs::set_permissions(
+        &secret,
+        std::os::unix::fs::PermissionsExt::from_mode(0o644),
+    ));
+    let toml = config.join("server.toml");
+    let mut text = ok(std::fs::read_to_string(&toml));
+    text.push_str("sso-issuer = \"https://idp.test\"\nsso-client-id = \"c\"\nsso-client-secret-file = \"sso-client-secret\"\nsso-redirect-url = \"https://s.test/sso/callback\"\n");
+    ok(std::fs::write(&toml, text));
+    let out = ok(std::process::Command::new(env!("CARGO_BIN_EXE_sluis"))
+        .args([
+            "server",
+            "--web",
+            "127.0.0.1:0",
+            "--listen",
+            "127.0.0.1:0",
+            "--control",
+            "127.0.0.1:0",
+        ])
+        .envs(xdg.env())
+        .output());
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("chmod 600"));
+}

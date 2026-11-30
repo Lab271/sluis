@@ -18,6 +18,13 @@
 //! tls-key = "tls/server.key"            # ...and its key
 //! client-ca = "tls/ca.pem"              # client certificates must chain to this CA
 //! client-crl = "tls/ca.crl"             # ...and not be revoked by this CRL
+//!
+//! # Okta sign-in for the web screens (#236): the first four together, or none
+//! sso-issuer = "https://org.okta-emea.com/oauth2/default"
+//! sso-client-id = "0oa..."
+//! sso-client-secret-file = "sso-client-secret"   # the secret itself is never in this file
+//! sso-redirect-url = "https://sluis.example.org/sso/callback"
+//! sso-admin-group = "sluis-admins"      # the group that may sign in (default shown)
 //! ```
 //!
 //! A relative path is relative to the directory `server.toml` is in.
@@ -30,6 +37,29 @@ use std::path::{Path, PathBuf};
 
 /// The keys that configure mTLS, in the order of [`ServerFiles`]' fields.
 const TLS_KEYS: [&str; 4] = ["tls-cert", "tls-key", "client-ca", "client-crl"];
+
+/// The keys that configure Okta sign-in, in the order of [`SsoSettings`]' fields.
+const SSO_KEYS: [&str; 5] = [
+    "sso-issuer",
+    "sso-client-id",
+    "sso-client-secret-file",
+    "sso-redirect-url",
+    "sso-admin-group",
+];
+
+/// The group that may sign in when `sso-admin-group` is not given.
+pub const DEFAULT_ADMIN_GROUP: &str = "sluis-admins";
+
+/// Okta sign-in as `server.toml` names it; the secret is read from its file
+/// when the server starts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SsoSettings {
+    pub issuer: String,
+    pub client_id: String,
+    pub secret_file: PathBuf,
+    pub redirect_url: String,
+    pub admin_group: String,
+}
 
 /// What the server reads from `server.toml`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -57,6 +87,9 @@ pub struct ServerConfig {
     /// The files both listeners take mTLS from; `None` is plain HTTP, and
     /// then the listeners stay on loopback.
     pub tls: Option<ServerFiles>,
+    /// Okta sign-in for the web screens; `None` leaves the page to the
+    /// proxy in front of it.
+    pub sso: Option<SsoSettings>,
 }
 
 impl Default for ServerConfig {
@@ -72,6 +105,7 @@ impl Default for ServerConfig {
             metadata_ttl_secs: 30,
             osv_refresh_secs: 86_400,
             tls: None,
+            sso: None,
         }
     }
 }
@@ -96,6 +130,7 @@ impl ServerConfig {
         let tables = toml::read(text).map_err(|e| format!("line {}: {}", e.line, e.what))?;
         let mut config = ServerConfig::default();
         let mut tls: [Option<PathBuf>; 4] = Default::default();
+        let mut sso: [Option<String>; 5] = Default::default();
         for table in &tables {
             if !table.name.is_empty() {
                 let (open, close) = if table.array {
@@ -109,10 +144,11 @@ impl ServerConfig {
                 ));
             }
             for field in &table.fields {
-                config.apply(field, &mut tls)?;
+                config.apply(field, &mut tls, &mut sso)?;
             }
         }
         config.tls = tls_files(tls)?;
+        config.sso = sso_settings(sso)?;
         if let (Some(_), None) = (&config.released_blob_store, &config.blob_store) {
             return Err("released-blob-store needs blob-store (the quarantine)".to_string());
         }
@@ -121,7 +157,23 @@ impl ServerConfig {
 
     /// Set what one `key = value` line names; a TLS file goes into `tls`.
     #[mvl::total]
-    fn apply(&mut self, field: &Field, tls: &mut [Option<PathBuf>; 4]) -> Result<(), String> {
+    fn apply(
+        &mut self,
+        field: &Field,
+        tls: &mut [Option<PathBuf>; 4],
+        sso: &mut [Option<String>; 5],
+    ) -> Result<(), String> {
+        if let Some(slot) = SSO_KEYS
+            .iter()
+            .position(|k| *k == field.key)
+            .and_then(|i| sso.get_mut(i))
+        {
+            let Value::Str(text) = &field.value else {
+                return Err(format!("line {}: {} takes a string", field.line, field.key));
+            };
+            *slot = Some(text.clone());
+            return Ok(());
+        }
         if let Some(slot) = TLS_KEYS
             .iter()
             .position(|k| *k == field.key)
@@ -213,9 +265,14 @@ impl ServerConfig {
                 dir.join(location).to_string_lossy().into_owned()
             }
         });
+        let sso = self.sso.map(|s| SsoSettings {
+            secret_file: dir.join(s.secret_file),
+            ..s
+        });
         ServerConfig {
             tls,
             log_store,
+            sso,
             ..self
         }
     }
@@ -242,6 +299,41 @@ fn tls_files(tls: [Option<PathBuf>; 4]) -> Result<Option<ServerFiles>, String> {
             Err(format!(
                 "{} go together; missing {}",
                 TLS_KEYS.join(", "),
+                missing.join(", ")
+            ))
+        }
+    }
+}
+
+/// The sign-in settings: the first four keys together, or none; the group
+/// only with them.
+#[mvl::total]
+fn sso_settings(given: [Option<String>; 5]) -> Result<Option<SsoSettings>, String> {
+    match given {
+        [
+            Some(issuer),
+            Some(client_id),
+            Some(secret_file),
+            Some(redirect_url),
+            group,
+        ] => Ok(Some(SsoSettings {
+            issuer,
+            client_id,
+            secret_file: PathBuf::from(secret_file),
+            redirect_url,
+            admin_group: group.unwrap_or_else(|| DEFAULT_ADMIN_GROUP.to_string()),
+        })),
+        [None, None, None, None, None] => Ok(None),
+        given => {
+            let missing: Vec<&str> = SSO_KEYS
+                .iter()
+                .zip(given.iter())
+                .take(4)
+                .filter(|(_, v)| v.is_none())
+                .map(|(key, _)| *key)
+                .collect();
+            Err(format!(
+                "the sso keys go together; missing {}",
                 missing.join(", ")
             ))
         }
