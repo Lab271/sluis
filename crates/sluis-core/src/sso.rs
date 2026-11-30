@@ -684,6 +684,7 @@ mod tests {
     const CLIENT: &str = "client-1";
     const NOW: i64 = 1_800_000_000;
 
+    #[mvl::partial]
     fn key_pair() -> RsaKeyPair {
         let dir = std::env::var("CARGO_MANIFEST_DIR").expect("manifest dir");
         let der =
@@ -691,6 +692,7 @@ mod tests {
         RsaKeyPair::from_pkcs8(&der).expect("fixture key")
     }
 
+    #[mvl::partial]
     fn jwt(claims: &str, alg: &str, kid: &str) -> String {
         let head = b64url(format!("{{\"alg\":\"{alg}\",\"kid\":\"{kid}\"}}").as_bytes());
         let body = b64url(claims.as_bytes());
@@ -706,6 +708,7 @@ mod tests {
         format!("{head}.{body}.{}", b64url(&sig))
     }
 
+    #[mvl::partial]
     fn claims(extra: &str) -> String {
         format!(
             "{{\"iss\":\"{ISSUER}\",\"aud\":\"{CLIENT}\",\"exp\":{},\"nonce\":\"NONCE\",\"sub\":\"u1\"{extra}}}",
@@ -721,6 +724,7 @@ mod tests {
     }
 
     impl Http for Idp {
+        #[mvl::partial]
         fn get(&self, url: &str) -> Result<Vec<u8>, String> {
             self.gets.lock().unwrap().push(url.to_string());
             let pair = key_pair();
@@ -739,6 +743,7 @@ mod tests {
             .into_bytes())
         }
 
+        #[mvl::partial]
         fn post_form(&self, url: &str, basic: &str, body: &str) -> Result<Vec<u8>, String> {
             self.posts
                 .lock()
@@ -751,6 +756,7 @@ mod tests {
     type Gets = Arc<Mutex<Vec<String>>>;
     type Posts = Arc<Mutex<Vec<(String, String, String)>>>;
 
+    #[mvl::partial]
     fn sso_with(id_token: &str) -> (Sso<Idp>, Gets, Posts) {
         let gets = Arc::new(Mutex::new(Vec::new()));
         let posts = Arc::new(Mutex::new(Vec::new()));
@@ -770,6 +776,7 @@ mod tests {
     }
 
     /// A signed-in flow in one go: begin, learn the nonce, sign a token with it.
+    #[mvl::partial]
     fn flow(
         extra: &str,
         alg: &str,
@@ -812,6 +819,7 @@ mod tests {
     const MEMBER: &str = ",\"groups\":[\"sluis-admins\"]";
 
     #[test]
+    #[mvl::partial]
     fn a_member_gets_a_session_that_ends() {
         let (sso, result) = flow(MEMBER, "RS256", "k1", |c| c);
         let token = result.expect("signed in");
@@ -823,6 +831,7 @@ mod tests {
     }
 
     #[test]
+    #[mvl::partial]
     fn someone_outside_the_group_is_refused() {
         for extra in [
             "",
@@ -836,6 +845,7 @@ mod tests {
     }
 
     #[test]
+    #[mvl::partial]
     fn email_never_grants_access() {
         let (_, result) = flow(
             ",\"email\":\"a@b.c\",\"email_verified\":true",
@@ -847,6 +857,7 @@ mod tests {
     }
 
     #[test]
+    #[mvl::partial]
     fn a_bad_token_is_refused() {
         let cases: [Case; 9] = [
             (MEMBER, "HS256", "k1", |c| c),
@@ -882,6 +893,7 @@ mod tests {
     }
 
     #[test]
+    #[mvl::partial]
     fn a_tampered_token_is_refused() {
         let (sso, _, _) = sso_with("");
         let provider = sso.provider().expect("provider");
@@ -899,6 +911,7 @@ mod tests {
     }
 
     #[test]
+    #[mvl::partial]
     fn a_state_is_used_once_and_expires() {
         let (sso, _, _) = sso_with("");
         let (_, state) = sso.begin(NOW).expect("begin");
@@ -915,6 +928,7 @@ mod tests {
     }
 
     #[test]
+    #[mvl::partial]
     fn the_secret_goes_in_basic_auth_never_the_form_and_never_prints() {
         let (sso, _, posts) = sso_with("x.y.z");
         let (_, state) = sso.begin(NOW).expect("begin");
@@ -932,6 +946,7 @@ mod tests {
     }
 
     #[test]
+    #[mvl::partial]
     fn keys_refetch_for_an_unknown_id_at_most_once_a_minute() {
         let (sso, gets, _) = sso_with("");
         let provider = sso.provider().expect("provider");
@@ -960,6 +975,7 @@ mod tests {
     }
 
     #[test]
+    #[mvl::partial]
     fn settings_that_cannot_work_are_refused() {
         let (sso, _, _) = sso_with("");
         let good = sso.config().clone();
@@ -982,6 +998,7 @@ mod tests {
     }
 
     #[test]
+    #[mvl::partial]
     fn urls_split_and_values_encode() {
         assert_eq!(
             split_url("https://a.example/x/y?z=1"),
@@ -998,6 +1015,7 @@ mod tests {
     }
 
     #[test]
+    #[mvl::partial]
     fn a_loopback_lookalike_host_is_not_loopback() {
         assert!(secure_url("http://127.0.0.1:9/x"));
         assert!(secure_url("http://localhost/x"));
@@ -1008,6 +1026,7 @@ mod tests {
     }
 
     #[test]
+    #[mvl::partial]
     fn origins_compare_scheme_host_and_port() {
         assert_eq!(origin_of("https://a.test:8443/x/y"), "https://a.test:8443");
         assert_ne!(origin_of("https://a.test/x"), origin_of("https://b.test/x"));

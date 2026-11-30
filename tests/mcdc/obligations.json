@@ -11612,7 +11612,7 @@
   {
     "id": "sso_get_cc1912ac",
     "file": "crates/sluis-core/src/sso.rs",
-    "line": 733,
+    "line": 737,
     "decision": "url.ends_with(\"/jwks\")",
     "conditions": 1,
     "vectors_required": 2,
@@ -16042,7 +16042,7 @@
   {
     "id": "cli_server_open_sso_accdcedb",
     "file": "src/cli/server.rs",
-    "line": 777,
+    "line": 779,
     "decision": "mode & 0o077 != 0",
     "conditions": 1,
     "vectors_required": 2,

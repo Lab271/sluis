@@ -758,6 +758,8 @@ fn announce_sso(sso: &OpenSso) {
     }
 }
 
+#[mvl::partial]
+#[mvl::effect(Fs)]
 fn open_sso(config: &ServerConfig) -> Result<OpenSso, String> {
     let Some(settings) = &config.sso else {
         return Ok(None);
