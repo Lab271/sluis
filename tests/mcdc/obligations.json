@@ -3870,9 +3870,19 @@
     "wildcard_risk": false
   },
   {
+    "id": "http_client_request_head_fbc6160f",
+    "file": "crates/sluis-core/src/http/client.rs",
+    "line": 216,
+    "decision": "!headers\n            .iter()\n            .any(|(k, _)| k.eq_ignore_ascii_case(\"content-type\"))",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
     "id": "http_client_connect_69f4f7c2",
     "file": "crates/sluis-core/src/http/client.rs",
-    "line": 234,
+    "line": 240,
     "decision": "match TcpStream::connect_timeout(&addr, limits.connect_timeout) {\n            Ok(sock) => {\n                // A request is written in pieces (head, then body): without\n                // this, the second piece waits for the first to be\n                // acknowledged, which costs up to 40 ms a request.\n                sock.set_nodelay(true).map_err(io_error)?;\n                sock.set_read_timeout(Some(limits.io_timeout))\n                    .map_err(io_error)?;\n                sock.set_write_timeout(Some(limits.io_timeout))\n                    .map_err(io_error)?;\n                return Ok(sock);\n            }\n            Err(e) => last = format!(\"{addr}: {e}\"),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -3882,7 +3892,7 @@
   {
     "id": "http_client_io_error_5f44bd34",
     "file": "crates/sluis-core/src/http/client.rs",
-    "line": 255,
+    "line": 261,
     "decision": "match e.kind() {\n        io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock => FetchError::Timeout,\n        _ => FetchError::Io(e.to_string()),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -3892,7 +3902,7 @@
   {
     "id": "http_client_read_b533ef26",
     "file": "crates/sluis-core/src/http/client.rs",
-    "line": 270,
+    "line": 276,
     "decision": "match self {\n            Conn::Plain(s) => s.read(buf),\n            Conn::Tls(s) => s.read(buf),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -3902,7 +3912,7 @@
   {
     "id": "http_client_write_202de320",
     "file": "crates/sluis-core/src/http/client.rs",
-    "line": 280,
+    "line": 286,
     "decision": "match self {\n            Conn::Plain(s) => s.write(buf),\n            Conn::Tls(s) => s.write(buf),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -3912,7 +3922,7 @@
   {
     "id": "http_client_flush_ad1e069a",
     "file": "crates/sluis-core/src/http/client.rs",
-    "line": 288,
+    "line": 294,
     "decision": "match self {\n            Conn::Plain(s) => s.flush(),\n            Conn::Tls(s) => s.flush(),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -3922,7 +3932,7 @@
   {
     "id": "http_client_get_acbcf22d",
     "file": "crates/sluis-core/src/http/client.rs",
-    "line": 351,
+    "line": 357,
     "decision": "let Some(conn) = self.take(&key)",
     "conditions": 1,
     "vectors_required": 2,
@@ -3932,7 +3942,7 @@
   {
     "id": "http_client_get_3a37ce00",
     "file": "crates/sluis-core/src/http/client.rs",
-    "line": 352,
+    "line": 358,
     "decision": "match self.exchange(conn, &key, host, path, headers, limits) {\n                Ok(response) => return Ok(response),\n                // An idle connection can be closed under us; that says\n                // nothing about the origin. Once more on a fresh one.\n                Err(FetchError::Io(_)) => {}\n                Err(other) => return Err(other),\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -3942,7 +3952,7 @@
   {
     "id": "http_client_take_67c35bfb",
     "file": "crates/sluis-core/src/http/client.rs",
-    "line": 368,
+    "line": 374,
     "decision": "let Some(candidate) = conns.pop()",
     "conditions": 1,
     "vectors_required": 2,
@@ -3952,7 +3962,7 @@
   {
     "id": "http_client_take_345bc0de",
     "file": "crates/sluis-core/src/http/client.rs",
-    "line": 369,
+    "line": 375,
     "decision": "candidate.since.elapsed() < IDLE_TTL",
     "conditions": 1,
     "vectors_required": 2,
@@ -3962,7 +3972,7 @@
   {
     "id": "http_client_connect_e73a58eb",
     "file": "crates/sluis-core/src/http/client.rs",
-    "line": 385,
+    "line": 391,
     "decision": "match tls {\n            Some(tls) => Conn::Tls(Box::new(tls.connect(host, sock).map_err(FetchError::Tls)?)),\n            None => Conn::Plain(sock),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -3972,7 +3982,7 @@
   {
     "id": "http_client_exchange_45377a71",
     "file": "crates/sluis-core/src/http/client.rs",
-    "line": 418,
+    "line": 424,
     "decision": "let (true, true) = (reusable, reader.buffer().is_empty())",
     "conditions": 1,
     "vectors_required": 2,
@@ -3982,7 +3992,7 @@
   {
     "id": "http_client_put_bcfd5119",
     "file": "crates/sluis-core/src/http/client.rs",
-    "line": 431,
+    "line": 437,
     "decision": "conns.len() < MAX_IDLE_PER_ORIGIN",
     "conditions": 1,
     "vectors_required": 2,
