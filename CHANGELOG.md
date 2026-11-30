@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.39.0] - 2026-11-30
+
+### Added
+
+- Okta sign-in for the web screens of `sluis server`: OIDC code flow with PKCE, one admin group from the `groups` claim, an 8 h session cookie. Set `sso-issuer`, `sso-client-id`, `sso-client-secret-file` and `sso-redirect-url` in `server.toml` (ADR-0025, docs/web.md).
+
 ## [0.38.2] - 2026-11-29
 
 ### Added
