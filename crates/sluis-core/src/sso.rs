@@ -549,8 +549,10 @@ impl<H: Http> Sso<H> {
             return Err(bad("wrong audience"));
         }
         if let Some(Value::Array(many)) = claims.get("aud") {
-            if many.len() > 1 && text("azp").is_none() {
-                return Err(bad("several audiences and no azp"));
+            if many.len() > 1 {
+                if text("azp").is_none() {
+                    return Err(bad("several audiences and no azp"));
+                }
             }
         }
         if text("azp").is_some_and(|azp| azp != client) {

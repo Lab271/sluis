@@ -11440,19 +11440,29 @@
     "wildcard_risk": false
   },
   {
-    "id": "sso_verify_c83e3223",
+    "id": "sso_verify_88f16077",
     "file": "crates/sluis-core/src/sso.rs",
     "line": 552,
-    "decision": "many.len() > 1 && text(\"azp\").is_none()",
-    "conditions": 2,
-    "vectors_required": 3,
+    "decision": "many.len() > 1",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "sso_verify_50587b13",
+    "file": "crates/sluis-core/src/sso.rs",
+    "line": 553,
+    "decision": "text(\"azp\").is_none()",
+    "conditions": 1,
+    "vectors_required": 2,
     "compiler_void": false,
     "wildcard_risk": false
   },
   {
     "id": "sso_verify_6588b859",
     "file": "crates/sluis-core/src/sso.rs",
-    "line": 556,
+    "line": 558,
     "decision": "text(\"azp\").is_some_and(|azp| azp != client)",
     "conditions": 1,
     "vectors_required": 2,
@@ -11462,7 +11472,7 @@
   {
     "id": "sso_verify_d2e05d98",
     "file": "crates/sluis-core/src/sso.rs",
-    "line": 560,
+    "line": 562,
     "decision": "match claims.get(\"exp\") {\n            Some(Value::Number(n)) => *n as i64,\n            _ => return Err(bad(\"no exp\")),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -11472,7 +11482,7 @@
   {
     "id": "sso_verify_9f1209f7",
     "file": "crates/sluis-core/src/sso.rs",
-    "line": 564,
+    "line": 566,
     "decision": "expires <= now",
     "conditions": 1,
     "vectors_required": 2,
@@ -11482,7 +11492,7 @@
   {
     "id": "sso_verify_8821386f",
     "file": "crates/sluis-core/src/sso.rs",
-    "line": 567,
+    "line": 569,
     "decision": "let Some(Value::Number(n)) = claims.get(\"nbf\")",
     "conditions": 1,
     "vectors_required": 2,
@@ -11492,7 +11502,7 @@
   {
     "id": "sso_verify_1acea6a5",
     "file": "crates/sluis-core/src/sso.rs",
-    "line": 568,
+    "line": 570,
     "decision": "*n as i64 > now.saturating_add(60)",
     "conditions": 1,
     "vectors_required": 2,
@@ -11502,7 +11512,7 @@
   {
     "id": "sso_verify_2f6f11bc",
     "file": "crates/sluis-core/src/sso.rs",
-    "line": 572,
+    "line": 574,
     "decision": "text(\"nonce\") != Some(nonce)",
     "conditions": 1,
     "vectors_required": 2,
@@ -11512,7 +11522,7 @@
   {
     "id": "sso_verify_bafc887c",
     "file": "crates/sluis-core/src/sso.rs",
-    "line": 575,
+    "line": 577,
     "decision": "text(\"sub\").is_none_or(str::is_empty)",
     "conditions": 1,
     "vectors_required": 2,
@@ -11522,7 +11532,7 @@
   {
     "id": "sso_key_93497a1c",
     "file": "crates/sluis-core/src/sso.rs",
-    "line": 585,
+    "line": 587,
     "decision": "match kid {\n            Some(kid) => set.keys.iter().find(|k| k.kid == kid).cloned(),\n            None => (set.keys.len() == 1)\n                .then(|| set.keys.first().cloned())\n                .flatten(),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -11532,7 +11542,7 @@
   {
     "id": "sso_key_d27791fe",
     "file": "crates/sluis-core/src/sso.rs",
-    "line": 593,
+    "line": 595,
     "decision": "let Some(key) = find(&set)",
     "conditions": 1,
     "vectors_required": 2,
@@ -11542,7 +11552,7 @@
   {
     "id": "sso_key_9412f4ba",
     "file": "crates/sluis-core/src/sso.rs",
-    "line": 596,
+    "line": 598,
     "decision": "set\n                .fetched\n                .is_some_and(|at| now < at.saturating_add(KEYS_REFETCH_SECS))",
     "conditions": 1,
     "vectors_required": 2,
@@ -11552,7 +11562,7 @@
   {
     "id": "sso_key_3dfbda1d",
     "file": "crates/sluis-core/src/sso.rs",
-    "line": 605,
+    "line": 607,
     "decision": "match doc.get(\"keys\") {\n            Some(Value::Array(items)) => items.iter().filter_map(read_key).collect(),\n            _ => Vec::new(),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -11562,7 +11572,7 @@
   {
     "id": "sso_read_key_47e6d9db",
     "file": "crates/sluis-core/src/sso.rs",
-    "line": 622,
+    "line": 624,
     "decision": "text(\"kty\") != Some(\"RSA\")",
     "conditions": 1,
     "vectors_required": 2,
@@ -11572,7 +11582,7 @@
   {
     "id": "sso_read_key_6bb51319",
     "file": "crates/sluis-core/src/sso.rs",
-    "line": 625,
+    "line": 627,
     "decision": "let Some(usage) = text(\"use\")",
     "conditions": 1,
     "vectors_required": 2,
@@ -11582,7 +11592,7 @@
   {
     "id": "sso_read_key_787c2ba8",
     "file": "crates/sluis-core/src/sso.rs",
-    "line": 626,
+    "line": 628,
     "decision": "usage != \"sig\"",
     "conditions": 1,
     "vectors_required": 2,
@@ -11592,7 +11602,7 @@
   {
     "id": "sso_read_key_bcff625a",
     "file": "crates/sluis-core/src/sso.rs",
-    "line": 631,
+    "line": 633,
     "decision": "kid.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -11602,7 +11612,7 @@
   {
     "id": "sso_get_cc1912ac",
     "file": "crates/sluis-core/src/sso.rs",
-    "line": 704,
+    "line": 706,
     "decision": "url.ends_with(\"/jwks\")",
     "conditions": 1,
     "vectors_required": 2,
