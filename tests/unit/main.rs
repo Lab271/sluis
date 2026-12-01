@@ -59,5 +59,6 @@ mod typosquat;
 mod upstream;
 mod version;
 mod web_nav;
+mod web_open_notice;
 mod x509;
 mod zip;

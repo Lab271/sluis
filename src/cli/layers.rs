@@ -419,13 +419,15 @@ pub fn parse_web(value: &str) -> Result<(String, u16), String> {
 
 /// Serve the statistics page on `listener`; with `sso`, only to a person who
 /// signed in with Okta (#236), and otherwise to whoever reaches it (the
-/// proxy in front is then the login).
+/// proxy in front is then the login). With `warn_open` (no sign-in, and not a
+/// loopback dev server) every HTML screen carries a strip saying so.
 #[mvl::partial]
 #[mvl::effect(Console, Fs, Clock)]
 pub fn spawn_web(
     listener: TcpListener,
     sources: sluis_core::web::Sources,
     sso: Option<std::sync::Arc<sluis_core::sso::Sso<sluis_core::sso::Network>>>,
+    warn_open: bool,
 ) {
     let served = sources.served.clone().filter(|_| sources.packages);
     let queries = sources.packages.then(|| {
@@ -447,14 +449,19 @@ pub fn spawn_web(
         });
     let cache = sluis_core::web::cache_over(sources);
     let answer = move |req: sluis_core::http::request::RequestHead| {
-        sluis_core::web::handle_full(
+        let response = sluis_core::web::handle_full(
             req,
             &cache,
             sluis_core::web::now(),
             served.as_deref(),
             queries.as_ref(),
             details.as_ref(),
-        )
+        );
+        if warn_open {
+            sluis_core::web::with_open_notice(response)
+        } else {
+            response
+        }
     };
     std::thread::spawn(move || match sso {
         None => serve(listener, Limits::standard(), answer),

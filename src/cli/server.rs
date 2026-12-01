@@ -610,7 +610,7 @@ fn reload(args: &[String]) -> i32 {
 }
 
 #[mvl::partial]
-#[mvl::effect(Console, Fs)]
+#[mvl::effect(Console, Fs, Clock)]
 fn start(options: &Options, config: ServerConfig) -> Result<(), String> {
     warn_plaintext("sluis server", &options.origins);
     let listen_tls = match &config.tls {
@@ -673,6 +673,10 @@ fn start(options: &Options, config: ServerConfig) -> Result<(), String> {
         web_addr.host, web_addr.port
     );
     announce_sso(&sso);
+    let warn_open = sso.is_none();
+    if warn_open {
+        warn_signin_off();
+    }
     println!(
         "  upstream: {}:{} (layer 1, internal: only the gate talks to it)",
         layer1_addr.host, layer1_addr.port
@@ -705,6 +709,7 @@ fn start(options: &Options, config: ServerConfig) -> Result<(), String> {
             packages: true,
         },
         sso,
+        warn_open,
     );
     spawn_control_plane(
         control,
@@ -743,6 +748,25 @@ fn open_web(
     let web = listen(&address.0, address.1)?;
     let addr = local(&web)?;
     Ok((web, addr, open_sso(config)?))
+}
+
+/// The warning that the web screens have no sign-in: on the console beside
+/// the `web:` line, and in the log so it reaches journald.
+#[mvl::partial]
+#[mvl::effect(Console, Clock)]
+fn warn_signin_off() {
+    println!(
+        "  warning:  web sign-in is off: anyone who can reach the web port sees /, /served and /query"
+    );
+    sluis_core::oplog::emit(
+        sluis_core::oplog::Level::Warn,
+        sluis_core::oplog::Layer::Three,
+        "web-signin-off",
+        &[(
+            "why",
+            "no sso-* keys: the web screens are open to whoever reaches the port".to_string(),
+        )],
+    );
 }
 
 /// The banner line for Okta sign-in, when it is on.
