@@ -152,6 +152,9 @@ pub fn command(args: &[String]) -> i32 {
     if args.first().map(String::as_str) == Some("check") {
         return check(args.get(1..).unwrap_or(&[]));
     }
+    if args.first().map(String::as_str) == Some("init-enroll") {
+        return super::enrolling::init(args.get(1..).unwrap_or(&[]));
+    }
     if args.first().map(String::as_str) == Some("init-tls") {
         return init_tls(args.get(1..).unwrap_or(&[]));
     }

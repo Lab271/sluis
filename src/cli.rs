@@ -6,6 +6,7 @@ use std::io::Write;
 mod admin;
 mod audit;
 mod dev;
+mod enrolling;
 mod layers;
 mod prefetch;
 mod proxy;
