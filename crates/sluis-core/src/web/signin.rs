@@ -87,6 +87,8 @@ pub fn guard<H: Http>(
         }
         ("/sso/logout", false) if head.method == "POST" => logout(sso, head),
         ("/signed-out", true) => signed_out(),
+        // The external monitor cannot sign in (#315); the answer carries nothing.
+        ("/health", _) => super::health(&head.method),
         _ => {
             let who = cookie(head, SESSION).and_then(|t| sso.who(&t, now));
             let Some(who) = who else {

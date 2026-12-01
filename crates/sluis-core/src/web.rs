@@ -637,6 +637,28 @@ pub(crate) fn with_headers(mut response: Response) -> Response {
     response
 }
 
+/// The liveness answer for an external monitor (#315): `GET /health`, a
+/// constant body, no DB or cache work, no version (the endpoint is public) and
+/// no session (`signin::guard` lets it through, so a probe is never sent to
+/// Okta and handed a login page with a 200). Other methods are refused.
+#[mvl::total]
+pub(crate) fn health(method: &str) -> Response {
+    let mut r = match method {
+        "GET" | "HEAD" => text(200, "OK", "{\"status\":\"ok\"}"),
+        _ => {
+            let mut r = text(405, "Method Not Allowed", "sluis: this page is read-only\n");
+            r.headers
+                .push(("Allow".to_string(), "GET, HEAD".to_string()));
+            return with_headers(r);
+        }
+    };
+    r.headers = vec![("Content-Type".to_string(), "application/json".to_string())];
+    if method == "HEAD" {
+        r.body.clear();
+    }
+    with_headers(r)
+}
+
 /// Answer one request: GET and HEAD only, for `/` and `/stats.json`.
 #[mvl::partial]
 #[mvl::effect(Fs)]
@@ -690,6 +712,7 @@ pub fn handle_full(
             )];
             r
         }
+        "/health" => return health(&request.method),
         "/stats.json" => {
             let mut r = text(200, "OK", &to_json(&cache.get(now)));
             r.headers = vec![("Content-Type".to_string(), "application/json".to_string())];

@@ -2,6 +2,8 @@
 # loopback only (ADR-0022), so Caddy shares sluis's network namespace
 # (compose.yaml) and reaches it at 127.0.0.1. 8081 redirects to 8443; the
 # local CA is Caddy's own (`make trust` adds it to the macOS keychain).
+# /health (docs/web.md) is open to the external monitor by design; with SSO on,
+# every other page needs a session.
 #
 # The redirect is written out: Caddy's automatic one leaves the port off
 # (https://sluis.local/), which is nothing here, as 443 is not published.

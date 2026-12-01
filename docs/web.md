@@ -9,7 +9,7 @@ out, not shown as zero. The numbers are cached for 30 seconds.
 
 `GET /` is HTML, `GET /stats.json` the same numbers as JSON. Both show the running sluis
 version, so a deployment can be checked at a glance. Any other method
-is refused. `sluis dev` and `sluis server` also have [the served screen](#the-served-screen) and [the query screen](#the-query-screen). The page is a placeholder until Okta sign-in (E9).
+is refused. `sluis dev` and `sluis server` also have [the served screen](#the-served-screen) and [the query screen](#the-query-screen). Without the `sso-*` keys the page has no sign-in ([Okta sign-in](#okta-sign-in)).
 
 | Command | Flag | Default | Access |
 |---|---|---|---|
@@ -37,7 +37,7 @@ package, version, cache (`hit`, `miss`, `offline`) and state, newest first.
 most 200). It never shows who asked, an address or a certificate name.
 
 `sluis dev` and `sluis server` both have it. On a server the page has no login of its own:
-restrict it at the network and behind Caddy's login (below) until sign-in (E9) exists (ADR-0022). The gate's `downloads` log does not record the cache
+turn on [Okta sign-in](#okta-sign-in), or restrict it at the network and behind Caddy's login (ADR-0022). The gate's `downloads` log does not record the cache
 or state, so a server would show `-` there.
 
 ## The query screen
@@ -62,7 +62,7 @@ gets 429.
 `sluis dev` and `sluis server` both have it. Unlike the served screen it can
 show `who` and addresses, because it shows the raw rows. On a server, anyone
 who can open the page can read them: keep the page behind Caddy's login and
-the network until sign-in (E9) and a column policy exist.
+the network unless [Okta sign-in](#okta-sign-in) is on, and until a column policy exists.
 
 ## The admin pages
 
@@ -96,6 +96,32 @@ change:
 If the server cannot write the policy file, the policy part of the pages is
 read-only and `sluis admin` remains.
 
+## The health check
+
+`GET /health` answers `200` with `{"status":"ok"}`, for an external monitor
+such as a Grafana synthetic check. It is unauthenticated on purpose: a monitor
+cannot sign in, and with Okta on it would otherwise be redirected to Okta and
+get a login page with a 200, a false "up". `/stats.json` needs a session, so
+it cannot serve as the probe.
+
+The answer is constant: no version, no cookie, no database or cache work, so
+there is nothing to protect and a flood costs about what a 404 does. `HEAD`
+returns the headers only; any other method is a 405. It says the process
+answers, not that the data is current (`/stats.json` shows the snapshot time).
+
+Access control, if you want it, belongs at the proxy. Stock Caddy has no rate
+limiting, so use the security group to allow only the monitor's probe
+addresses, or have Caddy require a shared header the monitor sends:
+
+```
+@health path /health
+handle @health {
+    @no_token not header X-Probe-Token {env.PROBE_TOKEN}
+    respond @no_token 403
+    reverse_proxy 127.0.0.1:7274
+}
+```
+
 ## Caddy in front of `sluis server`
 
 Caddy takes 80 (redirect and ACME HTTP-01) and 443 (Let's Encrypt), and
@@ -107,8 +133,9 @@ sluis.example.com {
 }
 ```
 
-Until Okta exists, let only the administrator's address reach port 443 in the
-security group. Ports 7272 (data plane, mTLS) and 7273 (control plane) are
+With Okta sign-in on, every screen needs a session, so 443 can be open to the
+monitor ([the health check](#the-health-check)). Without it, let only the
+administrator's address reach port 443 in the security group. Ports 7272 (data plane, mTLS) and 7273 (control plane) are
 sluis's own; see [mtls.md](mtls.md).
 
 ## When sign-in is off
