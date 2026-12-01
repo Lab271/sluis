@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.44.0] - 2026-12-01
+
+### Added
+
+- `sluis proxy --enroll-token VALUE|-|env` enrolls with an invitation, then serves. A restart with the same token skips enrolling because the credentials already exist (#310).
+- `sluis admin enroll --list` and `--withdraw ID`: list invitations without their secrets, and withdraw an unused one (#305).
+- `sluis admin clients`: the enrolled clients, with when each last renewed its certificate and when it expires. Revoke works from the CLI and from the web (#304).
+- Admin web screens `/admin/invitations` and `/admin/clients`: mint an invitation (shown once), withdraw one, and revoke a client. Each change needs a reason and is recorded in `decisions` with the signed-in person (#303, #304, #305).
+
+### Changed
+
+- Sign-out ends the Okta session too. `POST /sso/logout` redirects to the provider's `end_session_endpoint` when discovery names one. Register `<site>/signed-out` as a sign-out redirect URI with Okta (#303).
+
 ## [0.43.3] - 2026-12-01
 
 ### Changed
