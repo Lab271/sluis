@@ -440,14 +440,20 @@ pub fn spawn_web(
         ));
         sluis_core::web::Queries::new(tables)
     });
+    let details =
+        (sources.packages && sources.served.is_some()).then(|| sluis_core::web::Details {
+            book: std::sync::Arc::clone(&sources.book),
+            decisions: std::sync::Arc::clone(&sources.decisions),
+        });
     let cache = sluis_core::web::cache_over(sources);
     let answer = move |req: sluis_core::http::request::RequestHead| {
-        sluis_core::web::handle_with(
+        sluis_core::web::handle_full(
             req,
             &cache,
             sluis_core::web::now(),
             served.as_deref(),
             queries.as_ref(),
+            details.as_ref(),
         )
     };
     std::thread::spawn(move || match sso {
