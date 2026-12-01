@@ -620,6 +620,8 @@ struct Enrollment {
     root_pem: String,
     /// The CRL the listeners read: the CA's and the enrollment CA's.
     crl: std::path::PathBuf,
+    /// What the web's invitation and client screens use (#303 to #305).
+    admin: sluis_core::web::EnrollAdmin,
 }
 
 /// Open the enrollment records and the signing CA, and write the CRL that
@@ -645,11 +647,20 @@ fn open_enrollment(config: &ServerConfig) -> Result<Option<Enrollment>, String> 
         (&tls.client_crl, &crl),
         sluis_core::clock::now_unix(),
     )?;
+    let fingerprint = sluis_core::x509::certificate_fingerprint(&root_pem)
+        .ok_or_else(|| format!("{} holds no certificate", tls.client_ca.display()))?;
+    let admin = sluis_core::web::EnrollAdmin {
+        records: records.clone(),
+        files: files.clone(),
+        crl: (tls.client_crl.clone(), crl.clone()),
+        fingerprint,
+    };
     Ok(Some(Enrollment {
         records,
         signer,
         root_pem,
         crl,
+        admin,
     }))
 }
 
@@ -811,6 +822,7 @@ fn start(options: &Options, config: ServerConfig) -> Result<(), String> {
         },
         sso,
         warn_open,
+        enrollment.as_ref().map(|e| e.admin.clone()),
     );
     let plane = plane.with_reload(std::sync::Arc::clone(&policy), std::sync::Arc::clone(&book));
     let plane = with_enrollment(plane, enrollment, book.public_hex());

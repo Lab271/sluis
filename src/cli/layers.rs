@@ -428,6 +428,7 @@ pub fn spawn_web(
     sources: sluis_core::web::Sources,
     sso: Option<std::sync::Arc<sluis_core::sso::Sso<sluis_core::sso::Network>>>,
     warn_open: bool,
+    enrollment: Option<sluis_core::web::EnrollAdmin>,
 ) {
     let served = sources.served.clone().filter(|_| sources.packages);
     let queries = sources.packages.then(|| {
@@ -454,6 +455,7 @@ pub fn spawn_web(
         policy: std::sync::Arc::clone(&sources.policy),
         advisories: std::sync::Arc::clone(&sources.advisories),
         decisions: std::sync::Arc::clone(&sources.decisions),
+        enrollment,
     });
     let writer = admin.clone();
     let cache = sluis_core::web::cache_over(sources);
