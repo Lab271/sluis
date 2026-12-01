@@ -14430,12 +14430,12 @@
     "wildcard_risk": false
   },
   {
-    "id": "web_query_example_link_8fb6e340",
+    "id": "web_query_example_link_da952219",
     "file": "crates/sluis-core/src/web/query.rs",
-    "line": 309,
-    "decision": "b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'*')",
-    "conditions": 2,
-    "vectors_required": 3,
+    "line": 312,
+    "decision": "UNRESERVED.contains(&b)",
+    "conditions": 1,
+    "vectors_required": 2,
     "compiler_void": false,
     "wildcard_risk": false
   },

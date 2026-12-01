@@ -301,12 +301,15 @@ pub const EXAMPLES: [(&str, &str); 9] = [
     ),
 ];
 
+/// The bytes a link carries as they are; every other byte is percent-encoded.
+const UNRESERVED: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.*";
+
 /// The link to an example: `/query?sql=…`, the SQL percent-encoded.
 #[mvl::total]
 pub fn example_link(sql: &str) -> String {
     let mut out = String::from("/query?sql=");
     for b in sql.bytes() {
-        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'*') {
+        if UNRESERVED.contains(&b) {
             out.push(b as char);
         } else {
             out.push_str(&format!("%{b:02X}"));
