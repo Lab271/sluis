@@ -478,7 +478,10 @@ fn state_change(a: &Admin, body: &str, reason: &str, who: &str, now: i64) -> Res
         &action,
         &purl,
         reason,
-        vec![("from", first.state.name().to_string())],
+        vec![
+            ("before", first.state.name().to_string()),
+            ("after", target.name().to_string()),
+        ],
     ) {
         return refuse(
             500,

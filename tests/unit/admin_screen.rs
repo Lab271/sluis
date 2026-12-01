@@ -445,6 +445,18 @@ fn a_version_is_recalled_from_its_explain_page_and_recorded() {
                 && e.get("who").and_then(|v| v.as_str()) == Some("okta|sub-1")),
         "{events:?}"
     );
+    let audit = events
+        .iter()
+        .find(|e| e.get("action").and_then(|v| v.as_str()) == Some("recall"))
+        .unwrap_or_else(|| unreachable!("no recall record: {events:?}"));
+    assert_eq!(
+        audit.get("before").and_then(|v| v.as_str()),
+        Some("released")
+    );
+    assert_eq!(
+        audit.get("after").and_then(|v| v.as_str()),
+        Some("recalled")
+    );
     // The page it saw is stale now: the same form again is refused.
     assert_eq!(post(&admin, "/admin/state", &form).status, 409);
 }
