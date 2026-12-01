@@ -283,3 +283,49 @@ fn the_artifact_page_says_how_much_history_it_searched() {
     ));
     assert!(html.contains("from the newest 1000 logged events"));
 }
+
+// #315: the external monitor's probe. It cannot sign in, so `/health` is
+// answered before the session check, and carries nothing.
+#[test]
+fn health_needs_no_session_and_carries_nothing() {
+    let out = through_guard("GET", "/health", None);
+    assert_eq!(out.status, 200);
+    assert_eq!(header(&out, "Content-Type"), Some("application/json"));
+    assert_eq!(body(&out), "{\"status\":\"ok\"}");
+    assert!(header(&out, "Set-Cookie").is_none());
+    assert!(header(&out, "Location").is_none());
+    assert!(!body(&out).contains(env!("CARGO_PKG_VERSION")));
+}
+
+#[test]
+fn health_is_answered_without_sign_in_too() {
+    let out = get(None, "/health", None);
+    assert_eq!(
+        (out.status, body(&out)),
+        (200, "{\"status\":\"ok\"}".to_string())
+    );
+}
+
+#[test]
+fn health_head_has_no_body_and_other_methods_are_refused() {
+    let head = through_guard("HEAD", "/health", None);
+    assert_eq!(head.status, 200);
+    assert!(head.body.is_empty());
+    let post = through_guard("POST", "/health", None);
+    assert_eq!(post.status, 405);
+    assert_eq!(header(&post, "Allow"), Some("GET, HEAD"));
+}
+
+#[test]
+fn health_is_the_only_page_the_guard_opens_besides_signin() {
+    // Without a session the inner handler is unreachable (it panics), so these
+    // paths must be turned away: a redirect, or a 401 for JSON.
+    for (path, status) in [
+        ("/", 303),
+        ("/stats.json", 401),
+        ("/healthz", 303),
+        ("/health/x", 303),
+    ] {
+        assert_eq!(through_guard("GET", path, None).status, status, "{path}");
+    }
+}

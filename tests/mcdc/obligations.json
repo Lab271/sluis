@@ -13710,9 +13710,29 @@
     "wildcard_risk": false
   },
   {
+    "id": "web_health_23c3a0d6",
+    "file": "crates/sluis-core/src/web.rs",
+    "line": 635,
+    "decision": "match method {\n        \"GET\" | \"HEAD\" => text(200, \"OK\", \"{\\\"status\\\":\\\"ok\\\"}\"),\n        _ => {\n            let mut r = text(405, \"Method Not Allowed\", \"sluis: this page is read-only\\n\");\n            r.headers\n                .push((\"Allow\".to_string(), \"GET, HEAD\".to_string()));\n            return with_headers(r);\n        }\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": true
+  },
+  {
+    "id": "web_health_615f5b54",
+    "file": "crates/sluis-core/src/web.rs",
+    "line": 645,
+    "decision": "method == \"HEAD\"",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
     "id": "web_handle_full_5e9a25b0",
     "file": "crates/sluis-core/src/web.rs",
-    "line": 665,
+    "line": 687,
     "decision": "![\"GET\", \"HEAD\"].contains(&request.method.as_str())",
     "conditions": 1,
     "vectors_required": 2,
@@ -13720,10 +13740,10 @@
     "wildcard_risk": false
   },
   {
-    "id": "web_handle_full_585b4922",
+    "id": "web_handle_full_2618022a",
     "file": "crates/sluis-core/src/web.rs",
-    "line": 673,
-    "decision": "match path {\n        \"/\" => {\n            let mut r = text(200, \"OK\", &to_html(&cache.get(now)));\n            r.headers = vec![(\n                \"Content-Type\".to_string(),\n                \"text/html; charset=utf-8\".to_string(),\n            )];\n            r\n        }\n        \"/stats.json\" => {\n            let mut r = text(200, \"OK\", &to_json(&cache.get(now)));\n            r.headers = vec![(\"Content-Type\".to_string(), \"application/json\".to_string())];\n            r\n        }\n        \"/served\" | \"/served.json\" if served.is_some() => {\n            let rows = served.map_or_else(Vec::new, |log| served_rows(log, limit_of(query)));\n            let (body, kind) = if path == \"/served\" {\n                (served_html(&rows), \"text/html; charset=utf-8\")\n            } else {\n                (served_json(&rows), \"application/json\")\n            };\n            let mut r = text(200, \"OK\", &body);\n            r.headers = vec![(\"Content-Type\".to_string(), kind.to_string())];\n            r\n        }\n        \"/query\" | \"/query.json\" if queries.is_some() => {\n            let Some(queries) = queries else {\n                return with_headers(text(404, \"Not Found\", \"sluis: not found\\n\"));\n            };\n            query_response(queries, path == \"/query\", query)\n        }\n        _ => details\n            .and_then(|d| detail::answer(d, path, query))\n            .or_else(|| {\n                admin.and_then(|a| {\n                    admin::answer(\n                        a,\n                        path,\n                        query,\n                        now,\n                        signin::cookie(&request, \"sluis_session\").as_deref(),\n                    )\n                })\n            })\n            .unwrap_or_else(|| text(404, \"Not Found\", \"sluis: not found\\n\")),\n    }",
+    "line": 695,
+    "decision": "match path {\n        \"/\" => {\n            let mut r = text(200, \"OK\", &to_html(&cache.get(now)));\n            r.headers = vec![(\n                \"Content-Type\".to_string(),\n                \"text/html; charset=utf-8\".to_string(),\n            )];\n            r\n        }\n        \"/health\" => return health(&request.method),\n        \"/stats.json\" => {\n            let mut r = text(200, \"OK\", &to_json(&cache.get(now)));\n            r.headers = vec![(\"Content-Type\".to_string(), \"application/json\".to_string())];\n            r\n        }\n        \"/served\" | \"/served.json\" if served.is_some() => {\n            let rows = served.map_or_else(Vec::new, |log| served_rows(log, limit_of(query)));\n            let (body, kind) = if path == \"/served\" {\n                (served_html(&rows), \"text/html; charset=utf-8\")\n            } else {\n                (served_json(&rows), \"application/json\")\n            };\n            let mut r = text(200, \"OK\", &body);\n            r.headers = vec![(\"Content-Type\".to_string(), kind.to_string())];\n            r\n        }\n        \"/query\" | \"/query.json\" if queries.is_some() => {\n            let Some(queries) = queries else {\n                return with_headers(text(404, \"Not Found\", \"sluis: not found\\n\"));\n            };\n            query_response(queries, path == \"/query\", query)\n        }\n        _ => details\n            .and_then(|d| detail::answer(d, path, query))\n            .or_else(|| {\n                admin.and_then(|a| {\n                    admin::answer(\n                        a,\n                        path,\n                        query,\n                        now,\n                        signin::cookie(&request, \"sluis_session\").as_deref(),\n                    )\n                })\n            })\n            .unwrap_or_else(|| text(404, \"Not Found\", \"sluis: not found\\n\")),\n    }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
@@ -13732,7 +13752,7 @@
   {
     "id": "web_handle_full_25736026",
     "file": "crates/sluis-core/src/web.rs",
-    "line": 687,
+    "line": 710,
     "decision": "served.is_some()",
     "conditions": 1,
     "vectors_required": 2,
@@ -13742,7 +13762,7 @@
   {
     "id": "web_handle_full_2f01e98d",
     "file": "crates/sluis-core/src/web.rs",
-    "line": 698,
+    "line": 721,
     "decision": "queries.is_some()",
     "conditions": 1,
     "vectors_required": 2,
@@ -13752,7 +13772,7 @@
   {
     "id": "web_handle_full_cb66d523",
     "file": "crates/sluis-core/src/web.rs",
-    "line": 689,
+    "line": 712,
     "decision": "path == \"/served\"",
     "conditions": 1,
     "vectors_required": 2,
@@ -13762,7 +13782,7 @@
   {
     "id": "web_handle_full_5a848ff9",
     "file": "crates/sluis-core/src/web.rs",
-    "line": 730,
+    "line": 753,
     "decision": "request.method == \"HEAD\"",
     "conditions": 1,
     "vectors_required": 2,
@@ -13772,7 +13792,7 @@
   {
     "id": "web_query_response_9d64c8fc",
     "file": "crates/sluis-core/src/web.rs",
-    "line": 748,
+    "line": 771,
     "decision": "html",
     "conditions": 1,
     "vectors_required": 2,
@@ -13782,7 +13802,7 @@
   {
     "id": "web_query_html_9a926e07",
     "file": "crates/sluis-core/src/web.rs",
-    "line": 774,
+    "line": 797,
     "decision": "name == table",
     "conditions": 1,
     "vectors_required": 2,
@@ -13792,7 +13812,7 @@
   {
     "id": "web_query_html_34f7c0f5",
     "file": "crates/sluis-core/src/web.rs",
-    "line": 784,
+    "line": 807,
     "decision": "match outcome {\n        None => {\n            body.push_str(\"<h2>Examples</h2><table>\");\n            for t in names {\n                let example = query::example(t);\n                body.push_str(&format!(\n                    \"<tr><td class=\\\"q\\\"><a href=\\\"/query?table={t}&amp;sql={}\\\">{t}</a></td><td class=\\\"q\\\">{}</td></tr>\",\n                    example.replace(' ', \"+\").replace('\"', \"%22\"),\n                    escape(&example)\n                ));\n            }\n            body.push_str(\"</table>\");\n        }\n        Some(query::Outcome::Rows {\n            columns,\n            rows,\n            truncated,\n        }) => {\n            body.push_str(\"<h2>Result</h2><table><tr>\");\n            for c in columns {\n                body.push_str(&format!(\"<td>{}</td>\", escape(c)));\n            }\n            body.push_str(\"</tr>\");\n            for row in rows {\n                body.push_str(\"<tr>\");\n                for c in row {\n                    body.push_str(&format!(\"<td class=\\\"q\\\">{}</td>\", escape(c)));\n                }\n                body.push_str(\"</tr>\");\n            }\n            body.push_str(\"</table>\");\n            if *truncated {\n                body.push_str(&format!(\n                    \"<p class=\\\"note\\\">truncated: the first {} rows</p>\",\n                    query::ROWS_MAX\n                ));\n            }\n        }\n        Some(other) => {\n            let why = match other {\n                query::Outcome::Refused(why) => why.as_str(),\n                query::Outcome::Busy => \"another query is running\",\n                _ => \"the query took too long\",\n            };\n            body.push_str(&format!(\"<h2>Not run</h2><p>{}</p>\", escape(why)));\n        }\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -13802,7 +13822,7 @@
   {
     "id": "web_query_html_8541bb96",
     "file": "crates/sluis-core/src/web.rs",
-    "line": 815,
+    "line": 838,
     "decision": "*truncated",
     "conditions": 1,
     "vectors_required": 2,
@@ -13812,7 +13832,7 @@
   {
     "id": "web_query_html_7682ed81",
     "file": "crates/sluis-core/src/web.rs",
-    "line": 823,
+    "line": 846,
     "decision": "match other {\n                query::Outcome::Refused(why) => why.as_str(),\n                query::Outcome::Busy => \"another query is running\",\n                _ => \"the query took too long\",\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -14410,10 +14430,10 @@
     "wildcard_risk": false
   },
   {
-    "id": "web_signin_guard_eef1a47c",
+    "id": "web_signin_guard_ad64526b",
     "file": "crates/sluis-core/src/web/signin.rs",
     "line": 59,
-    "decision": "match (path, reading) {\n        (\"/sso/login\", true) => match sso.begin(now) {\n            Ok((url, state)) => {\n                redirect(&url, vec![set_cookie(secure, STATE, &state, \"/sso\", 600)])\n            }\n            Err(why) => refused(note, &why),\n        },\n        (\"/sso/callback\", true) => {\n            let (state, code) = (param(query, \"state\"), param(query, \"code\"));\n            let bound = cookie(head, STATE);\n            // The browser must be the one that began this sign-in.\n            let (Some(state), Some(code), true) = (\n                state.as_deref(),\n                code.as_deref(),\n                bound.is_some() && bound == param(query, \"state\"),\n            ) else {\n                return refused(note, &Refusal::State);\n            };\n            match sso.finish(state, code, now) {\n                Ok(token) => redirect(\n                    \"/\",\n                    vec![\n                        set_cookie(secure, SESSION, &token, \"/\", SESSION_SECS),\n                        state_gone,\n                    ],\n                ),\n                Err(why) => refused(note, &why),\n            }\n        }\n        (\"/sso/logout\", false) if head.method == \"POST\" => logout(sso, head),\n        (\"/signed-out\", true) => signed_out(),\n        _ => {\n            let who = cookie(head, SESSION).and_then(|t| sso.who(&t, now));\n            let Some(who) = who else {\n                return if path.ends_with(\".json\") {\n                    super::with_headers(text(401, \"Unauthorized\", \"sluis: sign in first\\n\"))\n                } else {\n                    redirect(\"/sso/login\", Vec::new())\n                };\n            };\n            // A write with a session needs this site's own Origin (CSRF).\n            if !reading {\n                if !own_site(sso, head) {\n                    return super::with_headers(text(403, \"Forbidden\", \"sluis: wrong origin\\n\"));\n                }\n            }\n            inner(request, &who)\n        }\n    }",
+    "decision": "match (path, reading) {\n        (\"/sso/login\", true) => match sso.begin(now) {\n            Ok((url, state)) => {\n                redirect(&url, vec![set_cookie(secure, STATE, &state, \"/sso\", 600)])\n            }\n            Err(why) => refused(note, &why),\n        },\n        (\"/sso/callback\", true) => {\n            let (state, code) = (param(query, \"state\"), param(query, \"code\"));\n            let bound = cookie(head, STATE);\n            // The browser must be the one that began this sign-in.\n            let (Some(state), Some(code), true) = (\n                state.as_deref(),\n                code.as_deref(),\n                bound.is_some() && bound == param(query, \"state\"),\n            ) else {\n                return refused(note, &Refusal::State);\n            };\n            match sso.finish(state, code, now) {\n                Ok(token) => redirect(\n                    \"/\",\n                    vec![\n                        set_cookie(secure, SESSION, &token, \"/\", SESSION_SECS),\n                        state_gone,\n                    ],\n                ),\n                Err(why) => refused(note, &why),\n            }\n        }\n        (\"/sso/logout\", false) if head.method == \"POST\" => logout(sso, head),\n        (\"/signed-out\", true) => signed_out(),\n        // The external monitor cannot sign in (#315); the answer carries nothing.\n        (\"/health\", _) => super::health(&head.method),\n        _ => {\n            let who = cookie(head, SESSION).and_then(|t| sso.who(&t, now));\n            let Some(who) = who else {\n                return if path.ends_with(\".json\") {\n                    super::with_headers(text(401, \"Unauthorized\", \"sluis: sign in first\\n\"))\n                } else {\n                    redirect(\"/sso/login\", Vec::new())\n                };\n            };\n            // A write with a session needs this site's own Origin (CSRF).\n            if !reading {\n                if !own_site(sso, head) {\n                    return super::with_headers(text(403, \"Forbidden\", \"sluis: wrong origin\\n\"));\n                }\n            }\n            inner(request, &who)\n        }\n    }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
@@ -14452,7 +14472,7 @@
   {
     "id": "web_signin_guard_349564c9",
     "file": "crates/sluis-core/src/web/signin.rs",
-    "line": 93,
+    "line": 95,
     "decision": "path.ends_with(\".json\")",
     "conditions": 1,
     "vectors_required": 2,
@@ -14462,7 +14482,7 @@
   {
     "id": "web_signin_guard_4048b3b4",
     "file": "crates/sluis-core/src/web/signin.rs",
-    "line": 100,
+    "line": 102,
     "decision": "!reading",
     "conditions": 1,
     "vectors_required": 2,
@@ -14472,7 +14492,7 @@
   {
     "id": "web_signin_guard_4683e42c",
     "file": "crates/sluis-core/src/web/signin.rs",
-    "line": 101,
+    "line": 103,
     "decision": "!own_site(sso, head)",
     "conditions": 1,
     "vectors_required": 2,
@@ -14482,7 +14502,7 @@
   {
     "id": "web_signin_own_site_5567c3c1",
     "file": "crates/sluis-core/src/web/signin.rs",
-    "line": 117,
+    "line": 119,
     "decision": "head.header(\"Origin\") == Some(sso.config().origin().as_str())",
     "conditions": 1,
     "vectors_required": 2,
@@ -14492,7 +14512,7 @@
   {
     "id": "web_signin_refused_f4c5d5e3",
     "file": "crates/sluis-core/src/web/signin.rs",
-    "line": 128,
+    "line": 130,
     "decision": "match why {\n        Refusal::NotInGroup => \"sluis: your account is not in the admin group\\n\",\n        _ => \"sluis: sign-in refused\\n\",\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -14502,7 +14522,7 @@
   {
     "id": "web_signin_logout_4683e42c",
     "file": "crates/sluis-core/src/web/signin.rs",
-    "line": 139,
+    "line": 141,
     "decision": "!own_site(sso, head)",
     "conditions": 1,
     "vectors_required": 2,
@@ -14512,7 +14532,7 @@
   {
     "id": "web_signin_logout_3208f92d",
     "file": "crates/sluis-core/src/web/signin.rs",
-    "line": 142,
+    "line": 144,
     "decision": "let Some(token) = cookie(head, SESSION)",
     "conditions": 1,
     "vectors_required": 2,
