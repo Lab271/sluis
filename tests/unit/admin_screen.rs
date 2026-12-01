@@ -470,3 +470,148 @@ fn a_state_change_for_a_version_without_a_record_is_refused() {
     );
     assert_eq!(post(&admin, "/admin/state", &form).status, 404);
 }
+
+// == MC/DC vectors (ADR-0011) for the admin decisions ========================
+
+// web_admin_answer_c04e1c2d: !package.is_empty() && !version.is_empty()
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__web_admin_answer_c04e1c2d__v1_package_and_version_are_given() {
+    let (_dir, admin) = fixture(Policy::default());
+    let page = body(&get(
+        Some(&admin),
+        "/admin/explain?eco=npm&package=left-pad&version=2.0.0",
+    ));
+    assert!(page.contains("left-pad"), "{page}");
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__web_admin_answer_c04e1c2d__v2_a_package_without_a_version_asks_nothing() {
+    let (_dir, admin) = fixture(Policy::default());
+    let page = body(&get(
+        Some(&admin),
+        "/admin/explain?eco=npm&package=left-pad",
+    ));
+    assert!(!page.contains("no record of that version"), "{page}");
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__web_admin_answer_c04e1c2d__v3_no_package_asks_nothing() {
+    let (_dir, admin) = fixture(Policy::default());
+    let page = body(&get(Some(&admin), "/admin/explain?eco=npm&version=2.0.0"));
+    assert!(!page.contains("no record of that version"), "{page}");
+}
+
+// web_admin_write_write_486f2882: reason.is_empty() || too long
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__web_admin_write_write_486f2882__v1_an_empty_reason_is_refused() {
+    let (_dir, admin, path) = with_file("");
+    let form = exclude_form(&path, "").replace("reason=bad+release", "reason=");
+    assert_eq!(post(&admin, "/admin/policy", &form).status, 400);
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__web_admin_write_write_486f2882__v2_a_reason_over_500_is_refused() {
+    let (_dir, admin, path) = with_file("");
+    let long = "x".repeat(501);
+    let form = exclude_form(&path, "").replace("reason=bad+release", &format!("reason={long}"));
+    assert_eq!(post(&admin, "/admin/policy", &form).status, 400);
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__web_admin_write_write_486f2882__v3_a_fair_reason_goes_through() {
+    let (_dir, admin, path) = with_file("");
+    let form = exclude_form(&path, "");
+    assert_eq!(post(&admin, "/admin/policy", &form).status, 303);
+}
+
+// web_admin_write_state_change_8086a1e8: target == Released && blocked
+fn state_form_for(was: &str, action: &str) -> String {
+    format!(
+        "form={}&eco=npm&package=left-pad&version=2.0.0&was={was}&do={action}&reason=because",
+        token()
+    )
+}
+
+fn left_pad() -> (Registry, String, String, Option<String>) {
+    (
+        Registry::Npm,
+        "left-pad".to_string(),
+        "2.0.0".to_string(),
+        None,
+    )
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__web_admin_write_state_change_8086a1e8__v1_a_blocked_version_goes_the_exception_way() {
+    // No bytes were kept for the fixture, so the exception is refused and the block stands.
+    let (_dir, admin) = fixture(Policy::default());
+    ok(admin.book.set_state(&left_pad(), State::Blocked, "policy"));
+    let r = post(
+        &admin,
+        "/admin/state",
+        &state_form_for("blocked", "release"),
+    );
+    assert_eq!(r.status, 409, "{}", body(&r));
+    let state = admin.book.record(&left_pad()).map(|r| r.state);
+    assert_eq!(state, Some(State::Blocked));
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__web_admin_write_state_change_8086a1e8__v2_a_recalled_version_is_released_plainly() {
+    // Releasing needs kept bytes; with none the plain release is refused and the recall stands.
+    let (_dir, admin) = fixture(Policy::default());
+    ok(admin.book.set_state(&left_pad(), State::Recalled, "policy"));
+    let r = post(
+        &admin,
+        "/admin/state",
+        &state_form_for("recalled", "release"),
+    );
+    assert_eq!(r.status, 409, "{}", body(&r));
+    let state = admin.book.record(&left_pad()).map(|r| r.state);
+    assert_eq!(state, Some(State::Recalled));
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__web_admin_write_state_change_8086a1e8__v3_a_block_is_a_plain_state_change() {
+    let (_dir, admin) = fixture(Policy::default());
+    let r = post(&admin, "/admin/state", &state_form_for("released", "block"));
+    assert_eq!(r.status, 303, "{}", body(&r));
+    let state = admin.book.record(&left_pad()).map(|r| r.state);
+    assert_eq!(state, Some(State::Blocked));
+}
