@@ -42,6 +42,14 @@ and the server's snapshot key in `~/.local/share/sluis`. `sluis proxy` renews
 the certificate half way through its 7 days. `sluis admin revoke NAME` shuts a
 machine out at its next connection.
 
+`sluis admin enroll --list` shows every invitation on record (pending, used,
+expired) by id, never its secret, and `sluis admin enroll --withdraw ID` takes
+back an unused one, so its secret no longer redeems. `sluis admin clients`
+lists the enrolled clients with when their certificate expires, when one was
+last issued to them (their renewal, about every half life: the server sees a
+client only then, so this is not a per-request "last seen") and who enrolled
+them.
+
 A proxy can enroll itself in one step, with no separate login:
 
 ```sh

@@ -96,6 +96,21 @@ pub fn write_crl(
         .map_err(|e| format!("{}: {e}", out.display()))
 }
 
+/// Revoke the client `name` and publish the CRL that says so: the one step
+/// `sluis admin revoke` and the web share. Returns how many certificates.
+#[mvl::partial]
+#[mvl::effect(Fs)]
+pub fn revoke_and_publish(
+    enrollments: &Enrollments,
+    signer: &Ca,
+    crl: (&Path, &Path),
+    (name, now): (&str, i64),
+) -> Result<usize, String> {
+    let count = enrollments.revoke(name, now)?;
+    write_crl(enrollments, signer, crl, now)?;
+    Ok(count)
+}
+
 /// What a client gets for an invitation or a renewal.
 #[mvl::total]
 fn json_response(status: u16, reason: &str, body: &str) -> Response {

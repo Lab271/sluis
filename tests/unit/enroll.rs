@@ -3,8 +3,8 @@
 
 use crate::tmp::TempDir;
 use sluis_core::enroll::{
-    DEFAULT_TTL_SECONDS, Enrollments, INVITE_PREFIX, Invitation, MAX_TTL_SECONDS, Refused,
-    valid_name,
+    DEFAULT_TTL_SECONDS, Enrollments, INVITE_PREFIX, Invitation, InviteState, MAX_TTL_SECONDS,
+    Refused, valid_name,
 };
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
@@ -384,4 +384,82 @@ fn an_invitation_string_round_trips_and_nothing_else_parses() {
     ] {
         assert_eq!(Invitation::parse(&bad), None, "{bad:?}");
     }
+}
+
+/// #305: the list shows pending, used and expired invitations, never a secret.
+#[test]
+fn invitations_list_their_state_and_never_the_secret() {
+    let dir = TempDir::new("enroll-list");
+    let store = store(&dir);
+    let used = mint(&store, "used-one");
+    let pending = mint(&store, "pending-one");
+    ok(store.mint("short-lived", "admin", (NOW, 60), false));
+    assert_eq!(enroll(&store, &used, NOW), Ok("used-one".to_string()));
+    let rows = store.invitations(NOW + 120);
+    let state = |name: &str| rows.iter().find(|r| r.name == name).map(|r| r.state);
+    assert_eq!(state("used-one"), Some(InviteState::Used));
+    assert_eq!(state("pending-one"), Some(InviteState::Pending));
+    assert_eq!(state("short-lived"), Some(InviteState::Expired));
+    assert_eq!(rows.len(), 3);
+    assert!(rows.iter().all(|r| r.id.len() == 16 && r.minter == "admin"));
+    let shown = format!("{rows:?}");
+    assert!(!shown.contains(&pending) && !shown.contains(&used));
+}
+
+#[test]
+fn a_withdrawn_invitation_can_no_longer_be_redeemed() {
+    let dir = TempDir::new("enroll-withdraw");
+    let store = store(&dir);
+    let secret = mint(&store, "pending-one");
+    let used = mint(&store, "used-one");
+    assert!(enroll(&store, &used, NOW).is_ok());
+    let rows = store.invitations(NOW);
+    let id = |name: &str| {
+        ok(rows.iter().find(|r| r.name == name).ok_or("no row"))
+            .id
+            .clone()
+    };
+    assert_eq!(
+        store.revoke_invite(&id("pending-one")),
+        Ok("pending-one".to_string())
+    );
+    assert_eq!(store.redeem(&secret, NOW), Err(Refused));
+    assert!(store.revoke_invite(&id("pending-one")).is_err());
+    assert!(
+        ok(store.revoke_invite(&id("used-one")).err().ok_or("revoked")).contains("already used")
+    );
+    assert!(store.revoke_invite("nothex").is_err());
+    // A name whose invitation was withdrawn can be invited again.
+    assert!(store.mint("pending-one", "admin", (NOW, 60), false).is_ok());
+}
+
+/// #304: clients with expiry, last issue and who enrolled them.
+#[test]
+fn clients_list_with_expiry_renewal_and_minter() {
+    let dir = TempDir::new("enroll-clients");
+    let store = store(&dir);
+    let secret = ok(store.mint("alpha", "ilja", (NOW, DEFAULT_TTL_SECONDS), false));
+    assert!(enroll(&store, &secret, NOW).is_ok());
+    ok(store.issued("alpha", "0a", NOW + 1000, NOW + 10));
+    ok(store.issued("alpha", "0b", NOW + 2000, NOW + 500));
+    let other = mint(&store, "beta");
+    assert!(enroll(&store, &other, NOW).is_ok());
+    ok(store.revoke("beta", NOW + 5));
+    let rows = store.clients();
+    let names: Vec<&str> = rows.iter().map(|r| r.client.name.as_str()).collect();
+    assert_eq!(names, ["alpha", "beta"]);
+    let (alpha, beta) = match rows.as_slice() {
+        [a, b] => (a, b),
+        other => unreachable!("two clients expected: {other:?}"),
+    };
+    assert_eq!(alpha.minter.as_deref(), Some("ilja"));
+    assert_eq!(
+        (
+            alpha.client.enrolled,
+            alpha.client.renewed,
+            alpha.client.expires()
+        ),
+        (NOW, NOW + 500, NOW + 2000)
+    );
+    assert!(alpha.client.live && !beta.client.live);
 }

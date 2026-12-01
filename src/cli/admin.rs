@@ -35,6 +35,11 @@ commands:
   allowed-sources list the allowed sources
   enroll --for NAME --url URL [--ttl 6h] [--reenroll] [--config FILE]
              hand out a one-time invitation for a client proxy (sluis login --code)
+  enroll --list
+             the invitations on record: pending, used, expired
+  enroll --withdraw ID
+             take back an unused invitation, by the id --list shows
+  clients    the enrolled clients: expiry, last renewal, who enrolled them
   revoke NAME [--config FILE]
              take a client's certificates out of use
 
@@ -82,7 +87,7 @@ pub fn command(args: &[String]) -> i32 {
         return 2;
     };
     let name = format!("sluis admin {action}");
-    if let "enroll" | "revoke" = action {
+    if let "enroll" | "revoke" | "clients" = action {
         return super::enrolling::run(action, args.get(1..).unwrap_or(&[]));
     }
     let parsed = match parse_args(args.get(1..).unwrap_or(&[])) {

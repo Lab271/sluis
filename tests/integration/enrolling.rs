@@ -217,6 +217,33 @@ fn invite(xdg: &XdgSandbox, name: &str, control: u16) -> String {
         .to_string()
 }
 
+/// #305: `enroll --list` shows what is on record without the secret, and
+/// `--withdraw ID` takes an unused invitation back.
+#[test]
+fn invitations_are_listed_without_secrets_and_an_unused_one_is_withdrawn() {
+    let (xdg, _) = enrolling_server("enrolling-list");
+    let code = invite(&xdg, "dev-box", 7273);
+    let secret = ok(Invitation::parse(&code).ok_or("not an invitation")).secret;
+    let listed = text(&sluis(&["admin", "enroll", "--list"], &xdg).stdout);
+    assert!(
+        listed.contains("dev-box") && listed.contains("pending"),
+        "{listed}"
+    );
+    assert!(!listed.contains(&secret));
+    let id = listed
+        .split_whitespace()
+        .next()
+        .unwrap_or_default()
+        .to_string();
+    let out = sluis(&["admin", "enroll", "--withdraw", &id], &xdg);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let after = sluis(&["admin", "enroll", "--withdraw", &id], &xdg);
+    assert!(!after.status.success());
+    assert!(!text(&sluis(&["admin", "enroll", "--list"], &xdg).stdout).contains("pending"));
+    // The name can be invited again.
+    invite(&xdg, "dev-box", 7273);
+}
+
 /// The whole trip: an invitation, `sluis login`, a proxy that uses what the
 /// login left, and a revocation that shuts the proxy out.
 #[test]
@@ -256,6 +283,11 @@ fn login_enrolls_a_proxy_and_revocation_shuts_it_out() {
     );
     assert!(text(&done.stdout).contains("enrolled as alice-laptop"));
     assert!(!login(&code).status.success());
+    let clients = text(&sluis(&["admin", "clients"], &server_xdg).stdout);
+    assert!(
+        clients.contains("alice-laptop") && clients.contains("live"),
+        "{clients}"
+    );
 
     // A proxy from the credentials the login wrote needs no flags for them.
     let proxy_args = [
@@ -272,6 +304,7 @@ fn login_enrolls_a_proxy_and_revocation_shuts_it_out() {
     // Revoked, the same credentials no longer get in.
     let out = sluis(&["admin", "revoke", "alice-laptop"], &server_xdg);
     assert!(out.status.success(), "{}", text(&out.stderr));
+    assert!(text(&sluis(&["admin", "clients"], &server_xdg).stdout).contains("revoked"));
     let shut_out = spawn_proxy(&client, listen, &proxy_args);
     assert_ne!(
         get(shut_out.port, "/cargo/dl/cfg-if/1.0.0/download").status,

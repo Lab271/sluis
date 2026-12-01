@@ -134,9 +134,59 @@ pub struct Client {
     /// The invitation it enrolled with (`Redeemed::id`).
     pub invitation: String,
     pub enrolled: i64,
+    /// When a certificate was last issued to it: its enrollment, then each
+    /// renewal. The nearest thing to "last seen" the server keeps, since a
+    /// proxy renews at half-life.
+    pub renewed: i64,
     /// The certificates issued to it that haven't been revoked, with their
     /// expiry: the serial (hex) and Unix seconds.
     pub serials: Vec<(String, i64)>,
+}
+
+impl Client {
+    /// When its last certificate expires (0 if it holds none).
+    #[mvl::total]
+    pub fn expires(&self) -> i64 {
+        self.serials.iter().map(|(_, e)| *e).max().unwrap_or(0)
+    }
+}
+
+/// Where an invitation stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InviteState {
+    Pending,
+    Used,
+    Expired,
+}
+
+impl InviteState {
+    #[mvl::total]
+    pub fn label(self) -> &'static str {
+        match self {
+            InviteState::Pending => "pending",
+            InviteState::Used => "used",
+            InviteState::Expired => "expired",
+        }
+    }
+}
+
+/// An invitation as a list shows it: never its secret, only the id (the
+/// first 16 hex digits of the secret's hash).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InviteRow {
+    pub id: String,
+    pub name: String,
+    pub minter: String,
+    pub created: i64,
+    pub expires: i64,
+    pub state: InviteState,
+}
+
+/// An enrolled client and who enrolled it, when that is still on record.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClientRow {
+    pub client: Client,
+    pub minter: Option<String>,
 }
 
 /// The enrollment state under one directory.
@@ -193,6 +243,7 @@ impl Client {
             ("live".to_string(), Value::Bool(self.live)),
             ("invitation".to_string(), text(&self.invitation)),
             ("enrolled".to_string(), number(self.enrolled)),
+            ("renewed".to_string(), number(self.renewed)),
             ("serials".to_string(), Value::Array(serials)),
         ])
         .to_json()
@@ -208,11 +259,13 @@ impl Client {
             .iter()
             .map(|item| Some((string(item, "serial")?, int(item, "expires")?)))
             .collect::<Option<Vec<_>>>()?;
+        let enrolled = int(value, "enrolled")?;
         Some(Client {
             name: string(value, "name")?,
             live,
             invitation: string(value, "invitation")?,
-            enrolled: int(value, "enrolled")?,
+            enrolled,
+            renewed: int(value, "renewed").unwrap_or(enrolled),
             serials,
         })
     }
@@ -315,6 +368,113 @@ impl Enrollments {
             .collect()
     }
 
+    /// Every invitation on record, newest first: pending, expired (never
+    /// redeemed) and used.
+    #[mvl::partial]
+    #[mvl::effect(Fs)]
+    pub fn invitations(&self, now: i64) -> Vec<InviteRow> {
+        let mut rows = Vec::new();
+        for (sub, unused) in [("invites", true), ("used", false)] {
+            let Ok(entries) = fs::read_dir(self.dir.join(sub)) else {
+                continue;
+            };
+            for entry in entries.filter_map(Result::ok) {
+                let Some(record) = read_json(&entry.path()) else {
+                    continue;
+                };
+                let id: String = entry
+                    .file_name()
+                    .to_string_lossy()
+                    .chars()
+                    .take(16)
+                    .collect();
+                let (Some(name), Some(minter), Some(created), Some(expires)) = (
+                    string(&record, "name"),
+                    string(&record, "minter"),
+                    int(&record, "created"),
+                    int(&record, "expires"),
+                ) else {
+                    continue;
+                };
+                let state = match (unused, expires > now) {
+                    (false, _) => InviteState::Used,
+                    (true, true) => InviteState::Pending,
+                    (true, false) => InviteState::Expired,
+                };
+                rows.push(InviteRow {
+                    id,
+                    name,
+                    minter,
+                    created,
+                    expires,
+                    state,
+                });
+            }
+        }
+        rows.sort_by(|a, b| (b.created, &b.id).cmp(&(a.created, &a.id)));
+        rows
+    }
+
+    /// Withdraw the unused invitation `id` (16 hex digits, as a list shows
+    /// it): redeeming its secret fails from then on. Returns the name it
+    /// was for.
+    #[mvl::partial]
+    #[mvl::effect(Fs)]
+    pub fn revoke_invite(&self, id: &str) -> Result<String, String> {
+        let valid = [id.len() == 16, id.chars().all(|c| c.is_ascii_hexdigit())];
+        if valid.contains(&false) {
+            return Err(format!("{id:?} is not an invitation id (16 hex digits)"));
+        }
+        let id = id.to_ascii_lowercase();
+        let find = |sub: &str| {
+            fs::read_dir(self.dir.join(sub))
+                .ok()?
+                .filter_map(Result::ok)
+                .find(|e| e.file_name().to_string_lossy().starts_with(&id))
+        };
+        if let Some(entry) = find("invites") {
+            let name = read_json(&entry.path()).and_then(|v| string(&v, "name"));
+            // Gone, or consumed by a redemption that won the race: both end
+            // the same way for the caller, so only a real failure is an error.
+            fs::remove_file(entry.path()).map_err(|e| format!("cannot withdraw {id}: {e}"))?;
+            return Ok(name.unwrap_or_default());
+        }
+        if find("used").is_some() {
+            return Err(format!("invitation {id} was already used"));
+        }
+        Err(format!("no invitation {id}"))
+    }
+
+    /// Every enrolled client, live or revoked, by name, with who enrolled it.
+    #[mvl::partial]
+    #[mvl::effect(Fs)]
+    pub fn clients(&self) -> Vec<ClientRow> {
+        let Ok(entries) = fs::read_dir(self.dir.join("clients")) else {
+            return Vec::new();
+        };
+        let mut rows: Vec<ClientRow> = entries
+            .filter_map(Result::ok)
+            .filter_map(|entry| Client::from_json(&read_json(&entry.path())?))
+            .map(|client| {
+                let minter = self.minter_of(&client.invitation);
+                ClientRow { client, minter }
+            })
+            .collect();
+        rows.sort_by(|a, b| a.client.name.cmp(&b.client.name));
+        rows
+    }
+
+    /// Who minted the (used) invitation `id`.
+    #[mvl::partial]
+    #[mvl::effect(Fs)]
+    fn minter_of(&self, id: &str) -> Option<String> {
+        let entry = fs::read_dir(self.dir.join("used"))
+            .ok()?
+            .filter_map(Result::ok)
+            .find(|e| e.file_name().to_string_lossy().starts_with(id))?;
+        string(&read_json(&entry.path())?, "minter")
+    }
+
     /// Redeem `secret` (hex) at `now`: the invitation is consumed, whatever
     /// happens next. Fails the same way for a malformed, unknown, used or
     /// expired secret.
@@ -351,6 +511,7 @@ impl Enrollments {
             live: true,
             invitation: redeemed.id.clone(),
             enrolled: now,
+            renewed: now,
             serials: Vec::new(),
         };
         let path = self.path("clients", &format!("{}.json", redeemed.name));
@@ -389,6 +550,7 @@ impl Enrollments {
             .client(name)
             .ok_or_else(|| format!("{name} is not enrolled"))?;
         client.serials.push((serial.to_string(), expires));
+        client.renewed = now;
         if !client.live {
             self.write_revoked(name, serial, (expires, now))?;
             return Err(format!("{name} was revoked"));
