@@ -279,6 +279,37 @@ fn login_enrolls_a_proxy_and_revocation_shuts_it_out() {
     );
 }
 
+/// `sluis proxy --enroll-token` enrolls, then serves with the certificate it
+/// got (#310); a restart with the same, now spent, token still starts.
+#[test]
+fn a_proxy_enrolls_itself_with_a_token_and_restarts_with_the_same_one() {
+    let upstream = UpstreamServer::start();
+    let (server_xdg, _) = enrolling_server("enroll-token-server");
+    let (listen, control) = (free_port(), free_port());
+    let mut args = upstream_args(&upstream);
+    args.extend([
+        "--listen".to_string(),
+        format!("127.0.0.1:{listen}"),
+        "--control".to_string(),
+        format!("127.0.0.1:{control}"),
+    ]);
+    let _server = spawn_server_at(&server_xdg, listen, control, &args);
+    let client = XdgSandbox::new("enroll-token-client");
+    let code = invite(&server_xdg, "ci-runner", control);
+    let proxy_args = [
+        "--server".to_string(),
+        format!("https://127.0.0.1:{listen}"),
+        "--enroll-token".to_string(),
+        code,
+    ];
+    let first = spawn_proxy(&client, listen, &proxy_args);
+    let path = "/cargo/dl/cfg-if/1.0.0/download";
+    assert_eq!(get(first.port, path).status, 200);
+    drop(first);
+    let again = spawn_proxy(&client, listen, &proxy_args);
+    assert_eq!(get(again.port, path).status, 200);
+}
+
 /// A certificate half way through its life is renewed by the proxy at its
 /// start: new files, a new record, and the proxy keeps serving.
 #[test]

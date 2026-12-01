@@ -50,6 +50,9 @@ pub struct Options {
     pub server_key: Option<String>,
     /// `server.toml` (`--config`); `None` is the default place.
     pub config: Option<std::path::PathBuf>,
+    /// `--enroll-token`: an invitation to redeem before starting (#310): its
+    /// text, `-` for stdin or `env` for $SLUIS_INVITE.
+    pub enroll: Option<String>,
 }
 
 /// `--server` takes `https://HOST:PORT` (mTLS, E8-S1), or `http://HOST:PORT`
@@ -73,6 +76,36 @@ fn parse_server(flag: &str, value: &str) -> Result<(LayerAddr, bool), String> {
     ))
 }
 
+/// `--server-key` takes the server's public key: 64 hex digits.
+#[mvl::total]
+fn parse_server_key(arg: &str) -> Result<String, String> {
+    let valid = [arg.len() == 64, arg.chars().all(|c| c.is_ascii_hexdigit())];
+    if valid.contains(&false) {
+        return Err(format!(
+            "--server-key takes the server's public key in hex: {arg}"
+        ));
+    }
+    Ok(arg.to_ascii_lowercase())
+}
+
+/// `--enroll-token VALUE` out of the arguments, and the arguments without it.
+/// A `--enroll-token` with no value is left for the parser to refuse.
+#[mvl::total]
+fn take_enroll_token(args: &[String]) -> (Option<String>, Vec<String>) {
+    let at = args.iter().position(|a| a == "--enroll-token");
+    let value = at.and_then(|i| args.get(i.saturating_add(1))).cloned();
+    let rest = match (at, &value) {
+        (Some(i), Some(_)) => args
+            .iter()
+            .enumerate()
+            .filter(|(n, _)| *n != i && *n != i.saturating_add(1))
+            .map(|(_, a)| a.clone())
+            .collect(),
+        _ => args.to_vec(),
+    };
+    (value, rest)
+}
+
 /// Parse `sluis proxy` arguments.
 #[mvl::total]
 pub fn parse_options(args: &[String]) -> Result<Options, String> {
@@ -87,8 +120,9 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
     let mut config: Option<std::path::PathBuf> = None;
     let mut offline = false;
     let mut no_cache = false;
+    let (enroll, args) = take_enroll_token(args);
     let mut awaiting: Option<&str> = None;
-    for arg in args {
+    for arg in &args {
         match awaiting.take() {
             Some("--port") => port = arg.parse().map_err(|_| format!("invalid port: {arg}"))?,
             Some("--server") => server = Some(parse_server("--server", arg)?),
@@ -107,15 +141,7 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
             Some("--server-ca") => server_ca = Some(std::path::PathBuf::from(arg)),
             Some("--client-cert") => client_cert = Some(std::path::PathBuf::from(arg)),
             Some("--client-key") => client_key = Some(std::path::PathBuf::from(arg)),
-            Some("--server-key") => {
-                let valid = [arg.len() == 64, arg.chars().all(|c| c.is_ascii_hexdigit())];
-                if valid.contains(&false) {
-                    return Err(format!(
-                        "--server-key takes the server's public key in hex: {arg}"
-                    ));
-                }
-                server_key = Some(arg.to_ascii_lowercase());
-            }
+            Some("--server-key") => server_key = Some(parse_server_key(arg)?),
             Some(other) => return Err(format!("unknown argument for proxy: {other}")),
             None => match arg.as_str() {
                 flag @ ("--port"
@@ -169,23 +195,53 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
         snapshot_max_age,
         server_key,
         config,
+        enroll,
     })
 }
 
 /// Run `sluis proxy` until the process is stopped. Returns an exit code only
 /// when startup fails.
 #[mvl::partial]
-#[mvl::effect(Console)]
+#[mvl::effect(Console, Env, Fs, Clock, Net)]
 pub fn command(args: &[String]) -> i32 {
     let mut stderr = std::io::stderr();
     let options = match parse_options(args) {
         Ok(o) => o,
         Err(e) => return fail(&mut stderr, "sluis proxy", &e, 2),
     };
+    if let Err(e) = enroll_first(&options) {
+        return fail(&mut stderr, "sluis proxy", &e, 1);
+    }
     match start(&options) {
         Ok(()) => 0,
         Err(e) => fail(&mut stderr, "sluis proxy", &e, 1),
     }
+}
+
+/// Redeem `--enroll-token` before starting, unless this machine already has
+/// a certificate (a restart with the same token must not fail on a used
+/// one). The invitation names the server when `--server` was left out.
+#[mvl::partial]
+#[mvl::effect(Console, Env, Fs, Clock, Net)]
+fn enroll_first(options: &Options) -> Result<(), String> {
+    let Some(value) = options.enroll.clone() else {
+        return Ok(());
+    };
+    let files = client_files(
+        options.server_ca.as_deref(),
+        options.client_cert.as_deref(),
+        options.client_key.as_deref(),
+    )?;
+    if files.cert.exists() {
+        println!("sluis proxy: already enrolled, not redeeming the invitation");
+        return Ok(());
+    }
+    let text = super::login::invitation_from(&value)?;
+    let (_, lines) = super::login::enroll(&text)?;
+    for line in lines {
+        println!("{line}");
+    }
+    Ok(())
 }
 
 #[mvl::partial]
