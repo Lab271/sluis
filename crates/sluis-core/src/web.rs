@@ -268,8 +268,8 @@ fn linked_rows(map: &BTreeMap<String, u64>, filter: Option<&str>) -> String {
 /// single brand device, mono for small type, system fonts (TT Interphases is
 /// licensed and not served). The CSP allows exactly this text by hash.
 const STYLE: &str = "\
-:root{--bg:#FAF9F5;--panel:#F7F5EF;--line:#ECE9DF;--text:#020C17;--muted:#6B7280;--tq:#128B8E;--slash-tq:#1EE8ED;--slash-or:#FF7000}\
-@media (prefers-color-scheme:dark){:root{--bg:#020C17;--panel:#082646;--line:#12263F;--text:#FFFFFF;--muted:#8AA0B8;--tq:#1EE8ED;--slash-or:#FF8D33}}\
+:root{--bg:#FAF9F5;--panel:#F7F5EF;--line:#ECE9DF;--text:#020C17;--muted:#6B7280;--tq:#128B8E;--link:#0B6E71;--slash-tq:#1EE8ED;--slash-or:#FF7000}\
+@media (prefers-color-scheme:dark){:root{--bg:#020C17;--panel:#082646;--line:#12263F;--text:#FFFFFF;--muted:#8AA0B8;--tq:#1EE8ED;--link:#7FF3F6;--slash-or:#FF8D33}}\
 *{box-sizing:border-box}\
 body{margin:0;padding:48px 24px 64px;background:var(--bg);color:var(--text);font:16px/1.5 'Avenir Next','Poppins','Inter',system-ui,sans-serif;overflow-x:hidden}\
 main{position:relative;max-width:760px;margin:0 auto}\
@@ -289,11 +289,38 @@ td:last-child{text-align:right}\
 textarea,select,button{font:13px/1.4 'Courier New',ui-monospace,monospace;color:var(--text);background:var(--panel);border:1px solid var(--line);padding:8px 14px}\
 textarea{width:100%;min-height:96px}\
 td.q{text-align:left}\
+a{color:var(--link);text-underline-offset:3px}\
+a:visited{color:var(--link)}\
+a:hover{color:var(--text)}\
+.open{margin:0 0 24px;padding:10px 14px;border:1px solid var(--slash-or);border-left-width:6px;background:var(--panel);font:13px/1.4 'Courier New',ui-monospace,monospace}\
 nav{display:flex;flex-wrap:wrap;gap:4px 20px;margin:0 0 32px;font:13px/1.4 'Courier New',ui-monospace,monospace}\
 nav a,nav button{color:var(--tq);text-decoration:none;background:none;border:0;padding:0;font:inherit;cursor:pointer}\
 nav a.here{color:var(--text);font-weight:700}\
 nav form{margin:0 0 0 auto}\
 ";
+
+/// What the strip says on a screen served with no sign-in.
+const OPEN_NOTICE: &str = "<p class=\"open\" role=\"alert\"><strong>Sign-in is off.</strong> \
+Anyone who can reach this port sees these screens, including the query screen.</p>";
+
+/// `response` with the sign-in-is-off strip first in an HTML page's `<main>`;
+/// anything else (JSON, errors) is returned as it came.
+#[mvl::total]
+pub fn with_open_notice(mut response: Response) -> Response {
+    let html = response
+        .header("Content-Type")
+        .is_some_and(|t| t.starts_with("text/html"));
+    if !html {
+        return response;
+    }
+    let page = String::from_utf8_lossy(&response.body).replacen(
+        "<main>",
+        &format!("<main>{OPEN_NOTICE}"),
+        1,
+    );
+    response.body = page.into_bytes();
+    response
+}
 
 /// The numbers as an HTML page.
 #[mvl::total]

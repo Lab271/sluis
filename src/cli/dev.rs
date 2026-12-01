@@ -251,6 +251,7 @@ fn online_downstream(
             packages: true,
         },
         None,
+        false,
     );
     spawn_osv_refresh(
         advisories,

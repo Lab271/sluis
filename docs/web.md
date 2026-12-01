@@ -79,6 +79,16 @@ Until Okta exists, let only the administrator's address reach port 443 in the
 security group. Ports 7272 (data plane, mTLS) and 7273 (control plane) are
 sluis's own; see [mtls.md](mtls.md).
 
+## When sign-in is off
+
+Without the `sso-*` keys below, `sluis server --web` serves `/`, `/served` and
+`/query` to anyone who can reach the port, and `/query` can read the decision
+database. sluis cannot tell whether a proxy in front asks for a login, so it
+says so itself: a warning line at startup beside the `web:` line (also in the
+log, so it reaches journald), and a strip at the top of every screen: "Sign-in
+is off". The strip goes away once SSO is on. `sluis dev --web` listens on
+loopback only and stays quiet.
+
 ## Okta sign-in
 
 With the `sso-*` keys in `server.toml`, `sluis server` signs people in with

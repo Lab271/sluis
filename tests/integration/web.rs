@@ -83,6 +83,27 @@ fn the_server_serves_its_numbers_read_only() {
     assert!(text(&page).contains("href=\"/query\""));
 }
 
+/// #301: with no sign-in the server says so on the console and on every HTML
+/// screen, but not on JSON.
+#[test]
+fn the_server_warns_that_sign_in_is_off() {
+    let server = spawn_server(&XdgSandbox::new("web-open"), &[]);
+    let port = web_port(&server);
+    for path in ["/", "/served", "/query"] {
+        assert!(
+            text(&request(port, "GET", path)).contains("Sign-in is off"),
+            "{path}"
+        );
+    }
+    assert!(!text(&request(port, "GET", "/stats.json")).contains("Sign-in is off"));
+    let warned = server
+        .log
+        .lock()
+        .map(|log| log.iter().any(|l| l.contains("web sign-in is off")))
+        .unwrap_or(false);
+    assert!(warned, "no startup warning");
+}
+
 #[test]
 fn a_non_loopback_web_address_is_refused() {
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_sluis"))
@@ -107,6 +128,7 @@ fn dev_serves_the_page_without_a_token() {
     let page = request(port, "GET", "/");
     assert_eq!(page.status, 200);
     assert!(!text(&page).contains(TEST_TOKEN));
+    assert!(!text(&page).contains("Sign-in is off"));
     assert_eq!(request(port, "GET", "/stats.json").status, 200);
     assert_eq!(request(port, "POST", "/").status, 405);
 }
