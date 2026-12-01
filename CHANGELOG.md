@@ -7,11 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-## [0.44.0] - 2026-12-01
+## [0.43.2] - 2026-12-01
 
 ### Added
 
 - `GET /health`, a constant liveness answer (`{"status":"ok"}`) for external monitors. It needs no sign-in, so a probe is not redirected to Okta; it carries no version and does no database work.
+
+## [0.43.1] - 2026-12-01
+
+### Changed
+
+- Main page: removed the Packages links; the 24h served and refused counts link to their detail pages.
 
 ## [0.43.0] - 2026-12-01
 
