@@ -1,6 +1,6 @@
 # 0027: Web admin: the first write path on the web screens
 
-**Status:** Proposed · **Date:** 2026-12-01 · **Issue:** #309 · **Amends:** 0025, 0008
+**Status:** Accepted · **Date:** 2026-12-01 · **Issue:** #309 · **Amends:** 0025, 0008
 
 ## Context
 

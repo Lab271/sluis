@@ -149,6 +149,8 @@ Every check, its policy key, where it runs and whether an administrator can
 change it without a policy commit are listed in ADR-0026
 (`.openspec/adr/0026-vetting-checks-catalogue.md`).
 
+A signed-in admin can make the same changes from the web (`/admin`, see `docs/web.md`); it edits this file in place with the same code.
+
 On the server's machine, `sluis admin` edits the same file as text, keeping
 comments and everything else as they were:
 

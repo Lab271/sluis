@@ -473,6 +473,16 @@ The control plane SHALL have one endpoint, `POST /control/v1/reload`, which read
 
 **Tests:** `tests/unit/admin_screen.rs::explain_agrees_with_the_baseline_on_the_same_facts`, `tests/unit/admin_screen.rs::explain_names_the_rule_that_decides`, `tests/unit/admin_screen.rs::the_admin_screens_exist_only_where_an_admin_view_is_given`, `tests/unit/admin_screen.rs::the_admin_screens_are_read_only`
 
+#### Scenario: an admin changes the policy or a version from the web
+
+- GIVEN `sluis server` with sign-in, an admin session and a writable policy file
+- WHEN the admin posts a form to `/admin/policy` (add or remove an `[[exclude]]`, `[[allow_name]]` or `[[allow_source]]`) or to `/admin/state` (release, recall or block one version), with the form token of the session, a reason and the file hash (or the state) the page saw
+- THEN the change is recorded in `decisions` with the person's `sub`, the action, the reason and the file hashes before and after, and only then made, through the same edits as `sluis admin`; a wrong token is 403, a changed file or state is 409 and a missing reason or an edit the policy refuses is 400, each changing nothing; a change that cannot be recorded is not made; with no writable policy file the pages are read-only and the write is 403
+
+**Implementation:** `crates/sluis-core/src/web/admin_write.rs::write`, `crates/sluis-core/src/web/admin_write.rs::policy_change`, `crates/sluis-core/src/web/admin_write.rs::state_change`, `crates/sluis-core/src/web/admin_write.rs::form_token`, `crates/sluis-core/src/web/admin_write.rs::controls`, `crates/sluis-core/src/web/signin.rs::guard`, `crates/sluis-core/src/sso.rs::Sso::who`
+
+**Tests:** `tests/unit/admin_screen.rs::a_signed_in_admin_adds_an_exclusion_and_it_is_recorded_with_who_and_the_hashes`, `tests/unit/admin_screen.rs::a_write_without_this_sessions_form_token_changes_nothing`, `tests/unit/admin_screen.rs::a_write_after_the_file_changed_is_refused_and_shows_the_file_as_it_is`, `tests/unit/admin_screen.rs::a_write_needs_a_reason`, `tests/unit/admin_screen.rs::an_edit_the_policy_refuses_changes_nothing_and_says_why`, `tests/unit/admin_screen.rs::allowances_and_removals_go_through_the_same_edits_as_the_cli`, `tests/unit/admin_screen.rs::the_rules_page_carries_forms_only_for_a_session_and_a_writable_file`, `tests/unit/admin_screen.rs::a_version_is_recalled_from_its_explain_page_and_recorded`, `tests/unit/admin_screen.rs::a_state_change_for_a_version_without_a_record_is_refused`
+
 #### Scenario: a non-loopback web address is refused
 
 - GIVEN `sluis server`

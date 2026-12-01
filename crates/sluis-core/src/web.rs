@@ -32,10 +32,14 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 pub mod admin;
+mod admin_write;
 pub mod detail;
 pub mod query;
 pub mod signin;
 pub use admin::Admin;
+pub use admin_write::{
+    file_hash as admin_file_hash, form_token as admin_form_token, write as admin_write,
+};
 pub use detail::Details;
 pub use query::Queries;
 
@@ -699,7 +703,17 @@ pub fn handle_full(
         }
         _ => details
             .and_then(|d| detail::answer(d, path, query))
-            .or_else(|| admin.and_then(|a| admin::answer(a, path, query, now)))
+            .or_else(|| {
+                admin.and_then(|a| {
+                    admin::answer(
+                        a,
+                        path,
+                        query,
+                        now,
+                        signin::cookie(&request, "sluis_session").as_deref(),
+                    )
+                })
+            })
             .unwrap_or_else(|| text(404, "Not Found", "sluis: not found\n")),
     };
     let signed_in = signin::cookie(&request, "sluis_session").is_some();

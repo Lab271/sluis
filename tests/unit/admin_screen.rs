@@ -5,6 +5,8 @@ use crate::tmp::TempDir;
 use sluis_core::book::Draft;
 use sluis_core::http::request::RequestHead;
 use sluis_core::http::response::Response;
+use sluis_core::http::server::{Peer, Request};
+use sluis_core::logs::{Log, SyncPolicy};
 use sluis_core::model::{InstallCode, NativeHash};
 use sluis_core::osv::db::Advisories;
 use sluis_core::policy::baseline::{self, Verdict};
@@ -58,6 +60,11 @@ fn fixture(policy: Policy) -> (TempDir, Admin) {
         book,
         policy: Arc::new(Watched::fixed(policy)),
         advisories: Arc::new(Advisories::at(dir.path().join("no-osv-data"))),
+        decisions: Arc::new(ok(Log::open(
+            &dir.path().join("logs"),
+            "decisions",
+            SyncPolicy::Every,
+        ))),
     };
     (dir, admin)
 }
@@ -200,4 +207,254 @@ fn a_records_install_code_text_reads_back() {
     };
     let text = only_pth.describe().unwrap_or_default();
     assert_eq!(InstallCode::from_description(&text), only_pth);
+}
+
+// --- the write routes (#309, ADR-0027) ---
+
+const SESSION: &str = "cookie-value";
+
+/// An admin view over a policy file in the temp dir holding `text`.
+fn with_file(text: &str) -> (TempDir, Admin, std::path::PathBuf) {
+    let (dir, mut admin) = fixture(Policy::default());
+    let path = dir.path().join("sluis-policy.toml");
+    ok(std::fs::write(&path, text));
+    admin.policy = Arc::new(ok(Watched::open(&path, true)));
+    (dir, admin, path)
+}
+
+fn token() -> String {
+    web::admin_form_token(SESSION)
+}
+
+fn hash_of(path: &std::path::Path) -> String {
+    web::admin_file_hash(&std::fs::read_to_string(path).unwrap_or_default())
+}
+
+fn post(admin: &Admin, path: &str, form: &str) -> Response {
+    let mut head = RequestHead::get(path);
+    head.method = "POST".to_string();
+    head.headers
+        .push(("Cookie".to_string(), format!("sluis_session={SESSION}")));
+    let request = Request {
+        head,
+        body: form.as_bytes().to_vec(),
+        peer: Peer::default(),
+    };
+    web::admin_write(admin, &request, "okta|sub-1", NOW)
+}
+
+fn with_session(admin: &Admin, path: &str) -> Response {
+    let mut head = RequestHead::get(path);
+    head.headers
+        .push(("Cookie".to_string(), format!("sluis_session={SESSION}")));
+    web::handle_full(head, &cache(), NOW, None, None, None, Some(admin))
+}
+
+fn exclude_form(path: &std::path::Path, extra: &str) -> String {
+    format!(
+        "form={}&hash={}&do=exclude&eco=npm&name=left-pad&versions=2.*&reason=bad+release{extra}",
+        token(),
+        hash_of(path)
+    )
+}
+
+#[test]
+fn a_signed_in_admin_adds_an_exclusion_and_it_is_recorded_with_who_and_the_hashes() {
+    let (_dir, admin, path) = with_file("delay_days = 3\n");
+    let before = hash_of(&path);
+    let r = post(&admin, "/admin/policy", &exclude_form(&path, ""));
+    assert_eq!(r.status, 303, "{}", body(&r));
+    let text = ok(std::fs::read_to_string(&path));
+    assert!(text.starts_with("delay_days = 3\n"), "{text}");
+    assert!(text.contains("name = \"left-pad\""), "{text}");
+    assert!(text.contains("reason = \"bad release\""), "{text}");
+    let events = ok(admin.decisions.recent(10));
+    let event = events
+        .iter()
+        .find(|e| e.get("event").and_then(|v| v.as_str()) == Some("admin"));
+    let event = event.unwrap_or_else(|| unreachable!("no admin record: {events:?}"));
+    let field = |k: &str| event.get(k).and_then(|v| v.as_str()).map(str::to_string);
+    assert_eq!(field("who").as_deref(), Some("okta|sub-1"));
+    assert_eq!(field("action").as_deref(), Some("exclude"));
+    assert_eq!(field("reason").as_deref(), Some("bad release"));
+    assert_eq!(field("before"), Some(before));
+    assert_eq!(field("after"), Some(hash_of(&path)));
+}
+
+#[test]
+fn a_write_without_this_sessions_form_token_changes_nothing() {
+    let (_dir, admin, path) = with_file("");
+    let form = exclude_form(&path, "").replace(&token(), "forged");
+    assert_eq!(post(&admin, "/admin/policy", &form).status, 403);
+    assert_eq!(ok(std::fs::read_to_string(&path)), "");
+    assert!(ok(admin.decisions.recent(10)).is_empty());
+}
+
+#[test]
+fn a_write_after_the_file_changed_is_refused_and_shows_the_file_as_it_is() {
+    let (_dir, admin, path) = with_file("");
+    let form = exclude_form(&path, "");
+    ok(std::fs::write(&path, "delay_days = 9\n"));
+    let r = post(&admin, "/admin/policy", &form);
+    assert_eq!(r.status, 409);
+    assert!(
+        body(&r).contains("changed since this page was loaded"),
+        "{}",
+        body(&r)
+    );
+    assert_eq!(ok(std::fs::read_to_string(&path)), "delay_days = 9\n");
+    assert!(ok(admin.decisions.recent(10)).is_empty());
+}
+
+#[test]
+fn a_write_needs_a_reason() {
+    let (_dir, admin, path) = with_file("");
+    let form = exclude_form(&path, "").replace("reason=bad+release", "reason=+");
+    assert_eq!(post(&admin, "/admin/policy", &form).status, 400);
+    assert_eq!(ok(std::fs::read_to_string(&path)), "");
+}
+
+#[test]
+fn an_edit_the_policy_refuses_changes_nothing_and_says_why() {
+    let (_dir, admin, path) = with_file("");
+    let form = exclude_form(&path, "").replace("eco=npm", "eco=nope");
+    let r = post(&admin, "/admin/policy", &form);
+    assert_eq!(r.status, 400);
+    assert!(body(&r).contains("unknown registry"), "{}", body(&r));
+    assert_eq!(ok(std::fs::read_to_string(&path)), "");
+    assert!(ok(admin.decisions.recent(10)).is_empty());
+}
+
+#[test]
+fn allowances_and_removals_go_through_the_same_edits_as_the_cli() {
+    let (_dir, admin, path) = with_file("");
+    let form = |action: &str, fields: &str| {
+        format!(
+            "form={}&hash={}&do={action}&reason=ok&{fields}",
+            token(),
+            hash_of(&path)
+        )
+    };
+    assert_eq!(
+        post(
+            &admin,
+            "/admin/policy",
+            &form("allow-name", "eco=npm&name=lodahs")
+        )
+        .status,
+        303
+    );
+    assert_eq!(
+        post(
+            &admin,
+            "/admin/policy",
+            &form(
+                "allow-source",
+                "name=left-pad&source=git%2Bhttps%3A%2F%2Fx.test%2Fr"
+            )
+        )
+        .status,
+        303
+    );
+    let text = ok(std::fs::read_to_string(&path));
+    assert!(
+        text.contains("[[allow_name]]") && text.contains("[[allow_source]]"),
+        "{text}"
+    );
+    assert_eq!(
+        post(
+            &admin,
+            "/admin/policy",
+            &form("unallow-name", "eco=npm&name=lodahs")
+        )
+        .status,
+        303
+    );
+    assert_eq!(
+        post(
+            &admin,
+            "/admin/policy",
+            &form(
+                "unallow-source",
+                "name=left-pad&source=git%2Bhttps%3A%2F%2Fx.test%2Fr"
+            )
+        )
+        .status,
+        303
+    );
+    assert!(!ok(std::fs::read_to_string(&path)).contains("[["));
+}
+
+#[test]
+fn the_rules_page_carries_forms_only_for_a_session_and_a_writable_file() {
+    let (_dir, admin, path) = with_file("");
+    let anon = body(&get(Some(&admin), "/admin"));
+    assert!(!anon.contains("name=\"form\""), "{anon}");
+    assert!(anon.contains("Read-only"), "{anon}");
+    let page = body(&with_session(&admin, "/admin"));
+    assert!(page.contains(&format!("value=\"{}\"", token())), "{page}");
+    assert!(
+        page.contains(&format!("value=\"{}\"", hash_of(&path))),
+        "{page}"
+    );
+    use std::os::unix::fs::PermissionsExt;
+    ok(std::fs::set_permissions(
+        &path,
+        std::fs::Permissions::from_mode(0o444),
+    ));
+    let locked = body(&with_session(&admin, "/admin"));
+    assert!(locked.contains("Read-only"), "{locked}");
+    assert!(!locked.contains("name=\"form\""), "{locked}");
+    assert_eq!(
+        post(&admin, "/admin/policy", &exclude_form(&path, "")).status,
+        403
+    );
+}
+
+#[test]
+fn a_version_is_recalled_from_its_explain_page_and_recorded() {
+    let (_dir, admin) = fixture(Policy::default());
+    let page = body(&with_session(
+        &admin,
+        "/admin/explain?eco=npm&package=left-pad&version=2.0.0",
+    ));
+    assert!(page.contains("name=\"was\" value=\"released\""), "{page}");
+    let form = format!(
+        "form={}&eco=npm&package=left-pad&version=2.0.0&was=released&do=recall&reason=seen+in+the+wild",
+        token()
+    );
+    let r = post(&admin, "/admin/state", &form);
+    assert_eq!(r.status, 303, "{}", body(&r));
+    let id = (
+        Registry::Npm,
+        "left-pad".to_string(),
+        "2.0.0".to_string(),
+        None,
+    );
+    let record = admin
+        .book
+        .record(&id)
+        .unwrap_or_else(|| unreachable!("record"));
+    assert_eq!(record.state, State::Recalled);
+    assert!(record.reason.contains("okta|sub-1"), "{}", record.reason);
+    let events = ok(admin.decisions.recent(10));
+    assert!(
+        events
+            .iter()
+            .any(|e| e.get("event").and_then(|v| v.as_str()) == Some("admin")
+                && e.get("who").and_then(|v| v.as_str()) == Some("okta|sub-1")),
+        "{events:?}"
+    );
+    // The page it saw is stale now: the same form again is refused.
+    assert_eq!(post(&admin, "/admin/state", &form).status, 409);
+}
+
+#[test]
+fn a_state_change_for_a_version_without_a_record_is_refused() {
+    let (_dir, admin) = fixture(Policy::default());
+    let form = format!(
+        "form={}&eco=npm&package=ghost&version=1.0.0&was=released&do=block&reason=x",
+        token()
+    );
+    assert_eq!(post(&admin, "/admin/state", &form).status, 404);
 }

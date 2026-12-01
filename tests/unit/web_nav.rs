@@ -240,7 +240,7 @@ fn through_guard(method: &str, path: &str, origin: Option<&str>) -> Response {
         body: Vec::new(),
         peer: Peer::default(),
     };
-    signin::guard(&sso(), &request, 2_000, &|_| {}, |_| {
+    signin::guard(&sso(), &request, 2_000, &|_| {}, |_, _| {
         unreachable!("no session: the inner handler must not run")
     })
 }
