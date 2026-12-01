@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.42.0] - 2026-12-01
+
+### Added
+
+- Web admin (signed-in admins only): view and edit the exclusion, look-alike and source allowances, release/recall/block a version, and explain a verdict; every change is recorded in `decisions` with who made it.
+- `sluis admin` gains allow-name and allow-source commands with their unallow and list counterparts.
+- Docs: ADR-0026 catalogues the vetting checks.
+
 ## [0.41.0] - 2026-12-01
 
 ### Added
