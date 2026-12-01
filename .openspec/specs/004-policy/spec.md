@@ -410,3 +410,18 @@ The running server SHALL read the policy file again when its modification time o
 - THEN it lists, writes and deletes a marker in the bucket it reaches and names the one it cannot, with exit 1
 
 **Tests:** `tests/integration/config_reload.rs::check_reaches_the_blob_store_and_names_the_one_it_cannot`
+
+### Requirement 15: The allowances through sluis admin [MUST]
+
+`sluis admin allow-name REGISTRY NAME --reason TEXT`, `unallow-name` and `allowed-names` SHALL edit and list the `[[allow_name]]` tables; `allow-source NAME SOURCE --reason TEXT`, `unallow-source` and `allowed-sources` SHALL edit and list the `[[allow_source]]` tables. They follow Req 13: the edit is made as text, the result is read again before it is written, `--reason` is required, adding the same entry twice is refused, and removing takes the entry exactly as it was added (a name matches as its registry matches names). The vetting checks and which of them an administrator can change are listed in ADR-0026.
+
+**Implementation:** `src/cli/admin.rs::allow_name`, `src/cli/admin.rs::unallow_name`, `src/cli/admin.rs::allow_source`, `src/cli/admin.rs::unallow_source`, `crates/sluis-core/src/policy/edit.rs::add_allowed_name`, `crates/sluis-core/src/policy/edit.rs::remove_allowed_name`, `crates/sluis-core/src/policy/edit.rs::add_allowed_source`, `crates/sluis-core/src/policy/edit.rs::remove_allowed_source`
+
+#### Scenario: an allowance is added, listed and removed
+
+- GIVEN a policy file with a comment and `delay_days = 3`
+- WHEN `allow-name` and `allow-source` add an entry each, and `unallow-name` and `unallow-source` remove them
+- THEN both are listed after adding, a repeat is refused (exit 1), a missing `--reason` exits 2, and after removal the file is as it began
+
+**Tests:** `tests/integration/admin.rs::allowances_are_added_listed_and_removed`, `tests/unit/policy_edit.rs::an_allowed_name_is_added_and_removed_keeping_the_rest`, `tests/unit/policy_edit.rs::an_allowed_name_twice_or_unknown_is_refused`, `tests/unit/policy_edit.rs::removing_one_allowed_name_leaves_the_others`, `tests/unit/policy_edit.rs::an_allowed_source_is_added_and_removed_keeping_the_rest`
+

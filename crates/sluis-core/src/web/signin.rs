@@ -41,7 +41,7 @@ fn redirect(to: &str, cookies: Vec<(String, String)>) -> Response {
 }
 
 /// Answer one request: the sign-in routes, or `inner` for a signed-in
-/// session, or a redirect to sign in. `note` hears why a sign-in failed (never
+/// session (given the request and the person's `sub`), or a redirect to sign in. `note` hears why a sign-in failed (never
 /// the code or a cookie).
 #[mvl::partial]
 pub fn guard<H: Http>(
@@ -49,7 +49,7 @@ pub fn guard<H: Http>(
     request: &Request,
     now: i64,
     note: &impl Fn(&str),
-    inner: impl Fn(RequestHead) -> Response,
+    inner: impl Fn(&Request, &str) -> Response,
 ) -> Response {
     let head = &request.head;
     let (path, query) = head.path.split_once('?').unwrap_or((&head.path, ""));
@@ -88,21 +88,21 @@ pub fn guard<H: Http>(
         ("/sso/logout", false) if head.method == "POST" => logout(sso, head),
         ("/signed-out", true) => signed_out(),
         _ => {
-            let signed_in = cookie(head, SESSION).is_some_and(|t| sso.allows(&t, now));
-            if !signed_in {
+            let who = cookie(head, SESSION).and_then(|t| sso.who(&t, now));
+            let Some(who) = who else {
                 return if path.ends_with(".json") {
                     super::with_headers(text(401, "Unauthorized", "sluis: sign in first\n"))
                 } else {
                     redirect("/sso/login", Vec::new())
                 };
-            }
+            };
             // A write with a session needs this site's own Origin (CSRF).
             if !reading {
                 if !own_site(sso, head) {
                     return super::with_headers(text(403, "Forbidden", "sluis: wrong origin\n"));
                 }
             }
-            inner(head.clone())
+            inner(request, &who)
         }
     }
 }

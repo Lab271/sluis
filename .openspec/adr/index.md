@@ -27,3 +27,5 @@
 | [0023](0023-log-tables.md) | The logs are db-core column tables (`upstream`, `decisions`, `downloads`, `served`), written in-process, local or in S3, queried with db-core; the gate logs who downloads; no JSON lines, no upload | Accepted |
 | [0024](0024-spec-assurance.md) | Spec assurance taken from FRANK (its ADR-021, -023, -025): `scripts/assurance.py` checks `**Implementation:**` and `**Tests:**` links, shows coverage, quality and MC/DC boxes; `make check-assurance` gates them | Accepted |
 | [0025](0025-okta-sso-for-the-web-screens.md) | Okta sign-in for the web screens: OIDC code flow with PKCE in sluis, ID token only, one admin group from the `groups` claim, opaque session cookie; amends 0022 and 0008 | Accepted |
+| [0026](0026-vetting-checks-catalogue.md) | The vetting checks in one catalogue: rule id, policy key, verdict, where it runs and whether an administrator can change it | Accepted |
+| [0027](0027-web-admin-write-surface.md) | Web admin: the first write path on the web screens; edits the policy file in place through the CLI's code, admin group, POST with Origin and form token, audited; amends 0025 and 0008 | Accepted |

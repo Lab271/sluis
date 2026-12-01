@@ -340,7 +340,8 @@ pub struct Sso<H> {
     provider: Mutex<Option<Provider>>,
     keys: Mutex<KeySet>,
     logins: Mutex<HashMap<String, Login>>,
-    sessions: Mutex<HashMap<String, i64>>,
+    /// Session (hashed cookie value) to its expiry and the person's `sub`.
+    sessions: Mutex<HashMap<String, (i64, String)>>,
 }
 
 /// A held lock, or its data even if a thread panicked while holding it: the
@@ -482,22 +483,36 @@ impl<H: Http> Sso<H> {
         if !groups.contains(&self.config.admin_group.as_str()) {
             return Err(Refusal::NotInGroup);
         }
+        let sub = claims
+            .get("sub")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| Refusal::Token("no sub claim".to_string()))?
+            .to_string();
         let token = random(32)?;
         let mut sessions = locked(&self.sessions);
-        sessions.retain(|_, expires| *expires > now);
+        sessions.retain(|_, (expires, _)| *expires > now);
         if sessions.len() >= MAX_SESSIONS {
             return Err(Refusal::State);
         }
-        sessions.insert(hashed(&token), now.saturating_add(SESSION_SECS));
+        sessions.insert(hashed(&token), (now.saturating_add(SESSION_SECS), sub));
         Ok(token)
     }
 
     /// Whether this cookie value is a live session.
     #[mvl::total]
     pub fn allows(&self, token: &str, now: i64) -> bool {
+        self.who(token, now).is_some()
+    }
+
+    /// The `sub` of the person behind a live session: who a change is
+    /// recorded against.
+    #[mvl::total]
+    pub fn who(&self, token: &str, now: i64) -> Option<String> {
         locked(&self.sessions)
             .get(&hashed(token))
-            .is_some_and(|expires| *expires > now)
+            .filter(|(expires, _)| *expires > now)
+            .map(|(_, sub)| sub.clone())
     }
 
     /// End a session.

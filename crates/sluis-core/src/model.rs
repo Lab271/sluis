@@ -195,6 +195,24 @@ impl InstallCode {
     }
 }
 
+impl InstallCode {
+    /// The inverse of [`InstallCode::describe`]: what a record's
+    /// `install_code` text says, so a stored version can be judged again.
+    /// Text it does not know reads as no install code.
+    #[mvl::total]
+    pub fn from_description(text: &str) -> InstallCode {
+        let mut out = InstallCode::default();
+        for part in text.split("; ") {
+            if part.starts_with("builds from source") {
+                out.build = true;
+            } else if let Some(files) = part.strip_prefix("runs at interpreter start: ") {
+                out.startup = files.split(", ").map(str::to_string).collect();
+            }
+        }
+        out
+    }
+}
+
 /// What a registry says about one published version: the facts the audit
 /// checks a lockfile against.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -31,9 +31,15 @@ use crate::time::format_rfc3339;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
+pub mod admin;
+mod admin_write;
 pub mod detail;
 pub mod query;
 pub mod signin;
+pub use admin::Admin;
+pub use admin_write::{
+    file_hash as admin_file_hash, form_token as admin_form_token, write as admin_write,
+};
 pub use detail::Details;
 pub use query::Queries;
 
@@ -555,7 +561,7 @@ pub fn signed_out_html() -> String {
 /// shown only to a browser holding a session cookie, so `sluis dev` (no
 /// sign-in) has none. It is a POST form: the logout route checks the Origin.
 #[mvl::total]
-fn nav(path: &str, served: bool, queries: bool, signed_in: bool) -> String {
+fn nav(path: &str, served: bool, queries: bool, admin: bool, signed_in: bool) -> String {
     let item = |href: &str, label: &str, on: bool| {
         let here = if on { " class=\"here\"" } else { "" };
         format!("<a href=\"{href}\"{here}>{label}</a>")
@@ -567,6 +573,9 @@ fn nav(path: &str, served: bool, queries: bool, signed_in: bool) -> String {
     }
     if queries {
         out.push_str(&item("/query", "Query", path == "/query"));
+    }
+    if admin {
+        out.push_str(&item("/admin", "Admin", path.starts_with("/admin")));
     }
     if signed_in {
         out.push_str(
@@ -636,11 +645,12 @@ pub fn handle_with(
     served: Option<&Log>,
     queries: Option<&Queries>,
 ) -> Response {
-    handle_full(request, cache, now, served, queries, None)
+    handle_full(request, cache, now, served, queries, None, None)
 }
 
 /// [`handle_with`], and with `details`, the artifact list and detail screens
-/// (`/artifacts`, `/artifact`). Every HTML page gets the menu.
+/// (`/artifacts`, `/artifact`); with `admin`, the admin screens (`/admin`,
+/// `/admin/explain`). Every HTML page gets the menu.
 #[mvl::partial]
 #[mvl::effect(Fs)]
 pub fn handle_full(
@@ -650,6 +660,7 @@ pub fn handle_full(
     served: Option<&Log>,
     queries: Option<&Queries>,
     details: Option<&Details>,
+    admin: Option<&Admin>,
 ) -> Response {
     if !["GET", "HEAD"].contains(&request.method.as_str()) {
         let mut response = text(405, "Method Not Allowed", "sluis: this page is read-only\n");
@@ -692,12 +703,29 @@ pub fn handle_full(
         }
         _ => details
             .and_then(|d| detail::answer(d, path, query))
+            .or_else(|| {
+                admin.and_then(|a| {
+                    admin::answer(
+                        a,
+                        path,
+                        query,
+                        now,
+                        signin::cookie(&request, "sluis_session").as_deref(),
+                    )
+                })
+            })
             .unwrap_or_else(|| text(404, "Not Found", "sluis: not found\n")),
     };
     let signed_in = signin::cookie(&request, "sluis_session").is_some();
     response = with_nav(
         response,
-        &nav(path, served.is_some(), queries.is_some(), signed_in),
+        &nav(
+            path,
+            served.is_some(),
+            queries.is_some(),
+            admin.is_some(),
+            signed_in,
+        ),
     );
     if request.method == "HEAD" {
         response.body.clear();

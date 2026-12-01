@@ -64,6 +64,38 @@ show `who` and addresses, because it shows the raw rows. On a server, anyone
 who can open the page can read them: keep the page behind Caddy's login and
 the network until sign-in (E9) and a column policy exist.
 
+## The admin pages
+
+Signed-in admins get an **Admin** item in the menu (ADR-0027). It exists only
+when sign-in is configured and `packages` is on; otherwise `/admin` is 404.
+
+- `/admin` lists the rules in force: the baseline rules in order (ADR-0026)
+  and what `sluis-policy.toml` adds (exclusions, allowed names, allowed
+  sources).
+- `/admin/explain?eco=...&package=...&version=...` runs the same judgement as
+  the gate on a version the server has a record of and names the rule that
+  decides. It writes nothing. A version never fetched has no record, and the
+  page says so.
+
+Each table has forms to add an entry (an exclusion, an allowed look-alike
+name, an allowed source) and a button to remove one, and the explain page has
+Release, Recall and Block for that version. Every form needs a reason. A
+change:
+
+- edits `sluis-policy.toml` in place with the edits `sluis admin` uses, and
+  the server follows the file as for any edit; the page then says the file is
+  ahead of git, and committing it stays your step;
+- is refused (409) if the file, or the version's state, changed since the page
+  was loaded: reload and try again;
+- is written to the `decisions` log first, with your Okta `sub`, the action,
+  the reason and the file's hash before and after (`SELECT ... FROM decisions`
+  on the query screen); if that fails nothing is changed;
+- lifts a block only as `sluis server release --exception-approved-by` does,
+  with you as the approver.
+
+If the server cannot write the policy file, the policy part of the pages is
+read-only and `sluis admin` remains.
+
 ## Caddy in front of `sluis server`
 
 Caddy takes 80 (redirect and ACME HTTP-01) and 443 (Let's Encrypt), and
