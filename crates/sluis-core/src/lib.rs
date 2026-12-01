@@ -28,6 +28,7 @@ pub mod oplog;
 pub mod osv;
 pub mod policy;
 pub mod protocol;
+pub mod ratelimit;
 pub mod record;
 pub mod references;
 pub mod refusal;

@@ -7420,6 +7420,36 @@
     "wildcard_risk": false
   },
   {
+    "id": "ratelimit_allow_a139cb97",
+    "file": "crates/sluis-core/src/ratelimit.rs",
+    "line": 42,
+    "decision": "!full.contains(&false)",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "ratelimit_allow_e188bae4",
+    "file": "crates/sluis-core/src/ratelimit.rs",
+    "line": 44,
+    "decision": "peers.len() >= MAX_PEERS",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "ratelimit_allow_78f96b72",
+    "file": "crates/sluis-core/src/ratelimit.rs",
+    "line": 49,
+    "decision": "[now.saturating_sub(*start) >= window, now < *start].contains(&true)",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
     "id": "record_name_a755cb1b",
     "file": "crates/sluis-core/src/record.rs",
     "line": 45,

@@ -40,6 +40,7 @@ mod pool;
 mod protocol_version;
 mod pypi;
 mod query_screen;
+mod ratelimit;
 mod record;
 mod references;
 mod refusal;
