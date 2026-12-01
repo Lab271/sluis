@@ -7,8 +7,11 @@
 use super::layers::{fail, policy_path};
 use sluis_core::clock::now_unix;
 use sluis_core::fsutil::write_atomic;
-use sluis_core::policy::edit::{add_exclusion, remove_exclusion};
-use sluis_core::policy::{self, Exclusion};
+use sluis_core::policy::edit::{
+    add_allowed_name, add_allowed_source, add_exclusion, remove_allowed_name,
+    remove_allowed_source, remove_exclusion,
+};
+use sluis_core::policy::{self, AllowedName, AllowedSource, Exclusion};
 use sluis_core::registry::Registry;
 use sluis_core::time::format_rfc3339;
 use std::io;
@@ -22,6 +25,14 @@ commands:
   unexclude REGISTRY NAME [--versions RANGE]
              take it off again (the range exactly as it was excluded)
   exclusions list the exclusion list
+  allow-name REGISTRY NAME --reason TEXT
+             allow a name the look-alike check would hold
+  unallow-name REGISTRY NAME
+  allowed-names list the allowed look-alike names
+  allow-source NAME SOURCE --reason TEXT
+             allow a package from outside the registry, SOURCE as the lockfile records it
+  unallow-source NAME SOURCE
+  allowed-sources list the allowed sources
 
 The policy is --policy FILE, else $XDG_CONFIG_HOME/sluis/sluis-policy.toml.
 ";
@@ -75,6 +86,12 @@ pub fn command(args: &[String]) -> i32 {
         "exclude" => exclude(&parsed),
         "unexclude" => unexclude(&parsed),
         "exclusions" => exclusions(&parsed),
+        "allow-name" => allow_name(&parsed),
+        "unallow-name" => unallow_name(&parsed),
+        "allowed-names" => allowed_names(&parsed),
+        "allow-source" => allow_source(&parsed),
+        "unallow-source" => unallow_source(&parsed),
+        "allowed-sources" => allowed_sources(&parsed),
         "help" | "--help" | "-h" => {
             print!("{USAGE}");
             return 0;
@@ -93,8 +110,12 @@ fn package(args: &Args, usage: &str) -> Result<(Registry, String), (String, i32)
     let [registry, name] = args.positional.as_slice() else {
         return Err((format!("usage: sluis admin {usage}"), 2));
     };
-    let registry = Registry::from_name(registry)
-        .ok_or_else(|| (format!("unknown registry `{registry}`: cargo or npm"), 2))?;
+    let registry = Registry::from_name(registry).ok_or_else(|| {
+        (
+            format!("unknown registry `{registry}`: {}", Registry::names()),
+            2,
+        )
+    })?;
     Ok((registry, name.clone()))
 }
 
@@ -131,16 +152,7 @@ fn exclude(args: &Args) -> Result<(), (String, i32)> {
         args,
         "exclude REGISTRY NAME [--versions RANGE] --reason TEXT",
     )?;
-    let reason = args
-        .reason
-        .clone()
-        .filter(|r| !r.trim().is_empty())
-        .ok_or_else(|| {
-            (
-                "--reason is required: it is shown with every refusal".to_string(),
-                2,
-            )
-        })?;
+    let reason = reason(args)?;
     let (path, text) = read_policy(args)?;
     let date = format_rfc3339(now_unix())
         .get(..10)
@@ -208,4 +220,137 @@ fn exclusions(args: &Args) -> Result<(), (String, i32)> {
         );
     }
     Ok(())
+}
+
+/// `--reason`, which every allowance needs: it is what the policy's readers see.
+#[mvl::total]
+fn reason(args: &Args) -> Result<String, (String, i32)> {
+    args.reason
+        .clone()
+        .filter(|r| !r.trim().is_empty())
+        .ok_or_else(|| {
+            (
+                "--reason is required: it is shown with every refusal".to_string(),
+                2,
+            )
+        })
+}
+
+/// The package name and source, the two positional arguments.
+#[mvl::total]
+fn source(args: &Args, usage: &str) -> Result<(String, String), (String, i32)> {
+    let [name, source] = args.positional.as_slice() else {
+        return Err((format!("usage: sluis admin {usage}"), 2));
+    };
+    Ok((name.clone(), source.clone()))
+}
+
+#[mvl::partial]
+#[mvl::effect(Console, Fs)]
+fn allow_name(args: &Args) -> Result<(), (String, i32)> {
+    let (registry, name) = package(args, "allow-name REGISTRY NAME --reason TEXT")?;
+    let reason = reason(args)?;
+    let (path, text) = read_policy(args)?;
+    let allowed = AllowedName {
+        registry,
+        name,
+        reason,
+    };
+    let edited = add_allowed_name(&text, &allowed).map_err(|e| (e, 1))?;
+    write_policy(&path, &edited)?;
+    println!(
+        "allowed {} {} as a look-alike in {}",
+        registry.name(),
+        allowed.name,
+        path.display()
+    );
+    Ok(())
+}
+
+#[mvl::partial]
+#[mvl::effect(Console, Fs)]
+fn unallow_name(args: &Args) -> Result<(), (String, i32)> {
+    let (registry, name) = package(args, "unallow-name REGISTRY NAME")?;
+    let (path, text) = read_policy(args)?;
+    let edited = remove_allowed_name(&text, registry, &name).map_err(|e| (e, 1))?;
+    write_policy(&path, &edited)?;
+    println!(
+        "{} {name} is no longer allowed as a look-alike in {}",
+        registry.name(),
+        path.display()
+    );
+    Ok(())
+}
+
+#[mvl::partial]
+#[mvl::effect(Console, Fs)]
+fn allowed_names(args: &Args) -> Result<(), (String, i32)> {
+    let policy = read_parsed(args)?;
+    if policy.allowed_names.is_empty() {
+        println!("no allowed look-alike names");
+    }
+    for a in &policy.allowed_names {
+        println!("{} {}: {}", a.registry.name(), a.name, a.reason);
+    }
+    Ok(())
+}
+
+#[mvl::partial]
+#[mvl::effect(Console, Fs)]
+fn allow_source(args: &Args) -> Result<(), (String, i32)> {
+    let (name, source) = source(args, "allow-source NAME SOURCE --reason TEXT")?;
+    let reason = reason(args)?;
+    let (path, text) = read_policy(args)?;
+    let allowed = AllowedSource {
+        name,
+        source,
+        reason,
+    };
+    let edited = add_allowed_source(&text, &allowed).map_err(|e| (e, 1))?;
+    write_policy(&path, &edited)?;
+    println!(
+        "allowed {} from {} in {}",
+        allowed.name,
+        allowed.source,
+        path.display()
+    );
+    Ok(())
+}
+
+#[mvl::partial]
+#[mvl::effect(Console, Fs)]
+fn unallow_source(args: &Args) -> Result<(), (String, i32)> {
+    let (name, source) = source(args, "unallow-source NAME SOURCE")?;
+    let (path, text) = read_policy(args)?;
+    let edited = remove_allowed_source(&text, &name, &source).map_err(|e| (e, 1))?;
+    write_policy(&path, &edited)?;
+    println!(
+        "{name} from {source} is no longer allowed in {}",
+        path.display()
+    );
+    Ok(())
+}
+
+#[mvl::partial]
+#[mvl::effect(Console, Fs)]
+fn allowed_sources(args: &Args) -> Result<(), (String, i32)> {
+    let policy = read_parsed(args)?;
+    if policy.allowed_sources.is_empty() {
+        println!("no allowed sources");
+    }
+    for a in &policy.allowed_sources {
+        println!("{} from {}: {}", a.name, a.source, a.reason);
+    }
+    Ok(())
+}
+
+/// The policy file, parsed; no positional arguments.
+#[mvl::partial]
+#[mvl::effect(Fs)]
+fn read_parsed(args: &Args) -> Result<policy::Policy, (String, i32)> {
+    if let Some(extra) = args.positional.first() {
+        return Err((format!("unexpected argument: {extra}"), 2));
+    }
+    let (path, text) = read_policy(args)?;
+    policy::parse(&text).map_err(|e| (format!("{}:{}: {}", path.display(), e.line, e.what), 1))
 }

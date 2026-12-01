@@ -246,3 +246,52 @@ fn exclude_needs_a_reason() {
     );
     assert!(!policy.exists());
 }
+
+#[test]
+fn allowances_are_added_listed_and_removed() {
+    let holder = XdgSandbox::new("admin-allow");
+    let policy = holder.root.join("sluis-policy.toml");
+    ok(fs::write(&policy, "# kept\ndelay_days = 3\n"));
+
+    let out = admin(
+        &holder,
+        &policy,
+        &["allow-name", "npm", "crossenv", "--reason", "ours"],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    let source = "git+https://example.com/tool#abc";
+    let out = admin(
+        &holder,
+        &policy,
+        &["allow-source", "tool", source, "--reason", "pinned"],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+
+    let names = admin(&holder, &policy, &["allowed-names"]);
+    assert!(
+        text(&names).contains("npm crossenv: ours"),
+        "{}",
+        text(&names)
+    );
+    let sources = admin(&holder, &policy, &["allowed-sources"]);
+    assert!(text(&sources).contains("tool from"), "{}", text(&sources));
+
+    // Twice is refused, and a missing reason writes nothing.
+    let again = admin(
+        &holder,
+        &policy,
+        &["allow-name", "npm", "crossenv", "--reason", "ours"],
+    );
+    assert_eq!(again.status.code(), Some(1), "{}", text(&again));
+    let bare = admin(&holder, &policy, &["allow-source", "tool", "path"]);
+    assert_eq!(bare.status.code(), Some(2), "{}", text(&bare));
+
+    for args in [
+        ["unallow-name", "npm", "crossenv"],
+        ["unallow-source", "tool", source],
+    ] {
+        let out = admin(&holder, &policy, &args);
+        assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    }
+    assert_eq!(ok(fs::read_to_string(&policy)), "# kept\ndelay_days = 3\n");
+}

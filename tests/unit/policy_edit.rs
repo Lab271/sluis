@@ -1,8 +1,11 @@
 //! Edits `sluis admin` makes to the policy file (E4-S3): an `[[exclude]]`
 //! table added or removed as text, everything else kept byte for byte.
 
-use sluis_core::policy::edit::{add_exclusion, remove_exclusion};
-use sluis_core::policy::{self, Exclusion};
+use sluis_core::policy::edit::{
+    add_allowed_name, add_allowed_source, add_exclusion, remove_allowed_name,
+    remove_allowed_source, remove_exclusion,
+};
+use sluis_core::policy::{self, AllowedName, AllowedSource, Exclusion};
 use sluis_core::registry::Registry;
 
 const EXAMPLE: &str = include_str!("../fixtures/policy/sluis-policy.toml");
@@ -124,4 +127,78 @@ fn a_cargo_name_matches_as_cargo_does() {
         None,
     ));
     assert_eq!(ok(policy::parse(&text)).exclusions.len(), 2);
+}
+
+fn allowed_name(name: &str) -> AllowedName {
+    AllowedName {
+        registry: Registry::Npm,
+        name: name.to_string(),
+        reason: "it is \"ours\"".to_string(),
+    }
+}
+
+fn allowed_source(name: &str, source: &str) -> AllowedSource {
+    AllowedSource {
+        name: name.to_string(),
+        source: source.to_string(),
+        reason: "pinned, reviewed".to_string(),
+    }
+}
+
+#[test]
+fn an_allowed_name_is_added_and_removed_keeping_the_rest() {
+    let text = ok(add_allowed_name(EXAMPLE, &allowed_name("crossenv")));
+    assert!(text.starts_with(EXAMPLE), "{text}");
+    let policy = ok(policy::parse(&text));
+    assert!(policy.name_allowed(Registry::Npm, "crossenv"));
+    let back = ok(remove_allowed_name(&text, Registry::Npm, "crossenv"));
+    assert_eq!(back, EXAMPLE);
+}
+
+#[test]
+fn an_allowed_name_twice_or_unknown_is_refused() {
+    let once = ok(add_allowed_name("", &allowed_name("crossenv")));
+    let why = err(add_allowed_name(&once, &allowed_name("crossenv")));
+    assert!(why.contains("already allowed"), "{why}");
+    let why = err(remove_allowed_name(&once, Registry::Npm, "other"));
+    assert!(why.contains("is not allowed"), "{why}");
+    // The same name in another registry is another entry.
+    let other = AllowedName {
+        registry: Registry::Cargo,
+        ..allowed_name("crossenv")
+    };
+    ok(add_allowed_name(&once, &other));
+}
+
+#[test]
+fn removing_one_allowed_name_leaves_the_others() {
+    let mut text = String::new();
+    for name in ["aaaaaa", "bbbbbb", "cccccc"] {
+        text = ok(add_allowed_name(&text, &allowed_name(name)));
+    }
+    let text = ok(remove_allowed_name(&text, Registry::Npm, "bbbbbb"));
+    let policy = ok(policy::parse(&text));
+    let names: Vec<&str> = policy
+        .allowed_names
+        .iter()
+        .map(|a| a.name.as_str())
+        .collect();
+    assert_eq!(names, ["aaaaaa", "cccccc"]);
+}
+
+#[test]
+fn an_allowed_source_is_added_and_removed_keeping_the_rest() {
+    let source = "git+https://github.com/acme/tool?rev=abc#abc";
+    let text = ok(add_allowed_source("", &allowed_source("tool", source)));
+    let policy = ok(policy::parse(&text));
+    assert_eq!(policy.allowed_sources, vec![allowed_source("tool", source)]);
+    let why = err(add_allowed_source(&text, &allowed_source("tool", source)));
+    assert!(why.contains("already allowed"), "{why}");
+    // Another source of the same package is another entry; removal is exact.
+    let two = ok(add_allowed_source(&text, &allowed_source("tool", "path")));
+    let why = err(remove_allowed_source(&two, "tool", "git+other"));
+    assert!(why.contains("not an allowed source"), "{why}");
+    let one = ok(remove_allowed_source(&two, "tool", source));
+    assert_eq!(ok(policy::parse(&one)).allowed_sources.len(), 1);
+    assert_eq!(ok(remove_allowed_source(&one, "tool", "path")), "");
 }

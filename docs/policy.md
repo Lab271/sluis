@@ -143,7 +143,7 @@ min_severity = "high"   # low, medium, high or critical; default high
 server mode. Online, OSV's batch query answers what affects a version, not
 what it fixes, so there a fix waits the full delay.
 
-## Changing the exclusion list: `sluis admin`
+## Changing the policy: `sluis admin`
 
 Every check, its policy key, where it runs and whether an administrator can
 change it without a policy commit are listed in ADR-0026
@@ -156,10 +156,19 @@ comments and everything else as they were:
 sluis admin exclude npm left-pad --versions ">=1.3.0 <1.4.0" --reason "malicious release"
 sluis admin unexclude npm left-pad --versions ">=1.3.0 <1.4.0"
 sluis admin exclusions
+
+sluis admin allow-name npm crossenv --reason "our own fork"     # [[allow_name]]
+sluis admin unallow-name npm crossenv
+sluis admin allowed-names
+
+sluis admin allow-source tool "git+https://example.com/tool#abc" --reason "pinned and reviewed"
+sluis admin unallow-source tool "git+https://example.com/tool#abc"
+sluis admin allowed-sources
 ```
 
 `--reason` is required: it is what every refusal shows. The date is today's.
-`unexclude` takes the range exactly as it was excluded. Every command takes
+`unexclude` takes the range exactly as it was excluded, and `unallow-source`
+takes the source exactly as it was allowed. Every command takes
 `--policy FILE`; commit the file to git afterwards.
 
 With no policy file the defaults apply: a 3-day delay, no exclusions, no

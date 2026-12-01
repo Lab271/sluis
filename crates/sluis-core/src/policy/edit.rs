@@ -1,10 +1,11 @@
-//! Edits to the policy file that `sluis admin` makes (E4-S3): adding and
-//! removing an `[[exclude]]` table as text, so everything else in the file
+//! Edits to the policy file that `sluis admin` makes (E4-S3, #309): adding and
+//! removing an `[[exclude]]`, `[[allow_name]]` or `[[allow_source]]` table as
+//! text, so everything else in the file
 //! (comments, order, other tables) stays as the humans who keep it in git
 //! wrote it. Every result is parsed again before it is returned: an edit
 //! never produces a file the server would refuse.
 
-use crate::policy::{Exclusion, parse};
+use crate::policy::{AllowedName, AllowedSource, Exclusion, Policy, parse};
 use crate::registry::Registry;
 use crate::toml;
 
@@ -28,25 +29,16 @@ pub fn add_exclusion(text: &str, exclusion: &Exclusion) -> Result<String, String
             range_words(exclusion.versions.as_deref())
         ));
     }
-    let mut out = text.to_string();
-    // A blank line between it and what comes before.
-    if !out.is_empty() {
-        if !out.ends_with('\n') {
-            out.push('\n');
-        }
-        out.push('\n');
-    }
-    out.push_str("[[exclude]]\n");
-    out.push_str(&format!(
-        "registry = {}\n",
-        quote(exclusion.registry.name())
-    ));
-    out.push_str(&format!("name = {}\n", quote(&exclusion.name)));
+    let mut fields = vec![
+        ("registry", quote(exclusion.registry.name())),
+        ("name", quote(&exclusion.name)),
+    ];
     if let Some(range) = &exclusion.versions {
-        out.push_str(&format!("versions = {}\n", quote(range)));
+        fields.push(("versions", quote(range)));
     }
-    out.push_str(&format!("reason = {}\n", quote(&exclusion.reason)));
-    out.push_str(&format!("date = {}\n", exclusion.date));
+    fields.push(("reason", quote(&exclusion.reason)));
+    fields.push(("date", exclusion.date.clone()));
+    let out = append_table(text, "exclude", &fields);
     let check = parse(&out).map_err(|e| format!("line {}: {}", e.line, e.what))?;
     if !check.exclusions.contains(exclusion) {
         return Err("the exclusion didn't read back as written".to_string());
@@ -65,7 +57,6 @@ pub fn remove_exclusion(
     versions: Option<&str>,
 ) -> Result<String, String> {
     let policy = parse(text).map_err(|e| format!("line {}: {}", e.line, e.what))?;
-    let tables = toml::read(text).map_err(|e| format!("line {}: {}", e.line, e.what))?;
     // Exclusions are the `[[exclude]]` tables, in order: the n-th of each.
     let index = policy
         .exclusions
@@ -78,11 +69,117 @@ pub fn remove_exclusion(
                 range_words(versions)
             )
         })?;
+    remove_table(text, "exclude", index)
+}
+
+/// `text` with `allowed` appended as an `[[allow_name]]` table. Refused if
+/// the name is already allowed.
+#[mvl::total]
+pub fn add_allowed_name(text: &str, allowed: &AllowedName) -> Result<String, String> {
+    let policy = parse(text).map_err(|e| format!("line {}: {}", e.line, e.what))?;
+    if policy.name_allowed(allowed.registry, &allowed.name) {
+        return Err(format!(
+            "{} {} is already allowed as a look-alike",
+            allowed.registry.name(),
+            allowed.name
+        ));
+    }
+    let fields = [
+        ("registry", quote(allowed.registry.name())),
+        ("name", quote(&allowed.name)),
+        ("reason", quote(&allowed.reason)),
+    ];
+    let out = append_table(text, "allow_name", &fields);
+    let check = parse(&out).map_err(|e| format!("line {}: {}", e.line, e.what))?;
+    if !check.allowed_names.contains(allowed) {
+        return Err("the allowed name didn't read back as written".to_string());
+    }
+    Ok(out)
+}
+
+/// `text` without the `[[allow_name]]` table for `name`. Refused if there is
+/// no such table.
+#[mvl::total]
+pub fn remove_allowed_name(text: &str, registry: Registry, name: &str) -> Result<String, String> {
+    let policy = parse(text).map_err(|e| format!("line {}: {}", e.line, e.what))?;
+    let index = policy
+        .allowed_names
+        .iter()
+        .position(|a| a.registry == registry && registry.same_package(&a.name, name))
+        .ok_or_else(|| format!("{} {name} is not allowed as a look-alike", registry.name()))?;
+    remove_table(text, "allow_name", index)
+}
+
+/// `text` with `allowed` appended as an `[[allow_source]]` table. Refused if
+/// that package and source is already allowed.
+#[mvl::total]
+pub fn add_allowed_source(text: &str, allowed: &AllowedSource) -> Result<String, String> {
+    let policy = parse(text).map_err(|e| format!("line {}: {}", e.line, e.what))?;
+    if source_position(&policy, &allowed.name, &allowed.source).is_some() {
+        return Err(format!(
+            "{} from {} is already allowed",
+            allowed.name, allowed.source
+        ));
+    }
+    let fields = [
+        ("name", quote(&allowed.name)),
+        ("source", quote(&allowed.source)),
+        ("reason", quote(&allowed.reason)),
+    ];
+    let out = append_table(text, "allow_source", &fields);
+    let check = parse(&out).map_err(|e| format!("line {}: {}", e.line, e.what))?;
+    if !check.allowed_sources.contains(allowed) {
+        return Err("the allowed source didn't read back as written".to_string());
+    }
+    Ok(out)
+}
+
+/// `text` without the `[[allow_source]]` table for `name` and exactly
+/// `source`. Refused if there is no such table.
+#[mvl::total]
+pub fn remove_allowed_source(text: &str, name: &str, source: &str) -> Result<String, String> {
+    let policy = parse(text).map_err(|e| format!("line {}: {}", e.line, e.what))?;
+    let index = source_position(&policy, name, source)
+        .ok_or_else(|| format!("{name} from {source} is not an allowed source"))?;
+    remove_table(text, "allow_source", index)
+}
+
+#[mvl::total]
+fn source_position(policy: &Policy, name: &str, source: &str) -> Option<usize> {
+    policy
+        .allowed_sources
+        .iter()
+        .position(|a| a.name == name && a.source == source)
+}
+
+/// `text` with a `[[table]]` and its fields appended after a blank line.
+#[mvl::total]
+fn append_table(text: &str, table: &str, fields: &[(&str, String)]) -> String {
+    let mut out = text.to_string();
+    // A blank line between it and what comes before.
+    if !out.is_empty() {
+        if !out.ends_with('\n') {
+            out.push('\n');
+        }
+        out.push('\n');
+    }
+    out.push_str(&format!("[[{table}]]\n"));
+    for (key, value) in fields {
+        out.push_str(&format!("{key} = {value}\n"));
+    }
+    out
+}
+
+/// `text` without the `index`-th `[[table_name]]`: its header and fields go,
+/// and nothing else.
+#[mvl::total]
+fn remove_table(text: &str, table_name: &str, index: usize) -> Result<String, String> {
+    let tables = toml::read(text).map_err(|e| format!("line {}: {}", e.line, e.what))?;
     let table = tables
         .iter()
-        .filter(|t| t.name == "exclude")
+        .filter(|t| t.name == table_name)
         .nth(index)
-        .ok_or_else(|| "the exclusion list and the file disagree".to_string())?;
+        .ok_or_else(|| format!("the `{table_name}` list and the file disagree"))?;
     // Its header and its fields: a comment above it, or above the next
     // table, stays where it is.
     let lines: Vec<&str> = text.lines().collect();
