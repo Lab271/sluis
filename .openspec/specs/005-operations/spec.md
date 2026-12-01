@@ -499,6 +499,6 @@ The control plane SHALL have one endpoint, `POST /control/v1/reload`, which read
 
 ### Requirement 14: Identity, roles and a management API [MUST]
 
-Enrollment of developers, roles, the access cascade (levels 1 to 3, with SSO), the OIDC exchange for CI, a second approver for break-glass and exception release (today `release --exception-approved-by` takes one name, Req 9), and the management API with its web interface are not built; the `identity` modules and the control plane's other endpoints do not exist. The requirement is in spec 002, Req 15 and Req 16, and in spec 001, Req 11.
+Enrollment by one-time code is built (spec 002, Req 15, ADR-0028); enrollment through SSO, roles, the access cascade (levels 1 to 3, with SSO), the OIDC exchange for CI, a second approver for break-glass and exception release (today `release --exception-approved-by` takes one name, Req 9), and the management API with its web interface are not built; the `identity` modules and the control plane's other endpoints do not exist. The requirement is in spec 002, Req 15 and Req 16, and in spec 001, Req 11.
 
 **Implementation:** (planned)
