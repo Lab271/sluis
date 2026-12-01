@@ -26,6 +26,8 @@ struct Server {
     plane: ControlPlane,
     enroller: Arc<Enroller>,
     root: Ca,
+    /// The signing CA's certificate and key, to load a second copy.
+    signer_pem: (String, String),
 }
 
 fn server(tag: &str) -> Server {
@@ -34,6 +36,7 @@ fn server(tag: &str) -> Server {
     let root = ok(Ca::generate("sluis root", now));
     let signer = ok(root.issue_intermediate("sluis enrollment", now));
     let signer_pem = signer.certificate_pem();
+    let signer_files = (signer_pem.clone(), signer.key_pem());
     let enroller = Arc::new(Enroller::new(
         ok(Enrollments::open(&dir.path().join("enroll"))),
         (signer, signer_pem),
@@ -45,6 +48,7 @@ fn server(tag: &str) -> Server {
         plane: ControlPlane::new().with_enrollment(Arc::clone(&enroller)),
         enroller,
         root,
+        signer_pem: signer_files,
     }
 }
 
@@ -307,4 +311,113 @@ fn without_enrollment_these_routes_do_not_exist() {
         });
         assert_eq!(response.status, 404, "{path}");
     }
+}
+
+/// What a client keeps after enrolling: leaf then intermediate, and its key.
+fn enrolled_client(
+    server: &Server,
+    dir: &std::path::Path,
+    name: &str,
+    root_pem_path: &std::path::Path,
+) -> sluis_core::http::tls::TlsClient {
+    use sluis_core::http::tls::{ClientFiles, TlsClient};
+    let (key_pem, request) = ok(new_request("CERTIFICATE REQUEST"));
+    let secret = mint(server, name);
+    let response = call(
+        server,
+        "POST",
+        ENROLL_PATH,
+        peer("192.0.2.1", None),
+        &redemption(&secret, &request),
+    );
+    assert_eq!(response.status, 200);
+    let body = answer(&response);
+    let cert = dir.join(format!("{name}.pem"));
+    let key = dir.join(format!("{name}.key"));
+    ok(std::fs::write(
+        &cert,
+        format!("{}{}", string(&body, "certificate"), string(&body, "chain")),
+    ));
+    ok(std::fs::write(&key, key_pem));
+    ok(TlsClient::with_pinned_ca(&ClientFiles {
+        server_ca: root_pem_path.to_path_buf(),
+        cert,
+        key,
+    }))
+}
+
+#[test]
+fn an_enrolled_client_is_served_until_revoked_and_the_crl_takes_effect_live() {
+    use sluis_core::enroller::{crl_path, write_crl};
+    use sluis_core::http::Limits;
+    use sluis_core::http::client::fetch_via;
+    use sluis_core::http::server::{serve_tls, text as plain};
+    use sluis_core::http::tls::{ServerFiles, TlsServer};
+    let server = server("enroller-handshake");
+    let dir = server._dir.path().to_path_buf();
+    let now = sluis_core::clock::now_unix();
+    let tls_server = ok(server.root.issue_server(&["127.0.0.1".to_string()], now));
+    let files = ServerFiles {
+        cert: dir.join("server.pem"),
+        key: dir.join("server.key"),
+        client_ca: dir.join("ca.pem"),
+        client_crl: crl_path(&dir),
+    };
+    ok(std::fs::write(&files.cert, tls_server.certificate_pem));
+    ok(std::fs::write(&files.key, tls_server.key_pem));
+    ok(std::fs::write(
+        &files.client_ca,
+        server.root.certificate_pem(),
+    ));
+    let root_crl = dir.join("root.crl");
+    ok(std::fs::write(
+        &root_crl,
+        ok(server.root.empty_crl_pem(now)),
+    ));
+    let signer = ok(Ca::load(&server.signer_pem.0, &server.signer_pem.1));
+    ok(write_crl(
+        server.enroller.enrollments(),
+        &signer,
+        (&root_crl, &files.client_crl),
+        now,
+    ));
+    let alice = enrolled_client(&server, &dir, "alice", &files.client_ca);
+    let bob = enrolled_client(&server, &dir, "bob", &files.client_ca);
+    let tls = Arc::new(ok(TlsServer::load(files.clone())));
+    let socket = ok(std::net::TcpListener::bind("127.0.0.1:0"));
+    let port = ok(socket.local_addr()).port();
+    std::thread::spawn(move || {
+        serve_tls(
+            socket,
+            Limits::standard(),
+            true,
+            tls,
+            |_| {},
+            |req| plain(200, "OK", &req.peer.subject.unwrap_or_default()),
+        )
+    });
+    let get = |client| {
+        fetch_via(
+            Some(client),
+            "127.0.0.1",
+            port,
+            "/x",
+            &[],
+            &Limits::standard(),
+        )
+        .map(|r| String::from_utf8_lossy(&r.body).to_string())
+    };
+    assert_eq!(ok(get(&alice)), "alice");
+    assert_eq!(ok(get(&bob)), "bob");
+    // Revoke alice: once the CRL is rewritten she is refused in the
+    // handshake, bob is not, and nobody restarted anything.
+    ok(server.enroller.enrollments().revoke("alice", now));
+    ok(write_crl(
+        server.enroller.enrollments(),
+        &signer,
+        (&root_crl, &files.client_crl),
+        now + 1,
+    ));
+    assert!(get(&alice).is_err());
+    assert_eq!(ok(get(&bob)), "bob");
 }

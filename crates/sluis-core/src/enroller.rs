@@ -9,12 +9,15 @@
 
 use crate::clock::now_unix;
 use crate::enroll::{Enrollments, Refused};
+use crate::fsutil::write_atomic;
 use crate::http::response::Response;
 use crate::http::server::{Peer, text};
 use crate::json::{self, Value};
 use crate::oplog::{self, Layer, Level};
 use crate::ratelimit::Limiter;
+use crate::serverconfig::EnrollFiles;
 use crate::x509::{Ca, ENROLLED_DAYS, parse_request};
+use std::path::{Path, PathBuf};
 
 /// Tries per peer address and window at redemption: ten in a quarter hour.
 const TRIES: u32 = 10;
@@ -38,6 +41,59 @@ pub struct Enroller {
     /// takes it here instead of trusting the first one it sees.
     snapshot_key: String,
     limiter: Limiter,
+}
+
+/// Where the server keeps its enrollment records: under its state
+/// directory, with the CRL it writes.
+#[mvl::partial]
+pub fn state_dir() -> Result<PathBuf, String> {
+    crate::dirs::state_dir()
+        .map(|dir| dir.join("enroll"))
+        .ok_or_else(|| "$HOME is not set; no place for the enrollment records".to_string())
+}
+
+/// The CRL file the listeners read when enrollment is on: the CA's own CRL
+/// followed by the enrollment CA's, which names every revoked client.
+#[mvl::total]
+pub fn crl_path(state: &Path) -> PathBuf {
+    state.join("clients.crl")
+}
+
+/// The enrollment CA (and its certificate in PEM) from its files.
+#[mvl::partial]
+#[mvl::effect(Fs)]
+pub fn load_signer(files: &EnrollFiles) -> Result<(Ca, String), String> {
+    let read =
+        |path: &Path| std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()));
+    let certificate = read(&files.ca)?;
+    let ca = Ca::load(&certificate, &read(&files.key)?)
+        .map_err(|e| format!("{}: {e}", files.ca.display()))?;
+    Ok((ca, certificate))
+}
+
+/// Write the CRL the listeners read (`crl_path`): `root_crl` (the CRL the
+/// configuration names, which covers the enrollment CA itself) and then the
+/// enrollment CA's, naming every certificate `enrollments` has revoked that
+/// hasn't expired anyway. A listener takes it up when the file changes.
+#[mvl::partial]
+#[mvl::effect(Fs)]
+pub fn write_crl(
+    enrollments: &Enrollments,
+    signer: &Ca,
+    (root_crl, out): (&Path, &Path),
+    now: i64,
+) -> Result<(), String> {
+    let root =
+        std::fs::read_to_string(root_crl).map_err(|e| format!("{}: {e}", root_crl.display()))?;
+    let root = if root.ends_with('\n') {
+        root
+    } else {
+        format!("{root}\n")
+    };
+    let number = u64::try_from(now).unwrap_or(1);
+    let own = signer.crl_pem(now, number, &enrollments.revoked(now))?;
+    write_atomic(out, format!("{root}{own}").as_bytes())
+        .map_err(|e| format!("{}: {e}", out.display()))
 }
 
 /// What a client gets for an invitation or a renewal.
