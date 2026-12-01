@@ -87,7 +87,7 @@ fn identity_provider(person: Arc<Mutex<Person>>, token_calls: Arc<Mutex<Vec<Stri
             let base = format!("http://127.0.0.1:{port}");
             let answer = if line.contains("openid-configuration") {
                 format!(
-                    "{{\"issuer\":\"{served_issuer}\",\"authorization_endpoint\":\"{base}/authorize\",\"token_endpoint\":\"{base}/token\",\"jwks_uri\":\"{base}/keys\"}}"
+                    "{{\"issuer\":\"{served_issuer}\",\"authorization_endpoint\":\"{base}/authorize\",\"token_endpoint\":\"{base}/token\",\"jwks_uri\":\"{base}/keys\",\"end_session_endpoint\":\"{base}/logout\"}}"
                 )
             } else if line.contains("/keys") {
                 let der = include_bytes!("../fixtures/sso-test-key.pk8");
@@ -291,7 +291,21 @@ fn an_admin_signs_in_sees_the_screens_and_signs_out() {
     assert_eq!(post_with(port, "/sso/logout", &session, cross).status, 403);
     assert_eq!(get(port, "/", Some(&session)).status, 200);
     let own = "Origin: null\r\nSec-Fetch-Site: same-origin\r\n";
-    assert_eq!(post_with(port, "/sso/logout", &session, own).status, 303);
+    let out = post_with(port, "/sso/logout", &session, own);
+    assert_eq!(out.status, 303);
+    // The provider's own session ends too: sent to its end-session endpoint
+    // with the ID token, and back to the signed-out page.
+    let to = out.header("location").unwrap_or("");
+    assert!(
+        to.starts_with(&format!(
+            "http://127.0.0.1:{}/logout?id_token_hint=",
+            port_of(to)
+        )),
+        "{to}"
+    );
+    assert!(to.contains("post_logout_redirect_uri="), "{to}");
+    assert!(to.contains("signed-out"), "{to}");
+    // The old cookie is dead server-side, whatever the browser does with it.
     assert_eq!(get(port, "/", Some(&session)).status, 303);
 }
 
@@ -368,4 +382,13 @@ fn a_world_readable_secret_file_stops_the_start() {
         .output());
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("chmod 600"));
+}
+
+/// The port an absolute `http://127.0.0.1:PORT/...` address names.
+fn port_of(url: &str) -> u16 {
+    url.trim_start_matches("http://127.0.0.1:")
+        .split('/')
+        .next()
+        .and_then(|p| p.parse().ok())
+        .unwrap_or_default()
 }

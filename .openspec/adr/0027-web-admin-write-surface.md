@@ -1,6 +1,6 @@
 # 0027: Web admin: the first write path on the web screens
 
-**Status:** Accepted · **Date:** 2026-12-01 · **Issue:** #309 · **Amends:** 0025, 0008
+**Status:** Accepted · **Date:** 2026-12-01 · **Issue:** #309, #303 · **Amends:** 0025, 0008
 
 ## Context
 
@@ -23,3 +23,10 @@ The web screens are read-only (ADR-0022, -0025). Changing the vetting check need
 - A web edit changes a file that is also in git: the working copy is ahead of the repository until committed. The page says so after each change.
 - Sessions are in memory (ADR-0025); a restart signs everyone out, and no edit is half-applied.
 - A full CSRF-token story for the older routes remains #234; this ADR's token covers the admin forms only.
+
+## Amendment (#303, #305, #304): enrollment screens and a real sign-out
+
+- **Enrollment in the admin area:** `/admin/invitations` (list, a form to mint, a button to withdraw an unused one) and `/admin/clients` (the enrolled clients, last renewed, expiry, a button to revoke). Shown only where enrollment is on (ADR-0028). They follow every rule above: session, `Origin`, form token, a reason, and a `decisions` record with the `sub` written before the change (`mint-invitation`, `withdraw-invitation`, `revoke-client`). A change that cannot be recorded is undone (a minted invitation is withdrawn again).
+- **The secret is shown once,** in the answer to the POST that minted it (`Cache-Control: no-store`). No page shows it again, and the `decisions` record names the invitation by its id, never its secret.
+- **Who:** still the one admin group. Separate roles are #318.
+- **Sign-out ends the provider's session too.** The session keeps the ID token it was opened with. `POST /sso/logout` removes the session on the server, clears the cookie, and, when discovery names an `end_session_endpoint`, redirects there with `id_token_hint` and `post_logout_redirect_uri=<site>/signed-out` (which must be registered with the provider). Without such an endpoint it goes to `/signed-out` as before.
