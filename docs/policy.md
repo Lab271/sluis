@@ -145,6 +145,10 @@ what it fixes, so there a fix waits the full delay.
 
 ## Changing the exclusion list: `sluis admin`
 
+Every check, its policy key, where it runs and whether an administrator can
+change it without a policy commit are listed in ADR-0026
+(`.openspec/adr/0026-vetting-checks-catalogue.md`).
+
 On the server's machine, `sluis admin` edits the same file as text, keeping
 comments and everything else as they were:
 

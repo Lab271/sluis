@@ -1,0 +1,25 @@
+# 0027: Web admin: the first write path on the web screens
+
+**Status:** Proposed · **Date:** 2026-12-01 · **Issue:** #309 · **Amends:** 0025, 0008
+
+## Context
+
+The web screens are read-only (ADR-0022, -0025). Changing the vetting check needs a shell on the server: `sluis admin` edits `sluis-policy.toml`, and `sluis server recall|block|release` works on the local records. #309 lets a signed-in administrator do this from the web. ADR-0025 reserved this: "that same group will open every later web feature".
+
+## Decision
+
+- **The web edits the policy file in place**, through the same code as `sluis admin` (`policy::edit`): text edits that keep comments and order, the result parsed again before it is written, written atomically. The running server follows the file as it does for any edit (spec 004, Req 12). The file stays the one source of truth (ADR-0012); no second store. Committing the change to git stays the administrator's step, as with the CLI. A server whose policy file is not writable shows the admin pages read-only.
+- **Who:** the ADR-0025 session and its admin group, nothing new. Every route under `/admin` needs a session; any other request gets 403, and with SSO unconfigured the section is not served at all (a write behind a shared login names nobody).
+- **Writes are POST** with a session and an `Origin` equal to the redirect URL's origin (as `POST /sso/logout`), and a form token bound to the session. GET and HEAD never change anything.
+- **No lost update:** each form carries a hash of the file as it was read, and a write whose hash no longer matches is refused with the current page. A change made on the server's machine in the meantime wins; the administrator retries.
+- **Audit:** each change writes a `decisions` record with the signed-in `sub`, the action, its arguments, the reason and the policy file's hash before and after. A change that cannot be recorded is not made.
+- **What can be changed:** the tables of ADR-0026 marked "through #309": `[[exclude]]`, `[[allow_name]]`, `[[allow_source]]`, and the release, recall and block of one version. A reason is required for each. Blocks are lifted only the way the CLI lifts them (an approver and a reason).
+- **Explain** is read-only: it runs the baseline on a package's facts and writes no record.
+- Amends ADR-0025: the web has write routes. Amends ADR-0008: the admin API in E7 stays unbuilt for this, because the web handler and the CLI share the code instead.
+
+## Consequences
+
+- The server process needs write access to the policy file, a new privilege for it. A deployment that mounts the policy read-only gets read-only admin pages and the CLI as before.
+- A web edit changes a file that is also in git: the working copy is ahead of the repository until committed. The page says so after each change.
+- Sessions are in memory (ADR-0025); a restart signs everyone out, and no edit is half-applied.
+- A full CSRF-token story for the older routes remains #234; this ADR's token covers the admin forms only.
