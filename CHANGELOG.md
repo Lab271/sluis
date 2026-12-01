@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.41.0] - 2026-12-01
+
+### Added
+
+- The web screens warn when sign-in is off: a strip on every page and a startup warning in the console and log. Links are easier to read.
+
 ## [0.40.1] - 2026-12-01
 
 ### Fixed
