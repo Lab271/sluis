@@ -42,15 +42,19 @@ or state, so a server would show `-` there.
 
 ## The query screen
 
-`GET /query` is a form: pick a table (`served` or `decisions`), type one SQL
-`SELECT`, run it. `GET /query.json?table=served&sql=...` answers the same as
-JSON. The engine is db-core's column engine over the log tables (ADR-0023),
-which hold one event per row: `at` (time) and `fields` (the event as JSON,
-which has every field of the log, `who` and `peer` too).
+`GET /query` is a form: type one SQL `SELECT`, run it. The table is the one
+the SQL reads `FROM` (`served` or `decisions`); `?table=` still names it. With
+no SQL the page lists example queries as links: latest, most often served,
+oldest/newest/total, cache misses and who asked on `served`; latest, events
+by kind, refusals and most changed on `decisions`.
+`GET /query.json?sql=...` answers the same as JSON. The engine is db-core's
+column engine over the log tables (ADR-0023), which hold one event per row:
+`at` (time), `event`, `request_id`, `purl` and `fields` (the event as JSON,
+which has every field of the log, `who` too).
 
 ```sql
-SELECT "at", "fields" FROM served ORDER BY "at" DESC LIMIT 20
-SELECT "at", "fields" FROM decisions ORDER BY "at" DESC LIMIT 20
+SELECT "purl", COUNT(*) AS n FROM served GROUP BY "purl" ORDER BY n DESC LIMIT 20
+SELECT "event", COUNT(*) AS n FROM decisions GROUP BY "event" ORDER BY n DESC
 ```
 
 Limits, because the engine has none of its own: the text is at most 2048

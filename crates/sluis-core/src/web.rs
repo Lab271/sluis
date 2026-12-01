@@ -354,10 +354,8 @@ pub fn to_html(stats: &Stats) -> String {
     if let Some(n) = stats.refused_24h {
         let label = if stats.packages {
             format!(
-                "<a href=\"/query?table=decisions&amp;sql={}\">refused</a>",
-                query::example("decisions")
-                    .replace(' ', "+")
-                    .replace('"', "%22")
+                "<a href=\"{}\">refused</a>",
+                query::example_link(query::EXAMPLES[7].1)
             )
         } else {
             "refused".to_string()
@@ -772,16 +770,13 @@ pub fn handle_full(
 #[mvl::partial]
 #[mvl::effect(Fs)]
 fn query_response(queries: &Queries, html: bool, query: &str) -> Response {
-    let names = queries.names();
-    let table = query::param(query, "table")
-        .or_else(|| names.first().map(|n| (*n).to_string()))
-        .unwrap_or_default();
+    let table = query::param(query, "table").unwrap_or_default();
     let sql = query::param(query, "sql").unwrap_or_default();
     let outcome = (!sql.trim().is_empty()).then(|| query::run(queries, &table, &sql));
     let (code, reason) = outcome.as_ref().map_or((200, "OK"), query::status);
     let (body, kind) = if html {
         (
-            query_html(&names, &table, &sql, outcome.as_ref()),
+            query_html(&sql, outcome.as_ref()),
             "text/html; charset=utf-8",
         )
     } else {
@@ -798,32 +793,22 @@ fn query_response(queries: &Queries, html: bool, query: &str) -> Response {
 /// The query screen as an HTML page: the form, the examples when nothing was
 /// asked, and the outcome.
 #[mvl::total]
-pub fn query_html(
-    names: &[&str],
-    table: &str,
-    sql: &str,
-    outcome: Option<&query::Outcome>,
-) -> String {
-    let option = |name: &str| {
-        let chosen = if name == table { " selected" } else { "" };
-        format!("<option{chosen}>{name}</option>")
-    };
+pub fn query_html(sql: &str, outcome: Option<&query::Outcome>) -> String {
     let mut body = format!(
-        "<form method=\"get\" action=\"/query\"><p><select name=\"table\">{}</select></p>\
+        "<form method=\"get\" action=\"/query\">\
 <p><textarea name=\"sql\" maxlength=\"{}\">{}</textarea></p><p><button>run</button></p></form>",
-        names.iter().map(|n| option(n)).collect::<String>(),
         query::SQL_MAX,
         escape(sql)
     );
     match outcome {
         None => {
             body.push_str("<h2>Examples</h2><table>");
-            for t in names {
-                let example = query::example(t);
+            for (label, example) in query::EXAMPLES {
                 body.push_str(&format!(
-                    "<tr><td class=\"q\"><a href=\"/query?table={t}&amp;sql={}\">{t}</a></td><td class=\"q\">{}</td></tr>",
-                    example.replace(' ', "+").replace('"', "%22"),
-                    escape(&example)
+                    "<tr><td class=\"q\"><a href=\"{}\">{}</a></td><td class=\"q\">{}</td></tr>",
+                    query::example_link(example),
+                    escape(label),
+                    escape(example)
                 ));
             }
             body.push_str("</table>");
