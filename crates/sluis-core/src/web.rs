@@ -355,7 +355,9 @@ pub fn to_html(stats: &Stats) -> String {
         let label = if stats.packages {
             format!(
                 "<a href=\"/query?table=decisions&amp;sql={}\">refused</a>",
-                query::example("decisions").replace(' ', "+").replace('"', "%22")
+                query::example("decisions")
+                    .replace(' ', "+")
+                    .replace('"', "%22")
             )
         } else {
             "refused".to_string()
