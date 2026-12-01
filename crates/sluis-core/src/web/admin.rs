@@ -32,6 +32,8 @@ pub struct Admin {
     pub advisories: Arc<Advisories>,
     /// Where a change is recorded, with who made it.
     pub decisions: Arc<Log>,
+    /// The enrollment screens (#303 to #305), when the server enrolls.
+    pub enrollment: Option<super::enrolling::EnrollAdmin>,
 }
 
 /// The facts the gate would judge `record` on today: what the record keeps
@@ -333,7 +335,7 @@ pub fn rules_html(policy: &Policy, controls: Option<&Controls>, notice: Option<&
 
 /// A 200 HTML page.
 #[mvl::total]
-fn html(status: u16, title: &str, body: &str) -> Response {
+pub(super) fn html(status: u16, title: &str, body: &str) -> Response {
     let reason = if status == 200 { "OK" } else { "Refused" };
     let mut r = text(status, reason, &page(title, body));
     r.headers = vec![(
@@ -371,7 +373,11 @@ pub fn rules_response(
     html(
         status,
         "sluis: admin",
-        &rules_html(&policy, controls.as_ref(), notice),
+        &rules_html(&policy, controls.as_ref(), notice).replacen(
+            "</h1>",
+            &format!("</h1>{}", super::enrolling::links(a)),
+            1,
+        ),
     )
 }
 
@@ -437,6 +443,6 @@ pub fn answer(
             }
             Some(html(200, "sluis: explain", &body))
         }
-        _ => None,
+        _ => super::enrolling::answer(a, path, query, now, session),
     }
 }

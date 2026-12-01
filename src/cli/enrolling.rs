@@ -5,9 +5,10 @@
 
 use super::layers::{fail, load_config, local_user};
 use sluis_core::enroll::{DEFAULT_TTL_SECONDS, Enrollments, Invitation};
-use sluis_core::enroller::{crl_path, load_signer, state_dir, write_crl};
+use sluis_core::enroller::{crl_path, load_signer, revoke_and_publish, state_dir};
 use sluis_core::fsutil::{create_private_dir, write_atomic};
 use sluis_core::serverconfig::ServerConfig;
+use sluis_core::time::format_rfc3339;
 use sluis_core::x509::{Ca, certificate_fingerprint};
 use std::path::{Path, PathBuf};
 
@@ -22,6 +23,8 @@ pub struct Args {
     pub root_key: Option<PathBuf>,
     pub dir: Option<PathBuf>,
     pub reenroll: bool,
+    pub list: bool,
+    pub withdraw: Option<String>,
     pub positional: Vec<String>,
 }
 
@@ -34,14 +37,18 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
             Some("--for") => out.name = Some(arg.clone()),
             Some("--ttl") => out.ttl = Some(arg.clone()),
             Some("--url") => out.url = Some(arg.clone()),
+            Some("--withdraw") => out.withdraw = Some(arg.clone()),
             Some("--config") => out.config = Some(PathBuf::from(arg)),
             Some("--root-ca") => out.root_ca = Some(PathBuf::from(arg)),
             Some("--root-key") => out.root_key = Some(PathBuf::from(arg)),
             Some(_) => out.dir = Some(PathBuf::from(arg)),
             None => match arg.as_str() {
-                "--reenroll" => out.reenroll = true,
+                "--reenroll" | "--list" => {
+                    out.reenroll |= arg == "--reenroll";
+                    out.list |= arg == "--list";
+                }
                 flag @ ("--for" | "--ttl" | "--url" | "--config" | "--root-ca" | "--root-key"
-                | "--dir") => awaiting = Some(flag),
+                | "--dir" | "--withdraw") => awaiting = Some(flag),
                 other if other.starts_with('-') => return Err(format!("unknown flag {other}")),
                 other => out.positional.push(other.to_string()),
             },
@@ -152,10 +159,10 @@ fn enrolling(config: Option<&Path>) -> Result<ServerConfig, String> {
 #[mvl::partial]
 #[mvl::effect(Console, Fs, Env, Clock)]
 pub fn run(action: &str, args: &[String]) -> i32 {
-    let result = if action == "enroll" {
-        enroll(args)
-    } else {
-        revoke(args)
+    let result = match action {
+        "enroll" => enroll(args),
+        "clients" => clients(args),
+        _ => revoke(args),
     };
     match result {
         Ok(()) => 0,
@@ -168,12 +175,26 @@ pub fn run(action: &str, args: &[String]) -> i32 {
     }
 }
 
-/// `sluis admin enroll --for NAME --url URL [--ttl 6h] [--reenroll]`.
+/// `sluis admin enroll --for NAME --url URL [--ttl 6h] [--reenroll]`,
+/// `--list` for the invitations on record, `--withdraw ID` for taking back
+/// an unused one.
 #[mvl::partial]
 #[mvl::effect(Console, Fs, Env, Clock)]
 fn enroll(args: &[String]) -> Result<(), (String, i32)> {
-    let usage = "usage: sluis admin enroll --for NAME --url https://HOST:7273 [--ttl 6h] [--reenroll] [--config FILE]";
+    let usage = "usage: sluis admin enroll --for NAME --url https://HOST:7273 [--ttl 6h] [--reenroll] [--config FILE]
+       sluis admin enroll --list
+       sluis admin enroll --withdraw ID";
     let parsed = parse_args(args).map_err(|e| (format!("{e}\n{usage}"), 2))?;
+    if parsed.list {
+        return list_invitations();
+    }
+    if let Some(id) = &parsed.withdraw {
+        let name = open_records()
+            .and_then(|records| records.revoke_invite(id))
+            .map_err(|e| (e, 1))?;
+        println!("withdrew the invitation for {name}: its secret no longer redeems");
+        return Ok(());
+    }
     let (Some(name), Some(url)) = (&parsed.name, &parsed.url) else {
         return Err((usage.to_string(), 2));
     };
@@ -227,12 +248,62 @@ fn revoke(args: &[String]) -> Result<(), (String, i32)> {
     let records = open_records().map_err(|e| (e, 1))?;
     let signer = load_signer(files).map_err(|e| (e, 1))?;
     let now = sluis_core::clock::now_unix();
-    let count = records.revoke(name, now).map_err(|e| (e, 1))?;
     let dir = state_dir().map_err(|e| (e, 1))?;
-    write_crl(&records, &signer.0, (&tls.client_crl, &crl_path(&dir)), now).map_err(|e| (e, 1))?;
+    let crl = crl_path(&dir);
+    let count = revoke_and_publish(&records, &signer.0, (&tls.client_crl, &crl), (name, now))
+        .map_err(|e| (e, 1))?;
     println!(
         "revoked {name}: {count} certificate(s) now on the CRL; the server takes it up at its next connection"
     );
+    Ok(())
+}
+
+/// `sluis admin enroll --list`: id, name, state, minter and expiry of every
+/// invitation on record. The id names one for `--withdraw`; the secret is
+/// not on record.
+#[mvl::partial]
+#[mvl::effect(Console, Fs, Clock)]
+fn list_invitations() -> Result<(), (String, i32)> {
+    let records = open_records().map_err(|e| (e, 1))?;
+    let rows = records.invitations(sluis_core::clock::now_unix());
+    if rows.is_empty() {
+        println!("no invitations");
+    }
+    for row in rows {
+        println!(
+            "{}  {:<8}  {:<24}  by {:<16}  expires {}",
+            row.id,
+            row.state.label(),
+            row.name,
+            row.minter,
+            format_rfc3339(row.expires)
+        );
+    }
+    Ok(())
+}
+
+/// `sluis admin clients`: every enrolled client, with when its certificate
+/// expires, when one was last issued to it (its renewal, about every half
+/// life, so not a per-request "last seen"), and who enrolled it.
+#[mvl::partial]
+#[mvl::effect(Console, Fs)]
+fn clients(args: &[String]) -> Result<(), (String, i32)> {
+    parse_args(args).map_err(|e| (format!("{e}\nusage: sluis admin clients"), 2))?;
+    let rows = open_records().map_err(|e| (e, 1))?.clients();
+    if rows.is_empty() {
+        println!("no enrolled clients");
+    }
+    for row in rows {
+        let c = &row.client;
+        println!(
+            "{:<24}  {:<7}  expires {}  renewed {}  by {}",
+            c.name,
+            if c.live { "live" } else { "revoked" },
+            format_rfc3339(c.expires()),
+            format_rfc3339(c.renewed),
+            row.minter.as_deref().unwrap_or("unknown")
+        );
+    }
     Ok(())
 }
 

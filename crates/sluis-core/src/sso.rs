@@ -311,6 +311,8 @@ struct Provider {
     authorize: String,
     token: String,
     keys: String,
+    /// Where the provider ends its own session, if it says (OIDC RP-initiated logout).
+    end_session: Option<String>,
 }
 
 /// One RSA signing key of the provider.
@@ -340,8 +342,9 @@ pub struct Sso<H> {
     provider: Mutex<Option<Provider>>,
     keys: Mutex<KeySet>,
     logins: Mutex<HashMap<String, Login>>,
-    /// Session (hashed cookie value) to its expiry and the person's `sub`.
-    sessions: Mutex<HashMap<String, (i64, String)>>,
+    /// Session (hashed cookie value) to its expiry, the person's `sub` and
+    /// the ID token the provider needs to end its own session.
+    sessions: Mutex<HashMap<String, (i64, String, String)>>,
 }
 
 /// A held lock, or its data even if a thread panicked while holding it: the
@@ -401,6 +404,7 @@ impl<H: Http> Sso<H> {
             authorize: field("authorization_endpoint")?,
             token: field("token_endpoint")?,
             keys: field("jwks_uri")?,
+            end_session: field("end_session_endpoint").ok(),
         };
         *locked(&self.provider) = Some(found.clone());
         Ok(found)
@@ -491,11 +495,14 @@ impl<H: Http> Sso<H> {
             .to_string();
         let token = random(32)?;
         let mut sessions = locked(&self.sessions);
-        sessions.retain(|_, (expires, _)| *expires > now);
+        sessions.retain(|_, (expires, _, _)| *expires > now);
         if sessions.len() >= MAX_SESSIONS {
             return Err(Refusal::State);
         }
-        sessions.insert(hashed(&token), (now.saturating_add(SESSION_SECS), sub));
+        sessions.insert(
+            hashed(&token),
+            (now.saturating_add(SESSION_SECS), sub, id_token.to_string()),
+        );
         Ok(token)
     }
 
@@ -511,14 +518,22 @@ impl<H: Http> Sso<H> {
     pub fn who(&self, token: &str, now: i64) -> Option<String> {
         locked(&self.sessions)
             .get(&hashed(token))
-            .filter(|(expires, _)| *expires > now)
-            .map(|(_, sub)| sub.clone())
+            .filter(|(expires, _, _)| *expires > now)
+            .map(|(_, sub, _)| sub.clone())
     }
 
-    /// End a session.
+    /// End a session. Returns where to send the browser to end the
+    /// provider's session too, when the provider has such an endpoint: the
+    /// person is then signed out of Okta as well, not just of sluis.
     #[mvl::total]
-    pub fn end(&self, token: &str) {
-        locked(&self.sessions).remove(&hashed(token));
+    pub fn end(&self, token: &str) -> Option<String> {
+        let (_, _, id_token) = locked(&self.sessions).remove(&hashed(token))?;
+        let end = locked(&self.provider).as_ref()?.end_session.clone()?;
+        Some(format!(
+            "{end}?id_token_hint={}&post_logout_redirect_uri={}",
+            form_encode(&id_token),
+            form_encode(&format!("{}/signed-out", self.config.origin()))
+        ))
     }
 
     /// The ID token's checks, in order: form, algorithm, signature, then the

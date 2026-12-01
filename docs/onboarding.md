@@ -35,7 +35,9 @@ sluis setup
 The easiest way in: whoever runs the server gives you an invitation, and
 `sluis login --code 'sluis-invite:...'` stores everything below, the server's
 key included ([mtls.md](mtls.md#enrollment-by-invitation)); skip the rest of
-this paragraph, and `--server-key`.
+this paragraph, and `--server-key`. To skip the separate login too, start the
+proxy with `--enroll-token -` (token on stdin) or `--enroll-token env`
+(`$SLUIS_INVITE`): it enrolls, then serves.
 
 Otherwise, the proxy reaches the server over mTLS. Whoever runs the server gives you
 three files for `~/.local/share/sluis`: `server-ca.pem`, and `client.pem` for

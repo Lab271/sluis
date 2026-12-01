@@ -1,0 +1,287 @@
+//! The enrollment screens of the admin area (#305, #304, #303): the
+//! invitations on record with a form to mint one and a button to withdraw an
+//! unused one, and the enrolled clients with a button to revoke. They sit
+//! behind the same sign-in, session token, `Origin` check and reason as the
+//! policy forms (ADR-0027), and every change goes to `decisions` with the
+//! person's `sub`.
+//!
+//! A minted invitation's secret exists only in the answer to the POST that
+//! made it (`Cache-Control: no-store`); no page can show it again.
+
+use super::admin::{Admin, html};
+use super::admin_write::{form_token, redirect, refuse};
+use super::{escape, query::param};
+use crate::enroll::{DEFAULT_TTL_SECONDS, Enrollments, Invitation, InviteState, MAX_TTL_SECONDS};
+use crate::enroller::{load_signer, revoke_and_publish};
+use crate::hash::{Sha256, from_hex_bytes};
+use crate::http::response::Response;
+use crate::serverconfig::EnrollFiles;
+use crate::time::format_rfc3339;
+use std::path::PathBuf;
+
+/// What the enrollment screens need: the records, and what revoking a client
+/// takes (the signing CA's files and the two CRL paths).
+#[derive(Debug, Clone)]
+pub struct EnrollAdmin {
+    pub records: Enrollments,
+    pub files: EnrollFiles,
+    /// The CRL the configuration names, and the combined one the listeners read.
+    pub crl: (PathBuf, PathBuf),
+    /// The fingerprint of the root CA, which an invitation carries.
+    pub fingerprint: String,
+}
+
+/// The links to the enrollment screens, shown on the admin page.
+#[mvl::total]
+pub fn links(a: &Admin) -> String {
+    match a.enrollment {
+        Some(_) => "<p class=\"asof\"><a href=\"/admin/invitations\">invitations</a> · \
+<a href=\"/admin/clients\">clients</a></p>"
+            .to_string(),
+        None => String::new(),
+    }
+}
+
+#[mvl::total]
+fn field(k: &str, v: &str) -> String {
+    format!(
+        "<input type=\"hidden\" name=\"{k}\" value=\"{}\">",
+        escape(v)
+    )
+}
+
+/// A one-button form that changes one thing, with the reason typed beside it.
+#[mvl::total]
+fn button_form(session: &str, action: &str, fields: &[(&str, &str)], label: &str) -> String {
+    let hidden: String = fields.iter().map(|(k, v)| field(k, v)).collect();
+    format!(
+        "<form method=\"post\" action=\"{action}\">{}{hidden}\
+<input name=\"reason\" placeholder=\"reason\" required> <button>{label}</button></form>",
+        field("form", &form_token(session))
+    )
+}
+
+#[mvl::total]
+fn note(done: &str) -> String {
+    match done.is_empty() {
+        true => String::new(),
+        false => format!("<p><b>Done: {}.</b></p>", escape(done)),
+    }
+}
+
+/// The answer to a `GET` of an enrollment screen.
+#[mvl::partial]
+#[mvl::effect(Fs)]
+pub fn answer(
+    a: &Admin,
+    path: &str,
+    query: &str,
+    now: i64,
+    session: Option<&str>,
+) -> Option<Response> {
+    let e = a.enrollment.as_ref()?;
+    let done = note(&param(query, "done").unwrap_or_default());
+    match path {
+        "/admin/invitations" => Some(html(
+            200,
+            "sluis: invitations",
+            &invitations_html(e, now, session, &done),
+        )),
+        "/admin/clients" => Some(html(
+            200,
+            "sluis: clients",
+            &clients_html(e, session, &done),
+        )),
+        _ => None,
+    }
+}
+
+#[mvl::partial]
+#[mvl::effect(Fs)]
+fn invitations_html(e: &EnrollAdmin, now: i64, session: Option<&str>, done: &str) -> String {
+    let mut out = format!(
+        "<h1>invitations</h1><p class=\"asof\"><a href=\"/admin\">admin</a> · \
+<a href=\"/admin/clients\">clients</a></p>{done}"
+    );
+    if let Some(session) = session {
+        out.push_str(&format!(
+            "<h2>Mint an invitation</h2>\
+<form method=\"post\" action=\"/admin/invite\"><p>{}\
+<input name=\"name\" placeholder=\"client name\" required> \
+<input name=\"url\" placeholder=\"https://HOST:7273 (the control port)\" size=\"36\" required> \
+<input name=\"hours\" value=\"{}\" size=\"3\"> hours \
+<label><input type=\"checkbox\" name=\"reenroll\" value=\"1\"> re-enroll a revoked name</label> \
+<input name=\"reason\" placeholder=\"reason (required)\" required> <button>Mint</button></p></form>",
+            field("form", &form_token(session)),
+            DEFAULT_TTL_SECONDS / 3600
+        ));
+    }
+    out.push_str("<h2>On record</h2><table><tr><td>id</td><td>for</td><td>state</td><td>minted by</td><td>expires</td><td></td></tr>");
+    for row in e.records.invitations(now) {
+        let action = match (row.state, session) {
+            (InviteState::Pending, Some(s)) => {
+                button_form(s, "/admin/invite/withdraw", &[("id", &row.id)], "Withdraw")
+            }
+            _ => String::new(),
+        };
+        out.push_str(&format!(
+            "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{action}</td></tr>",
+            escape(&row.id),
+            escape(&row.name),
+            row.state.label(),
+            escape(&row.minter),
+            format_rfc3339(row.expires)
+        ));
+    }
+    out.push_str("</table>");
+    out
+}
+
+#[mvl::partial]
+#[mvl::effect(Fs)]
+fn clients_html(e: &EnrollAdmin, session: Option<&str>, done: &str) -> String {
+    let mut out = format!(
+        "<h1>clients</h1><p class=\"asof\"><a href=\"/admin\">admin</a> · \
+<a href=\"/admin/invitations\">invitations</a></p>{done}\
+<p>The server sees a client when it renews (about every half life of its \
+certificate), so <i>renewed</i> is the last time it was seen, not its last request.</p>\
+<table><tr><td>name</td><td>state</td><td>expires</td><td>renewed</td><td>enrolled by</td><td>invitation</td><td></td></tr>"
+    );
+    for row in e.records.clients() {
+        let c = &row.client;
+        let action = match (c.live, session) {
+            (true, Some(s)) => {
+                button_form(s, "/admin/client/revoke", &[("name", &c.name)], "Revoke")
+            }
+            _ => String::new(),
+        };
+        out.push_str(&format!(
+            "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{action}</td></tr>",
+            escape(&c.name),
+            if c.live { "live" } else { "revoked" },
+            format_rfc3339(c.expires()),
+            format_rfc3339(c.renewed),
+            escape(row.minter.as_deref().unwrap_or("unknown")),
+            escape(&c.invitation),
+        ));
+    }
+    out.push_str("</table>");
+    out
+}
+
+/// The invitation id of a secret in hex: the first 16 digits of its hash.
+#[mvl::total]
+fn id_of(secret: &str) -> String {
+    from_hex_bytes(secret)
+        .map(|bytes| Sha256::of(&bytes).hex().chars().take(16).collect())
+        .unwrap_or_default()
+}
+
+/// A `POST` to an enrollment route: `form` is its body, `record` writes the
+/// `decisions` entry (action, subject, extra fields) before the change is
+/// made, and fails if it cannot.
+#[mvl::partial]
+#[mvl::effect(Fs)]
+pub fn write(
+    a: &Admin,
+    path: &str,
+    body: &str,
+    (who, now): (&str, i64),
+    record: &impl Fn(&str, &str, Vec<(&str, String)>) -> std::io::Result<()>,
+) -> Option<Response> {
+    let e = a.enrollment.as_ref()?;
+    let arg = |k: &str| param(body, k).unwrap_or_default().trim().to_string();
+    Some(match path {
+        "/admin/invite" => mint(e, body, (who, now), record),
+        "/admin/invite/withdraw" => {
+            let id = arg("id");
+            if record("withdraw-invitation", &id, Vec::new()).is_err() {
+                return Some(refuse(500, "cannot record the change; nothing was changed"));
+            }
+            match e.records.revoke_invite(&id) {
+                Ok(name) => redirect(&format!(
+                    "/admin/invitations?done={}",
+                    super::detail::enc(&format!("withdrew the invitation for {name}"))
+                )),
+                Err(why) => refuse(409, &why),
+            }
+        }
+        "/admin/client/revoke" => {
+            let name = arg("name");
+            if record("revoke-client", &name, Vec::new()).is_err() {
+                return Some(refuse(500, "cannot record the change; nothing was changed"));
+            }
+            let revoked = load_signer(&e.files).and_then(|(ca, _)| {
+                revoke_and_publish(&e.records, &ca, (&e.crl.0, &e.crl.1), (&name, now))
+            });
+            match revoked {
+                Ok(n) => redirect(&format!(
+                    "/admin/clients?done={}",
+                    super::detail::enc(&format!("revoked {name}: {n} certificate(s) on the CRL"))
+                )),
+                Err(why) => refuse(409, &why),
+            }
+        }
+        _ => return None,
+    })
+}
+
+#[mvl::partial]
+#[mvl::effect(Fs)]
+fn mint(
+    e: &EnrollAdmin,
+    body: &str,
+    (who, now): (&str, i64),
+    record: &impl Fn(&str, &str, Vec<(&str, String)>) -> std::io::Result<()>,
+) -> Response {
+    let arg = |k: &str| param(body, k).unwrap_or_default().trim().to_string();
+    let url = arg("url").trim_end_matches('/').to_string();
+    let Some(hours) = arg("hours")
+        .parse::<i64>()
+        .ok()
+        .filter(|h| (1..=MAX_TTL_SECONDS / 3600).contains(h))
+    else {
+        return refuse(400, "the lifetime is 1 to 24 hours");
+    };
+    let name = arg("name");
+    let secret = match e.records.mint(
+        &name,
+        who,
+        (now, hours.saturating_mul(3600)),
+        arg("reenroll") == "1",
+    ) {
+        Ok(secret) => secret,
+        Err(why) => return refuse(400, &why),
+    };
+    let invitation = Invitation {
+        url,
+        fingerprint: e.fingerprint.clone(),
+        secret: secret.clone(),
+    };
+    // A change that cannot be recorded is not made: take the invitation back.
+    let id = id_of(&secret);
+    let extra = vec![("invitation", id.clone()), ("hours", hours.to_string())];
+    if record("mint-invitation", &name, extra).is_err() {
+        e.records.revoke_invite(&id).ok();
+        return refuse(500, "cannot record the change; nothing was changed");
+    }
+    let rendered = invitation.render();
+    if Invitation::parse(&rendered).is_none() {
+        e.records.revoke_invite(&id).ok();
+        return refuse(400, "that is not a server URL an invitation can name");
+    }
+    html(
+        200,
+        "sluis: invitation",
+        &format!(
+            "<h1>invitation for {}</h1>\
+<p>Good once, for {hours} hour(s). <b>This is the only time it is shown</b>: copy it now.</p>\
+<pre>{}</pre>\
+<p>On the machine: <code>sluis login --code '&lt;the line above&gt;'</code>, \
+or <code>sluis proxy --enroll-token -</code>.</p>\
+<p><a href=\"/admin/invitations\">back to the invitations</a></p>",
+            escape(&name),
+            escape(&rendered)
+        ),
+    )
+}

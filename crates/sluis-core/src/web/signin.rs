@@ -141,11 +141,9 @@ fn logout<H: Http>(sso: &Sso<H>, head: &RequestHead) -> Response {
     if !own_site(sso, head) {
         return super::with_headers(text(403, "Forbidden", "sluis: wrong origin\n"));
     }
-    if let Some(token) = cookie(head, SESSION) {
-        sso.end(&token);
-    }
+    let provider_end = cookie(head, SESSION).and_then(|token| sso.end(&token));
     let gone = set_cookie(sso.config().secure(), SESSION, "", "/", 0);
-    redirect("/signed-out", vec![gone])
+    redirect(provider_end.as_deref().unwrap_or("/signed-out"), vec![gone])
 }
 
 /// The signed-out page.

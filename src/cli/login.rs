@@ -23,15 +23,13 @@ use std::time::Duration;
 const USAGE: &str = "usage: sluis login --code INVITATION   (- reads it from stdin;
        without --code, $SLUIS_INVITE)";
 
-/// The invitation: `--code VALUE`, `--code -` for stdin, or $SLUIS_INVITE.
+/// An invitation as given on a command line: the text itself, `-` for stdin
+/// (argv shows in `ps`), or `env` for $SLUIS_INVITE.
 #[mvl::partial]
 #[mvl::effect(Env, Console)]
-fn invitation_text(args: &[String]) -> Result<String, String> {
-    match args {
-        [flag, value] if flag == "--code" => {
-            if value != "-" {
-                return Ok(value.clone());
-            }
+pub fn invitation_from(value: &str) -> Result<String, String> {
+    match value {
+        "-" => {
             let mut text = String::new();
             std::io::stdin()
                 .take(4096)
@@ -39,7 +37,18 @@ fn invitation_text(args: &[String]) -> Result<String, String> {
                 .map_err(|e| format!("cannot read stdin: {e}"))?;
             Ok(text)
         }
-        [] => std::env::var("SLUIS_INVITE").map_err(|_| format!("no invitation given\n{USAGE}")),
+        "env" => std::env::var("SLUIS_INVITE").map_err(|_| "$SLUIS_INVITE is not set".to_string()),
+        text => Ok(text.to_string()),
+    }
+}
+
+/// The invitation: `--code VALUE`, `--code -` for stdin, or $SLUIS_INVITE.
+#[mvl::partial]
+#[mvl::effect(Env, Console)]
+fn invitation_text(args: &[String]) -> Result<String, String> {
+    match args {
+        [flag, value] if flag == "--code" => invitation_from(value),
+        [] => invitation_from("env").map_err(|_| format!("no invitation given\n{USAGE}")),
         _ => Err(USAGE.to_string()),
     }
 }
@@ -53,8 +62,8 @@ pub fn command(args: &[String]) -> i32 {
         Ok(text) => text,
         Err(e) => return fail(&mut stderr, "sluis login", &e, 2),
     };
-    match login(&text) {
-        Ok(lines) => {
+    match enroll(&text) {
+        Ok((_, lines)) => {
             for line in lines {
                 println!("{line}");
             }
@@ -165,7 +174,7 @@ fn store(control: &str, root: &str, key: &str, issued: &Issued) -> Result<PathBu
 
 #[mvl::partial]
 #[mvl::effect(Fs, Env, Clock, Net)]
-fn login(text: &str) -> Result<Vec<String>, String> {
+pub fn enroll(text: &str) -> Result<(Origin, Vec<String>), String> {
     let invitation = Invitation::parse(text)
         .ok_or("not an invitation: sluis-invite:URL#FINGERPRINT:SECRET".to_string())?;
     let origin = Origin::parse(&invitation.url)?;
@@ -175,11 +184,12 @@ fn login(text: &str) -> Result<Vec<String>, String> {
     let root = fetch_root(&invitation, &origin)?;
     let (key, issued) = redeem(&invitation, &origin, &root)?;
     let dir = store(&invitation.url, &root, &key, &issued)?;
-    Ok(vec![
+    let lines = vec![
         format!("enrolled as {}", issued.name),
         format!("  credentials in {}", dir.display()),
         "  the proxy renews its certificate half way through its life".to_string(),
-    ])
+    ];
+    Ok((origin, lines))
 }
 
 #[mvl::total]

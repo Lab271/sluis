@@ -65,6 +65,7 @@ fn fixture(policy: Policy) -> (TempDir, Admin) {
             "decisions",
             SyncPolicy::Every,
         ))),
+        enrollment: None,
     };
     (dir, admin)
 }
@@ -459,6 +460,110 @@ fn a_version_is_recalled_from_its_explain_page_and_recorded() {
     );
     // The page it saw is stale now: the same form again is refused.
     assert_eq!(post(&admin, "/admin/state", &form).status, 409);
+}
+
+/// An admin view with enrollment on: records in the temp dir.
+fn with_enrollment() -> (TempDir, Admin) {
+    let (dir, mut admin) = fixture(Policy::default());
+    let records = ok(sluis_core::enroll::Enrollments::open(
+        &dir.path().join("enroll"),
+    ));
+    admin.enrollment = Some(web::EnrollAdmin {
+        records,
+        files: sluis_core::serverconfig::EnrollFiles {
+            ca: dir.path().join("ca.pem"),
+            key: dir.path().join("ca.key"),
+        },
+        crl: (dir.path().join("a.crl"), dir.path().join("b.crl")),
+        fingerprint: "ab".repeat(32),
+    });
+    (dir, admin)
+}
+
+fn invite_form(extra: &str) -> String {
+    format!(
+        "form={}&name=laptop&url=https%3A%2F%2Fsluis.test%3A8443&hours=2&reason=new+laptop{extra}",
+        token()
+    )
+}
+
+fn secret_in(page: &str) -> String {
+    let start = page.find("sluis-invite:").unwrap_or_default();
+    let tail = page.get(start..).unwrap_or_default();
+    tail.split('<').next().unwrap_or_default().to_string()
+}
+
+#[test]
+fn an_invitation_is_minted_once_shown_once_and_recorded() {
+    let (_dir, admin) = with_enrollment();
+    let r = post(&admin, "/admin/invite", &invite_form(""));
+    assert_eq!(r.status, 200, "{}", body(&r));
+    let page = body(&r);
+    let invitation = secret_in(&page);
+    assert!(invitation.starts_with("sluis-invite:https://sluis.test:8443#"));
+    let secret = invitation
+        .rsplit(':')
+        .next()
+        .unwrap_or_default()
+        .to_string();
+    assert!(secret.len() >= 16, "{invitation}");
+    // No page shows it again.
+    for path in ["/admin/invitations", "/admin/clients", "/admin"] {
+        let again = body(&with_session(&admin, path));
+        assert!(!again.contains(&secret), "{path} leaks the secret");
+    }
+    assert!(body(&with_session(&admin, "/admin/invitations")).contains("laptop"));
+    let events = ok(admin.decisions.recent(10));
+    let audit = events
+        .iter()
+        .find(|e| e.get("action").and_then(|v| v.as_str()) == Some("mint-invitation"))
+        .unwrap_or_else(|| unreachable!("no record: {events:?}"));
+    assert_eq!(
+        audit.get("who").and_then(|v| v.as_str()),
+        Some("okta|sub-1")
+    );
+    assert_eq!(
+        audit.get("subject").and_then(|v| v.as_str()),
+        Some("laptop")
+    );
+    assert!(!format!("{audit:?}").contains(&secret));
+}
+
+#[test]
+fn an_unused_invitation_is_withdrawn_from_its_page() {
+    let (_dir, admin) = with_enrollment();
+    assert_eq!(post(&admin, "/admin/invite", &invite_form("")).status, 200);
+    let listing = body(&with_session(&admin, "/admin/invitations"));
+    let id = listing
+        .split("name=\"id\" value=\"")
+        .nth(1)
+        .and_then(|t| t.split('"').next())
+        .unwrap_or_else(|| unreachable!("no withdraw form: {listing}"))
+        .to_string();
+    let form = format!("form={}&id={id}&reason=changed+mind", token());
+    assert_eq!(post(&admin, "/admin/invite/withdraw", &form).status, 303);
+    let after = body(&with_session(&admin, "/admin/invitations"));
+    assert!(!after.contains(&format!("value=\"{id}\"")), "{after}");
+    assert_eq!(post(&admin, "/admin/invite/withdraw", &form).status, 409);
+}
+
+#[test]
+fn enrollment_writes_need_the_token_a_reason_and_a_sane_lifetime() {
+    let (_dir, admin) = with_enrollment();
+    let forged = invite_form("").replace(&token(), "forged");
+    assert_eq!(post(&admin, "/admin/invite", &forged).status, 403);
+    let no_reason = invite_form("").replace("reason=new+laptop", "reason=");
+    assert_eq!(post(&admin, "/admin/invite", &no_reason).status, 400);
+    let long = invite_form("").replace("hours=2", "hours=99");
+    assert_eq!(post(&admin, "/admin/invite", &long).status, 400);
+    assert!(ok(admin.decisions.recent(10)).is_empty());
+}
+
+#[test]
+fn the_enrollment_screens_exist_only_where_enrollment_is_on() {
+    let (_dir, admin) = fixture(Policy::default());
+    assert_eq!(with_session(&admin, "/admin/invitations").status, 404);
+    assert_eq!(post(&admin, "/admin/invite", &invite_form("")).status, 404);
 }
 
 #[test]

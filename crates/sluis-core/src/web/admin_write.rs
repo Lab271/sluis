@@ -195,7 +195,7 @@ pub fn state_form(session: &str, eco: &str, package: &str, version: &str, was: &
 }
 
 #[mvl::total]
-fn refuse(status: u16, why: &str) -> Response {
+pub(super) fn refuse(status: u16, why: &str) -> Response {
     let reason = match status {
         400 => "Bad Request",
         403 => "Forbidden",
@@ -208,7 +208,7 @@ fn refuse(status: u16, why: &str) -> Response {
 }
 
 #[mvl::total]
-fn redirect(to: &str) -> Response {
+pub(super) fn redirect(to: &str) -> Response {
     let mut r = text(303, "See Other", "");
     r.headers = vec![("Location".to_string(), to.to_string())];
     super::with_headers(r)
@@ -246,7 +246,10 @@ pub fn write(a: &Admin, request: &Request, who: &str, now: i64) -> Response {
     match path {
         "/admin/policy" => policy_change(a, body, &session, &reason, who, now),
         "/admin/state" => state_change(a, body, &reason, who, now),
-        _ => refuse(404, "not found"),
+        _ => super::enrolling::write(a, path, body, (who, now), &|action, subject, extra| {
+            audit(a, now, who, action, subject, &reason, extra)
+        })
+        .unwrap_or_else(|| refuse(404, "not found")),
     }
 }
 

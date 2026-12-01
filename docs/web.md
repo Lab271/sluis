@@ -168,10 +168,24 @@ sso-admin-group = "sluis-admins"               # optional, this is the default
 The first four go together or not at all; a missing or empty secret file stops
 the start. Every screen needs a session: a browser is sent to Okta, comes back
 to `/sso/callback`, and gets an 8 h cookie if its ID token carries the admin
-group in `groups` (anything else is a 403). `POST /sso/logout` ends the session.
+group in `groups` (anything else is a 403). `POST /sso/logout` ends the session, and, when the provider publishes an
+`end_session_endpoint` (Okta does), sends the browser there to end its session
+too; register `<redirect origin>/signed-out` as a sign-out redirect URI with the
+provider.
 Without the keys the page is served as before, so remove Caddy's basic auth in
 the same change that turns SSO on.
 
 In Okta: an OIDC web app with the authorization-code grant, PKCE required, the
 redirect URI above, assigned to the admin group; the authorization server's
 `groups` claim must include that group.
+
+## Enrollment screens
+
+Where the server has enrollment on (`docs/mtls.md`), the admin page links to
+`/admin/invitations` and `/admin/clients`. The first lists invitations (pending,
+used, expired, withdrawn; never their secrets), mints one from a form (name,
+server URL, 1 to 24 hours, re-enroll, reason) and withdraws a pending one. The
+second lists the enrolled clients with when each last renewed its certificate
+and when it expires, and revokes one. A minted invitation is shown once, in the
+answer to the form, and cannot be shown again. Every change needs a reason and
+is recorded in the `decisions` log with the signed-in person.
