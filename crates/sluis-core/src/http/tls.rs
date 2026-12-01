@@ -17,7 +17,7 @@ use std::io::{self, Read, Write};
 use std::net::IpAddr;
 use std::net::{Shutdown, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant, SystemTime};
 
 /// A TLS client configuration: rustls with the ring provider and the Mozilla
@@ -25,7 +25,9 @@ use std::time::{Duration, Instant, SystemTime};
 /// certificate.
 #[derive(Clone, Debug)]
 pub struct TlsClient {
-    config: Arc<rustls::ClientConfig>,
+    /// Behind a lock so a renewed certificate takes effect for every clone
+    /// of this client at its next connection (`reload`).
+    config: Arc<RwLock<Arc<rustls::ClientConfig>>>,
 }
 
 /// An established client TLS connection over TCP.
@@ -49,9 +51,7 @@ impl TlsClient {
         .map_err(|e| e.to_string())?
         .with_root_certificates(roots)
         .with_no_client_auth();
-        Ok(TlsClient {
-            config: Arc::new(config),
-        })
+        Ok(TlsClient::from_config(config))
     }
 
     /// The configuration for talking to a sluis server: trust only the CA
@@ -71,9 +71,80 @@ impl TlsClient {
         .with_root_certificates(roots)
         .with_client_auth_cert(certs, key)
         .map_err(|e| format!("{}: {e}", files.cert.display()))?;
-        Ok(TlsClient {
-            config: Arc::new(config),
-        })
+        Ok(TlsClient::from_config(config))
+    }
+
+    #[mvl::total]
+    fn from_config(config: rustls::ClientConfig) -> TlsClient {
+        TlsClient {
+            config: Arc::new(RwLock::new(Arc::new(config))),
+        }
+    }
+
+    /// Take up the certificate and key now in `files`: every clone of this
+    /// client uses them from its next connection on. Keeps the old ones if
+    /// the files can't be read.
+    #[mvl::partial]
+    #[mvl::effect(Fs)]
+    pub fn reload(&self, files: &ClientFiles) -> Result<(), String> {
+        let fresh = TlsClient::with_pinned_ca(files)?;
+        let current = fresh.current();
+        match self.config.write() {
+            Ok(mut slot) => *slot = current,
+            Err(poisoned) => *poisoned.into_inner() = current,
+        }
+        Ok(())
+    }
+
+    #[mvl::total]
+    fn current(&self) -> Arc<rustls::ClientConfig> {
+        match self.config.read() {
+            Ok(slot) => Arc::clone(&slot),
+            Err(poisoned) => Arc::clone(&poisoned.into_inner()),
+        }
+    }
+
+    /// Trust only the CA certificate(s) in `root_pem`, and present no client
+    /// certificate: what a client does to redeem an invitation, before it
+    /// has one.
+    #[mvl::partial]
+    pub fn trusting(root_pem: &str) -> Result<TlsClient, String> {
+        let mut roots = rustls::RootCertStore::empty();
+        for cert in CertificateDer::pem_slice_iter(root_pem.as_bytes()) {
+            let cert = cert.map_err(|e| format!("the CA certificate: {e}"))?;
+            roots
+                .add(cert)
+                .map_err(|e| format!("the CA certificate: {e}"))?;
+        }
+        if roots.is_empty() {
+            return Err("no certificate in the CA".to_string());
+        }
+        let config = rustls::ClientConfig::builder_with_provider(Arc::new(
+            rustls::crypto::ring::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .map_err(|e| e.to_string())?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+        Ok(TlsClient::from_config(config))
+    }
+
+    /// A client that accepts any server certificate. Only for fetching what
+    /// is public and checked afterwards: the CA certificate an invitation
+    /// names by its fingerprint. Never send a secret over it.
+    #[mvl::partial]
+    pub fn unverified() -> Result<TlsClient, String> {
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let verifier = AnyServer {
+            algorithms: provider.signature_verification_algorithms,
+        };
+        let config = rustls::ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .map_err(|e| e.to_string())?
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(verifier))
+            .with_no_client_auth();
+        Ok(TlsClient::from_config(config))
     }
 
     /// Start a TLS session to `host` over an already connected socket. The
@@ -83,11 +154,57 @@ impl TlsClient {
     pub fn connect(&self, host: &str, sock: TcpStream) -> Result<TlsStream, String> {
         let name =
             rustls::pki_types::ServerName::try_from(host.to_string()).map_err(|e| e.to_string())?;
-        let conn = rustls::ClientConnection::new(Arc::clone(&self.config), name)
-            .map_err(|e| e.to_string())?;
+        let conn =
+            rustls::ClientConnection::new(self.current(), name).map_err(|e| e.to_string())?;
         Ok(TlsStream {
             inner: rustls::StreamOwned::new(conn, sock),
         })
+    }
+}
+
+/// Accepts every server certificate, and still checks that the handshake
+/// signatures are good. See [`TlsClient::unverified`].
+#[derive(Debug)]
+struct AnyServer {
+    algorithms: rustls::crypto::WebPkiSupportedAlgorithms,
+}
+
+impl rustls::client::danger::ServerCertVerifier for AnyServer {
+    #[mvl::total]
+    fn verify_server_cert(
+        &self,
+        _end_entity: &CertificateDer<'_>,
+        _intermediates: &[CertificateDer<'_>],
+        _server_name: &rustls::pki_types::ServerName<'_>,
+        _ocsp_response: &[u8],
+        _now: rustls::pki_types::UnixTime,
+    ) -> Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
+        Ok(rustls::client::danger::ServerCertVerified::assertion())
+    }
+
+    #[mvl::partial]
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls12_signature(message, cert, dss, &self.algorithms)
+    }
+
+    #[mvl::partial]
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls13_signature(message, cert, dss, &self.algorithms)
+    }
+
+    #[mvl::total]
+    fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
+        self.algorithms.supported_schemes()
     }
 }
 

@@ -8,6 +8,7 @@ mod audit;
 mod dev;
 mod enrolling;
 mod layers;
+mod login;
 mod prefetch;
 mod proxy;
 mod records;
@@ -26,6 +27,8 @@ commands:
              the records: recall|block|release PACKAGE_URL [--reason TEXT], verify,
              rescan; or reload the policy file now (reload [--control HOST:PORT
              | https://HOST:PORT]); or check the configuration (check)
+  login      enroll this machine with an invitation from `sluis admin enroll`
+             (--code INVITATION, or $SLUIS_INVITE; - reads stdin)
   proxy      run layer 3 in front of a server (--server https://HOST:7272 over
              mTLS with --server-ca, --client-cert, --client-key FILE, or
              http://127.0.0.1:7272; --port 7271, --server-key HEX
@@ -57,6 +60,7 @@ pub fn run(args: &[String]) -> i32 {
         Some("admin") => admin::command(args.get(1..).unwrap_or(&[])),
         Some("audit") => audit::command(args.get(1..).unwrap_or(&[])),
         Some("dev") => dev::command(args.get(1..).unwrap_or(&[])),
+        Some("login") => login::command(args.get(1..).unwrap_or(&[])),
         Some("proxy") => proxy::command(args.get(1..).unwrap_or(&[])),
         Some("server") => server::command(args.get(1..).unwrap_or(&[])),
         Some("prefetch") => prefetch::command(args.get(1..).unwrap_or(&[])),

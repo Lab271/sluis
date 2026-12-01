@@ -10,6 +10,7 @@ pub mod audit;
 pub mod clock;
 pub mod dirs;
 pub mod enroll;
+pub mod enrolled;
 pub mod facts;
 pub mod filter;
 pub mod fsutil;

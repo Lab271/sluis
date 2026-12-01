@@ -3,8 +3,12 @@
 //! that names the server and the root's fingerprint, and a name can't be
 //! invited twice.
 
-use crate::dev::{XdgSandbox, ok};
+use crate::dev::{XdgSandbox, ok, spawn_proxy, spawn_server_at};
+use crate::harness::get;
+use crate::split::upstream_args;
+use crate::upstream_server::{CARGO_CRATE, UpstreamServer, fixture};
 use sluis_core::enroll::Invitation;
+use sluis_core::enrolled::Enrolled;
 use sluis_core::x509::certificate_fingerprint;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
@@ -186,4 +190,149 @@ fn without_the_enrollment_keys_there_is_nothing_to_hand_out() {
     );
     assert!(!out.status.success());
     assert!(text(&out.stderr).contains("init-enroll"));
+}
+
+fn free_port() -> u16 {
+    let listener = ok(std::net::TcpListener::bind("127.0.0.1:0"));
+    ok(listener.local_addr()).port()
+}
+
+fn invite(xdg: &XdgSandbox, name: &str, control: u16) -> String {
+    let out = sluis(
+        &[
+            "admin",
+            "enroll",
+            "--for",
+            name,
+            "--url",
+            &format!("https://127.0.0.1:{control}"),
+        ],
+        xdg,
+    );
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    text(&out.stdout)
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// The whole trip: an invitation, `sluis login`, a proxy that uses what the
+/// login left, and a revocation that shuts the proxy out.
+#[test]
+fn login_enrolls_a_proxy_and_revocation_shuts_it_out() {
+    let upstream = UpstreamServer::start();
+    let (server_xdg, _) = enrolling_server("enrolling-e2e-server");
+    let (listen, control) = (free_port(), free_port());
+    let mut args = upstream_args(&upstream);
+    args.extend([
+        "--listen".to_string(),
+        format!("127.0.0.1:{listen}"),
+        "--control".to_string(),
+        format!("127.0.0.1:{control}"),
+    ]);
+    let _server = spawn_server_at(&server_xdg, listen, control, &args);
+    let client = XdgSandbox::new("enrolling-e2e-client");
+    let login = |code: &str| sluis(&["login", "--code", code], &client);
+
+    // An invitation naming another CA is refused before the secret is sent.
+    let code = invite(&server_xdg, "alice-laptop", control);
+    let invitation = ok(Invitation::parse(&code).ok_or("not an invitation"));
+    let forged = Invitation {
+        fingerprint: "0".repeat(64),
+        ..invitation
+    };
+    let refused = login(&forged.render());
+    assert!(!refused.status.success());
+    assert!(text(&refused.stderr).contains("not the one the invitation names"));
+
+    // The secret was not spent: the real invitation works, once.
+    let done = login(&code);
+    assert!(
+        done.status.success(),
+        "{}{}",
+        text(&done.stdout),
+        text(&done.stderr)
+    );
+    assert!(text(&done.stdout).contains("enrolled as alice-laptop"));
+    assert!(!login(&code).status.success());
+
+    // A proxy from the credentials the login wrote needs no flags for them.
+    let proxy_args = [
+        "--server".to_string(),
+        format!("https://127.0.0.1:{listen}"),
+    ];
+    let proxy = spawn_proxy(&client, listen, &proxy_args);
+    let response = get(proxy.port, "/cargo/dl/cfg-if/1.0.0/download");
+    assert_eq!(
+        (response.status, response.body),
+        (200, fixture(CARGO_CRATE).to_vec())
+    );
+
+    // Revoked, the same credentials no longer get in.
+    let out = sluis(&["admin", "revoke", "alice-laptop"], &server_xdg);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let shut_out = spawn_proxy(&client, listen, &proxy_args);
+    assert_ne!(
+        get(shut_out.port, "/cargo/dl/cfg-if/1.0.0/download").status,
+        200
+    );
+}
+
+/// A certificate half way through its life is renewed by the proxy at its
+/// start: new files, a new record, and the proxy keeps serving.
+#[test]
+fn a_proxy_renews_a_certificate_that_is_half_way_through_its_life() {
+    let upstream = UpstreamServer::start();
+    let (server_xdg, _) = enrolling_server("enrolling-renew-server");
+    let (listen, control) = (free_port(), free_port());
+    let mut args = upstream_args(&upstream);
+    args.extend([
+        "--listen".to_string(),
+        format!("127.0.0.1:{listen}"),
+        "--control".to_string(),
+        format!("127.0.0.1:{control}"),
+    ]);
+    let _server = spawn_server_at(&server_xdg, listen, control, &args);
+    let client = XdgSandbox::new("enrolling-renew-client");
+    let done = sluis(
+        &["login", "--code", &invite(&server_xdg, "bob-ci", control)],
+        &client,
+    );
+    assert!(done.status.success(), "{}", text(&done.stderr));
+
+    // Say it was issued a week ago, so half its life is gone.
+    let dir = client.root.join("xdg-data/sluis");
+    let record = ok(std::fs::read(dir.join("enrolled.json")));
+    let record = ok(Enrolled::from_json(&record).ok_or("record"));
+    let now = sluis_core::clock::now_unix();
+    let aged = Enrolled {
+        issued: now - 6 * 86_400,
+        expires: now + 86_400,
+        ..record
+    };
+    ok(std::fs::write(dir.join("enrolled.json"), aged.to_json()));
+    let before = ok(std::fs::read(dir.join("client.pem")));
+
+    let proxy = spawn_proxy(
+        &client,
+        listen,
+        &[
+            "--server".to_string(),
+            format!("https://127.0.0.1:{listen}"),
+        ],
+    );
+    let mut renewed = false;
+    for _ in 0..50 {
+        let record = ok(std::fs::read(dir.join("enrolled.json")));
+        if ok(Enrolled::from_json(&record).ok_or("record")).issued > now - 86_400 {
+            renewed = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    assert!(renewed, "the record was not renewed");
+    assert_ne!(ok(std::fs::read(dir.join("client.pem"))), before);
+    let response = get(proxy.port, "/cargo/dl/cfg-if/1.0.0/download");
+    assert_eq!(response.status, 200);
 }
