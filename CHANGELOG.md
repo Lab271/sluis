@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.40.1] - 2026-12-01
+
+### Fixed
+
+- The Sign out button works behind a browser: pages send `Referrer-Policy: no-referrer`, so their own forms carry `Origin: null`; a write is now accepted when the browser marks it `Sec-Fetch-Site: same-origin`, and `Origin: null` alone is still refused.
+
 ## [0.40.0] - 2026-12-01
 
 ### Added

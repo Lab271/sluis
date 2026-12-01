@@ -13480,10 +13480,10 @@
     "wildcard_risk": false
   },
   {
-    "id": "web_signin_guard_d41f4a09",
+    "id": "web_signin_guard_579509b8",
     "file": "crates/sluis-core/src/web/signin.rs",
     "line": 59,
-    "decision": "match (path, reading) {\n        (\"/sso/login\", true) => match sso.begin(now) {\n            Ok((url, state)) => {\n                redirect(&url, vec![set_cookie(secure, STATE, &state, \"/sso\", 600)])\n            }\n            Err(why) => refused(note, &why),\n        },\n        (\"/sso/callback\", true) => {\n            let (state, code) = (param(query, \"state\"), param(query, \"code\"));\n            let bound = cookie(head, STATE);\n            // The browser must be the one that began this sign-in.\n            let (Some(state), Some(code), true) = (\n                state.as_deref(),\n                code.as_deref(),\n                bound.is_some() && bound == param(query, \"state\"),\n            ) else {\n                return refused(note, &Refusal::State);\n            };\n            match sso.finish(state, code, now) {\n                Ok(token) => redirect(\n                    \"/\",\n                    vec![\n                        set_cookie(secure, SESSION, &token, \"/\", SESSION_SECS),\n                        state_gone,\n                    ],\n                ),\n                Err(why) => refused(note, &why),\n            }\n        }\n        (\"/sso/logout\", false) if head.method == \"POST\" => logout(sso, head),\n        (\"/signed-out\", true) => signed_out(),\n        _ => {\n            let signed_in = cookie(head, SESSION).is_some_and(|t| sso.allows(&t, now));\n            if !signed_in {\n                return if path.ends_with(\".json\") {\n                    super::with_headers(text(401, \"Unauthorized\", \"sluis: sign in first\\n\"))\n                } else {\n                    redirect(\"/sso/login\", Vec::new())\n                };\n            }\n            // A write with a session needs this site's own Origin (CSRF).\n            if !reading {\n                if head.header(\"Origin\") != Some(sso.config().origin().as_str()) {\n                    return super::with_headers(text(403, \"Forbidden\", \"sluis: wrong origin\\n\"));\n                }\n            }\n            inner(head.clone())\n        }\n    }",
+    "decision": "match (path, reading) {\n        (\"/sso/login\", true) => match sso.begin(now) {\n            Ok((url, state)) => {\n                redirect(&url, vec![set_cookie(secure, STATE, &state, \"/sso\", 600)])\n            }\n            Err(why) => refused(note, &why),\n        },\n        (\"/sso/callback\", true) => {\n            let (state, code) = (param(query, \"state\"), param(query, \"code\"));\n            let bound = cookie(head, STATE);\n            // The browser must be the one that began this sign-in.\n            let (Some(state), Some(code), true) = (\n                state.as_deref(),\n                code.as_deref(),\n                bound.is_some() && bound == param(query, \"state\"),\n            ) else {\n                return refused(note, &Refusal::State);\n            };\n            match sso.finish(state, code, now) {\n                Ok(token) => redirect(\n                    \"/\",\n                    vec![\n                        set_cookie(secure, SESSION, &token, \"/\", SESSION_SECS),\n                        state_gone,\n                    ],\n                ),\n                Err(why) => refused(note, &why),\n            }\n        }\n        (\"/sso/logout\", false) if head.method == \"POST\" => logout(sso, head),\n        (\"/signed-out\", true) => signed_out(),\n        _ => {\n            let signed_in = cookie(head, SESSION).is_some_and(|t| sso.allows(&t, now));\n            if !signed_in {\n                return if path.ends_with(\".json\") {\n                    super::with_headers(text(401, \"Unauthorized\", \"sluis: sign in first\\n\"))\n                } else {\n                    redirect(\"/sso/login\", Vec::new())\n                };\n            }\n            // A write with a session needs this site's own Origin (CSRF).\n            if !reading {\n                if !own_site(sso, head) {\n                    return super::with_headers(text(403, \"Forbidden\", \"sluis: wrong origin\\n\"));\n                }\n            }\n            inner(head.clone())\n        }\n    }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
@@ -13550,10 +13550,20 @@
     "wildcard_risk": false
   },
   {
-    "id": "web_signin_guard_0158d702",
+    "id": "web_signin_guard_4683e42c",
     "file": "crates/sluis-core/src/web/signin.rs",
     "line": 101,
-    "decision": "head.header(\"Origin\") != Some(sso.config().origin().as_str())",
+    "decision": "!own_site(sso, head)",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "web_signin_own_site_5567c3c1",
+    "file": "crates/sluis-core/src/web/signin.rs",
+    "line": 117,
+    "decision": "head.header(\"Origin\") == Some(sso.config().origin().as_str())",
     "conditions": 1,
     "vectors_required": 2,
     "compiler_void": false,
@@ -13562,7 +13572,7 @@
   {
     "id": "web_signin_refused_f4c5d5e3",
     "file": "crates/sluis-core/src/web/signin.rs",
-    "line": 115,
+    "line": 128,
     "decision": "match why {\n        Refusal::NotInGroup => \"sluis: your account is not in the admin group\\n\",\n        _ => \"sluis: sign-in refused\\n\",\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -13570,10 +13580,10 @@
     "wildcard_risk": true
   },
   {
-    "id": "web_signin_logout_0158d702",
+    "id": "web_signin_logout_4683e42c",
     "file": "crates/sluis-core/src/web/signin.rs",
-    "line": 126,
-    "decision": "head.header(\"Origin\") != Some(sso.config().origin().as_str())",
+    "line": 139,
+    "decision": "!own_site(sso, head)",
     "conditions": 1,
     "vectors_required": 2,
     "compiler_void": false,
@@ -13582,7 +13592,7 @@
   {
     "id": "web_signin_logout_3208f92d",
     "file": "crates/sluis-core/src/web/signin.rs",
-    "line": 129,
+    "line": 142,
     "decision": "let Some(token) = cookie(head, SESSION)",
     "conditions": 1,
     "vectors_required": 2,

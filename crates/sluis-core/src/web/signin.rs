@@ -98,13 +98,26 @@ pub fn guard<H: Http>(
             }
             // A write with a session needs this site's own Origin (CSRF).
             if !reading {
-                if head.header("Origin") != Some(sso.config().origin().as_str()) {
+                if !own_site(sso, head) {
                     return super::with_headers(text(403, "Forbidden", "sluis: wrong origin\n"));
                 }
             }
             inner(head.clone())
         }
     }
+}
+
+/// Whether a write comes from this site's own pages: the `Origin` is the
+/// site's, or the browser says `Sec-Fetch-Site: same-origin`. The pages send
+/// `Referrer-Policy: no-referrer`, so a browser puts `Origin: null` on their
+/// own forms; `null` alone proves nothing (a sandboxed frame sends it too),
+/// and a page on another site cannot set `Sec-Fetch-Site`.
+#[mvl::total]
+fn own_site<H: Http>(sso: &Sso<H>, head: &RequestHead) -> bool {
+    if head.header("Origin") == Some(sso.config().origin().as_str()) {
+        return true;
+    }
+    head.header("Sec-Fetch-Site") == Some("same-origin")
 }
 
 /// The answer to a refused sign-in: the browser learns it was refused, the
@@ -123,7 +136,7 @@ fn refused(note: &impl Fn(&str), why: &Refusal) -> Response {
 /// none (a redirect to `/` would sign the browser straight back in).
 #[mvl::partial]
 fn logout<H: Http>(sso: &Sso<H>, head: &RequestHead) -> Response {
-    if head.header("Origin") != Some(sso.config().origin().as_str()) {
+    if !own_site(sso, head) {
         return super::with_headers(text(403, "Forbidden", "sluis: wrong origin\n"));
     }
     if let Some(token) = cookie(head, SESSION) {
