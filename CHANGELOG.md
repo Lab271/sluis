@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.43.3] - 2026-12-01
+
+### Changed
+
+- Query screen: dropped the table selector (the table is read from the SQL's `FROM`) and added nine example queries over `served` and `decisions`.
+
 ## [0.43.2] - 2026-12-01
 
 ### Added
