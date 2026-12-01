@@ -447,6 +447,13 @@ pub fn spawn_web(
             book: std::sync::Arc::clone(&sources.book),
             decisions: std::sync::Arc::clone(&sources.decisions),
         });
+    // The admin screens show package names and the policy's reasons, so they
+    // are served only behind sign-in (ADR-0027).
+    let admin = (sso.is_some() && sources.packages).then(|| sluis_core::web::Admin {
+        book: std::sync::Arc::clone(&sources.book),
+        policy: std::sync::Arc::clone(&sources.policy),
+        advisories: std::sync::Arc::clone(&sources.advisories),
+    });
     let cache = sluis_core::web::cache_over(sources);
     let answer = move |req: sluis_core::http::request::RequestHead| {
         let response = sluis_core::web::handle_full(
@@ -456,6 +463,7 @@ pub fn spawn_web(
             served.as_deref(),
             queries.as_ref(),
             details.as_ref(),
+            admin.as_ref(),
         );
         if warn_open {
             sluis_core::web::with_open_notice(response)

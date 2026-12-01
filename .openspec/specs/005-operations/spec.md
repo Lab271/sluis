@@ -463,6 +463,16 @@ The control plane SHALL have one endpoint, `POST /control/v1/reload`, which read
 
 **Tests:** `tests/integration/web.rs::dev_serves_the_query_screen`, `tests/unit/query_screen.rs::an_empty_form_shows_examples_and_without_queries_there_is_no_screen`, `tests/integration/web.rs::the_server_serves_its_numbers_read_only`
 
+#### Scenario: the admin pages show the rules and explain a verdict
+
+- GIVEN `sluis server` with sign-in configured and `packages` on
+- WHEN an admin opens `/admin` and `/admin/explain?eco=&package=&version=`
+- THEN `/admin` lists the rules in force, and explain names the rule that decides for that version, the same as the gate, and writes nothing; without sign-in, or with `packages` off, both answer 404 and the menu has no Admin item, and POST gets 405
+
+**Implementation:** `crates/sluis-core/src/web/admin.rs::answer`, `crates/sluis-core/src/web/admin.rs::candidate_of`, `crates/sluis-core/src/web/admin.rs::rules_html`, `crates/sluis-core/src/web/admin.rs::explain_html`, `crates/sluis-core/src/model.rs::InstallCode::from_description`
+
+**Tests:** `tests/unit/admin_screen.rs::explain_agrees_with_the_baseline_on_the_same_facts`, `tests/unit/admin_screen.rs::explain_names_the_rule_that_decides`, `tests/unit/admin_screen.rs::the_admin_screens_exist_only_where_an_admin_view_is_given`, `tests/unit/admin_screen.rs::the_admin_screens_are_read_only`
+
 #### Scenario: a non-loopback web address is refused
 
 - GIVEN `sluis server`

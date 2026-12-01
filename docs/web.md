@@ -64,6 +64,21 @@ show `who` and addresses, because it shows the raw rows. On a server, anyone
 who can open the page can read them: keep the page behind Caddy's login and
 the network until sign-in (E9) and a column policy exist.
 
+## The admin pages
+
+Signed-in admins get an **Admin** item in the menu (ADR-0027). It exists only
+when sign-in is configured and `packages` is on; otherwise `/admin` is 404.
+
+- `/admin` lists the rules in force: the baseline rules in order (ADR-0026)
+  and what `sluis-policy.toml` adds (exclusions, allowed names, allowed
+  sources).
+- `/admin/explain?eco=...&package=...&version=...` runs the same judgement as
+  the gate on a version the server has a record of and names the rule that
+  decides. It writes nothing. A version never fetched has no record, and the
+  page says so.
+
+These pages are read-only; changes still go through `sluis admin`.
+
 ## Caddy in front of `sluis server`
 
 Caddy takes 80 (redirect and ACME HTTP-01) and 443 (Let's Encrypt), and

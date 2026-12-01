@@ -85,7 +85,7 @@ fn get(d: Option<&Details>, path: &str, cookie: Option<&str>) -> Response {
     if let Some(c) = cookie {
         head.headers.push(("Cookie".to_string(), c.to_string()));
     }
-    web::handle_full(head, &cache(), 2_000, None, None, d)
+    web::handle_full(head, &cache(), 2_000, None, None, d, None)
 }
 
 #[test]
@@ -121,6 +121,7 @@ fn the_menu_lists_the_screens_the_mode_has() {
         2_000,
         None,
         Some(&queries),
+        None,
         None,
     );
     assert!(body(&full).contains("href=\"/query\""));
@@ -195,6 +196,7 @@ fn the_dashboard_links_its_rows_only_where_the_details_are() {
         RequestHead::get("/"),
         &linked,
         2_000,
+        None,
         None,
         None,
         None,
