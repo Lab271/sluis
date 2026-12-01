@@ -136,9 +136,14 @@ fn get(port: u16, path: &str, cookie: Option<&str>) -> Response {
 }
 
 fn post(port: u16, path: &str, cookie: &str, origin: &str) -> Response {
+    post_with(port, path, cookie, &format!("Origin: {origin}\r\n"))
+}
+
+/// A POST with the given header lines (each ending in CRLF).
+fn post_with(port: u16, path: &str, cookie: &str, extra: &str) -> Response {
     let mut stream = ok(TcpStream::connect(("127.0.0.1", port)));
     ok(stream.write_all(
-        format!("POST {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nCookie: {cookie}\r\nOrigin: {origin}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+        format!("POST {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nCookie: {cookie}\r\n{extra}Content-Length: 0\r\nConnection: close\r\n\r\n")
             .as_bytes(),
     ));
     ok(read_response(
@@ -278,11 +283,15 @@ fn an_admin_signs_in_sees_the_screens_and_signs_out() {
         post(port, "/sso/logout", &session, "http://evil.example").status,
         403
     );
+    // Pages send no-referrer, so their own forms carry `Origin: null`: that
+    // alone is refused, with the browser's same-origin mark it is accepted
+    // and a cross-site mark is refused.
+    assert_eq!(post(port, "/sso/logout", &session, "null").status, 403);
+    let cross = "Origin: null\r\nSec-Fetch-Site: cross-site\r\n";
+    assert_eq!(post_with(port, "/sso/logout", &session, cross).status, 403);
     assert_eq!(get(port, "/", Some(&session)).status, 200);
-    assert_eq!(
-        post(port, "/sso/logout", &session, "http://127.0.0.1").status,
-        303
-    );
+    let own = "Origin: null\r\nSec-Fetch-Site: same-origin\r\n";
+    assert_eq!(post_with(port, "/sso/logout", &session, own).status, 303);
     assert_eq!(get(port, "/", Some(&session)).status, 303);
 }
 
