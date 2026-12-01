@@ -185,11 +185,28 @@ pub fn bounded(
     }
 }
 
-/// Check and run `sql` over `table`.
+/// The table a `SELECT` reads: the word after its first `FROM`, unquoted.
+#[mvl::total]
+pub fn table_of(sql: &str) -> Option<String> {
+    let mut words = sql.split_whitespace();
+    words.find(|w| w.eq_ignore_ascii_case("from"))?;
+    let name = words
+        .next()?
+        .trim_matches(|c| matches!(c, '"' | ';' | ',' | '(' | ')'));
+    (!name.is_empty()).then(|| name.to_string())
+}
+
+/// Check and run `sql`. `table` names the table; empty, it is the one the
+/// SQL reads `FROM`.
 #[mvl::partial]
 #[mvl::effect(Fs)]
 pub fn run(queries: &Queries, table: &str, sql: &str) -> Outcome {
-    let Some(log) = queries.table(table) else {
+    let table = if table.is_empty() {
+        table_of(sql).unwrap_or_default()
+    } else {
+        table.to_string()
+    };
+    let Some(log) = queries.table(&table) else {
         return Outcome::Refused(format!("no such table: {table}"));
     };
     let sql = match check_sql(sql) {
@@ -243,8 +260,60 @@ pub fn to_json(outcome: &Outcome) -> String {
     .to_json()
 }
 
-/// The example query shown for `table`.
+/// The example queries on the screen: a label and the SQL. Each reads the
+/// `served` or the `decisions` table, whichever the server has.
+pub const EXAMPLES: [(&str, &str); 9] = [
+    (
+        "served: latest 20",
+        "SELECT \"at\", \"purl\", \"fields\" FROM served ORDER BY \"at\" DESC LIMIT 20",
+    ),
+    (
+        "served: most often",
+        "SELECT \"purl\", COUNT(*) AS n FROM served GROUP BY \"purl\" ORDER BY n DESC LIMIT 20",
+    ),
+    (
+        "served: oldest, newest and total",
+        "SELECT MIN(\"at\") AS oldest, MAX(\"at\") AS newest, COUNT(*) AS n FROM served",
+    ),
+    (
+        "served: cache misses",
+        "SELECT \"at\", \"purl\" FROM served WHERE \"fields\" LIKE '%\"cache\":\"miss\"%' ORDER BY \"at\" DESC LIMIT 20",
+    ),
+    (
+        "served: who asked",
+        "SELECT \"at\", \"purl\", \"fields\" FROM served WHERE \"fields\" LIKE '%\"who\":%' ORDER BY \"at\" DESC LIMIT 20",
+    ),
+    (
+        "decisions: latest 20",
+        "SELECT \"at\", \"event\", \"purl\", \"fields\" FROM decisions ORDER BY \"at\" DESC LIMIT 20",
+    ),
+    (
+        "decisions: events by kind",
+        "SELECT \"event\", COUNT(*) AS n FROM decisions GROUP BY \"event\" ORDER BY n DESC",
+    ),
+    (
+        "decisions: refusals",
+        "SELECT \"at\", \"purl\", \"fields\" FROM decisions WHERE \"fields\" LIKE '%\"to\":\"blocked\"%' OR \"fields\" LIKE '%\"to\":\"recalled\"%' ORDER BY \"at\" DESC LIMIT 20",
+    ),
+    (
+        "decisions: most changed",
+        "SELECT \"purl\", COUNT(*) AS n FROM decisions GROUP BY \"purl\" ORDER BY n DESC LIMIT 20",
+    ),
+];
+
+/// The bytes a link carries as they are; every other byte is percent-encoded.
+const UNRESERVED: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.*";
+
+/// The link to an example: `/query?sql=…`, the SQL percent-encoded.
 #[mvl::total]
-pub fn example(table: &str) -> String {
-    format!("SELECT \"at\", \"fields\" FROM {table} ORDER BY \"at\" DESC LIMIT 20")
+pub fn example_link(sql: &str) -> String {
+    let mut out = String::from("/query?sql=");
+    for b in sql.bytes() {
+        if UNRESERVED.contains(&b) {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
 }

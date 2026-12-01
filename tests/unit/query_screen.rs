@@ -110,11 +110,7 @@ fn the_table_is_named_as_its_log_whatever_that_is() {
     ok(log.append_at(1_000, vec![]));
     let q = queries(Arc::new(log));
     let page = get(Some(&q), "/query");
-    assert!(
-        body(&page).contains("<option selected>downloads</option>"),
-        "{}",
-        body(&page)
-    );
+    assert!(!body(&page).contains("<select"), "{}", body(&page));
     let r = get(
         Some(&q),
         "/query.json?table=downloads&sql=SELECT+%22at%22+FROM+downloads",
@@ -198,4 +194,60 @@ fn an_empty_form_shows_examples_and_without_queries_there_is_no_screen() {
     assert!(body(&page).contains("LIMIT 20"));
     assert_eq!(get(None, "/query").status, 404);
     assert_eq!(get(None, "/query.json").status, 404);
+}
+
+#[test]
+fn the_table_is_the_one_the_sql_reads_from() {
+    assert_eq!(
+        query::table_of("SELECT 1 FROM served"),
+        Some("served".into())
+    );
+    assert_eq!(
+        query::table_of("select \"at\" from \"decisions\" limit 1;"),
+        Some("decisions".into())
+    );
+    assert_eq!(query::table_of("SELECT 1"), None);
+    let dir = TempDir::new("query-screen-infer");
+    let q = queries(log_of(&dir, 2));
+    let r = get(Some(&q), "/query.json?sql=SELECT+%22at%22+FROM+served");
+    assert_eq!(r.status, 200, "{}", body(&r));
+    let r = get(Some(&q), "/query.json?sql=SELECT+%22at%22+FROM+nope");
+    assert_eq!(r.status, 400);
+    let r = get(Some(&q), "/query.json?sql=SELECT+1");
+    assert_eq!(r.status, 400);
+}
+
+#[test]
+fn every_example_runs_and_is_linked_without_a_table() {
+    let dir = TempDir::new("query-screen-examples");
+    let mut tables = Vec::new();
+    for name in ["served", "decisions"] {
+        let log = ok(Log::open(dir.path(), name, SyncPolicy::Every));
+        for i in 0..3 {
+            ok(log.append_at(
+                1_000i64.saturating_add(i),
+                vec![
+                    ("event".to_string(), Value::String("state".to_string())),
+                    ("who".to_string(), Value::String("me".to_string())),
+                    ("cache".to_string(), Value::String("miss".to_string())),
+                    ("to".to_string(), Value::String("blocked".to_string())),
+                    (
+                        "purl".to_string(),
+                        Value::String(format!("pkg:pypi/iniconfig@1.{i}")),
+                    ),
+                ],
+            ));
+        }
+        tables.push((name.to_string(), Arc::new(log)));
+    }
+    let q = Queries::new(tables);
+    let page = get(Some(&q), "/query");
+    for (label, sql) in query::EXAMPLES {
+        let link = query::example_link(sql);
+        assert!(body(&page).contains(&format!("href=\"{link}\"")), "{label}");
+        assert!(!link.contains("table="), "{label}");
+        let r = get(Some(&q), &link.replace("/query?", "/query.json?"));
+        assert_eq!(r.status, 200, "{label}: {}", body(&r));
+        assert!(body(&r).contains("\"rows\""), "{label}");
+    }
 }
