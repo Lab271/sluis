@@ -13,6 +13,7 @@ mod cargo;
 mod cli;
 mod config_reload;
 mod dev;
+mod enrolling;
 mod facts;
 mod gate;
 mod gates;

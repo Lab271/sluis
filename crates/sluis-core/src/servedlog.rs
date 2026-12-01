@@ -70,7 +70,8 @@ impl ServedLog {
 
 /// Record one artifact the gate handed to `peer` in the `downloads` table.
 /// `who` is the client certificate's common name over mTLS, else the peer's
-/// IP address; `peer` is always its address. A failure to log never fails a
+/// IP address; `peer` is always its address; `cert-serial` is the serial of
+/// that certificate, which names it in an enrollment and in the CRL (#139). A failure to log never fails a
 /// request.
 #[mvl::partial]
 #[mvl::effect(Fs)]
@@ -83,6 +84,10 @@ pub fn record_download(log: &Log, peer: &Peer, id: &Id, sluis_sha256: &Sha256) {
             "peer".to_string(),
             peer.addr
                 .map_or(Value::Null, |addr| text(&addr.ip().to_string())),
+        ),
+        (
+            "cert-serial".to_string(),
+            peer.serial.as_deref().map_or(Value::Null, text),
         ),
         (
             "purl".to_string(),

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.43.0] - 2026-12-01
+
+### Added
+
+- Enrollment by one-time code on the server (`sluis server init-enroll`, `sluis admin enroll`, `sluis admin revoke`): short-lived client certificates, revocation through a CRL. `sluis login --code` stores the certificate, the CA and the server's key, and the proxy renews its certificate before it expires.
+
 ## [0.42.0] - 2026-12-01
 
 ### Added

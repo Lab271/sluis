@@ -235,11 +235,17 @@ fn start(options: &Options) -> Result<(), String> {
     // Read before anything is served: a proxy whose certificate is missing
     // or broken fails at startup, not at its first request.
     let tls = match (options.tls, options.offline) {
-        (true, false) => Some(TlsClient::with_pinned_ca(&client_files(
-            options.server_ca.as_deref(),
-            options.client_cert.as_deref(),
-            options.client_key.as_deref(),
-        )?)?),
+        (true, false) => {
+            let files = client_files(
+                options.server_ca.as_deref(),
+                options.client_cert.as_deref(),
+                options.client_key.as_deref(),
+            )?;
+            let tls = TlsClient::with_pinned_ca(&files)?;
+            // A certificate from `sluis login` renews itself.
+            super::login::spawn_renewal(tls.clone(), files);
+            Some(tls)
+        }
         _ => None,
     };
     let mut downstream =

@@ -9,6 +9,8 @@
 pub mod audit;
 pub mod clock;
 pub mod dirs;
+pub mod enroll;
+pub mod enrolled;
 pub mod facts;
 pub mod filter;
 pub mod fsutil;
@@ -27,6 +29,7 @@ pub mod oplog;
 pub mod osv;
 pub mod policy;
 pub mod protocol;
+pub mod ratelimit;
 pub mod record;
 pub mod references;
 pub mod refusal;
@@ -50,6 +53,8 @@ pub mod control;
 #[cfg(feature = "downstream")]
 pub mod downstream;
 #[cfg(feature = "gate")]
+pub mod enroller;
+#[cfg(feature = "gate")]
 pub mod gate;
 #[cfg(feature = "gate")]
 pub mod rescan;
@@ -67,4 +72,4 @@ pub mod web;
 /// The version of sluis. Kept equal to `version` in Cargo.toml: both change in
 /// one release commit, and `tests/unit/version.rs` fails if they drift.
 /// (A literal, because `env!` is outside rust-limit's macro allowlist.)
-pub const VERSION: &str = "0.42.0";
+pub const VERSION: &str = "0.43.0";

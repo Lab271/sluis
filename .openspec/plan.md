@@ -156,7 +156,7 @@ The control plane from E3 gets what a shared server needs (ADR-0008), managed th
 
 1. **Two planes.** The proxy port is one-way and read-only (`GET`/`HEAD` for artifacts, metadata and snapshots, no cookies, no HTML). The management port (443) takes every state change: machine calls and, from E9, human access. Separate limits and threads.
 2. **Configuration files as the source of truth.** The baseline, exclusions, kill switch, CI trust configuration and, later, accounts and identity-provider settings as files on the server (in git); reload by `sluis server reload` (a control-plane call; ADR-0008) or restart, with a logged diff and a new snapshot.
-3. **Enrollment by one-time code.** `sluis admin enroll --for <name>` issues a code; `sluis login --code` exchanges it for a short-lived client certificate.
+3. **Enrollment by one-time code.** `sluis admin enroll --for <name>` issues a code; `sluis login --code` exchanges it for a short-lived client certificate. *Done (#139, ADR-0028): a 6-hour single-use invitation, an intermediate CA on the server, a 7-day certificate the proxy renews, revocation live.*
 4. **Key management and rotation** for the snapshot and sidecar signing key and the client-certificate CA: generation, protected storage, scheduled rotation with overlap so downstreams trust old and new keys during the switch, and a documented procedure for a compromised key. (The Nix binary cache's signing key has most likely never been rotated since 2015.)
 
 ### E8: Shared server
