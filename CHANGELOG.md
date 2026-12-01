@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.40.0] - 2026-12-01
+
+### Added
+
+- Web: a menu on every page, artifact lists by state and ecosystem, an artifact page with its record and history, and a sign-out that lands on a signed-out page.
+
 ## [0.39.1] - 2026-11-30
 
 ### Fixed
