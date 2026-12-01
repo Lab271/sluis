@@ -2430,6 +2430,186 @@
     "wildcard_risk": false
   },
   {
+    "id": "enroll_parse_92da1f75",
+    "file": "crates/sluis-core/src/enroll.rs",
+    "line": 99,
+    "decision": "valid.contains(&false)",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "enroll_int_0bc011ed",
+    "file": "crates/sluis-core/src/enroll.rs",
+    "line": 167,
+    "decision": "match value.get(key) {\n        Some(Value::Number(n)) => Some(*n as i64),\n        _ => None,\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": true
+  },
+  {
+    "id": "enroll_client_e031ac7e",
+    "file": "crates/sluis-core/src/enroll.rs",
+    "line": 243,
+    "decision": "!valid_name(name)",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "enroll_mint_e031ac7e",
+    "file": "crates/sluis-core/src/enroll.rs",
+    "line": 263,
+    "decision": "!valid_name(name)",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "enroll_mint_4d715c4b",
+    "file": "crates/sluis-core/src/enroll.rs",
+    "line": 269,
+    "decision": "!(1..=MAX_TTL_SECONDS).contains(&ttl)",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "enroll_mint_ab5ec33a",
+    "file": "crates/sluis-core/src/enroll.rs",
+    "line": 274,
+    "decision": "match self.client(name) {\n            Some(client) if client.live => return Err(format!(\"{name} is already enrolled\")),\n            Some(_) if !reenroll => {\n                return Err(format!(\n                    \"{name} was revoked: enroll it again only on purpose (--reenroll)\"\n                ));\n            }\n            _ => {}\n        }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": true
+  },
+  {
+    "id": "enroll_mint_2e061061",
+    "file": "crates/sluis-core/src/enroll.rs",
+    "line": 275,
+    "decision": "client.live",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "enroll_mint_bd6ae40a",
+    "file": "crates/sluis-core/src/enroll.rs",
+    "line": 276,
+    "decision": "!reenroll",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "enroll_mint_58a1e443",
+    "file": "crates/sluis-core/src/enroll.rs",
+    "line": 283,
+    "decision": "self.pending(now).iter().any(|(pending, _)| pending == name)",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "enroll_redeem_6248d434",
+    "file": "crates/sluis-core/src/enroll.rs",
+    "line": 332,
+    "decision": "int(&record, \"expires\").ok_or(Refused)? <= now",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "enroll_claim_3376e2f8",
+    "file": "crates/sluis-core/src/enroll.rs",
+    "line": 362,
+    "decision": "match created {\n            Ok(mut file) => file\n                .write_all(client.to_json().as_bytes())\n                .and_then(|()| file.sync_all())\n                .map_err(|e| format!(\"cannot record {}: {e}\", redeemed.name)),\n            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {\n                let revoked = self.client(&redeemed.name).is_some_and(|c| !c.live);\n                if [revoked, redeemed.reenroll].contains(&false) {\n                    return Err(format!(\"{} is already enrolled\", redeemed.name));\n                }\n                write_atomic(&path, client.to_json().as_bytes())\n                    .map_err(|e| format!(\"cannot record {}: {e}\", redeemed.name))\n            }\n            Err(e) => Err(format!(\"cannot record {}: {e}\", redeemed.name)),\n        }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "enroll_claim_0589d395",
+    "file": "crates/sluis-core/src/enroll.rs",
+    "line": 367,
+    "decision": "e.kind() == std::io::ErrorKind::AlreadyExists",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "enroll_claim_780c223f",
+    "file": "crates/sluis-core/src/enroll.rs",
+    "line": 369,
+    "decision": "[revoked, redeemed.reenroll].contains(&false)",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "enroll_issued_c496bf44",
+    "file": "crates/sluis-core/src/enroll.rs",
+    "line": 385,
+    "decision": "!is_serial(serial)",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "enroll_issued_dbe889d7",
+    "file": "crates/sluis-core/src/enroll.rs",
+    "line": 392,
+    "decision": "!client.live",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "enroll_issued_d9ecea68",
+    "file": "crates/sluis-core/src/enroll.rs",
+    "line": 400,
+    "decision": "self.client(name).is_some_and(|c| !c.live)",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "enroll_revoked_8989fd30",
+    "file": "crates/sluis-core/src/enroll.rs",
+    "line": 462,
+    "decision": "expires < now.saturating_sub(86_400)",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "enroll_revoked_0d4038e9",
+    "file": "crates/sluis-core/src/enroll.rs",
+    "line": 464,
+    "decision": "is_serial(&serial)",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
     "id": "facts_observe_versions_fc5311e1",
     "file": "crates/sluis-core/src/facts.rs",
     "line": 58,

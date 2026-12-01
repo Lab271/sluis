@@ -11,6 +11,7 @@ mod book;
 mod control;
 mod crash;
 mod dirs;
+mod enroll;
 mod filter;
 mod gate_views;
 mod go;
