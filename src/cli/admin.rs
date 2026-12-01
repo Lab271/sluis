@@ -83,16 +83,7 @@ pub fn command(args: &[String]) -> i32 {
     };
     let name = format!("sluis admin {action}");
     if let "enroll" | "revoke" = action {
-        let rest = args.get(1..).unwrap_or(&[]);
-        let result = if action == "enroll" {
-            super::enrolling::enroll(rest)
-        } else {
-            super::enrolling::revoke(rest)
-        };
-        return match result {
-            Ok(()) => 0,
-            Err((message, code)) => fail(&mut stderr, &name, &message, code),
-        };
+        return super::enrolling::run(action, args.get(1..).unwrap_or(&[]));
     }
     let parsed = match parse_args(args.get(1..).unwrap_or(&[])) {
         Ok(parsed) => parsed,

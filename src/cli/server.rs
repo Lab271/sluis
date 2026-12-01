@@ -671,6 +671,16 @@ fn with_enrollment(
     }
 }
 
+/// What the banner adds when enrollment is on.
+#[mvl::total]
+fn enrollment_note(enrollment: Option<&Enrollment>) -> &'static str {
+    if enrollment.is_some() {
+        ", enrollment"
+    } else {
+        ""
+    }
+}
+
 /// The gate's and the control plane's TLS servers, when TLS is on.
 type ServerTls = (
     Option<std::sync::Arc<TlsServer>>,
@@ -757,11 +767,7 @@ fn start(options: &Options, config: ServerConfig) -> Result<(), String> {
         "  control:  {scheme}://{}:{} (management: reload{})",
         control_addr.host,
         control_addr.port,
-        if enrollment.is_some() {
-            ", enrollment"
-        } else {
-            ""
-        }
+        enrollment_note(enrollment.as_ref())
     );
     println!(
         "  web:      http://{}:{} (statistics page, read-only: put Caddy in front)",

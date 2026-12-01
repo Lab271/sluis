@@ -148,10 +148,30 @@ fn enrolling(config: Option<&Path>) -> Result<ServerConfig, String> {
     }
 }
 
+/// `sluis admin enroll` or `revoke`; `args` follow the command's name.
+#[mvl::partial]
+#[mvl::effect(Console, Fs, Env, Clock)]
+pub fn run(action: &str, args: &[String]) -> i32 {
+    let result = if action == "enroll" {
+        enroll(args)
+    } else {
+        revoke(args)
+    };
+    match result {
+        Ok(()) => 0,
+        Err((message, code)) => fail(
+            &mut std::io::stderr(),
+            &format!("sluis admin {action}"),
+            &message,
+            code,
+        ),
+    }
+}
+
 /// `sluis admin enroll --for NAME --url URL [--ttl 6h] [--reenroll]`.
 #[mvl::partial]
 #[mvl::effect(Console, Fs, Env, Clock)]
-pub fn enroll(args: &[String]) -> Result<(), (String, i32)> {
+fn enroll(args: &[String]) -> Result<(), (String, i32)> {
     let usage = "usage: sluis admin enroll --for NAME --url https://HOST:7273 [--ttl 6h] [--reenroll] [--config FILE]";
     let parsed = parse_args(args).map_err(|e| (format!("{e}\n{usage}"), 2))?;
     let (Some(name), Some(url)) = (&parsed.name, &parsed.url) else {
@@ -194,7 +214,7 @@ pub fn enroll(args: &[String]) -> Result<(), (String, i32)> {
 /// `sluis admin revoke NAME [--config FILE]`.
 #[mvl::partial]
 #[mvl::effect(Console, Fs, Env, Clock)]
-pub fn revoke(args: &[String]) -> Result<(), (String, i32)> {
+fn revoke(args: &[String]) -> Result<(), (String, i32)> {
     let usage = "usage: sluis admin revoke NAME [--config FILE]";
     let parsed = parse_args(args).map_err(|e| (format!("{e}\n{usage}"), 2))?;
     let [name] = parsed.positional.as_slice() else {
