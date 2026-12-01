@@ -7,9 +7,40 @@ the TLS handshake before the server reads any HTTP. This covers the gate and
 the control plane. Over mTLS the certificate is the credential, so the
 per-user token stays on each machine.
 
-Client certificates are issued by hand for now. Enrollment by one-time code
-(#139) and through Okta (E9) will issue the same certificates later.
-Nothing about the server or proxy changes when they do.
+Client certificates can be issued by hand (below) or by **enrollment**: an
+admin mints a one-time invitation and the machine trades it for a 7-day
+certificate that its proxy renews itself (see Enrollment). Enrollment through
+Okta (E9) will issue the same certificates later.
+
+## Enrollment by invitation
+
+Once, on a machine that holds the root CA's key (it stays offline):
+
+```sh
+sluis server init-enroll --root-ca ca.pem --root-key ca.key --dir ./tls
+```
+
+It writes an intermediate CA, `enroll-ca.pem` and `enroll-ca.key`, and prints
+the two `server.toml` lines to add (`enroll-ca`, `enroll-ca-key`). Then, per
+machine, on the server:
+
+```sh
+sluis admin enroll --for build-agent-7 --url https://sluis.example.org:7273
+# sluis-invite:https://sluis.example.org:7273#<fingerprint>:<secret>
+```
+
+The invitation is single-use and valid for 6 hours (`--ttl`, at most 24h).
+On the machine:
+
+```sh
+sluis login --code 'sluis-invite:...'   # or --code - from stdin, or $SLUIS_INVITE
+```
+
+It checks the server's CA against the fingerprint in the invitation before
+sending the secret, then stores the client key and certificate, `server-ca.pem`
+and the server's snapshot key in `~/.local/share/sluis`. `sluis proxy` renews
+the certificate half way through its 7 days. `sluis admin revoke NAME` shuts a
+machine out at its next connection.
 
 ## Quick start: `sluis server init-tls`
 
@@ -40,7 +71,7 @@ server: renew it before it expires (see Renewing). Names the proxies and
 `sluis server reload` use must be among the `--name`s: add `--name
 127.0.0.1` if `reload` runs on the server itself.
 
-The command issues no client certificate; see step 3, or enrollment (#139).
+The command issues no client certificate; see step 3, or Enrollment.
 Everything it writes is user-only (0700 and 0600), so a container that runs
 as another user needs the files `chown`ed to it.
 

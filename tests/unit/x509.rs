@@ -9,7 +9,10 @@ use sluis_core::http::Limits;
 use sluis_core::http::client::{FetchError, fetch_via};
 use sluis_core::http::server::{serve_tls, text};
 use sluis_core::http::tls::{ClientFiles, ServerFiles, TlsClient, TlsServer};
-use sluis_core::x509::{CLIENT_DAYS, Ca, SERVER_DAYS, pem};
+use sluis_core::x509::{
+    CLIENT_DAYS, Ca, ENROLLED_DAYS, MAX_REQUEST, Revoked, SERVER_DAYS, certificate_fingerprint,
+    new_request, parse_request, pem, pem_der,
+};
 use std::net::TcpListener;
 use std::path::Path;
 use std::process::Command;
@@ -322,4 +325,311 @@ fn a_client_certificate_lasts_30_days_at_most() {
     assert_eq!(CLIENT_DAYS, 30);
     assert!(check(CLIENT_DAYS - 1));
     assert!(!check(CLIENT_DAYS + 1));
+}
+
+/// The public point of a PKCS #8 key (PEM).
+fn point_of_key(key_pem: &str) -> Vec<u8> {
+    let rng = SystemRandom::new();
+    let document = ok(pem_der(key_pem, "PRIVATE KEY").ok_or("no key"));
+    ok(EcdsaKeyPair::from_pkcs8(
+        &ECDSA_P256_SHA256_ASN1_SIGNING,
+        &document,
+        &rng,
+    ))
+    .public_key()
+    .as_ref()
+    .to_vec()
+}
+
+/// A request in PEM from DER.
+fn request_pem(der: &[u8]) -> String {
+    pem("CERTIFICATE REQUEST", der)
+}
+
+#[test]
+fn a_request_yields_the_key_it_was_signed_with() {
+    let (key_pem, request) = ok(new_request("alice-laptop"));
+    assert_eq!(ok(parse_request(&request)), point_of_key(&key_pem));
+}
+
+#[test]
+fn a_request_changed_anywhere_is_refused() {
+    let (_, request) = ok(new_request("alice-laptop"));
+    let der = ok(pem_der(&request, "CERTIFICATE REQUEST").ok_or("no der"));
+    assert!(parse_request(&request).is_ok());
+    for at in 0..der.len() {
+        let mut changed = der.clone();
+        if let Some(byte) = changed.get_mut(at) {
+            *byte ^= 0x01;
+        }
+        assert!(parse_request(&request_pem(&changed)).is_err(), "byte {at}");
+    }
+}
+
+#[test]
+fn a_request_cut_short_or_padded_is_refused() {
+    let (_, request) = ok(new_request("alice-laptop"));
+    let der = ok(pem_der(&request, "CERTIFICATE REQUEST").ok_or("no der"));
+    for end in 0..der.len() {
+        let cut = der.get(..end).unwrap_or(&[]);
+        assert!(parse_request(&request_pem(cut)).is_err(), "cut at {end}");
+    }
+    let mut padded = der.clone();
+    padded.push(0);
+    assert!(parse_request(&request_pem(&padded)).is_err());
+    let big = vec![0x30u8; MAX_REQUEST + 1];
+    assert!(parse_request(&request_pem(&big)).is_err());
+    assert!(parse_request("").is_err());
+    assert!(parse_request("not pem").is_err());
+    // Another kind of PEM block isn't a request.
+    assert!(parse_request(&pem("CERTIFICATE", &der)).is_err());
+}
+
+#[test]
+fn a_request_with_an_indefinite_or_padded_length_is_refused() {
+    // SEQUENCE, indefinite length; SEQUENCE with a long form for 5.
+    for der in [
+        vec![0x30, 0x80, 0x00, 0x00],
+        vec![0x30, 0x81, 0x05, 1, 2, 3, 4, 5],
+        vec![0x30, 0x84, 0, 0, 0, 5, 1, 2, 3, 4, 5],
+    ] {
+        assert!(parse_request(&request_pem(&der)).is_err(), "{der:?}");
+    }
+}
+
+#[test]
+fn a_ca_reloaded_from_its_files_issues_certificates_the_same_server_accepts() {
+    let dir = TempDir::new("x509-load");
+    let ca = ok(Ca::generate("sluis CA", unix_now()));
+    let files = write_server_files(dir.path(), &ca, &["127.0.0.1"]);
+    let port = serve(files.clone());
+    let again = ok(Ca::load(&ca.certificate_pem(), &ca.key_pem()));
+    assert_eq!(again.fingerprint(), ca.fingerprint());
+    let bob = client(dir.path(), &again, &files.client_ca, "bob");
+    assert_eq!(ok(get(&bob, "127.0.0.1", port)), 200);
+}
+
+#[test]
+fn a_ca_key_that_is_not_the_certificates_is_refused() {
+    let one = ok(Ca::generate("sluis CA", NOW));
+    let other = ok(Ca::generate("sluis CA", NOW));
+    assert!(Ca::load(&one.certificate_pem(), &other.key_pem()).is_err());
+    assert!(Ca::load("", &one.key_pem()).is_err());
+    assert!(Ca::load(&one.certificate_pem(), "").is_err());
+    assert!(Ca::load(&one.key_pem(), &one.certificate_pem()).is_err());
+}
+
+#[test]
+fn the_fingerprint_is_the_sha256_of_the_certificate() {
+    let ca = ok(Ca::generate("sluis CA", NOW));
+    let expected = sluis_core::hash::Sha256::of(&der_of(&ca.certificate_pem()));
+    assert_eq!(ca.fingerprint(), expected.hex());
+    assert_eq!(
+        certificate_fingerprint(&ca.certificate_pem()),
+        Some(ca.fingerprint())
+    );
+    assert_eq!(certificate_fingerprint("nothing"), None);
+}
+
+#[test]
+fn an_enrolled_certificate_lasts_days_within_bounds_and_names_its_serial() {
+    let ca = ok(Ca::generate("sluis CA", NOW));
+    let (_, point) = client_key();
+    assert_eq!(ENROLLED_DAYS, 7);
+    let one = ok(ca.issue_enrolled("alice", &point, NOW, ENROLLED_DAYS));
+    let two = ok(ca.issue_enrolled("alice", &point, NOW, ENROLLED_DAYS));
+    assert_eq!(one.serial.len(), 32);
+    assert_ne!(one.serial, two.serial);
+    // The serial is in the certificate.
+    let serial = ok(sluis_core::hash::from_hex_bytes(&one.serial).ok_or("hex"));
+    assert!(contains(&der_of(&one.certificate_pem), &serial));
+    assert!(ca.issue_enrolled("alice", &point, NOW, 0).is_err());
+    assert!(
+        ca.issue_enrolled("alice", &point, NOW, CLIENT_DAYS + 1)
+            .is_err()
+    );
+}
+
+/// Server files whose client trust is `root` only. Its CRL file holds the
+/// root's CRL (for the intermediate) followed by `crl` (for the clients):
+/// a listener checks every certificate of the chain.
+fn server_files_trusting(dir: &Path, root: &Ca, crl: &str) -> ServerFiles {
+    let files = write_server_files(dir, root, &["127.0.0.1"]);
+    ok(std::fs::write(&files.client_crl, crls(root, crl)));
+    files
+}
+
+fn crls(root: &Ca, clients: &str) -> String {
+    ok(root.empty_crl_pem(unix_now())) + clients
+}
+
+/// A client of `signer` whose certificate chain is the certificate and
+/// `chain`; it returns the client and its certificate's serial.
+fn chained_client(dir: &Path, signer: &Ca, chain: &str, server_ca: &Path) -> (TlsClient, String) {
+    let (key_pem, point) = client_key();
+    let issued = ok(signer.issue_enrolled("carol", &point, unix_now(), ENROLLED_DAYS));
+    let cert = dir.join("carol.pem");
+    let key = dir.join("carol.key");
+    ok(std::fs::write(&cert, issued.certificate_pem + chain));
+    ok(std::fs::write(&key, key_pem));
+    let tls = ok(TlsClient::with_pinned_ca(&ClientFiles {
+        server_ca: server_ca.to_path_buf(),
+        cert,
+        key,
+    }));
+    (tls, issued.serial)
+}
+
+#[test]
+fn a_client_of_the_intermediate_ca_is_accepted_by_a_server_that_trusts_the_root() {
+    let dir = TempDir::new("x509-chain");
+    let root = ok(Ca::generate("sluis root", unix_now()));
+    let intermediate = ok(root.issue_intermediate("sluis clients", unix_now()));
+    let crl = ok(intermediate.empty_crl_pem(unix_now()));
+    let files = server_files_trusting(dir.path(), &root, &crl);
+    let port = serve(files.clone());
+    let (carol, _) = chained_client(
+        dir.path(),
+        &intermediate,
+        &intermediate.certificate_pem(),
+        &files.client_ca,
+    );
+    assert_eq!(ok(get(&carol, "127.0.0.1", port)), 200);
+    // Without the intermediate in its chain, the server can't build one.
+    let (alone, _) = chained_client(dir.path(), &intermediate, "", &files.client_ca);
+    assert!(get(&alone, "127.0.0.1", port).is_err());
+}
+
+#[test]
+fn the_intermediate_cannot_sign_another_ca_and_is_not_the_root() {
+    let dir = TempDir::new("x509-pathlen");
+    let root = ok(Ca::generate("sluis root", unix_now()));
+    let intermediate = ok(root.issue_intermediate("sluis clients", unix_now()));
+    assert_ne!(root.fingerprint(), intermediate.fingerprint());
+    // A server that trusts the root refuses a client of a CA the
+    // intermediate made: its path length is 0.
+    let sub = ok(intermediate.issue_intermediate("sneaky", unix_now()));
+    let crl = ok(sub.empty_crl_pem(unix_now()));
+    let files = server_files_trusting(dir.path(), &root, &crl);
+    let port = serve(files.clone());
+    let chain = intermediate.certificate_pem() + &sub.certificate_pem();
+    let (dave, _) = chained_client(dir.path(), &sub, &chain, &files.client_ca);
+    assert!(get(&dave, "127.0.0.1", port).is_err());
+}
+
+#[test]
+fn a_revoked_serial_is_refused_and_another_is_not() {
+    let dir = TempDir::new("x509-revoke");
+    let root = ok(Ca::generate("sluis root", unix_now()));
+    let intermediate = ok(root.issue_intermediate("sluis clients", unix_now()));
+    let chain = intermediate.certificate_pem();
+    // Issue two before the server starts, revoke one.
+    let files = server_files_trusting(dir.path(), &root, "");
+    let (revoked_client, revoked_serial) =
+        chained_client(dir.path(), &intermediate, &chain, &files.client_ca);
+    let (kept_client, _) = chained_client(dir.path(), &intermediate, &chain, &files.client_ca);
+    let crl = ok(intermediate.crl_pem(
+        unix_now(),
+        2,
+        &[Revoked {
+            serial: revoked_serial,
+            at: unix_now(),
+        }],
+    ));
+    ok(std::fs::write(&files.client_crl, crls(&root, &crl)));
+    let port = serve(files);
+    assert!(get(&revoked_client, "127.0.0.1", port).is_err());
+    assert_eq!(ok(get(&kept_client, "127.0.0.1", port)), 200);
+}
+
+#[test]
+fn a_crl_names_what_it_revokes_and_refuses_a_bad_serial() {
+    let dir = TempDir::new("x509-crl");
+    let ca = ok(Ca::generate("sluis CA", unix_now()));
+    let (_, point) = client_key();
+    let issued = ok(ca.issue_enrolled("erin", &point, unix_now(), ENROLLED_DAYS));
+    let revoked = [Revoked {
+        serial: issued.serial.clone(),
+        at: unix_now(),
+    }];
+    let crl = ok(ca.crl_pem(unix_now(), 300, &revoked));
+    assert!(
+        ca.crl_pem(
+            unix_now(),
+            1,
+            &[Revoked {
+                serial: "zz".to_string(),
+                at: NOW,
+            }]
+        )
+        .is_err()
+    );
+    ok(std::fs::write(dir.path().join("ca.crl"), &crl));
+    ok(std::fs::write(
+        dir.path().join("ca.pem"),
+        ca.certificate_pem(),
+    ));
+    let Some(_) = openssl(dir.path(), &["version"]) else {
+        return;
+    };
+    let out = ok(openssl(dir.path(), &["crl", "-in", "ca.crl", "-noout", "-text"]).ok_or("no"));
+    let said = String::from_utf8_lossy(&out.stdout).to_string();
+    assert!(out.status.success(), "{said}");
+    assert!(said.contains(&issued.serial.to_uppercase()), "{said}");
+    assert!(
+        said.contains("CRL Number") && said.contains("300"),
+        "{said}"
+    );
+}
+
+#[test]
+fn the_server_sees_the_name_and_serial_of_the_certificate_a_client_presented() {
+    use sluis_core::http::tls::certificate_serial;
+    let dir = TempDir::new("x509-serial");
+    let ca = ok(Ca::generate("sluis CA", unix_now()));
+    let files = write_server_files(dir.path(), &ca, &["127.0.0.1"]);
+    let tls = Arc::new(ok(TlsServer::load(files.clone())));
+    let socket = ok(TcpListener::bind("127.0.0.1:0"));
+    let port = ok(socket.local_addr()).port();
+    std::thread::spawn(move || {
+        serve_tls(
+            socket,
+            Limits::standard(),
+            true,
+            tls,
+            |_| {},
+            |req| {
+                let who = req.peer.subject.clone().unwrap_or_default();
+                let serial = req.peer.serial.clone().unwrap_or_default();
+                text(200, "OK", &format!("{who} {serial}"))
+            },
+        )
+    });
+    let (key_pem, point) = client_key();
+    let issued = ok(ca.issue_enrolled("alice", &point, unix_now(), ENROLLED_DAYS));
+    // The serial read back from the certificate is the one it was issued under.
+    let der = ok(pem_der(&issued.certificate_pem, "CERTIFICATE").ok_or("pem"));
+    assert_eq!(certificate_serial(&der), Some(issued.serial.clone()));
+    assert_eq!(certificate_serial(b""), None);
+    assert_eq!(certificate_serial(&[0x30, 0x02, 0x30, 0x00]), None);
+    let (cert, key) = (dir.path().join("alice.pem"), dir.path().join("alice.key"));
+    ok(std::fs::write(&cert, &issued.certificate_pem));
+    ok(std::fs::write(&key, key_pem));
+    let alice = ok(TlsClient::with_pinned_ca(&ClientFiles {
+        server_ca: files.client_ca.clone(),
+        cert,
+        key,
+    }));
+    let response = ok(fetch_via(
+        Some(&alice),
+        "127.0.0.1",
+        port,
+        "/x",
+        &[],
+        &Limits::standard(),
+    ));
+    assert_eq!(
+        String::from_utf8_lossy(&response.body),
+        format!("alice {}", issued.serial)
+    );
 }

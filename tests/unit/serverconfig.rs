@@ -25,6 +25,7 @@ fn no_file_means_the_defaults_and_keys_override_them() {
             metadata_ttl_secs: 0,
             osv_refresh_secs: 0,
             tls: None,
+            enroll: None,
             sso: None,
         })
     );
@@ -119,4 +120,35 @@ fn a_released_blob_store_needs_the_quarantine_one() {
         Ok(Some("s3://r".to_string()))
     );
     assert!(ServerConfig::parse("released-blob-store = \"s3://r\"\n").is_err());
+}
+
+#[test]
+fn enrollment_takes_both_files_and_the_tls_keys() {
+    let tls = "tls-cert = \"s.pem\"\ntls-key = \"s.key\"\nclient-ca = \"ca.pem\"\nclient-crl = \"ca.crl\"\n";
+    let both = format!("{tls}enroll-ca = \"e.pem\"\nenroll-ca-key = \"e.key\"\n");
+    let Ok(config) = ServerConfig::parse(&both) else {
+        unreachable!("parses");
+    };
+    let relative = config.relative_to(Path::new("/etc/sluis"));
+    let Some(files) = relative.enroll else {
+        unreachable!("enroll is set");
+    };
+    assert_eq!(files.ca, PathBuf::from("/etc/sluis/e.pem"));
+    assert_eq!(files.key, PathBuf::from("/etc/sluis/e.key"));
+    assert_eq!(ServerConfig::parse(tls).map(|c| c.enroll), Ok(None));
+    for half in ["enroll-ca = \"e.pem\"\n", "enroll-ca-key = \"e.key\"\n"] {
+        let Err(why) = ServerConfig::parse(&format!("{tls}{half}")) else {
+            unreachable!("half of a pair is refused");
+        };
+        assert!(why.contains("go together"), "{why}");
+    }
+    let Err(why) = ServerConfig::parse("enroll-ca = \"e.pem\"\nenroll-ca-key = \"e.key\"\n") else {
+        unreachable!("enrollment without TLS is refused");
+    };
+    assert!(why.contains("need the TLS keys"), "{why}");
+    let Err(why) = ServerConfig::parse(&format!("{tls}enroll-ca = 1\nenroll-ca-key = \"k\"\n"))
+    else {
+        unreachable!("a number is not a path");
+    };
+    assert!(why.contains("takes a path"), "{why}");
 }

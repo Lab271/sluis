@@ -33,6 +33,8 @@ pub struct Request {
 pub struct Peer {
     pub addr: Option<SocketAddr>,
     pub subject: Option<String>,
+    /// The serial number (hex) of that certificate.
+    pub serial: Option<String>,
 }
 
 impl Peer {
@@ -121,6 +123,7 @@ pub fn serve_tls<F, N>(
                     let who = Peer {
                         addr: peer,
                         subject: stream.client_subject(),
+                        serial: stream.client_serial(),
                     };
                     handle(stream, &limits, with_body, who, &handler)
                 }
@@ -157,6 +160,7 @@ where
             let peer = Peer {
                 addr: stream.peer_addr().ok(),
                 subject: None,
+                serial: None,
             };
             handle(stream, &limits, with_body, peer, &handler)
         },

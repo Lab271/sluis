@@ -33,6 +33,10 @@ commands:
              allow a package from outside the registry, SOURCE as the lockfile records it
   unallow-source NAME SOURCE
   allowed-sources list the allowed sources
+  enroll --for NAME --url URL [--ttl 6h] [--reenroll] [--config FILE]
+             hand out a one-time invitation for a client proxy (sluis login --code)
+  revoke NAME [--config FILE]
+             take a client's certificates out of use
 
 The policy is --policy FILE, else $XDG_CONFIG_HOME/sluis/sluis-policy.toml.
 ";
@@ -78,6 +82,9 @@ pub fn command(args: &[String]) -> i32 {
         return 2;
     };
     let name = format!("sluis admin {action}");
+    if let "enroll" | "revoke" = action {
+        return super::enrolling::run(action, args.get(1..).unwrap_or(&[]));
+    }
     let parsed = match parse_args(args.get(1..).unwrap_or(&[])) {
         Ok(parsed) => parsed,
         Err(e) => return fail(&mut stderr, &name, &e, 2),

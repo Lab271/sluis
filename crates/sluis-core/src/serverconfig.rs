@@ -19,6 +19,10 @@
 //! client-ca = "tls/ca.pem"              # client certificates must chain to this CA
 //! client-crl = "tls/ca.crl"             # ...and not be revoked by this CRL
 //!
+//! # Enrollment by one-time code (#139): both, and only with the four above
+//! enroll-ca = "tls/enroll-ca.pem"       # an intermediate CA, signed by the CA above
+//! enroll-ca-key = "tls/enroll-ca.key"   # ...and its key: the CA's own key stays offline
+//!
 //! # Okta sign-in for the web screens (#236): the first four together, or none
 //! sso-issuer = "https://org.okta-emea.com/oauth2/default"
 //! sso-client-id = "0oa..."
@@ -37,6 +41,9 @@ use std::path::{Path, PathBuf};
 
 /// The keys that configure mTLS, in the order of [`ServerFiles`]' fields.
 const TLS_KEYS: [&str; 4] = ["tls-cert", "tls-key", "client-ca", "client-crl"];
+
+/// The keys that configure enrollment, in the order of [`EnrollFiles`]' fields.
+const ENROLL_KEYS: [&str; 2] = ["enroll-ca", "enroll-ca-key"];
 
 /// The keys that configure Okta sign-in, in the order of [`SsoSettings`]' fields.
 const SSO_KEYS: [&str; 5] = [
@@ -59,6 +66,14 @@ pub struct SsoSettings {
     pub secret_file: PathBuf,
     pub redirect_url: String,
     pub admin_group: String,
+}
+
+/// The intermediate CA that signs the certificates of enrolled clients: its
+/// certificate and its key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EnrollFiles {
+    pub ca: PathBuf,
+    pub key: PathBuf,
 }
 
 /// What the server reads from `server.toml`.
@@ -87,6 +102,8 @@ pub struct ServerConfig {
     /// The files both listeners take mTLS from; `None` is plain HTTP, and
     /// then the listeners stay on loopback.
     pub tls: Option<ServerFiles>,
+    /// Enrollment by one-time code; needs `tls`.
+    pub enroll: Option<EnrollFiles>,
     /// Okta sign-in for the web screens; `None` leaves the page to the
     /// proxy in front of it.
     pub sso: Option<SsoSettings>,
@@ -105,6 +122,7 @@ impl Default for ServerConfig {
             metadata_ttl_secs: 30,
             osv_refresh_secs: 86_400,
             tls: None,
+            enroll: None,
             sso: None,
         }
     }
@@ -149,6 +167,10 @@ impl ServerConfig {
         }
         config.tls = tls_files(tls)?;
         config.sso = sso_settings(sso)?;
+        config.enroll = enroll_files(&tables)?;
+        if let (Some(_), None) = (&config.enroll, &config.tls) {
+            return Err("enroll-ca and enroll-ca-key need the TLS keys (tls-cert, tls-key, client-ca, client-crl)".to_string());
+        }
         if let (Some(_), None) = (&config.released_blob_store, &config.blob_store) {
             return Err("released-blob-store needs blob-store (the quarantine)".to_string());
         }
@@ -172,6 +194,13 @@ impl ServerConfig {
                 return Err(format!("line {}: {} takes a string", field.line, field.key));
             };
             *slot = Some(text.clone());
+            return Ok(());
+        }
+        if ENROLL_KEYS.contains(&field.key.as_str()) {
+            // Read together by `enroll_files`.
+            let Value::Str(_) = &field.value else {
+                return Err(format!("line {}: {} takes a path", field.line, field.key));
+            };
             return Ok(());
         }
         if let Some(slot) = TLS_KEYS
@@ -251,6 +280,10 @@ impl ServerConfig {
     /// The same configuration, with relative TLS paths taken from `dir`.
     #[mvl::total]
     pub fn relative_to(self, dir: &Path) -> ServerConfig {
+        let enroll = self.enroll.map(|files| EnrollFiles {
+            ca: dir.join(files.ca),
+            key: dir.join(files.key),
+        });
         let tls = self.tls.map(|files| ServerFiles {
             cert: dir.join(files.cert),
             key: dir.join(files.key),
@@ -271,10 +304,31 @@ impl ServerConfig {
         });
         ServerConfig {
             tls,
+            enroll,
             log_store,
             sso,
             ..self
         }
+    }
+}
+
+/// The enrollment CA's files: both keys, or neither.
+#[mvl::total]
+fn enroll_files(tables: &[toml::Table]) -> Result<Option<EnrollFiles>, String> {
+    let find = |key: &str| {
+        tables
+            .iter()
+            .flat_map(|table| table.fields.iter())
+            .find(|field| field.key == key)
+            .and_then(|field| match &field.value {
+                Value::Str(path) => Some(PathBuf::from(path)),
+                _ => None,
+            })
+    };
+    match (find("enroll-ca"), find("enroll-ca-key")) {
+        (Some(ca), Some(key)) => Ok(Some(EnrollFiles { ca, key })),
+        (None, None) => Ok(None),
+        _ => Err(format!("{} go together", ENROLL_KEYS.join(", "))),
     }
 }
 

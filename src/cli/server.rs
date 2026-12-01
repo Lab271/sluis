@@ -11,6 +11,7 @@ use super::layers::{
     spawn_osv_refresh, spawn_reverify, spawn_web, warn_plaintext,
 };
 use sluis_core::control::ControlPlane;
+use sluis_core::enroller::Enroller;
 use sluis_core::http::Limits;
 use sluis_core::http::tls::{TlsClient, TlsServer};
 use sluis_core::logs::SyncPolicy;
@@ -150,6 +151,9 @@ pub fn command(args: &[String]) -> i32 {
     }
     if args.first().map(String::as_str) == Some("check") {
         return check(args.get(1..).unwrap_or(&[]));
+    }
+    if args.first().map(String::as_str) == Some("init-enroll") {
+        return super::enrolling::init(args.get(1..).unwrap_or(&[]));
     }
     if args.first().map(String::as_str) == Some("init-tls") {
         return init_tls(args.get(1..).unwrap_or(&[]));
@@ -609,14 +613,109 @@ fn reload(args: &[String]) -> i32 {
     0
 }
 
+/// What enrollment by one-time code needs, once `server.toml` asks for it.
+struct Enrollment {
+    records: sluis_core::enroll::Enrollments,
+    signer: (sluis_core::x509::Ca, String),
+    root_pem: String,
+    /// The CRL the listeners read: the CA's and the enrollment CA's.
+    crl: std::path::PathBuf,
+}
+
+/// Open the enrollment records and the signing CA, and write the CRL that
+/// names the clients revoked so far. `None` when the configuration doesn't
+/// ask for enrollment.
+#[mvl::partial]
+#[mvl::effect(Fs, Clock)]
+fn open_enrollment(config: &ServerConfig) -> Result<Option<Enrollment>, String> {
+    use sluis_core::enroller::{crl_path, load_signer, state_dir, write_crl};
+    let (Some(tls), Some(files)) = (&config.tls, &config.enroll) else {
+        return Ok(None);
+    };
+    let dir = state_dir()?;
+    let records = sluis_core::enroll::Enrollments::open(&dir)
+        .map_err(|e| format!("cannot open the enrollment records {}: {e}", dir.display()))?;
+    let signer = load_signer(files)?;
+    let root_pem = std::fs::read_to_string(&tls.client_ca)
+        .map_err(|e| format!("{}: {e}", tls.client_ca.display()))?;
+    let crl = crl_path(&dir);
+    write_crl(
+        &records,
+        &signer.0,
+        (&tls.client_crl, &crl),
+        sluis_core::clock::now_unix(),
+    )?;
+    Ok(Some(Enrollment {
+        records,
+        signer,
+        root_pem,
+        crl,
+    }))
+}
+
+/// The control plane with its enrollment routes, when the server has them.
+#[mvl::total]
+fn with_enrollment(
+    plane: ControlPlane,
+    enrollment: Option<Enrollment>,
+    snapshot_key: &str,
+) -> ControlPlane {
+    match enrollment {
+        Some(e) => plane.with_enrollment(std::sync::Arc::new(Enroller::new(
+            e.records,
+            e.signer,
+            e.root_pem,
+            snapshot_key.to_string(),
+        ))),
+        None => plane,
+    }
+}
+
+/// What the banner adds when enrollment is on.
+#[mvl::total]
+fn enrollment_note(enrollment: Option<&Enrollment>) -> &'static str {
+    if enrollment.is_some() {
+        ", enrollment"
+    } else {
+        ""
+    }
+}
+
+/// The gate's and the control plane's TLS servers, when TLS is on.
+type ServerTls = (
+    Option<std::sync::Arc<TlsServer>>,
+    Option<std::sync::Arc<TlsServer>>,
+);
+
+/// The TLS servers for the gate and for the control plane. With enrollment
+/// both read the combined CRL; the control plane lets a client in without a
+/// certificate when it enrolls: its routes then ask for the certificate
+/// themselves.
+#[mvl::partial]
+#[mvl::effect(Fs)]
+fn server_tls(config: &ServerConfig, enrollment: Option<&Enrollment>) -> Result<ServerTls, String> {
+    let Some(files) = &config.tls else {
+        return Ok((None, None));
+    };
+    let Some(e) = enrollment else {
+        let gate = std::sync::Arc::new(TlsServer::load(files.clone())?);
+        return Ok((Some(gate.clone()), Some(gate)));
+    };
+    let files = sluis_core::http::tls::ServerFiles {
+        client_crl: e.crl.clone(),
+        ..files.clone()
+    };
+    let gate = std::sync::Arc::new(TlsServer::load(files.clone())?);
+    let control = std::sync::Arc::new(TlsServer::load_optional(files)?);
+    Ok((Some(gate), Some(control)))
+}
+
 #[mvl::partial]
 #[mvl::effect(Console, Fs, Clock)]
 fn start(options: &Options, config: ServerConfig) -> Result<(), String> {
     warn_plaintext("sluis server", &options.origins);
-    let listen_tls = match &config.tls {
-        Some(files) => Some(std::sync::Arc::new(TlsServer::load(files.clone())?)),
-        None => None,
-    };
+    let enrollment = open_enrollment(&config)?;
+    let (listen_tls, control_tls) = server_tls(&config, enrollment.as_ref())?;
     let scheme = if listen_tls.is_some() {
         "https"
     } else {
@@ -665,8 +764,10 @@ fn start(options: &Options, config: ServerConfig) -> Result<(), String> {
     }
     // The gate's line comes last: tests wait for it, and read these too.
     println!(
-        "  control:  {scheme}://{}:{} (management: reload)",
-        control_addr.host, control_addr.port
+        "  control:  {scheme}://{}:{} (management: reload{})",
+        control_addr.host,
+        control_addr.port,
+        enrollment_note(enrollment.as_ref())
     );
     println!(
         "  web:      http://{}:{} (statistics page, read-only: put Caddy in front)",
@@ -711,12 +812,9 @@ fn start(options: &Options, config: ServerConfig) -> Result<(), String> {
         sso,
         warn_open,
     );
-    spawn_control_plane(
-        control,
-        token,
-        plane.with_reload(std::sync::Arc::clone(&policy), std::sync::Arc::clone(&book)),
-        listen_tls,
-    );
+    let plane = plane.with_reload(std::sync::Arc::clone(&policy), std::sync::Arc::clone(&book));
+    let plane = with_enrollment(plane, enrollment, book.public_hex());
+    spawn_control_plane(control, token, plane, control_tls);
     spawn_osv_refresh(
         advisories,
         std::sync::Arc::clone(&book),

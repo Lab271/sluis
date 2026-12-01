@@ -32,7 +32,12 @@ sluis proxy --server https://sluis.example.org:7272 --server-key <the server's k
 sluis setup
 ```
 
-The proxy reaches the server over mTLS. Whoever runs the server gives you
+The easiest way in: whoever runs the server gives you an invitation, and
+`sluis login --code 'sluis-invite:...'` stores everything below, the server's
+key included ([mtls.md](mtls.md#enrollment-by-invitation)); skip the rest of
+this paragraph, and `--server-key`.
+
+Otherwise, the proxy reaches the server over mTLS. Whoever runs the server gives you
 three files for `~/.local/share/sluis`: `server-ca.pem`, and `client.pem` for
 the key you made yourself, `client.key` (see [mtls.md](mtls.md#3-each-machine)).
 Ask them for the server's key too (`cat $XDG_DATA_HOME/sluis/keys/server.pub`

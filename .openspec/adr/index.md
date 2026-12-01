@@ -29,3 +29,4 @@
 | [0025](0025-okta-sso-for-the-web-screens.md) | Okta sign-in for the web screens: OIDC code flow with PKCE in sluis, ID token only, one admin group from the `groups` claim, opaque session cookie; amends 0022 and 0008 | Accepted |
 | [0026](0026-vetting-checks-catalogue.md) | The vetting checks in one catalogue: rule id, policy key, verdict, where it runs and whether an administrator can change it | Accepted |
 | [0027](0027-web-admin-write-surface.md) | Web admin: the first write path on the web screens; edits the policy file in place through the CLI's code, admin group, POST with Origin and form token, audited; amends 0025 and 0008 | Accepted |
+| [0028](0028-enrollment-by-invitation.md) | Enrollment by invitation: an intermediate CA on the server, the root fetched and checked against the invitation's fingerprint, the snapshot key delivered with it; amends 0008, 0013, 0020 | Accepted |

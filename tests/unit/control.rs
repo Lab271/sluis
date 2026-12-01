@@ -58,11 +58,13 @@ fn peers_are_named_by_certificate_then_address() {
     let by_address = Peer {
         addr: Some(addr),
         subject: None,
+        serial: None,
     };
     assert_eq!(by_address.who(), "10.0.0.7");
     let by_certificate = Peer {
         addr: Some(addr),
         subject: Some("alice".to_string()),
+        serial: None,
     };
     assert_eq!(by_certificate.who(), "alice");
     assert_eq!(Peer::default().who(), "unknown");
