@@ -143,6 +143,10 @@ type Stamp = Option<(SystemTime, u64)>;
 #[derive(Debug)]
 pub struct TlsServer {
     files: ServerFiles,
+    /// A client may connect without a certificate (enrollment, #139): the
+    /// handler then sees no subject and decides what it may do. One that
+    /// does present a certificate must still have a valid one.
+    optional_client: bool,
     state: Mutex<State>,
     /// How often one peer's refused handshakes, or a refused change to the
     /// files, are reported at most.
@@ -203,10 +207,26 @@ impl TlsServer {
     #[mvl::partial]
     #[mvl::effect(Fs)]
     pub fn load(files: ServerFiles) -> Result<TlsServer, String> {
+        TlsServer::load_with(files, false)
+    }
+
+    /// Like [`TlsServer::load`], but a client without a certificate is let
+    /// through the handshake, for the one listener where a stranger redeems
+    /// an enrollment code. The handler must refuse what needs a subject.
+    #[mvl::partial]
+    #[mvl::effect(Fs)]
+    pub fn load_optional(files: ServerFiles) -> Result<TlsServer, String> {
+        TlsServer::load_with(files, true)
+    }
+
+    #[mvl::partial]
+    #[mvl::effect(Fs)]
+    fn load_with(files: ServerFiles, optional_client: bool) -> Result<TlsServer, String> {
         let stamps = stamps(&files);
-        let config = server_config(&files)?;
+        let config = server_config(&files, optional_client)?;
         Ok(TlsServer {
             files,
+            optional_client,
             state: Mutex::new(State {
                 stamps,
                 config,
@@ -249,7 +269,7 @@ impl TlsServer {
             };
         }
         state.stamps = now;
-        match server_config(&self.files) {
+        match server_config(&self.files, self.optional_client) {
             Ok(config) => {
                 state.config = config;
                 state.refused = None;
@@ -437,21 +457,30 @@ fn why_refused(error: &io::Error) -> String {
     }
 }
 
-/// The server configuration from `files`: mandatory client certificates
-/// from the client CA, checked against its CRL.
+/// The server configuration from `files`: client certificates from the
+/// client CA, checked against its CRL, mandatory unless `optional_client`.
 #[mvl::partial]
 #[mvl::effect(Fs)]
-fn server_config(files: &ServerFiles) -> Result<Arc<rustls::ServerConfig>, String> {
+fn server_config(
+    files: &ServerFiles,
+    optional_client: bool,
+) -> Result<Arc<rustls::ServerConfig>, String> {
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let roots = read_roots(&files.client_ca)?;
     let crls = read_crls(&files.client_crl)?;
-    let verifier = rustls::server::WebPkiClientVerifier::builder_with_provider(
+    let builder = rustls::server::WebPkiClientVerifier::builder_with_provider(
         Arc::new(roots),
         Arc::clone(&provider),
     )
-    .with_crls(crls)
-    .build()
-    .map_err(|e| format!("{}: {e}", files.client_crl.display()))?;
+    .with_crls(crls);
+    let builder = if optional_client {
+        builder.allow_unauthenticated()
+    } else {
+        builder
+    };
+    let verifier = builder
+        .build()
+        .map_err(|e| format!("{}: {e}", files.client_crl.display()))?;
     let config = rustls::ServerConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .map_err(|e| e.to_string())?

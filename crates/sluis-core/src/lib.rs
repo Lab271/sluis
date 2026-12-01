@@ -52,6 +52,8 @@ pub mod control;
 #[cfg(feature = "downstream")]
 pub mod downstream;
 #[cfg(feature = "gate")]
+pub mod enroller;
+#[cfg(feature = "gate")]
 pub mod gate;
 #[cfg(feature = "gate")]
 pub mod rescan;

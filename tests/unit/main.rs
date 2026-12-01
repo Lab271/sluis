@@ -12,6 +12,7 @@ mod control;
 mod crash;
 mod dirs;
 mod enroll;
+mod enroller;
 mod filter;
 mod gate_views;
 mod go;
