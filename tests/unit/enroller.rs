@@ -53,6 +53,7 @@ fn peer(ip: &str, subject: Option<&str>) -> Peer {
     Peer {
         addr: Some(addr),
         subject: subject.map(str::to_string),
+        serial: None,
     }
 }
 

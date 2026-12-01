@@ -4562,7 +4562,7 @@
   {
     "id": "http_server_who_d6f816c6",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 43,
+    "line": 45,
     "decision": "match (&self.subject, self.addr) {\n            (Some(subject), _) => subject.clone(),\n            (None, Some(addr)) => addr.ip().to_string(),\n            (None, None) => \"unknown\".to_string(),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -4570,10 +4570,10 @@
     "wildcard_risk": false
   },
   {
-    "id": "http_server_serve_tls_b000a02a",
+    "id": "http_server_serve_tls_0cb931d1",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 119,
-    "decision": "match tls.accept(stream, limits.io_timeout) {\n                Ok(stream) => {\n                    let who = Peer {\n                        addr: peer,\n                        subject: stream.client_subject(),\n                    };\n                    handle(stream, &limits, with_body, who, &handler)\n                }\n                Err(reason) => {\n                    let Some(peer) = peer else {\n                        return;\n                    };\n                    if let Some(left_out) = tls.refused(peer.ip()) {\n                        note(TlsNote::Handshake {\n                            peer: peer.to_string(),\n                            reason,\n                            left_out,\n                        });\n                    }\n                }\n            }",
+    "line": 121,
+    "decision": "match tls.accept(stream, limits.io_timeout) {\n                Ok(stream) => {\n                    let who = Peer {\n                        addr: peer,\n                        subject: stream.client_subject(),\n                        serial: stream.client_serial(),\n                    };\n                    handle(stream, &limits, with_body, who, &handler)\n                }\n                Err(reason) => {\n                    let Some(peer) = peer else {\n                        return;\n                    };\n                    if let Some(left_out) = tls.refused(peer.ip()) {\n                        note(TlsNote::Handshake {\n                            peer: peer.to_string(),\n                            reason,\n                            left_out,\n                        });\n                    }\n                }\n            }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
@@ -4582,7 +4582,7 @@
   {
     "id": "http_server_serve_tls_16c9c359",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 131,
+    "line": 134,
     "decision": "let Some(left_out) = tls.refused(peer.ip())",
     "conditions": 1,
     "vectors_required": 2,
@@ -4592,7 +4592,7 @@
   {
     "id": "http_server_accept_loop_0c193f5f",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 181,
+    "line": 185,
     "decision": "let Some((tls, note)) = &tls",
     "conditions": 1,
     "vectors_required": 2,
@@ -4602,7 +4602,7 @@
   {
     "id": "http_server_accept_loop_1c27d6d9",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 182,
+    "line": 186,
     "decision": "match tls.refresh() {\n                Refresh::Unchanged => {}\n                other => note(other),\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -4612,7 +4612,7 @@
   {
     "id": "http_server_accept_loop_03be81d8",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 187,
+    "line": 191,
     "decision": "active.fetch_add(1, Ordering::SeqCst) >= limits.max_connections",
     "conditions": 1,
     "vectors_required": 2,
@@ -4622,7 +4622,7 @@
   {
     "id": "http_server_accept_loop_081e5273",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 190,
+    "line": 194,
     "decision": "tls.is_none()",
     "conditions": 1,
     "vectors_required": 2,
@@ -4632,7 +4632,7 @@
   {
     "id": "http_server_accept_loop_095e1017",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 199,
+    "line": 203,
     "decision": "prepare(&stream, &limits).is_ok()",
     "conditions": 1,
     "vectors_required": 2,
@@ -4642,7 +4642,7 @@
   {
     "id": "http_server_refuse_busy_3d1763cb",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 253,
+    "line": 257,
     "decision": "stream\n        .set_write_timeout(Some(Duration::from_secs(1)))\n        .is_err()",
     "conditions": 1,
     "vectors_required": 2,
@@ -4652,7 +4652,7 @@
   {
     "id": "http_server_refuse_busy_12f11912",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 264,
+    "line": 268,
     "decision": "write_response(stream, &busy).is_err()",
     "conditions": 1,
     "vectors_required": 2,
@@ -4662,7 +4662,7 @@
   {
     "id": "http_server_handle_b7f7eec4",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 285,
+    "line": 289,
     "decision": "served > 0",
     "conditions": 1,
     "vectors_required": 2,
@@ -4672,7 +4672,7 @@
   {
     "id": "http_server_handle_deb74246",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 287,
+    "line": 291,
     "decision": "reader\n                .get_ref()\n                .socket()\n                .set_read_timeout(Some(limits.idle_timeout))\n                .is_err()",
     "conditions": 1,
     "vectors_required": 2,
@@ -4682,7 +4682,7 @@
   {
     "id": "http_server_handle_b7f7eec4_2",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 297,
+    "line": 301,
     "decision": "served > 0",
     "conditions": 1,
     "vectors_required": 2,
@@ -4692,7 +4692,7 @@
   {
     "id": "http_server_handle_55eb02b1",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 298,
+    "line": 302,
     "decision": "reader\n                .get_ref()\n                .socket()\n                .set_read_timeout(Some(limits.io_timeout))\n                .is_err()",
     "conditions": 1,
     "vectors_required": 2,
@@ -4702,7 +4702,7 @@
   {
     "id": "http_server_handle_d6f25255",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 309,
+    "line": 313,
     "decision": "match head_text.and_then(|h| {\n            let http11 = h.lines().next().is_some_and(|l| l.ends_with(\"HTTP/1.1\"));\n            parse_request_head(&h, limits).map(|head| (head, http11))\n        }) {\n            Ok((head, http11)) => {\n                head_only = head.method == \"HEAD\";\n                let wants_close = head\n                    .header(\"connection\")\n                    .is_some_and(|v| v.split(',').any(|t| t.trim().eq_ignore_ascii_case(\"close\")));\n                let body = if with_body {\n                    read_request_body(&mut reader, &head, limits)\n                } else {\n                    Ok(Vec::new())\n                };\n                match body {\n                    Ok(body) => {\n                        served = served.saturating_add(1);\n                        keep =\n                            http11 && !wants_close && served < limits.max_requests_per_connection;\n                        handler(Request {\n                            head,\n                            body,\n                            peer: peer.clone(),\n                        })\n                    }\n                    Err(e) => body_refusal(&e),\n                }\n            }\n            Err(HeadError::TooLarge | HeadError::TooManyHeaders) => text(\n                431,\n                \"Request Header Fields Too Large\",\n                \"request head too large\\n\",\n            ),\n            Err(HeadError::Closed | HeadError::Io(_)) => return,\n            Err(e) => text(400, \"Bad Request\", &format!(\"bad request: {e:?}\\n\")),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -4712,7 +4712,7 @@
   {
     "id": "http_server_handle_34dda443",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 318,
+    "line": 322,
     "decision": "with_body",
     "conditions": 1,
     "vectors_required": 2,
@@ -4722,7 +4722,7 @@
   {
     "id": "http_server_handle_b4614837",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 323,
+    "line": 327,
     "decision": "match body {\n                    Ok(body) => {\n                        served = served.saturating_add(1);\n                        keep =\n                            http11 && !wants_close && served < limits.max_requests_per_connection;\n                        handler(Request {\n                            head,\n                            body,\n                            peer: peer.clone(),\n                        })\n                    }\n                    Err(e) => body_refusal(&e),\n                }",
     "conditions": 0,
     "vectors_required": 0,
@@ -4732,7 +4732,7 @@
   {
     "id": "http_server_handle_0c3f3470",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 345,
+    "line": 349,
     "decision": "write_response_keep(reader.get_mut(), &response, !head_only, keep).is_err()",
     "conditions": 1,
     "vectors_required": 2,
@@ -4742,7 +4742,7 @@
   {
     "id": "http_server_handle_30da15d4",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 349,
+    "line": 353,
     "decision": "!keep",
     "conditions": 1,
     "vectors_required": 2,
@@ -4752,7 +4752,7 @@
   {
     "id": "http_server_linger_493c084b",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 367,
+    "line": 371,
     "decision": "stream.finish_writing().is_err()",
     "conditions": 1,
     "vectors_required": 2,
@@ -4762,7 +4762,7 @@
   {
     "id": "http_server_linger_8e8ef804",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 370,
+    "line": 374,
     "decision": "stream\n        .socket()\n        .set_read_timeout(Some(Duration::from_millis(200)))\n        .is_err()",
     "conditions": 1,
     "vectors_required": 2,
@@ -4772,7 +4772,7 @@
   {
     "id": "http_server_linger_2eba4a46",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 388,
+    "line": 392,
     "decision": "Instant::now() >= deadline",
     "conditions": 1,
     "vectors_required": 2,
@@ -4782,7 +4782,7 @@
   {
     "id": "http_server_linger_9fcfb9f5",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 391,
+    "line": 395,
     "decision": "match stream.read(&mut chunk) {\n            Ok(0) | Err(_) => return,\n            Ok(_) => {}\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -4792,7 +4792,7 @@
   {
     "id": "http_server_body_refusal_cfaee3db",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 401,
+    "line": 405,
     "decision": "match error {\n        BodyError::LengthRequired => text(\n            411,\n            \"Length Required\",\n            \"sluis: a request with a body needs Content-Length\\n\",\n        ),\n        BodyError::BadLength(value) => text(\n            400,\n            \"Bad Request\",\n            &format!(\"sluis: Content-Length is not a number: {value}\\n\"),\n        ),\n        BodyError::TooLarge => text(\n            413,\n            \"Content Too Large\",\n            \"sluis: the request body is larger than this listener accepts\\n\",\n        ),\n        BodyError::ChunkedUnsupported => text(\n            501,\n            \"Not Implemented\",\n            \"sluis: chunked request bodies are not accepted; send Content-Length\\n\",\n        ),\n        BodyError::Io(_) => text(\n            400,\n            \"Bad Request\",\n            \"sluis: the request body did not arrive\\n\",\n        ),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -4802,7 +4802,7 @@
   {
     "id": "http_tls_refresh_a5da69e2",
     "file": "crates/sluis-core/src/http/tls.rs",
-    "line": 262,
+    "line": 263,
     "decision": "now == state.stamps",
     "conditions": 1,
     "vectors_required": 2,
@@ -4812,7 +4812,7 @@
   {
     "id": "http_tls_refresh_2e0db9d9",
     "file": "crates/sluis-core/src/http/tls.rs",
-    "line": 263,
+    "line": 264,
     "decision": "match &mut state.refused {\n                Some((why, reported)) if reported.elapsed() >= self.report_every => {\n                    *reported = Instant::now();\n                    Refresh::Refused(why.clone())\n                }\n                _ => Refresh::Unchanged,\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -4822,7 +4822,7 @@
   {
     "id": "http_tls_refresh_f1ef6a9e",
     "file": "crates/sluis-core/src/http/tls.rs",
-    "line": 264,
+    "line": 265,
     "decision": "reported.elapsed() >= self.report_every",
     "conditions": 1,
     "vectors_required": 2,
@@ -4832,7 +4832,7 @@
   {
     "id": "http_tls_refresh_0b234ee1",
     "file": "crates/sluis-core/src/http/tls.rs",
-    "line": 272,
+    "line": 273,
     "decision": "match server_config(&self.files, self.optional_client) {\n            Ok(config) => {\n                state.config = config;\n                state.refused = None;\n                Refresh::Loaded\n            }\n            Err(e) => {\n                state.refused = Some((e.clone(), Instant::now()));\n                Refresh::Refused(e)\n            }\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -4842,7 +4842,7 @@
   {
     "id": "http_tls_refused_032bf05f",
     "file": "crates/sluis-core/src/http/tls.rs",
-    "line": 291,
+    "line": 292,
     "decision": "let Some((reported, left_out)) = seen.get_mut(&peer)",
     "conditions": 1,
     "vectors_required": 2,
@@ -4852,7 +4852,7 @@
   {
     "id": "http_tls_refused_39f51f06",
     "file": "crates/sluis-core/src/http/tls.rs",
-    "line": 292,
+    "line": 293,
     "decision": "reported.elapsed() < self.report_every",
     "conditions": 1,
     "vectors_required": 2,
@@ -4862,7 +4862,7 @@
   {
     "id": "http_tls_refused_b4d71f11",
     "file": "crates/sluis-core/src/http/tls.rs",
-    "line": 301,
+    "line": 302,
     "decision": "seen.len() >= MAX_PEERS",
     "conditions": 1,
     "vectors_required": 2,
@@ -4872,7 +4872,7 @@
   {
     "id": "http_tls_refused_b4d71f11_2",
     "file": "crates/sluis-core/src/http/tls.rs",
-    "line": 304,
+    "line": 305,
     "decision": "seen.len() >= MAX_PEERS",
     "conditions": 1,
     "vectors_required": 2,
@@ -4882,7 +4882,7 @@
   {
     "id": "http_tls_accept_deac22b4",
     "file": "crates/sluis-core/src/http/tls.rs",
-    "line": 337,
+    "line": 338,
     "decision": "!conn.is_handshaking()",
     "conditions": 1,
     "vectors_required": 2,
@@ -4892,7 +4892,7 @@
   {
     "id": "http_tls_why_refused_75376d8f",
     "file": "crates/sluis-core/src/http/tls.rs",
-    "line": 437,
+    "line": 447,
     "decision": "match error\n        .get_ref()\n        .and_then(|inner| inner.downcast_ref::<Error>())\n    {\n        Some(Error::NoCertificatesPresented) => \"no certificate\".to_string(),\n        Some(Error::InvalidCertificate(CertificateError::Revoked)) => \"revoked\".to_string(),\n        Some(Error::InvalidCertificate(CertificateError::UnknownIssuer)) => {\n            \"unknown CA\".to_string()\n        }\n        Some(Error::InvalidCertificate(\n            CertificateError::Expired | CertificateError::ExpiredContext { .. },\n        )) => \"expired\".to_string(),\n        Some(other) => other.to_string(),\n        None => match error.kind() {\n            io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock => \"timeout\".to_string(),\n            io::ErrorKind::UnexpectedEof\n            | io::ErrorKind::ConnectionReset\n            | io::ErrorKind::BrokenPipe => \"closed during the handshake\".to_string(),\n            _ => error.to_string(),\n        },\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -4902,7 +4902,7 @@
   {
     "id": "http_tls_why_refused_45d4689e",
     "file": "crates/sluis-core/src/http/tls.rs",
-    "line": 450,
+    "line": 460,
     "decision": "match error.kind() {\n            io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock => \"timeout\".to_string(),\n            io::ErrorKind::UnexpectedEof\n            | io::ErrorKind::ConnectionReset\n            | io::ErrorKind::BrokenPipe => \"closed during the handshake\".to_string(),\n            _ => error.to_string(),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -4912,7 +4912,7 @@
   {
     "id": "http_tls_server_config_87ce13ec",
     "file": "crates/sluis-core/src/http/tls.rs",
-    "line": 476,
+    "line": 486,
     "decision": "optional_client",
     "conditions": 1,
     "vectors_required": 2,
@@ -4922,7 +4922,7 @@
   {
     "id": "http_tls_read_certs_89b12372",
     "file": "crates/sluis-core/src/http/tls.rs",
-    "line": 513,
+    "line": 523,
     "decision": "certs.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -4932,8 +4932,18 @@
   {
     "id": "http_tls_read_crls_0b97e4b2",
     "file": "crates/sluis-core/src/http/tls.rs",
-    "line": 547,
+    "line": 557,
     "decision": "crls.is_empty()",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "http_tls_certificate_serial_128e5944",
+    "file": "crates/sluis-core/src/http/tls.rs",
+    "line": 575,
+    "decision": "let Some((0xa0, _, after)) = der_element(rest)",
     "conditions": 1,
     "vectors_required": 2,
     "compiler_void": false,
@@ -4942,7 +4952,7 @@
   {
     "id": "http_tls_subject_common_name_128e5944",
     "file": "crates/sluis-core/src/http/tls.rs",
-    "line": 567,
+    "line": 599,
     "decision": "let Some((0xa0, _, after)) = der_element(rest)",
     "conditions": 1,
     "vectors_required": 2,
@@ -4952,7 +4962,7 @@
   {
     "id": "http_tls_subject_common_name_429d4829",
     "file": "crates/sluis-core/src/http/tls.rs",
-    "line": 581,
+    "line": 613,
     "decision": "name.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -4962,7 +4972,7 @@
   {
     "id": "http_tls_subject_common_name_22d8db98",
     "file": "crates/sluis-core/src/http/tls.rs",
-    "line": 590,
+    "line": 622,
     "decision": "oid == [0x55, 0x04, 0x03]",
     "conditions": 1,
     "vectors_required": 2,
@@ -4972,7 +4982,7 @@
   {
     "id": "http_tls_der_element_4fdf0ad9",
     "file": "crates/sluis-core/src/http/tls.rs",
-    "line": 603,
+    "line": 635,
     "decision": "first < 0x80",
     "conditions": 1,
     "vectors_required": 2,
@@ -4982,7 +4992,7 @@
   {
     "id": "http_tls_der_element_7bcec6d5",
     "file": "crates/sluis-core/src/http/tls.rs",
-    "line": 607,
+    "line": 639,
     "decision": "count == 0 || count > 4",
     "conditions": 2,
     "vectors_required": 3,
@@ -10972,7 +10982,7 @@
   {
     "id": "servedlog_record_download_62dc134a",
     "file": "crates/sluis-core/src/servedlog.rs",
-    "line": 93,
+    "line": 98,
     "decision": "match log.append(fields) {\n        Ok(()) | Err(_) => {}\n    }",
     "conditions": 0,
     "vectors_required": 0,

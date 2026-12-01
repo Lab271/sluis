@@ -8,6 +8,7 @@
 //! sluis's CA (mTLS, E8-S1, ADR-0007). The CA, its certificates and its CRL
 //! are made by hand for now (docs/mtls.md); issuing them in code is #210.
 
+use crate::hash::to_hex;
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, CertificateRevocationListDer, PrivateKeyDer};
 use std::collections::HashMap;
@@ -400,6 +401,15 @@ impl TlsServerStream {
         subject_common_name(certs.first()?.as_ref())
     }
 
+    /// The serial number (hex) of the certificate the client presented, for
+    /// the `downloads` log: what ties a download to one enrollment and its
+    /// revocation.
+    #[mvl::total]
+    pub fn client_serial(&self) -> Option<String> {
+        let certs = self.inner.conn.peer_certificates()?;
+        certificate_serial(certs.first()?.as_ref())
+    }
+
     /// End the answer: `close_notify`, then the socket's write side.
     #[mvl::partial]
     pub fn close_write(&mut self) -> io::Result<()> {
@@ -548,6 +558,28 @@ fn read_crls(path: &Path) -> Result<Vec<CertificateRevocationListDer<'static>>, 
         return Err(format!("{}: no CRL in the file", path.display()));
     }
     Ok(crls)
+}
+
+/// The serial number of a DER certificate, in hex: the INTEGER after the
+/// optional version in `tbsCertificate`, without a sign byte. `None` for
+/// anything else.
+#[mvl::total]
+pub fn certificate_serial(certificate: &[u8]) -> Option<String> {
+    let (0x30, certificate, _) = der_element(certificate)? else {
+        return None;
+    };
+    let (0x30, tbs, _) = der_element(certificate)? else {
+        return None;
+    };
+    let mut rest = tbs;
+    if let Some((0xa0, _, after)) = der_element(rest) {
+        rest = after;
+    }
+    let (0x02, serial, _) = der_element(rest)? else {
+        return None;
+    };
+    let digits: Vec<u8> = serial.iter().copied().skip_while(|b| *b == 0).collect();
+    (!digits.is_empty()).then(|| to_hex(&digits))
 }
 
 /// The common name (OID 2.5.4.3) in the subject of a DER certificate: the

@@ -581,3 +581,55 @@ fn a_crl_names_what_it_revokes_and_refuses_a_bad_serial() {
         "{said}"
     );
 }
+
+#[test]
+fn the_server_sees_the_name_and_serial_of_the_certificate_a_client_presented() {
+    use sluis_core::http::tls::certificate_serial;
+    let dir = TempDir::new("x509-serial");
+    let ca = ok(Ca::generate("sluis CA", unix_now()));
+    let files = write_server_files(dir.path(), &ca, &["127.0.0.1"]);
+    let tls = Arc::new(ok(TlsServer::load(files.clone())));
+    let socket = ok(TcpListener::bind("127.0.0.1:0"));
+    let port = ok(socket.local_addr()).port();
+    std::thread::spawn(move || {
+        serve_tls(
+            socket,
+            Limits::standard(),
+            true,
+            tls,
+            |_| {},
+            |req| {
+                let who = req.peer.subject.clone().unwrap_or_default();
+                let serial = req.peer.serial.clone().unwrap_or_default();
+                text(200, "OK", &format!("{who} {serial}"))
+            },
+        )
+    });
+    let (key_pem, point) = client_key();
+    let issued = ok(ca.issue_enrolled("alice", &point, unix_now(), ENROLLED_DAYS));
+    // The serial read back from the certificate is the one it was issued under.
+    let der = ok(pem_der(&issued.certificate_pem, "CERTIFICATE").ok_or("pem"));
+    assert_eq!(certificate_serial(&der), Some(issued.serial.clone()));
+    assert_eq!(certificate_serial(b""), None);
+    assert_eq!(certificate_serial(&[0x30, 0x02, 0x30, 0x00]), None);
+    let (cert, key) = (dir.path().join("alice.pem"), dir.path().join("alice.key"));
+    ok(std::fs::write(&cert, &issued.certificate_pem));
+    ok(std::fs::write(&key, key_pem));
+    let alice = ok(TlsClient::with_pinned_ca(&ClientFiles {
+        server_ca: files.client_ca.clone(),
+        cert,
+        key,
+    }));
+    let response = ok(fetch_via(
+        Some(&alice),
+        "127.0.0.1",
+        port,
+        "/x",
+        &[],
+        &Limits::standard(),
+    ));
+    assert_eq!(
+        String::from_utf8_lossy(&response.body),
+        format!("alice {}", issued.serial)
+    );
+}
