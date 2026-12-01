@@ -344,10 +344,25 @@ pub fn to_html(stats: &Stats) -> String {
     ));
     body.push_str("</table><h2>Last 24 hours</h2><table>");
     if let Some(n) = stats.served_24h {
-        body.push_str(&format!("<tr><td>served</td><td>{n}</td></tr>"));
+        let label = if stats.packages {
+            "<a href=\"/served\">served</a>"
+        } else {
+            "served"
+        };
+        body.push_str(&format!("<tr><td>{label}</td><td>{n}</td></tr>"));
     }
     if let Some(n) = stats.refused_24h {
-        body.push_str(&format!("<tr><td>refused</td><td>{n}</td></tr>"));
+        let label = if stats.packages {
+            format!(
+                "<a href=\"/query?table=decisions&amp;sql={}\">refused</a>",
+                query::example("decisions")
+                    .replace(' ', "+")
+                    .replace('"', "%22")
+            )
+        } else {
+            "refused".to_string()
+        };
+        body.push_str(&format!("<tr><td>{label}</td><td>{n}</td></tr>"));
     }
     body.push_str("</table><h2>Advisories</h2><table>");
     body.push_str(&rows(&stats.advisories));
@@ -362,11 +377,7 @@ pub fn to_html(stats: &Stats) -> String {
             format_rfc3339(at)
         ));
     }
-    if stats.packages {
-        body.push_str("</table><h2>Packages</h2><p><a href=\"/served\">recently served</a> · <a href=\"/query\">query</a></p><h2>Kill switch</h2>");
-    } else {
-        body.push_str("</table><h2>Kill switch</h2>");
-    }
+    body.push_str("</table><h2>Kill switch</h2>");
     if stats.cuts.is_empty() {
         body.push_str("<p>nothing is cut off</p>");
     } else {
