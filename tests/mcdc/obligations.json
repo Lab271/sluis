@@ -14092,7 +14092,7 @@
   {
     "id": "x509_der_7f13f4a9",
     "file": "crates/sluis-core/src/x509.rs",
-    "line": 78,
+    "line": 89,
     "decision": "match u8::try_from(length) {\n        Ok(short) if short < 0x80 => out.push(short),\n        _ => {\n            let significant: Vec<u8> = length\n                .to_be_bytes()\n                .iter()\n                .copied()\n                .skip_while(|byte| *byte == 0)\n                .collect();\n            out.push(0x80 | u8::try_from(significant.len()).unwrap_or(0));\n            out.extend(significant);\n        }\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -14102,7 +14102,7 @@
   {
     "id": "x509_der_31008ba5",
     "file": "crates/sluis-core/src/x509.rs",
-    "line": 79,
+    "line": 90,
     "decision": "short < 0x80",
     "conditions": 1,
     "vectors_required": 2,
@@ -14112,7 +14112,7 @@
   {
     "id": "x509_time_c757688b",
     "file": "crates/sluis-core/src/x509.rs",
-    "line": 142,
+    "line": 153,
     "decision": "match (year < 2050, digits.get(2..)) {\n        (true, Some(short)) => der(UTC_TIME, format!(\"{short}Z\").as_bytes()),\n        _ => der(GENERALIZED_TIME, format!(\"{digits}Z\").as_bytes()),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -14122,7 +14122,7 @@
   {
     "id": "x509_extension_12a4d9c4",
     "file": "crates/sluis-core/src/x509.rs",
-    "line": 158,
+    "line": 169,
     "decision": "critical",
     "conditions": 1,
     "vectors_required": 2,
@@ -14132,7 +14132,7 @@
   {
     "id": "x509_serial_004ccf6b",
     "file": "crates/sluis-core/src/x509.rs",
-    "line": 224,
+    "line": 235,
     "decision": "let Some(first) = bytes.first_mut()",
     "conditions": 1,
     "vectors_required": 2,
@@ -14142,7 +14142,7 @@
   {
     "id": "x509_alt_name_546bf03d",
     "file": "crates/sluis-core/src/x509.rs",
-    "line": 246,
+    "line": 257,
     "decision": "let Ok(address) = host.parse::<IpAddr>()",
     "conditions": 1,
     "vectors_required": 2,
@@ -14152,7 +14152,7 @@
   {
     "id": "x509_alt_name_a0efac61",
     "file": "crates/sluis-core/src/x509.rs",
-    "line": 247,
+    "line": 258,
     "decision": "match address {\n            IpAddr::V4(v4) => v4.octets().to_vec(),\n            IpAddr::V6(v6) => v6.octets().to_vec(),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -14162,7 +14162,7 @@
   {
     "id": "x509_alt_name_92da1f75",
     "file": "crates/sluis-core/src/x509.rs",
-    "line": 263,
+    "line": 274,
     "decision": "valid.contains(&false)",
     "conditions": 1,
     "vectors_required": 2,
@@ -14172,7 +14172,7 @@
   {
     "id": "x509_issue_leaf_fe6fbc4e",
     "file": "crates/sluis-core/src/x509.rs",
-    "line": 373,
+    "line": 384,
     "decision": "common_name.len() > MAX_COMMON_NAME",
     "conditions": 1,
     "vectors_required": 2,
@@ -14180,10 +14180,190 @@
     "wildcard_risk": false
   },
   {
-    "id": "x509_issue_client_92da1f75",
+    "id": "x509_issue_enrolled_92da1f75",
     "file": "crates/sluis-core/src/x509.rs",
-    "line": 447,
+    "line": 475,
     "decision": "valid.contains(&false)",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "x509_issue_enrolled_50bfff58",
+    "file": "crates/sluis-core/src/x509.rs",
+    "line": 478,
+    "decision": "!(1..=CLIENT_DAYS).contains(&days)",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "x509_load_1fc52e3e",
+    "file": "crates/sluis-core/src/x509.rs",
+    "line": 555,
+    "decision": "key_info != public_key_info(&point)",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "x509_crl_pem_c4045425",
+    "file": "crates/sluis-core/src/x509.rs",
+    "line": 598,
+    "decision": "!revoked.is_empty()",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "x509_unsigned_639ed280",
+    "file": "crates/sluis-core/src/x509.rs",
+    "line": 651,
+    "decision": "value.first().is_none_or(|first| *first >= 0x80)",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "x509_parse_read_4fdf0ad9",
+    "file": "crates/sluis-core/src/x509/parse.rs",
+    "line": 28,
+    "decision": "first < 0x80",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "x509_parse_read_8d3f0c94",
+    "file": "crates/sluis-core/src/x509/parse.rs",
+    "line": 32,
+    "decision": "!(1..=2).contains(&count)",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "x509_parse_read_faaf415b",
+    "file": "crates/sluis-core/src/x509/parse.rs",
+    "line": 40,
+    "decision": "count == 1",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "x509_parse_read_3203c206",
+    "file": "crates/sluis-core/src/x509/parse.rs",
+    "line": 41,
+    "decision": "length < floor",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "x509_parse_pem_der_5cf6f737",
+    "file": "crates/sluis-core/src/x509/parse.rs",
+    "line": 68,
+    "decision": "text.len() > MAX_PEM",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "x509_parse_point_of_ace42be8",
+    "file": "crates/sluis-core/src/x509/parse.rs",
+    "line": 85,
+    "decision": "algorithm != [oid(OID_EC_PUBLIC_KEY), oid(OID_PRIME256V1)].concat()",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "x509_parse_point_of_52ef7cd0",
+    "file": "crates/sluis-core/src/x509/parse.rs",
+    "line": 89,
+    "decision": "!trailing.is_empty()",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "x509_parse_point_of_bea89b72",
+    "file": "crates/sluis-core/src/x509/parse.rs",
+    "line": 92,
+    "decision": "match bits.strip_prefix(&[0u8]) {\n        Some(point @ [0x04, tail @ ..]) if tail.len() == 64 => Some(point.to_vec()),\n        _ => None,\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": true
+  },
+  {
+    "id": "x509_parse_point_of_3d9168bc",
+    "file": "crates/sluis-core/src/x509/parse.rs",
+    "line": 93,
+    "decision": "tail.len() == 64",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "x509_parse_request_key_58bfb8eb",
+    "file": "crates/sluis-core/src/x509/parse.rs",
+    "line": 103,
+    "decision": "version != [0]",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "x509_parse_request_key_52ef7cd0",
+    "file": "crates/sluis-core/src/x509/parse.rs",
+    "line": 109,
+    "decision": "!trailing.is_empty()",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "x509_parse_verified_key_c443a5e5",
+    "file": "crates/sluis-core/src/x509/parse.rs",
+    "line": 130,
+    "decision": "!rest.is_empty()",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "x509_parse_verified_key_e72b3251",
+    "file": "crates/sluis-core/src/x509/parse.rs",
+    "line": 136,
+    "decision": "algorithm != oid(OID_ECDSA_SHA256)",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "x509_parse_verified_key_52ef7cd0",
+    "file": "crates/sluis-core/src/x509/parse.rs",
+    "line": 140,
+    "decision": "!trailing.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
     "compiler_void": false,

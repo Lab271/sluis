@@ -8,7 +8,11 @@
 //! (#209). Every certificate carries a bounded lifetime. `ring` does every
 //! cryptographic step: key generation and signing. This file only writes DER.
 
-use crate::hash::to_base64;
+mod parse;
+
+pub use parse::{MAX_REQUEST, parse_request, pem_der};
+
+use crate::hash::{from_hex_bytes, to_base64, to_hex};
 use crate::time::format_rfc3339;
 use ring::digest::{SHA256, digest};
 use ring::rand::{SecureRandom, SystemRandom};
@@ -23,6 +27,13 @@ pub const CA_DAYS: i64 = 1825;
 pub const SERVER_DAYS: i64 = 365;
 /// How long a client certificate is valid: 30 days at most (ADR-0008).
 pub const CLIENT_DAYS: i64 = 30;
+/// How long an enrolled client's certificate is valid (#139): the proxy
+/// renews it itself, at about half of this.
+pub const ENROLLED_DAYS: i64 = 7;
+/// How long the online intermediate CA that signs enrolled clients is valid.
+pub const INTERMEDIATE_DAYS: i64 = 730;
+/// The longest PEM text read back (a certificate, a key or a request).
+const MAX_PEM: usize = 16 * 1024;
 /// How long an empty CRL claims to be current. The listeners don't refuse a
 /// CRL past its `nextUpdate` (docs/mtls.md), so this is a hint for others.
 pub const CRL_DAYS: i64 = 365;
@@ -369,7 +380,7 @@ impl Ca {
         usage: (&[u8], &[u8]),
         extra: Vec<Vec<u8>>,
         (now, days): (i64, i64),
-    ) -> Result<Vec<u8>, String> {
+    ) -> Result<(Vec<u8>, Vec<u8>), String> {
         if common_name.len() > MAX_COMMON_NAME {
             return Err(format!(
                 "{common_name} is longer than {MAX_COMMON_NAME} characters"
@@ -388,9 +399,10 @@ impl Ca {
         extensions.extend(extra);
         extensions.push(subject_key_id_extension(&key_identifier(point)));
         extensions.push(authority_key_id_extension(&self.key_id));
+        let number = serial(&self.rng)?;
         let to_be_signed = sequence(&[
             der(CONTEXT_0, &integer(&[2])),
-            integer(&serial(&self.rng)?),
+            integer(&number),
             signature_algorithm(),
             self.subject.clone(),
             sequence(&[
@@ -401,7 +413,7 @@ impl Ca {
             public_key_info(point),
             der(CONTEXT_3, &sequence(&extensions)),
         ]);
-        signed(&to_be_signed, &self.pair, &self.rng)
+        Ok((signed(&to_be_signed, &self.pair, &self.rng)?, number))
     }
 
     /// A server certificate for `hosts` (IP addresses and DNS names; the
@@ -417,7 +429,7 @@ impl Ca {
             .map(|host| alt_name(host))
             .collect::<Result<Vec<_>, _>>()?;
         let (pkcs8, pair) = new_key(&self.rng)?;
-        let certificate = self.issue_leaf(
+        let (certificate, _) = self.issue_leaf(
             first,
             pair.public_key().as_ref(),
             // digitalSignature: bit 0, seven unused bits.
@@ -435,7 +447,7 @@ impl Ca {
     /// (65 bytes, uncompressed P-256), valid from `now` for `CLIENT_DAYS`.
     /// The key is the requester's: it never reaches the CA, only its public
     /// half does (docs/mtls.md). `init-tls` issues none; enrollment (#139)
-    /// is what will.
+    /// issues through [`Ca::issue_enrolled`].
     #[mvl::partial]
     pub fn issue_client(
         &self,
@@ -443,37 +455,215 @@ impl Ca {
         point: &[u8],
         now: i64,
     ) -> Result<String, String> {
+        Ok(self
+            .issue_enrolled(common_name, point, now, CLIENT_DAYS)?
+            .certificate_pem)
+    }
+
+    /// A client certificate as [`Ca::issue_client`], valid for `days` (1 to
+    /// `CLIENT_DAYS`), with the serial it was issued under, which the
+    /// enrollment record and the CRL name it by.
+    #[mvl::partial]
+    pub fn issue_enrolled(
+        &self,
+        common_name: &str,
+        point: &[u8],
+        now: i64,
+        days: i64,
+    ) -> Result<Issued, String> {
         let valid = [point.len() == 65, point.first() == Some(&0x04)];
         if valid.contains(&false) {
             return Err("a client key is an uncompressed P-256 point".to_string());
         }
-        let certificate = self.issue_leaf(
+        if !(1..=CLIENT_DAYS).contains(&days) {
+            return Err(format!(
+                "a client certificate lasts 1 to {CLIENT_DAYS} days"
+            ));
+        }
+        let (certificate, number) = self.issue_leaf(
             common_name,
             point,
             (&[0x07, 0x80], OID_CLIENT_AUTH),
             Vec::new(),
-            (now, CLIENT_DAYS),
+            (now, days),
         )?;
-        Ok(pem("CERTIFICATE", &certificate))
+        Ok(Issued {
+            certificate_pem: pem("CERTIFICATE", &certificate),
+            serial: to_hex(&number),
+        })
+    }
+
+    /// An intermediate CA named `common_name`, signed by this one: it
+    /// signs client certificates only on a server that must sign, so the
+    /// root key can stay offline. It can't sign another CA (path length 0).
+    /// Clients present it with their certificate; servers trust the root.
+    #[mvl::partial]
+    pub fn issue_intermediate(&self, common_name: &str, now: i64) -> Result<Ca, String> {
+        let (pkcs8, pair) = new_key(&self.rng)?;
+        let point = pair.public_key().as_ref().to_vec();
+        let key_id = key_identifier(&point);
+        let subject = name(common_name);
+        let extensions = sequence(&[
+            extension(
+                OID_BASIC_CONSTRAINTS,
+                true,
+                &sequence(&[der(BOOLEAN, &[0xff]), integer(&[0])]),
+            ),
+            extension(OID_KEY_USAGE, true, &der(BIT_STRING, &[0x01, 0x06])),
+            subject_key_id_extension(&key_id),
+            authority_key_id_extension(&self.key_id),
+        ]);
+        let to_be_signed = sequence(&[
+            der(CONTEXT_0, &integer(&[2])),
+            integer(&serial(&self.rng)?),
+            signature_algorithm(),
+            self.subject.clone(),
+            sequence(&[
+                time(now.saturating_sub(BACKDATE_SECONDS)),
+                time(after_days(now, INTERMEDIATE_DAYS)),
+            ]),
+            subject.clone(),
+            public_key_info(&point),
+            der(CONTEXT_3, &extensions),
+        ]);
+        let certificate = signed(&to_be_signed, &self.pair, &self.rng)?;
+        Ok(Ca {
+            pair,
+            rng: SystemRandom::new(),
+            pkcs8,
+            certificate,
+            subject,
+            key_id,
+        })
+    }
+
+    /// A CA from its own certificate and key (PEM), as written by
+    /// [`Ca::generate`] or [`Ca::issue_intermediate`]. Refuses a key that
+    /// isn't the one in the certificate.
+    #[mvl::partial]
+    pub fn load(certificate_pem: &str, key_pem: &str) -> Result<Ca, String> {
+        let unreadable = |what: &str| format!("the CA {what} can't be read");
+        let certificate =
+            pem_der(certificate_pem, "CERTIFICATE").ok_or_else(|| unreadable("certificate"))?;
+        let pkcs8 = pem_der(key_pem, "PRIVATE KEY").ok_or_else(|| unreadable("key"))?;
+        let rng = SystemRandom::new();
+        let pair = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &pkcs8, &rng)
+            .map_err(|_| unreadable("key"))?;
+        let (subject, key_info) =
+            parse::subject_and_key(&certificate).ok_or_else(|| unreadable("certificate"))?;
+        let point = pair.public_key().as_ref().to_vec();
+        if key_info != public_key_info(&point) {
+            return Err("the CA key is not the key of the CA certificate".to_string());
+        }
+        Ok(Ca {
+            pair,
+            rng,
+            pkcs8,
+            certificate,
+            subject,
+            key_id: key_identifier(&point),
+        })
+    }
+
+    /// The SHA-256 of the CA's certificate (DER), lower-case hex: what an
+    /// invitation carries so a client can check the server before it
+    /// sends a secret.
+    #[mvl::total]
+    pub fn fingerprint(&self) -> String {
+        fingerprint_of(&self.certificate)
     }
 
     /// A CRL, PEM, that revokes nothing: what `client-crl` points to until
     /// something is revoked. Version 2, number 1, signed by the CA.
     #[mvl::partial]
     pub fn empty_crl_pem(&self, now: i64) -> Result<String, String> {
+        self.crl_pem(now, 1, &[])
+    }
+
+    /// A CRL, PEM, numbered `number`, that revokes `revoked`, signed by the
+    /// CA. A listener refreshes its CRL when the file changes (docs/mtls.md).
+    #[mvl::partial]
+    pub fn crl_pem(&self, now: i64, number: u64, revoked: &[Revoked]) -> Result<String, String> {
         let extensions = sequence(&[
             authority_key_id_extension(&self.key_id),
-            extension(OID_CRL_NUMBER, false, &integer(&[1])),
+            extension(OID_CRL_NUMBER, false, &unsigned(&number.to_be_bytes())),
         ]);
-        let to_be_signed = sequence(&[
+        let mut parts = vec![
             integer(&[1]),
             signature_algorithm(),
             self.subject.clone(),
             time(now),
             time(after_days(now, CRL_DAYS)),
-            der(CONTEXT_0, &extensions),
-        ]);
-        let crl = signed(&to_be_signed, &self.pair, &self.rng)?;
+        ];
+        if !revoked.is_empty() {
+            let entries = revoked
+                .iter()
+                .map(|entry| {
+                    let bytes = from_hex_bytes(&entry.serial)
+                        .ok_or_else(|| format!("{} is not a serial number", entry.serial))?;
+                    Ok(sequence(&[unsigned(&bytes), time(entry.at)]))
+                })
+                .collect::<Result<Vec<_>, String>>()?;
+            parts.push(sequence(&entries));
+        }
+        parts.push(der(CONTEXT_0, &extensions));
+        let crl = signed(&sequence(&parts), &self.pair, &self.rng)?;
         Ok(pem("X509 CRL", &crl))
     }
+}
+
+/// A fresh client key and a certificate request for it, both PEM: what a
+/// proxy does before it enrolls. The key stays with the caller; the request
+/// is all the server gets. The name is a label; the server picks the real one.
+#[mvl::partial]
+pub fn new_request(label: &str) -> Result<(String, String), String> {
+    let rng = SystemRandom::new();
+    let (pkcs8, pair) = new_key(&rng)?;
+    let info = sequence(&[
+        integer(&[0]),
+        name(label),
+        public_key_info(pair.public_key().as_ref()),
+        der(CONTEXT_0, &[]),
+    ]);
+    let request = signed(&info, &pair, &rng)?;
+    Ok((
+        pem("PRIVATE KEY", &pkcs8),
+        pem("CERTIFICATE REQUEST", &request),
+    ))
+}
+
+/// The SHA-256 of a certificate given as PEM (of its DER), lower-case hex.
+#[mvl::total]
+pub fn certificate_fingerprint(certificate_pem: &str) -> Option<String> {
+    pem_der(certificate_pem, "CERTIFICATE").map(|der| fingerprint_of(&der))
+}
+
+#[mvl::total]
+fn fingerprint_of(der: &[u8]) -> String {
+    to_hex(digest(&SHA256, der).as_ref())
+}
+
+/// A positive INTEGER from big-endian bytes: leading zeros dropped, one put
+/// back when the top bit is set.
+#[mvl::total]
+fn unsigned(bytes: &[u8]) -> Vec<u8> {
+    let mut value: Vec<u8> = bytes.iter().copied().skip_while(|b| *b == 0).collect();
+    if value.first().is_none_or(|first| *first >= 0x80) {
+        value.insert(0, 0);
+    }
+    integer(&value)
+}
+
+/// A client certificate and the serial it was issued under (hex).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Issued {
+    pub certificate_pem: String,
+    pub serial: String,
+}
+
+/// A certificate the CRL names: its serial (hex) and when it was revoked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Revoked {
+    pub serial: String,
+    pub at: i64,
 }
