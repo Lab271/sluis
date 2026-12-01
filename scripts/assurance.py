@@ -65,12 +65,18 @@ RUST_TEST = re.compile(r"#\[(?:tokio::)?test\b")
 
 def is_rust_test(text, at):
     """Whether the fn starting at offset `at` carries #[test] or #[tokio::test]: the
-    attribute and comment lines right above it, up to the first other line."""
+    attribute and comment lines right above it, up to the first other line. A
+    multi-line attribute (`#[allow(` ... `)]`) is walked back through to its opening."""
+    inside = False
     for line in reversed(text[:text.rfind("\n", 0, at) + 1].splitlines()):
         line = line.strip()
         if RUST_TEST.match(line):
             return True
-        if not line.startswith(("#[", "//")):
+        if line.startswith("#["):
+            inside = False
+        elif inside or line.endswith(")]"):
+            inside = True
+        elif not line.startswith("//"):
             return False
     return False
 
@@ -79,6 +85,7 @@ def dead_reason(entry, root=ROOT, test=False):
     """None when the link resolves, else why it does not. With test=True (a **Tests:**
     link) a Rust symbol must be a #[test] or #[tokio::test] fn, not a helper (#298)."""
     path, _, symbol = (s.strip() for s in entry.partition("::"))
+    symbol = symbol.rpartition("::")[2]  # `Type::method` names the fn `method`
     file = (root / path).resolve()
     if not (file.is_relative_to(root) and file.is_file()):
         return "file missing"
