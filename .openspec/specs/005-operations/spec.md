@@ -393,7 +393,7 @@ The control plane SHALL have one endpoint, `POST /control/v1/reload`, which read
 
 `sluis server` (`--web`, default `127.0.0.1:7274`) and `sluis dev` (`--web`, default `127.0.0.1:7275`) SHALL serve a read-only statistics page on a listener of its own: `GET /` as HTML and `GET /stats.json` as JSON, `HEAD` for both, 405 for any other method and 404 for any other path, with security headers, no cookies and no login of its own. `--web` SHALL take a loopback address only (`127.0.0.1` or `localhost`) and be refused otherwise (exit 2); access from elsewhere is the job of a reverse proxy (ADR-0022). The dev banner prints the page's address as `/<token>/` and says it needs the token; the page does not ask for one and answers on `/` only.
 
-`sluis dev` SHALL also serve a served screen: `GET /served` as HTML and `GET /served.json` as JSON, the newest artifacts handed out, newest first (`?limit=`, default 50, at most 200), each with its time, ecosystem, package, version, cache and state, and never who asked, an address or a certificate name. `sluis server` SHALL answer 404 there, and its page SHALL NOT link to it, until sign-in exists (E9, ADR-0022). The screen is read-only on the same terms as the page.
+`sluis dev` SHALL also serve a served screen: `GET /served` as HTML and `GET /served.json` as JSON, the newest artifacts handed out, newest first (`?limit=`, default 50, at most 200), each with its time, ecosystem, package, version, cache and state, and, where the log has them, who asked (certificate name or local user) and the peer address, leaving out a column no row fills. `sluis server` SHALL answer 404 there, and its page SHALL NOT link to it, until sign-in exists (E9, ADR-0022). The screen is read-only on the same terms as the page.
 
 `sluis dev` SHALL also serve a query screen: `GET /query` as HTML and `GET /query.json` as JSON, running one SQL `SELECT` (`?sql=...`) over the log table it reads `FROM` (`upstream`, `decisions`, and `served` in `sluis dev` or `downloads` on a server; `?table=` may name it; an unknown table is refused with 400 and the names of the tables there are) with db-core's column engine. The text SHALL be at most 2048 bytes, one statement and start with `SELECT`; anything else (INSERT, DROP, several statements) is refused with 400 and changes nothing. The answer is cut at 500 rows and says so, a query that takes more than 5 seconds gets 504, and a second query while one runs gets 429. The page lists the tables with their columns and the members of `fields` their rows usually carry. With no `sql` the page shows the form and example queries for the tables the mode has, as links. `sluis server` SHALL answer 404 and not link to it, for the same reason as the served screen.
 
@@ -415,13 +415,13 @@ The control plane SHALL have one endpoint, `POST /control/v1/reload`, which read
 
 **Tests:** `tests/integration/web.rs::dev_serves_the_page_without_a_token`
 
-#### Scenario: the newest artifacts served, without who or where
+#### Scenario: the newest artifacts served, with who and where
 
 - GIVEN a served log with five artifacts, each handed to a named user at an address
 - WHEN `/served` and `/served.json?limit=2` are requested
-- THEN the two newest come first with their ecosystem, package, version and cache, and neither the user nor the address is anywhere in either response
+- THEN the two newest come first with their ecosystem, package, version, cache, the user and the address in both responses, and a column no row fills is left out
 
-**Tests:** `tests/unit/served_screen.rs::the_newest_artifacts_come_first_and_the_limit_cuts`, `tests/unit/served_screen.rs::neither_who_nor_an_address_is_shown`
+**Tests:** `tests/unit/served_screen.rs::the_newest_artifacts_come_first_and_the_limit_cuts`, `tests/unit/served_screen.rs::who_and_the_address_are_shown`, `tests/unit/served_screen.rs::an_empty_column_is_left_out`
 
 #### Scenario: the limit has a default and a cap
 

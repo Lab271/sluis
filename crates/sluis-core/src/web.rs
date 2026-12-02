@@ -443,8 +443,9 @@ impl<F: Fn(i64) -> Stats> Cache<F> {
 const SERVED_DEFAULT: usize = 50;
 const SERVED_MAX: usize = 200;
 
-/// One artifact handed out, as the served screen shows it: never who asked
-/// or from where (ADR-0022).
+/// One artifact handed out, as the served screen shows it, with who asked
+/// and from where: the screen sits behind sign-in like the query screen,
+/// which shows the same (ADR-0025).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServedRow {
     pub at: String,
@@ -454,6 +455,10 @@ pub struct ServedRow {
     /// `hit`, `miss` or `offline`; the gate's `downloads` does not say.
     pub cache: Option<String>,
     pub state: Option<String>,
+    /// The client certificate name, or the local user.
+    pub who: Option<String>,
+    /// The peer's address (the gate's `downloads`).
+    pub peer: Option<String>,
 }
 
 /// The `limit` of a query string: [`SERVED_DEFAULT`], at most [`SERVED_MAX`].
@@ -481,6 +486,8 @@ pub fn served_row(event: &Value) -> Option<ServedRow> {
         version: version.to_string(),
         cache: text("cache"),
         state: text("state"),
+        who: text("who"),
+        peer: text("peer"),
     })
 }
 
@@ -512,6 +519,8 @@ pub fn served_json(rows: &[ServedRow]) -> String {
                         ("version".to_string(), text(&r.version)),
                         ("cache".to_string(), opt(&r.cache)),
                         ("state".to_string(), opt(&r.state)),
+                        ("who".to_string(), opt(&r.who)),
+                        ("peer".to_string(), opt(&r.peer)),
                     ])
                 })
                 .collect(),
@@ -524,17 +533,38 @@ pub fn served_json(rows: &[ServedRow]) -> String {
 #[mvl::total]
 pub fn served_html(rows: &[ServedRow]) -> String {
     let cell = |s: &str| format!("<td>{}</td>", escape(s));
+    // A column nobody filled (the gate knows no `cache` or `state`) is left out.
+    const NAMES: [&str; 4] = ["cache", "state", "who", "peer"];
+    #[mvl::total]
+    fn field(r: &ServedRow, i: usize) -> Option<&str> {
+        match i {
+            0 => r.cache.as_deref(),
+            1 => r.state.as_deref(),
+            2 => r.who.as_deref(),
+            _ => r.peer.as_deref(),
+        }
+    }
+    let shown: Vec<usize> = (0..NAMES.len())
+        .filter(|i| rows.iter().any(|r| field(r, *i).is_some()))
+        .collect();
+    let head: String = ["time", "ecosystem", "package", "version"]
+        .into_iter()
+        .chain(shown.iter().filter_map(|i| NAMES.get(*i).copied()))
+        .map(|name| format!("<th>{name}</th>"))
+        .collect();
     let body: String = rows
         .iter()
         .map(|r| {
+            let extra: String = shown
+                .iter()
+                .map(|i| cell(field(r, *i).unwrap_or("-")))
+                .collect();
             format!(
-                "<tr>{}{}{}{}{}{}</tr>",
+                "<tr>{}{}{}{}{extra}</tr>",
                 cell(&r.at),
                 cell(&r.ecosystem),
                 cell(&r.package),
                 cell(&r.version),
-                cell(r.cache.as_deref().unwrap_or("-")),
-                cell(r.state.as_deref().unwrap_or("-")),
             )
         })
         .collect();
@@ -544,7 +574,7 @@ pub fn served_html(rows: &[ServedRow]) -> String {
 <title>sluis: served</title><style>{STYLE}</style></head><body>\
 <div class=\"slash\" aria-hidden=\"true\"><i></i><i></i></div><main>\
 <h1>served</h1><p class=\"asof\"><a href=\"/\">statistics</a></p>\
-<h2>Last {} artifacts handed out</h2><table>{body}</table>\
+<h2>Last {} artifacts handed out</h2><table><tr>{head}</tr>{body}</table>\
 </main></body></html>",
         rows.len()
     )
