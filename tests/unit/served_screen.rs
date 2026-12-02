@@ -103,6 +103,8 @@ fn an_empty_column_is_left_out() {
     ));
     let page = body(&get(Some(&log), "/served"));
     assert!(page.contains("<td>alice</td>"), "{page}");
+    assert!(page.contains("<th>who</th>"), "{page}");
+    assert!(!page.contains("<th>cache</th>"), "{page}");
     assert!(!page.contains("<td>-</td>"), "{page}");
 }
 

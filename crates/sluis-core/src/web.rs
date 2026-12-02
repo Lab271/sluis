@@ -535,17 +535,22 @@ pub fn served_html(rows: &[ServedRow]) -> String {
     let cell = |s: &str| format!("<td>{}</td>", escape(s));
     // A column nobody filled (the gate knows no `cache` or `state`) is left out.
     let col = |get: fn(&ServedRow) -> Option<&str>| rows.iter().any(|r| get(r).is_some());
-    let cols: [fn(&ServedRow) -> Option<&str>; 4] = [
-        |r| r.cache.as_deref(),
-        |r| r.state.as_deref(),
-        |r| r.who.as_deref(),
-        |r| r.peer.as_deref(),
+    let cols: [(&str, fn(&ServedRow) -> Option<&str>); 4] = [
+        ("cache", |r| r.cache.as_deref()),
+        ("state", |r| r.state.as_deref()),
+        ("who", |r| r.who.as_deref()),
+        ("peer", |r| r.peer.as_deref()),
     ];
-    let shown: Vec<_> = cols.iter().filter(|c| col(**c)).collect();
+    let shown: Vec<_> = cols.iter().filter(|(_, c)| col(*c)).collect();
+    let head: String = ["time", "ecosystem", "package", "version"]
+        .into_iter()
+        .chain(shown.iter().map(|(name, _)| *name))
+        .map(|name| format!("<th>{name}</th>"))
+        .collect();
     let body: String = rows
         .iter()
         .map(|r| {
-            let extra: String = shown.iter().map(|c| cell(c(r).unwrap_or("-"))).collect();
+            let extra: String = shown.iter().map(|(_, c)| cell(c(r).unwrap_or("-"))).collect();
             format!(
                 "<tr>{}{}{}{}{extra}</tr>",
                 cell(&r.at),
@@ -561,7 +566,7 @@ pub fn served_html(rows: &[ServedRow]) -> String {
 <title>sluis: served</title><style>{STYLE}</style></head><body>\
 <div class=\"slash\" aria-hidden=\"true\"><i></i><i></i></div><main>\
 <h1>served</h1><p class=\"asof\"><a href=\"/\">statistics</a></p>\
-<h2>Last {} artifacts handed out</h2><table>{body}</table>\
+<h2>Last {} artifacts handed out</h2><table><tr>{head}</tr>{body}</table>\
 </main></body></html>",
         rows.len()
     )
