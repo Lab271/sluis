@@ -31,18 +31,31 @@ pub struct EnrollAdmin {
     pub fingerprint: String,
 }
 
-/// What the enrollment screens say where the server has enrollment off.
+/// What the enrollment screens say where the server has enrollment off. It is
+/// an answer, not a missing page: 200, so a browser does not offer the web
+/// archive.
 #[mvl::total]
 fn off() -> Response {
     html(
-        404,
+        200,
         "sluis: enrollment is off",
         "<h1>enrollment is off</h1>\
-<p>This server has no enrollment CA. Create one with \
-<code>sluis server init-enroll</code> and add the <code>enroll-ca</code> and \
-<code>enroll-ca-key</code> lines it prints to <code>server.toml</code>, then restart \
-(see docs/mtls.md).</p>",
+<p>This server has no enrollment CA, so it cannot hand out invitations. To turn it on:</p>\
+<ol>\
+<li>Where the root CA's key is kept, run \
+<code>sluis server init-enroll --root-ca ca.pem --root-key ca.key --dir ./tls</code> \
+(the root key is only read).</li>\
+<li>Add the two lines it prints to <code>server.toml</code>: \
+<code>enroll-ca</code> and <code>enroll-ca-key</code>.</li>\
+<li>Restart the server. This page then shows the invitations and the clients \
+(see docs/mtls.md).</li></ol>",
     )
+}
+
+/// An instant as `2026-12-02 11:00Z`: the minute is enough on these screens.
+#[mvl::total]
+fn short(t: i64) -> String {
+    format_rfc3339(t).replacen('T', " ", 1).replace(":00Z", "Z")
 }
 
 #[mvl::total]
@@ -59,7 +72,7 @@ fn button_form(session: &str, action: &str, fields: &[(&str, &str)], label: &str
     let hidden: String = fields.iter().map(|(k, v)| field(k, v)).collect();
     format!(
         "<form method=\"post\" action=\"{action}\">{}{hidden}\
-<input name=\"reason\" placeholder=\"reason\" required> <button>{label}</button></form>",
+<input name=\"reason\" placeholder=\"reason\" size=\"10\" required><button>{label}</button></form>",
         field("form", &form_token(session))
     )
 }
@@ -108,12 +121,13 @@ fn mint_form(session: Option<&str>) -> String {
     match session {
         Some(session) => format!(
             "<h2>Mint an invitation</h2>\
-<form method=\"post\" action=\"/admin/invite\"><p>{}\
-<input name=\"name\" placeholder=\"client name\" required> \
-<input name=\"url\" placeholder=\"https://HOST:7273 (the control port)\" size=\"36\" required> \
-<input name=\"hours\" value=\"{}\" size=\"3\"> hours \
-<label><input type=\"checkbox\" name=\"reenroll\" value=\"1\"> re-enroll a revoked name</label> \
-<input name=\"reason\" placeholder=\"reason (required)\" required> <button>Mint</button></p></form>",
+<form method=\"post\" action=\"/admin/invite\">{}<div class=\"mint\">\
+<label>client name<input name=\"name\" required></label>\
+<label>control URL<input name=\"url\" placeholder=\"https://HOST:7273\" required></label>\
+<label>valid for (hours)<input name=\"hours\" value=\"{}\"></label>\
+<label class=\"wide\">reason (recorded)<input name=\"reason\" required></label>\
+<label><span><input type=\"checkbox\" name=\"reenroll\" value=\"1\">re-enroll a revoked name</span></label>\
+<label><button>Mint</button></label></div></form>",
             field("form", &form_token(session)),
             DEFAULT_TTL_SECONDS / 3600
         ),
@@ -155,21 +169,21 @@ fn invitations_html(e: &EnrollAdmin, now: i64, session: Option<&str>, done: &str
 fn clients_html(e: &EnrollAdmin, now: i64, session: Option<&str>, done: &str) -> String {
     let mut out = format!(
         "<h1>clients</h1><p class=\"asof\"><a href=\"/admin\">admin</a> · \
-<a href=\"/admin/invitations\">all invitations</a></p>{done}{}\
-<p>A row marked <i>invited</i> holds a token not yet used; <i>Expire</i> withdraws it. \
-The server sees a client when it renews (about every half life of its \
-certificate), so <i>renewed</i> is the last time it was seen, not its last request.</p>\
-<table><tr><td>name</td><td>state</td><td>expires</td><td>renewed</td><td>enrolled by</td><td>invitation</td><td></td></tr>",
+<a href=\"/admin/invitations\">all invitations</a></p>{done}{}",
         mint_form(session)
     );
-    // Who holds a token that is not yet redeemed: expires is the token's end,
-    // and Expire withdraws it now.
-    for row in e
+    // Who holds a token that is not yet redeemed: Expire withdraws it now.
+    out.push_str(
+        "<h2>invited: token not used yet</h2><table>\
+<tr class=\"head\"><td>name</td><td>expires</td><td>minted by</td><td></td></tr>",
+    );
+    let pending: Vec<_> = e
         .records
         .invitations(now)
         .into_iter()
         .filter(|r| r.state == InviteState::Pending)
-    {
+        .collect();
+    for row in &pending {
         let action = session
             .map(|s| {
                 button_form(
@@ -181,14 +195,23 @@ certificate), so <i>renewed</i> is the last time it was seen, not its last reque
             })
             .unwrap_or_default();
         out.push_str(&format!(
-            "<tr><td>{}</td><td>invited</td><td>{}</td><td></td><td>{}</td><td>{}</td><td>{action}</td></tr>",
+            "<tr><td>{}</td><td class=\"nw\">{}</td><td>{}</td><td class=\"act\">{action}</td></tr>",
             escape(&row.name),
-            format_rfc3339(row.expires),
+            short(row.expires),
             escape(&row.minter),
-            escape(&row.id),
         ));
     }
-    for row in e.records.clients() {
+    if pending.is_empty() {
+        out.push_str("<tr><td colspan=\"4\">no open tokens</td></tr>");
+    }
+    out.push_str(
+        "</table><h2>enrolled</h2>\
+<p class=\"note\">The server sees a client when it renews (about every half life of its \
+certificate), so <i>renewed</i> is the last time it was seen, not its last request.</p>\
+<table><tr class=\"head\"><td>name</td><td>state</td><td>cert expires</td><td>renewed</td><td>enrolled by</td><td></td></tr>",
+    );
+    let clients = e.records.clients();
+    for row in &clients {
         let c = &row.client;
         let action = match (c.live, session) {
             (true, Some(s)) => {
@@ -197,14 +220,16 @@ certificate), so <i>renewed</i> is the last time it was seen, not its last reque
             _ => String::new(),
         };
         out.push_str(&format!(
-            "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{action}</td></tr>",
+            "<tr><td>{}</td><td>{}</td><td class=\"nw\">{}</td><td class=\"nw\">{}</td><td>{}</td><td class=\"act\">{action}</td></tr>",
             escape(&c.name),
             if c.live { "live" } else { "revoked" },
-            format_rfc3339(c.expires()),
-            format_rfc3339(c.renewed),
+            short(c.expires()),
+            short(c.renewed),
             escape(row.minter.as_deref().unwrap_or("unknown")),
-            escape(&c.invitation),
         ));
+    }
+    if clients.is_empty() {
+        out.push_str("<tr><td colspan=\"6\">no clients enrolled yet</td></tr>");
     }
     out.push_str("</table>");
     out

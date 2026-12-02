@@ -297,7 +297,15 @@ table{width:100%;border-collapse:collapse;background:var(--panel);border:1px sol
 td{padding:8px 14px;border-top:1px solid var(--line);font:13px/1.4 'Courier New',ui-monospace,monospace;word-break:break-word}\
 tr:first-child td{border-top:0}\
 td:last-child{text-align:right}\
-textarea,select,button{font:13px/1.4 'Courier New',ui-monospace,monospace;color:var(--text);background:var(--panel);border:1px solid var(--line);padding:8px 14px}\
+textarea,select,button,input{font:13px/1.4 'Courier New',ui-monospace,monospace;color:var(--text);background:var(--panel);border:1px solid var(--line);padding:8px 14px}\
+input[type=checkbox]{width:auto;padding:0;margin-right:6px}\
+.mint{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px 12px;align-items:end;margin:8px 0}\
+.mint label{display:flex;flex-direction:column;gap:4px;font:12px/1.4 'Courier New',ui-monospace,monospace;color:var(--muted)}\
+.mint label.wide{grid-column:1/-1}\
+td.nw{white-space:nowrap;word-break:normal}\
+td.act form{display:flex;gap:6px;justify-content:flex-end}\
+td.act input{width:11em}\
+tr.head td{color:var(--muted);font-size:12px}\
 textarea{width:100%;min-height:96px}\
 td.q{text-align:left}\
 a{color:var(--link);text-underline-offset:3px}\
