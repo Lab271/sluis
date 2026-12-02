@@ -10,7 +10,9 @@
 # (docs/mtls.md), in miniature. Needs OpenSSL 3.
 #
 # DAYS and SAN override the lifetime and the server certificate's names; the
-# local stack (deploy/podman, #243) sets both.
+# local stack (deploy/podman, #243) sets both. KEEP_CA_KEY=1 also writes the
+# root's key as ca.key, which the stack needs to make its enrollment CA
+# (ADR-0029); the test fixtures never keep it.
 set -eu
 
 out="${1:-tests/fixtures/mtls}"
@@ -82,6 +84,8 @@ issue ca revoked client_ext
 openssl ca -config "$work/ca/ca.cnf" -gencrl -out "$out/empty.crl" 2>/dev/null
 openssl ca -config "$work/ca/ca.cnf" -revoke "$out/revoked.pem" 2>/dev/null
 openssl ca -config "$work/ca/ca.cnf" -gencrl -out "$out/ca.crl" 2>/dev/null
+
+[ -z "${KEEP_CA_KEY:-}" ] || install -m 0600 "$work/ca/ca.key" "$out/ca.key"
 
 ca other-ca
 issue other-ca stranger client_ext

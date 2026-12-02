@@ -96,9 +96,28 @@ pub fn answer(
         "/admin/clients" => Some(html(
             200,
             "sluis: clients",
-            &clients_html(e, session, &done),
+            &clients_html(e, now, session, &done),
         )),
         _ => None,
+    }
+}
+
+/// The form that mints an invitation; nothing without a session.
+#[mvl::total]
+fn mint_form(session: Option<&str>) -> String {
+    match session {
+        Some(session) => format!(
+            "<h2>Mint an invitation</h2>\
+<form method=\"post\" action=\"/admin/invite\"><p>{}\
+<input name=\"name\" placeholder=\"client name\" required> \
+<input name=\"url\" placeholder=\"https://HOST:7273 (the control port)\" size=\"36\" required> \
+<input name=\"hours\" value=\"{}\" size=\"3\"> hours \
+<label><input type=\"checkbox\" name=\"reenroll\" value=\"1\"> re-enroll a revoked name</label> \
+<input name=\"reason\" placeholder=\"reason (required)\" required> <button>Mint</button></p></form>",
+            field("form", &form_token(session)),
+            DEFAULT_TTL_SECONDS / 3600
+        ),
+        None => String::new(),
     }
 }
 
@@ -109,19 +128,7 @@ fn invitations_html(e: &EnrollAdmin, now: i64, session: Option<&str>, done: &str
         "<h1>invitations</h1><p class=\"asof\"><a href=\"/admin\">admin</a> · \
 <a href=\"/admin/clients\">clients</a></p>{done}"
     );
-    if let Some(session) = session {
-        out.push_str(&format!(
-            "<h2>Mint an invitation</h2>\
-<form method=\"post\" action=\"/admin/invite\"><p>{}\
-<input name=\"name\" placeholder=\"client name\" required> \
-<input name=\"url\" placeholder=\"https://HOST:7273 (the control port)\" size=\"36\" required> \
-<input name=\"hours\" value=\"{}\" size=\"3\"> hours \
-<label><input type=\"checkbox\" name=\"reenroll\" value=\"1\"> re-enroll a revoked name</label> \
-<input name=\"reason\" placeholder=\"reason (required)\" required> <button>Mint</button></p></form>",
-            field("form", &form_token(session)),
-            DEFAULT_TTL_SECONDS / 3600
-        ));
-    }
+    out.push_str(&mint_form(session));
     out.push_str("<h2>On record</h2><table><tr><td>id</td><td>for</td><td>state</td><td>minted by</td><td>expires</td><td></td></tr>");
     for row in e.records.invitations(now) {
         let action = match (row.state, session) {
@@ -145,14 +152,42 @@ fn invitations_html(e: &EnrollAdmin, now: i64, session: Option<&str>, done: &str
 
 #[mvl::partial]
 #[mvl::effect(Fs)]
-fn clients_html(e: &EnrollAdmin, session: Option<&str>, done: &str) -> String {
+fn clients_html(e: &EnrollAdmin, now: i64, session: Option<&str>, done: &str) -> String {
     let mut out = format!(
         "<h1>clients</h1><p class=\"asof\"><a href=\"/admin\">admin</a> · \
-<a href=\"/admin/invitations\">invitations</a></p>{done}\
-<p>The server sees a client when it renews (about every half life of its \
+<a href=\"/admin/invitations\">all invitations</a></p>{done}{}\
+<p>A row marked <i>invited</i> holds a token not yet used; <i>Expire</i> withdraws it. \
+The server sees a client when it renews (about every half life of its \
 certificate), so <i>renewed</i> is the last time it was seen, not its last request.</p>\
-<table><tr><td>name</td><td>state</td><td>expires</td><td>renewed</td><td>enrolled by</td><td>invitation</td><td></td></tr>"
+<table><tr><td>name</td><td>state</td><td>expires</td><td>renewed</td><td>enrolled by</td><td>invitation</td><td></td></tr>",
+        mint_form(session)
     );
+    // Who holds a token that is not yet redeemed: expires is the token's end,
+    // and Expire withdraws it now.
+    for row in e
+        .records
+        .invitations(now)
+        .into_iter()
+        .filter(|r| r.state == InviteState::Pending)
+    {
+        let action = session
+            .map(|s| {
+                button_form(
+                    s,
+                    "/admin/invite/withdraw",
+                    &[("id", &row.id), ("from", "clients")],
+                    "Expire",
+                )
+            })
+            .unwrap_or_default();
+        out.push_str(&format!(
+            "<tr><td>{}</td><td>invited</td><td>{}</td><td></td><td>{}</td><td>{}</td><td>{action}</td></tr>",
+            escape(&row.name),
+            format_rfc3339(row.expires),
+            escape(&row.minter),
+            escape(&row.id),
+        ));
+    }
     for row in e.records.clients() {
         let c = &row.client;
         let action = match (c.live, session) {
@@ -204,9 +239,13 @@ pub fn write(
             if record("withdraw-invitation", &id, Vec::new()).is_err() {
                 return Some(refuse(500, "cannot record the change; nothing was changed"));
             }
+            let back = match arg("from").as_str() {
+                "clients" => "/admin/clients",
+                _ => "/admin/invitations",
+            };
             match e.records.revoke_invite(&id) {
                 Ok(name) => redirect(&format!(
-                    "/admin/invitations?done={}",
+                    "{back}?done={}",
                     super::detail::enc(&format!("withdrew the invitation for {name}"))
                 )),
                 Err(why) => refuse(409, &why),

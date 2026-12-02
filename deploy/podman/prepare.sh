@@ -9,7 +9,7 @@ s3=${1:-1}
 conf=state/config/sluis
 mkdir -p "$conf/tls" "$conf/client"
 if [ ! -f "$conf/tls/ca.pem" ]; then
-DAYS=365 SAN="DNS:localhost, DNS:sluis.local, IP:127.0.0.1" \
+KEEP_CA_KEY=1 DAYS=365 SAN="DNS:localhost, DNS:sluis.local, IP:127.0.0.1" \
 	../../tools/mtls-fixtures.sh "$conf/tls" >/dev/null
 # The container's user is not the file's owner on the host. These keys belong
 # to a laptop-only CA in a git-ignored directory: readable, not secret.
@@ -18,6 +18,19 @@ chmod 0644 "$conf"/tls/*.key
 cp "$conf/tls/ca.pem" "$conf/client/server-ca.pem"
 cp "$conf/tls/client.pem" "$conf/tls/client.key" "$conf/client/"
 echo "wrote deploy/podman/state/config/sluis (CA, server and client certificates)"
+fi
+
+# Enrollment (ADR-0029): an intermediate CA signed by the stack's root, so the
+# web's Invitations and Clients screens work. Made once, kept like the CA.
+if [ ! -f "$conf/tls/enroll-ca.pem" ]; then
+	[ -f "$conf/tls/ca.key" ] || {
+		echo "prepare: this stack's CA predates enrollment (no ca.key); run make stack-reset, then make up" >&2
+		exit 1
+	}
+	cargo run -q -- server init-enroll --root-ca "$conf/tls/ca.pem" \
+		--root-key "$conf/tls/ca.key" --dir "$conf/tls" >/dev/null
+	chmod 0644 "$conf/tls/enroll-ca.key"
+	echo "wrote the enrollment CA in deploy/podman/state/config/sluis/tls"
 fi
 
 # Garage's secrets, and sluis's key to it, kept for the life of the volumes.
@@ -32,6 +45,8 @@ tls-cert = "tls/server.pem"
 tls-key = "tls/server.key"
 client-ca = "tls/ca.pem"
 client-crl = "tls/empty.crl"
+enroll-ca = "tls/enroll-ca.pem"
+enroll-ca-key = "tls/enroll-ca.key"
 TOML
 if [ "$s3" != 0 ]; then
 	cat >>"$conf/server.toml" <<'TOML'

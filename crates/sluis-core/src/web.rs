@@ -615,17 +615,17 @@ fn nav(path: &str, served: bool, queries: bool, admin: bool, signed_in: bool) ->
     if served {
         out.push_str(&item("/served", "Served", path == "/served"));
     }
+    // Clients sits by Served: what was served, and to whom. Invitations are
+    // part of it (the mint form and the open tokens), not a menu item.
+    if admin {
+        let on = matches!(path, "/admin/clients" | "/admin/invitations");
+        out.push_str(&item("/admin/clients", "Clients", on));
+    }
     if queries {
         out.push_str(&item("/query", "Query", path == "/query"));
     }
     if admin {
         out.push_str(&item("/admin", "Admin", path == "/admin"));
-        out.push_str(&item(
-            "/admin/invitations",
-            "Invitations",
-            path == "/admin/invitations",
-        ));
-        out.push_str(&item("/admin/clients", "Clients", path == "/admin/clients"));
     }
     if signed_in {
         out.push_str(
