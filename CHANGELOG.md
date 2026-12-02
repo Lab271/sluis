@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- Clients screen runs enrollment: the mint form, a row per unused token with its expiry and an Expire button, and the enrolled clients. Clients sits after Served in the menu, Invitations is no longer a menu item (its history is linked from Clients), and Admin is last (ADR-0029).
+- `make up` turns enrollment on in the local stack (`init-enroll` once; `server.toml` names the CA).
+
 ## [0.46.0] - 2026-12-02
 
 ### Added

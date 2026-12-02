@@ -535,6 +535,46 @@ fn an_invitation_is_minted_once_shown_once_and_recorded() {
     assert!(!format!("{audit:?}").contains(&secret));
 }
 
+/// The Clients screen lists who holds an unused token with its expiry, and
+/// Expire there withdraws it and returns to the Clients screen.
+#[test]
+fn the_clients_screen_shows_open_tokens_and_expires_them() {
+    let (_dir, admin) = with_enrollment();
+    assert_eq!(post(&admin, "/admin/invite", &invite_form("")).status, 200);
+    let page = body(&with_session(&admin, "/admin/clients"));
+    assert!(page.contains("<td>laptop</td><td>invited</td>"), "{page}");
+    assert!(page.contains("Expire</button>"), "{page}");
+    let id = page
+        .split("name=\"id\" value=\"")
+        .nth(1)
+        .and_then(|t| t.split('"').next())
+        .unwrap_or_else(|| unreachable!("no expire form: {page}"))
+        .to_string();
+    let form = format!("form={}&id={id}&from=clients&reason=changed+mind", token());
+    let r = post(&admin, "/admin/invite/withdraw", &form);
+    assert_eq!(r.status, 303);
+    assert!(
+        r.headers
+            .iter()
+            .any(|(k, v)| k == "Location" && v.starts_with("/admin/clients?done=")),
+        "{:?}",
+        r.headers
+    );
+    assert!(!body(&with_session(&admin, "/admin/clients")).contains("<td>invited</td>"));
+}
+
+/// Clients (with the mint form) is in the menu, Invitations is not, Admin is last.
+#[test]
+fn the_menu_has_clients_not_invitations_and_ends_with_admin() {
+    let (_dir, admin) = with_enrollment();
+    let page = body(&with_session(&admin, "/admin/clients"));
+    let at = |label: &str| page.find(&format!(">{label}</a>")).unwrap_or(usize::MAX);
+    assert!(at("Overview") < at("Clients"), "{page}");
+    assert!(at("Clients") < at("Admin"), "{page}");
+    assert!(page.contains("Mint an invitation"), "{page}");
+    assert!(!page.contains(">Invitations</a>"), "{page}");
+}
+
 #[test]
 fn an_unused_invitation_is_withdrawn_from_its_page() {
     let (_dir, admin) = with_enrollment();

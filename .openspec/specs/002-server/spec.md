@@ -382,6 +382,14 @@ The server SHALL support four levels of human access, chosen per deployment, eac
 
 **Tests:** `tests/integration/enrolling.rs::login_enrolls_a_proxy_and_revocation_shuts_it_out`, `tests/integration/enrolling.rs::a_proxy_renews_a_certificate_that_is_half_way_through_its_life`, `tests/unit/enroller.rs::a_secret_works_once_and_every_refusal_reads_the_same`, `tests/unit/enroller.rs::an_enrolled_client_renews_with_its_certificate_and_only_while_live`, `tests/unit/enrolled.rs::an_answer_with_every_part_is_issued`
 
+#### Scenario: an administrator runs enrollment from the Clients screen
+
+- GIVEN a signed-in administrator on a server with enrollment on
+- WHEN they open Clients (next to Served in the menu), mint an invitation for `build-agent-7` and hand the token over
+- THEN the Clients screen lists `build-agent-7` as `invited` with the token's expiry and an Expire button; Expire withdraws it with a recorded reason; once redeemed the row is a client with its certificate expiry and Revoke; Admin is the last menu item (ADR-0029)
+
+**Tests:** `tests/unit/admin_screen.rs::the_clients_screen_shows_open_tokens_and_expires_them`, `tests/unit/admin_screen.rs::the_menu_has_clients_not_invitations_and_ends_with_admin`
+
 #### Scenario: enrollment through Okta
 
 - GIVEN a server at level 3 and a developer in the Okta group for developers
