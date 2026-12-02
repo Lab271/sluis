@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.45.0] - 2026-12-02
+
+### Added
+
+- Invitations and Clients in the admin menu; a minted invitation can be downloaded as a `.invite` file.
+
+### Changed
+
+- The enrollment screens explain how to turn enrollment on when it is off, instead of answering "not found".
+
 ## [0.44.0] - 2026-12-01
 
 ### Added

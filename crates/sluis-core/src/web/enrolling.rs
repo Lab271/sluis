@@ -31,15 +31,18 @@ pub struct EnrollAdmin {
     pub fingerprint: String,
 }
 
-/// The links to the enrollment screens, shown on the admin page.
+/// What the enrollment screens say where the server has enrollment off.
 #[mvl::total]
-pub fn links(a: &Admin) -> String {
-    match a.enrollment {
-        Some(_) => "<p class=\"asof\"><a href=\"/admin/invitations\">invitations</a> · \
-<a href=\"/admin/clients\">clients</a></p>"
-            .to_string(),
-        None => String::new(),
-    }
+fn off() -> Response {
+    html(
+        404,
+        "sluis: enrollment is off",
+        "<h1>enrollment is off</h1>\
+<p>This server has no enrollment CA. Create one with \
+<code>sluis server init-enroll</code> and add the <code>enroll-ca</code> and \
+<code>enroll-ca-key</code> lines it prints to <code>server.toml</code>, then restart \
+(see docs/mtls.md).</p>",
+    )
 }
 
 #[mvl::total]
@@ -79,7 +82,10 @@ pub fn answer(
     now: i64,
     session: Option<&str>,
 ) -> Option<Response> {
-    let e = a.enrollment.as_ref()?;
+    let screen = matches!(path, "/admin/invitations" | "/admin/clients");
+    let Some(e) = a.enrollment.as_ref() else {
+        return screen.then(off);
+    };
     let done = note(&param(query, "done").unwrap_or_default());
     match path {
         "/admin/invitations" => Some(html(
@@ -277,11 +283,16 @@ fn mint(
             "<h1>invitation for {}</h1>\
 <p>Good once, for {hours} hour(s). <b>This is the only time it is shown</b>: copy it now.</p>\
 <pre>{}</pre>\
+<p><a download=\"{}.invite\" href=\"data:text/plain;charset=utf-8,{}\">Download it as a file</a> \
+(<code>sluis login --code - &lt; {}.invite</code>)</p>\
 <p>On the machine: <code>sluis login --code '&lt;the line above&gt;'</code>, \
 or <code>sluis proxy --enroll-token -</code>.</p>\
 <p><a href=\"/admin/invitations\">back to the invitations</a></p>",
             escape(&name),
-            escape(&rendered)
+            escape(&rendered),
+            name,
+            super::detail::enc(&format!("{rendered}\n")),
+            name
         ),
     )
 }
