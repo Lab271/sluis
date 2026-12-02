@@ -14490,19 +14490,9 @@
     "wildcard_risk": false
   },
   {
-    "id": "web_enrolling_mint_239ec2ea",
-    "file": "crates/sluis-core/src/web/enrolling.rs",
-    "line": 279,
-    "decision": "c.is_ascii_alphanumeric() || \"-._\".contains(c)",
-    "conditions": 2,
-    "vectors_required": 3,
-    "compiler_void": false,
-    "wildcard_risk": false
-  },
-  {
     "id": "web_enrolling_mint_1ccf2461",
     "file": "crates/sluis-core/src/web/enrolling.rs",
-    "line": 286,
+    "line": 275,
     "decision": "Invitation::parse(&rendered).is_none()",
     "conditions": 1,
     "vectors_required": 2,

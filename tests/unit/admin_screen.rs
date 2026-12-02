@@ -565,6 +565,34 @@ fn enrollment_writes_need_the_token_a_reason_and_a_sane_lifetime() {
     assert!(ok(admin.decisions.recent(10)).is_empty());
 }
 
+/// A URL the invitation format cannot name is refused, and the invitation
+/// minted for it is withdrawn again.
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__web_enrolling_mint_1ccf2461__v1_a_url_with_a_space_is_refused_and_withdrawn() {
+    let (_dir, admin) = with_enrollment();
+    let form = invite_form("").replace(
+        "url=https%3A%2F%2Fsluis.test%3A8443",
+        "url=https%3A%2F%2Fsluis.test%2Fa%20b",
+    );
+    assert_eq!(post(&admin, "/admin/invite", &form).status, 400);
+    let listing = body(&with_session(&admin, "/admin/invitations"));
+    assert!(!listing.contains("laptop"), "{listing}");
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__web_enrolling_mint_1ccf2461__v2_a_server_url_is_accepted() {
+    let (_dir, admin) = with_enrollment();
+    assert_eq!(post(&admin, "/admin/invite", &invite_form("")).status, 200);
+}
+
 #[test]
 fn the_enrollment_screens_exist_only_where_enrollment_is_on() {
     let (_dir, admin) = fixture(Policy::default());

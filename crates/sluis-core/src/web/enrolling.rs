@@ -272,17 +272,6 @@ fn mint(
         return refuse(500, "cannot record the change; nothing was changed");
     }
     let rendered = invitation.render();
-    // A file name from the machine's name: letters, digits, dash and dot only.
-    let file: String = name
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || "-._".contains(c) {
-                c
-            } else {
-                '-'
-            }
-        })
-        .collect();
     if Invitation::parse(&rendered).is_none() {
         e.records.revoke_invite(&id).ok();
         return refuse(400, "that is not a server URL an invitation can name");
@@ -301,9 +290,9 @@ or <code>sluis proxy --enroll-token -</code>.</p>\
 <p><a href=\"/admin/invitations\">back to the invitations</a></p>",
             escape(&name),
             escape(&rendered),
-            file,
+            name,
             super::detail::enc(&format!("{rendered}\n")),
-            file
+            name
         ),
     )
 }
