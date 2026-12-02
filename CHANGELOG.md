@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.45.1] - 2026-12-02
+
+### Fixed
+
+- The query screen offers every log table of its mode: `upstream` is queryable, each table shows its columns and usual `fields`, and the examples run on a server (`downloads`) as well as in `sluis dev` (`served`) (#323).
+
 ## [0.45.0] - 2026-12-02
 
 ### Added
