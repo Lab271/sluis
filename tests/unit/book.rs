@@ -214,6 +214,13 @@ fn a_state_change_rewrites_the_sidecar_with_a_new_signature_and_logs_it() {
     );
     assert_eq!(field(second_line, "purl"), "pkg:cargo/cfg-if@1.0.0");
     assert_eq!(field(first_line, "from"), "none");
+    // The query screen lists these members of `fields` for the table; the
+    // hash is there only once the artifact's bytes are known.
+    for key in sluis_core::web::query::fields_of("decisions") {
+        if *key != "sluis-sha256" {
+            assert!(first_line.get(key).is_some(), "{key} in {first_line:?}");
+        }
+    }
 }
 
 #[test]

@@ -797,6 +797,7 @@ fn start(options: &Options, config: ServerConfig) -> Result<(), String> {
         "  gate:     {scheme}://{}:{} (layer 2: point sluis proxy and sluis audit --server here)",
         layer2_addr.host, layer2_addr.port
     );
+    let upstream_log = upstream.log().cloned();
     let book = spawn_layers_1_and_2(
         upstream,
         token.clone(),
@@ -818,6 +819,7 @@ fn start(options: &Options, config: ServerConfig) -> Result<(), String> {
             advisories: std::sync::Arc::clone(&advisories),
             decisions: std::sync::Arc::clone(&logs.decisions),
             served: Some(std::sync::Arc::clone(&logs.downloads)),
+            upstream: upstream_log,
             packages: true,
         },
         sso,

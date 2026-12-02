@@ -395,7 +395,7 @@ The control plane SHALL have one endpoint, `POST /control/v1/reload`, which read
 
 `sluis dev` SHALL also serve a served screen: `GET /served` as HTML and `GET /served.json` as JSON, the newest artifacts handed out, newest first (`?limit=`, default 50, at most 200), each with its time, ecosystem, package, version, cache and state, and never who asked, an address or a certificate name. `sluis server` SHALL answer 404 there, and its page SHALL NOT link to it, until sign-in exists (E9, ADR-0022). The screen is read-only on the same terms as the page.
 
-`sluis dev` SHALL also serve a query screen: `GET /query` as HTML and `GET /query.json` as JSON, running one SQL `SELECT` (`?sql=...`) over the log table it reads `FROM` (`served` or `decisions`; `?table=` may name it) with db-core's column engine. The text SHALL be at most 2048 bytes, one statement and start with `SELECT`; anything else (INSERT, DROP, several statements) is refused with 400 and changes nothing. The answer is cut at 500 rows and says so, a query that takes more than 5 seconds gets 504, and a second query while one runs gets 429. With no `sql` the page shows the form and nine example queries, as links. `sluis server` SHALL answer 404 and not link to it, for the same reason as the served screen.
+`sluis dev` SHALL also serve a query screen: `GET /query` as HTML and `GET /query.json` as JSON, running one SQL `SELECT` (`?sql=...`) over the log table it reads `FROM` (`upstream`, `decisions`, and `served` in `sluis dev` or `downloads` on a server; `?table=` may name it; an unknown table is refused with 400 and the names of the tables there are) with db-core's column engine. The text SHALL be at most 2048 bytes, one statement and start with `SELECT`; anything else (INSERT, DROP, several statements) is refused with 400 and changes nothing. The answer is cut at 500 rows and says so, a query that takes more than 5 seconds gets 504, and a second query while one runs gets 429. The page lists the tables with their columns and the members of `fields` their rows usually carry. With no `sql` the page shows the form and example queries for the tables the mode has, as links. `sluis server` SHALL answer 404 and not link to it, for the same reason as the served screen.
 
 **Implementation:** `crates/sluis-core/src/web/query.rs::run`, `crates/sluis-core/src/web/query.rs::check_sql`, `crates/sluis-core/src/web/query.rs::bounded`, `crates/sluis-core/src/web/query.rs::param`, `crates/sluis-core/src/web.rs::query_response`, `crates/sluis-core/src/web.rs::query_html`,  `crates/sluis-core/src/web.rs::handle_with`, `crates/sluis-core/src/web.rs::served_row`, `crates/sluis-core/src/web.rs::limit_of`, `crates/sluis-core/src/logs.rs::recent`, `crates/sluis-core/src/web.rs::handle`, `crates/sluis-core/src/web.rs::to_json`, `crates/sluis-core/src/web.rs::to_html`, `src/cli/layers.rs::parse_web`, `src/cli/layers.rs::spawn_web`
 
@@ -454,6 +454,14 @@ The control plane SHALL have one endpoint, `POST /control/v1/reload`, which read
 - THEN 500 rows come back marked truncated, the slow query times out (504), the second gets 429, and the slot is free again when the slow one ends
 
 **Tests:** `tests/unit/query_screen.rs::the_rows_are_cut_at_the_cap`, `tests/unit/query_screen.rs::a_slow_query_times_out_and_holds_the_slot_until_it_ends`, `tests/unit/query_screen.rs::a_select_over_the_table_answers_with_rows`
+
+#### Scenario: the query screen offers the tables of the mode, with examples that run
+
+- GIVEN the tables a server has (`upstream`, `decisions`, `downloads`) and the ones `sluis dev` has (`upstream`, `decisions`, `served`)
+- WHEN `/query` is requested, every example on it is run, and a query reads a table the mode lacks
+- THEN the page lists each table with the columns and the members of `fields` its writer logs, no example reads a table the mode lacks, every example answers with rows, and the unknown table gets 400 with the names of the tables there are
+
+**Tests:** `tests/unit/query_screen.rs::every_example_of_every_mode_runs_and_is_linked_without_a_table`, `tests/unit/query_screen.rs::the_page_lists_the_columns_and_collapses_them_after_a_result`, `tests/unit/query_screen.rs::the_tables_section_lists_the_tables_the_mode_has`, `tests/unit/query_screen.rs::a_missing_table_names_the_tables_there_are`, `tests/unit/query_screen.rs::the_fields_listed_for_a_table_are_the_ones_its_writer_logs`
 
 #### Scenario: dev serves the query screen and the server does not
 

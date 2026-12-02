@@ -89,6 +89,9 @@ pub struct Sources {
     /// The table of artifacts handed out (the gate's `downloads`, or layer
     /// 3's `served`), if the mode has one.
     pub served: Option<Arc<Log>>,
+    /// The `upstream` table: every fetch from a registry. Only the query
+    /// screen reads it.
+    pub upstream: Option<Arc<Log>>,
     /// Show package names on the served screen (`sluis dev`; the server
     /// waits for sign-in, ADR-0022).
     pub packages: bool,
@@ -357,7 +360,7 @@ pub fn to_html(stats: &Stats) -> String {
         let label = if stats.packages {
             format!(
                 "<a href=\"{}\">refused</a>",
-                query::example_link(query::EXAMPLES[7].1)
+                query::example_link(query::REFUSALS)
             )
         } else {
             "refused".to_string()
@@ -784,7 +787,7 @@ fn query_response(queries: &Queries, html: bool, query: &str) -> Response {
     let (code, reason) = outcome.as_ref().map_or((200, "OK"), query::status);
     let (body, kind) = if html {
         (
-            query_html(&sql, outcome.as_ref()),
+            query_html(&queries.names(), &sql, outcome.as_ref()),
             "text/html; charset=utf-8",
         )
     } else {
@@ -798,25 +801,60 @@ fn query_response(queries: &Queries, html: bool, query: &str) -> Response {
     r
 }
 
-/// The query screen as an HTML page: the form, the examples when nothing was
-/// asked, and the outcome.
+/// The tables section of the query screen: the columns every table has,
+/// and for each table the members of its `fields` and a link to its newest
+/// rows. Open when nothing was asked, so the first thing seen is what can be
+/// queried.
 #[mvl::total]
-pub fn query_html(sql: &str, outcome: Option<&query::Outcome>) -> String {
+fn tables_html(names: &[&str], open: bool) -> String {
+    let mut out = format!(
+        "<details{}><summary>Tables</summary><p>Every table has the columns:</p><table>\
+<tr><td>column</td><td>type</td><td>null</td></tr>",
+        if open { " open" } else { "" }
+    );
+    for (name, kind, nullable) in crate::logs::columns() {
+        out.push_str(&format!(
+            "<tr><td class=\"q\">{}</td><td class=\"q\">{kind}</td><td class=\"q\">{}</td></tr>",
+            escape(&name),
+            if nullable { "yes" } else { "no" }
+        ));
+    }
+    out.push_str(
+        "</table><p>and in <code>fields</code>, as JSON, usually:</p><table>\
+<tr><td>table</td><td>members of fields</td></tr>",
+    );
+    for t in names {
+        out.push_str(&format!(
+            "<tr><td class=\"q\"><a href=\"{}\">{}</a></td><td class=\"q\">{}</td></tr>",
+            query::example_link(&query::latest(t)),
+            escape(t),
+            escape(&query::fields_of(t).join(", "))
+        ));
+    }
+    out.push_str("</table></details>");
+    out
+}
+
+/// The query screen as an HTML page: the form, the tables, the examples when
+/// nothing was asked, and the outcome. `names` are the tables it can query.
+#[mvl::total]
+pub fn query_html(names: &[&str], sql: &str, outcome: Option<&query::Outcome>) -> String {
     let mut body = format!(
         "<form method=\"get\" action=\"/query\">\
-<p><textarea name=\"sql\" maxlength=\"{}\">{}</textarea></p><p><button>run</button></p></form>",
+<p><textarea name=\"sql\" maxlength=\"{}\">{}</textarea></p><p><button>run</button></p></form>{}",
         query::SQL_MAX,
-        escape(sql)
+        escape(sql),
+        tables_html(names, outcome.is_none())
     );
     match outcome {
         None => {
             body.push_str("<h2>Examples</h2><table>");
-            for (label, example) in query::EXAMPLES {
+            for (label, example) in query::examples(names) {
                 body.push_str(&format!(
                     "<tr><td class=\"q\"><a href=\"{}\">{}</a></td><td class=\"q\">{}</td></tr>",
-                    query::example_link(example),
-                    escape(label),
-                    escape(example)
+                    query::example_link(&example),
+                    escape(&label),
+                    escape(&example)
                 ));
             }
             body.push_str("</table>");

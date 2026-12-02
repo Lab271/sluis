@@ -43,10 +43,20 @@ or state, so a server would show `-` there.
 ## The query screen
 
 `GET /query` is a form: type one SQL `SELECT`, run it. The table is the one
-the SQL reads `FROM` (`served` or `decisions`); `?table=` still names it. With
-no SQL the page lists example queries as links: latest, most often served,
-oldest/newest/total, cache misses and who asked on `served`; latest, events
-by kind, refusals and most changed on `decisions`.
+the SQL reads `FROM`; `?table=` still names it. A query reads one table, as
+db-core's column engine has no `JOIN` across tables. The tables are the ones
+the mode logs: `upstream` and `decisions` always, and `downloads` on a server
+or `served` in `sluis dev` ([docs/logs.md](logs.md)); a name that is not one
+of them gets 400 and the list of the tables there are.
+
+Under the form the page lists the tables: the columns every table has, with
+their types, and for each table the members of its `fields` column that its
+rows usually carry (`who`, `cache`, `status`, ...), with a link to its newest
+rows. The list is open until a query has run. With no SQL the page also lists
+example queries as links, for the tables the mode has: latest, most often,
+oldest/newest/total and who asked on `served` and `downloads`, cache misses on
+`served`; latest, events by kind, refusals and most changed on `decisions`;
+latest, failed fetches and oldest/newest/total on `upstream`.
 `GET /query.json?sql=...` answers the same as JSON. The engine is db-core's
 column engine over the log tables (ADR-0023), which hold one event per row:
 `at` (time), `event`, `request_id`, `purl` and `fields` (the event as JSON,

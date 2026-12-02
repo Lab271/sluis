@@ -310,6 +310,12 @@ impl Upstream {
         }
     }
 
+    /// The log every fetch from a registry is written to, if there is one.
+    #[mvl::total]
+    pub fn log(&self) -> Option<&Arc<Log>> {
+        self.log.as_ref()
+    }
+
     /// The same layer, logging every fetch from a registry to `log`.
     #[mvl::total]
     pub fn with_log(self, log: Arc<Log>) -> Upstream {
