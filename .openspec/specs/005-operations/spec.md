@@ -415,13 +415,13 @@ The control plane SHALL have one endpoint, `POST /control/v1/reload`, which read
 
 **Tests:** `tests/integration/web.rs::dev_serves_the_page_without_a_token`
 
-#### Scenario: the newest artifacts served, without who or where
+#### Scenario: the newest artifacts served, with who and where
 
 - GIVEN a served log with five artifacts, each handed to a named user at an address
 - WHEN `/served` and `/served.json?limit=2` are requested
-- THEN the two newest come first with their ecosystem, package, version and cache, and neither the user nor the address is anywhere in either response
+- THEN the two newest come first with their ecosystem, package, version, cache, the user and the address in both responses, and a column no row fills is left out
 
-**Tests:** `tests/unit/served_screen.rs::the_newest_artifacts_come_first_and_the_limit_cuts`, `tests/unit/served_screen.rs::neither_who_nor_an_address_is_shown`
+**Tests:** `tests/unit/served_screen.rs::the_newest_artifacts_come_first_and_the_limit_cuts`, `tests/unit/served_screen.rs::who_and_the_address_are_shown`, `tests/unit/served_screen.rs::an_empty_column_is_left_out`
 
 #### Scenario: the limit has a default and a cap
 

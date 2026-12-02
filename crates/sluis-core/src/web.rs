@@ -534,18 +534,22 @@ pub fn served_json(rows: &[ServedRow]) -> String {
 pub fn served_html(rows: &[ServedRow]) -> String {
     let cell = |s: &str| format!("<td>{}</td>", escape(s));
     // A column nobody filled (the gate knows no `cache` or `state`) is left out.
-    let col = |get: fn(&ServedRow) -> Option<&str>| rows.iter().any(|r| get(r).is_some());
-    type Column<'a> = (&'a str, fn(&ServedRow) -> Option<&str>);
-    let cols: [Column; 4] = [
-        ("cache", |r| r.cache.as_deref()),
-        ("state", |r| r.state.as_deref()),
-        ("who", |r| r.who.as_deref()),
-        ("peer", |r| r.peer.as_deref()),
-    ];
-    let shown: Vec<_> = cols.iter().filter(|(_, c)| col(*c)).collect();
+    const NAMES: [&str; 4] = ["cache", "state", "who", "peer"];
+    #[mvl::total]
+    fn field(r: &ServedRow, i: usize) -> Option<&str> {
+        match i {
+            0 => r.cache.as_deref(),
+            1 => r.state.as_deref(),
+            2 => r.who.as_deref(),
+            _ => r.peer.as_deref(),
+        }
+    }
+    let shown: Vec<usize> = (0..NAMES.len())
+        .filter(|i| rows.iter().any(|r| field(r, *i).is_some()))
+        .collect();
     let head: String = ["time", "ecosystem", "package", "version"]
         .into_iter()
-        .chain(shown.iter().map(|(name, _)| *name))
+        .chain(shown.iter().filter_map(|i| NAMES.get(*i).copied()))
         .map(|name| format!("<th>{name}</th>"))
         .collect();
     let body: String = rows
@@ -553,7 +557,7 @@ pub fn served_html(rows: &[ServedRow]) -> String {
         .map(|r| {
             let extra: String = shown
                 .iter()
-                .map(|(_, c)| cell(c(r).unwrap_or("-")))
+                .map(|i| cell(field(r, *i).unwrap_or("-")))
                 .collect();
             format!(
                 "<tr>{}{}{}{}{extra}</tr>",
