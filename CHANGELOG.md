@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.47.1] - 2026-12-02
+
+### Fixed
+
+- Clients screen layout: a laid-out mint form and two tables (invited, enrolled) with short dates, no more words broken mid-word.
+- The "enrollment is off" page answers 200 instead of 404 and lists the steps to turn enrollment on.
+
 ## [0.47.0] - 2026-12-02
 
 ### Changed
