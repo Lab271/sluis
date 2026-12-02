@@ -441,6 +441,9 @@ pub fn spawn_web(
             sources.decisions.name().to_string(),
             std::sync::Arc::clone(&sources.decisions),
         ));
+        if let Some(log) = &sources.upstream {
+            tables.push((log.name().to_string(), std::sync::Arc::clone(log)));
+        }
         sluis_core::web::Queries::new(tables)
     });
     let details =

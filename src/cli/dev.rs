@@ -227,6 +227,7 @@ fn online_downstream(
         wiring.port
     );
     let logs = ServerLogs::open(&config)?;
+    let upstream_log = upstream.log().cloned();
     let book = spawn_layers_1_and_2(
         upstream,
         wiring.token.clone(),
@@ -248,6 +249,7 @@ fn online_downstream(
             advisories: std::sync::Arc::clone(&advisories),
             decisions: std::sync::Arc::clone(&logs.decisions),
             served: Some(std::sync::Arc::clone(&wiring.served_log)),
+            upstream: upstream_log,
             packages: true,
         },
         None,

@@ -52,6 +52,10 @@ A row waits in the write-ahead log until the hour it arrived in closes. Every mi
 
 So a Parquet reader such as DuckDB sees an hour only after it has closed and the next maintenance tick has run (up to a minute later). The process that holds the table sees every row at once, write-ahead log included: that is what the statistics page queries.
 
+## Querying on the web
+
+The [query screen](web.md#the-query-screen) runs one `SELECT` over a table the process holds: `upstream` and `decisions` in `sluis dev` and on a server, and `served` in `sluis dev` or `downloads` on a server. One query reads one table; to join tables, for example on `request_id`, use DuckDB below.
+
 ## Querying with DuckDB
 
 What the server handed out in the last week, and to whom:

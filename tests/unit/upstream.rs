@@ -298,13 +298,19 @@ fn every_fetch_is_logged() {
     )
     .with_log(log);
     gone.handle(get("/npm/ms", &[]));
-    let lines: String = ok(sluis_core::logs::read(logs.path(), "upstream", 0))
-        .iter()
-        .map(|v| v.to_json())
-        .collect();
+    let events = ok(sluis_core::logs::read(logs.path(), "upstream", 0));
+    let lines: String = events.iter().map(|v| v.to_json()).collect();
     assert!(lines.contains("\"status\":200"), "{lines}");
     assert!(lines.contains("\"sha256\""), "{lines}");
     assert!(lines.contains("\"error\""), "{lines}");
+    // The query screen lists these members of `fields` for the table: the
+    // fetch that got an answer has most, the one that failed has `error`.
+    for key in sluis_core::web::query::fields_of("upstream") {
+        assert!(
+            events.iter().any(|e| e.get(key).is_some()),
+            "{key} in {lines}"
+        );
+    }
 }
 
 #[test]

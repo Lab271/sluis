@@ -89,6 +89,23 @@ fn schema() -> Vec<ColumnSpec> {
     ]
 }
 
+/// The columns every log table has, for the query screen: name, type as
+/// text, and whether it may be null.
+#[mvl::total]
+pub fn columns() -> Vec<(String, &'static str, bool)> {
+    schema()
+        .into_iter()
+        .map(|c| {
+            let kind = match c.column_type {
+                ColumnType::TimestampNanos => "timestamp (ns)",
+                ColumnType::Utf8 => "text",
+                _ => "other",
+            };
+            (c.name, kind, c.nullable)
+        })
+        .collect()
+}
+
 #[mvl::total]
 fn options(retention_days: Option<u32>, clock: fn() -> i64) -> TableOptions {
     TableOptions {

@@ -207,7 +207,10 @@ pub fn run(queries: &Queries, table: &str, sql: &str) -> Outcome {
         table.to_string()
     };
     let Some(log) = queries.table(&table) else {
-        return Outcome::Refused(format!("no such table: {table}"));
+        return Outcome::Refused(format!(
+            "no such table: {table}; the tables are {}",
+            queries.names().join(", ")
+        ));
     };
     let sql = match check_sql(sql) {
         Ok(sql) => sql,
@@ -260,46 +263,121 @@ pub fn to_json(outcome: &Outcome) -> String {
     .to_json()
 }
 
-/// The example queries on the screen: a label and the SQL. Each reads the
-/// `served` or the `decisions` table, whichever the server has.
-pub const EXAMPLES: [(&str, &str); 9] = [
-    (
-        "served: latest 20",
-        "SELECT \"at\", \"purl\", \"fields\" FROM served ORDER BY \"at\" DESC LIMIT 20",
-    ),
-    (
-        "served: most often",
-        "SELECT \"purl\", COUNT(*) AS n FROM served GROUP BY \"purl\" ORDER BY n DESC LIMIT 20",
-    ),
-    (
-        "served: oldest, newest and total",
-        "SELECT MIN(\"at\") AS oldest, MAX(\"at\") AS newest, COUNT(*) AS n FROM served",
-    ),
-    (
-        "served: cache misses",
-        "SELECT \"at\", \"purl\" FROM served WHERE \"fields\" LIKE '%\"cache\":\"miss\"%' ORDER BY \"at\" DESC LIMIT 20",
-    ),
-    (
-        "served: who asked",
-        "SELECT \"at\", \"purl\", \"fields\" FROM served WHERE \"fields\" LIKE '%\"who\":%' ORDER BY \"at\" DESC LIMIT 20",
-    ),
-    (
-        "decisions: latest 20",
-        "SELECT \"at\", \"event\", \"purl\", \"fields\" FROM decisions ORDER BY \"at\" DESC LIMIT 20",
-    ),
-    (
-        "decisions: events by kind",
-        "SELECT \"event\", COUNT(*) AS n FROM decisions GROUP BY \"event\" ORDER BY n DESC",
-    ),
-    (
-        "decisions: refusals",
-        "SELECT \"at\", \"purl\", \"fields\" FROM decisions WHERE \"fields\" LIKE '%\"to\":\"blocked\"%' OR \"fields\" LIKE '%\"to\":\"recalled\"%' ORDER BY \"at\" DESC LIMIT 20",
-    ),
-    (
-        "decisions: most changed",
-        "SELECT \"purl\", COUNT(*) AS n FROM decisions GROUP BY \"purl\" ORDER BY n DESC LIMIT 20",
-    ),
-];
+/// The `decisions` example that lists the refusals; the statistics page
+/// links its refused count to it.
+pub const REFUSALS: &str = "SELECT \"at\", \"purl\", \"fields\" FROM decisions WHERE \"fields\" LIKE '%\"to\":\"blocked\"%' OR \"fields\" LIKE '%\"to\":\"recalled\"%' ORDER BY \"at\" DESC LIMIT 20";
+
+/// The members of a table's `fields` column that its rows usually carry.
+/// They are inside the JSON, not columns of their own; the screen lists
+/// them so a query knows what to `LIKE` for.
+#[mvl::total]
+pub fn fields_of(table: &str) -> &'static [&'static str] {
+    match table {
+        "upstream" => &["url", "status", "bytes", "sha256", "error", "duration-ms"],
+        "decisions" => &["from", "to", "reason", "revision", "sluis-sha256"],
+        "downloads" => &["who", "peer", "cert-serial", "sluis-sha256"],
+        "served" => &[
+            "who",
+            "sluis-sha256",
+            "state",
+            "snapshot",
+            "offline",
+            "cache",
+        ],
+        _ => &[],
+    }
+}
+
+/// The query that shows the newest rows of `table`, every column.
+#[mvl::total]
+pub fn latest(table: &str) -> String {
+    format!(
+        "SELECT \"at\", \"event\", \"request_id\", \"purl\", \"fields\" FROM {table} ORDER BY \"at\" DESC LIMIT 20"
+    )
+}
+
+/// The example queries for one table: a label and the SQL. What the gate
+/// and layer 3 hand out (`downloads`, `served`) share their questions, and
+/// the `cache` one is layer 3's alone. A table the screen has no questions
+/// for gets its newest rows.
+#[mvl::total]
+fn examples_of(table: &str) -> Vec<(String, String)> {
+    let one = |what: &str, sql: String| (format!("{table}: {what}"), sql);
+    match table {
+        "served" | "downloads" => {
+            let mut all = vec![
+                one(
+                    "latest 20",
+                    format!(
+                        "SELECT \"at\", \"purl\", \"fields\" FROM {table} ORDER BY \"at\" DESC LIMIT 20"
+                    ),
+                ),
+                one(
+                    "most often",
+                    format!(
+                        "SELECT \"purl\", COUNT(*) AS n FROM {table} GROUP BY \"purl\" ORDER BY n DESC LIMIT 20"
+                    ),
+                ),
+                one(
+                    "oldest, newest and total",
+                    format!(
+                        "SELECT MIN(\"at\") AS oldest, MAX(\"at\") AS newest, COUNT(*) AS n FROM {table}"
+                    ),
+                ),
+                one(
+                    "who asked",
+                    format!(
+                        "SELECT \"at\", \"purl\", \"fields\" FROM {table} WHERE \"fields\" LIKE '%\"who\":%' ORDER BY \"at\" DESC LIMIT 20"
+                    ),
+                ),
+            ];
+            if table == "served" {
+                all.push(one(
+                    "cache misses",
+                    "SELECT \"at\", \"purl\" FROM served WHERE \"fields\" LIKE '%\"cache\":\"miss\"%' ORDER BY \"at\" DESC LIMIT 20".to_string(),
+                ));
+            }
+            all
+        }
+        "decisions" => vec![
+            one(
+                "latest 20",
+                "SELECT \"at\", \"event\", \"purl\", \"fields\" FROM decisions ORDER BY \"at\" DESC LIMIT 20".to_string(),
+            ),
+            one(
+                "events by kind",
+                "SELECT \"event\", COUNT(*) AS n FROM decisions GROUP BY \"event\" ORDER BY n DESC".to_string(),
+            ),
+            one("refusals", REFUSALS.to_string()),
+            one(
+                "most changed",
+                "SELECT \"purl\", COUNT(*) AS n FROM decisions GROUP BY \"purl\" ORDER BY n DESC LIMIT 20".to_string(),
+            ),
+        ],
+        "upstream" => vec![
+            one(
+                "latest 20",
+                "SELECT \"at\", \"fields\" FROM upstream ORDER BY \"at\" DESC LIMIT 20".to_string(),
+            ),
+            one(
+                "failed fetches",
+                "SELECT \"at\", \"fields\" FROM upstream WHERE \"fields\" LIKE '%\"error\":%' OR \"fields\" LIKE '%\"status\":4%' OR \"fields\" LIKE '%\"status\":5%' ORDER BY \"at\" DESC LIMIT 20".to_string(),
+            ),
+            one(
+                "oldest, newest and total",
+                "SELECT MIN(\"at\") AS oldest, MAX(\"at\") AS newest, COUNT(*) AS n FROM upstream".to_string(),
+            ),
+        ],
+        _ => vec![one("latest 20", latest(table))],
+    }
+}
+
+/// The example queries on the screen, for the tables it has, in their
+/// order: a label and the SQL.
+#[mvl::total]
+pub fn examples(names: &[&str]) -> Vec<(String, String)> {
+    names.iter().flat_map(|t| examples_of(t)).collect()
+}
 
 /// The bytes a link carries as they are; every other byte is percent-encoded.
 const UNRESERVED: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.*";

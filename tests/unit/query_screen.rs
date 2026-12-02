@@ -218,36 +218,122 @@ fn the_table_is_the_one_the_sql_reads_from() {
 }
 
 #[test]
-fn every_example_runs_and_is_linked_without_a_table() {
-    let dir = TempDir::new("query-screen-examples");
-    let mut tables = Vec::new();
-    for name in ["served", "decisions"] {
-        let log = ok(Log::open(dir.path(), name, SyncPolicy::Every));
-        for i in 0..3 {
-            ok(log.append_at(
-                1_000i64.saturating_add(i),
-                vec![
-                    ("event".to_string(), Value::String("state".to_string())),
-                    ("who".to_string(), Value::String("me".to_string())),
-                    ("cache".to_string(), Value::String("miss".to_string())),
-                    ("to".to_string(), Value::String("blocked".to_string())),
-                    (
-                        "purl".to_string(),
-                        Value::String(format!("pkg:pypi/iniconfig@1.{i}")),
-                    ),
-                ],
-            ));
+fn every_example_of_every_mode_runs_and_is_linked_without_a_table() {
+    // The server has the gate's `downloads`, `sluis dev` layer 3's `served`;
+    // both have `upstream` and `decisions`.
+    for (mode, names, lacks) in [
+        ("server", ["upstream", "decisions", "downloads"], "served"),
+        ("dev", ["upstream", "decisions", "served"], "downloads"),
+    ] {
+        let dir = TempDir::new(&format!("query-screen-examples-{mode}"));
+        let mut tables = Vec::new();
+        for name in names {
+            let log = ok(Log::open(dir.path(), name, SyncPolicy::Every));
+            for i in 0..3 {
+                ok(log.append_at(
+                    1_000i64.saturating_add(i),
+                    vec![
+                        ("event".to_string(), Value::String("state".to_string())),
+                        ("who".to_string(), Value::String("me".to_string())),
+                        ("cache".to_string(), Value::String("miss".to_string())),
+                        ("to".to_string(), Value::String("blocked".to_string())),
+                        ("error".to_string(), Value::String("refused".to_string())),
+                        (
+                            "purl".to_string(),
+                            Value::String(format!("pkg:pypi/iniconfig@1.{i}")),
+                        ),
+                    ],
+                ));
+            }
+            tables.push((name.to_string(), Arc::new(log)));
         }
-        tables.push((name.to_string(), Arc::new(log)));
+        let q = Queries::new(tables);
+        let page = get(Some(&q), "/query");
+        let shown = query::examples(&names);
+        assert!(shown.len() >= names.len(), "{mode}: an example per table");
+        for (label, sql) in shown {
+            let link = query::example_link(&sql);
+            assert!(
+                body(&page).contains(&format!("href=\"{link}\"")),
+                "{mode}: {label}"
+            );
+            assert!(!link.contains("table="), "{mode}: {label}");
+            let r = get(Some(&q), &link.replace("/query?", "/query.json?"));
+            assert_eq!(r.status, 200, "{mode}: {label}: {}", body(&r));
+            assert!(body(&r).contains("\"rows\""), "{mode}: {label}");
+        }
+        // Each table is listed with the link to its newest rows, and no
+        // example reads a table the mode doesn't have.
+        for t in names {
+            let link = query::example_link(&query::latest(t));
+            assert!(
+                body(&page).contains(&format!("href=\"{link}\"")),
+                "{mode}: {t}"
+            );
+        }
+        assert!(!body(&page).contains(&format!("FROM {lacks}")), "{mode}");
+        assert!(!body(&page).contains(&format!("{lacks}: ")), "{mode}");
     }
-    let q = Queries::new(tables);
-    let page = get(Some(&q), "/query");
-    for (label, sql) in query::EXAMPLES {
-        let link = query::example_link(sql);
-        assert!(body(&page).contains(&format!("href=\"{link}\"")), "{label}");
-        assert!(!link.contains("table="), "{label}");
-        let r = get(Some(&q), &link.replace("/query?", "/query.json?"));
-        assert_eq!(r.status, 200, "{label}: {}", body(&r));
-        assert!(body(&r).contains("\"rows\""), "{label}");
+}
+
+#[test]
+fn the_page_lists_the_columns_and_collapses_them_after_a_result() {
+    let dir = TempDir::new("query-screen-tables");
+    let q = queries(log_of(&dir, 1));
+    let page = body(&get(Some(&q), "/query"));
+    assert!(page.contains("<details open>"), "{page}");
+    for (column, kind) in [("at", "timestamp (ns)"), ("fields", "text")] {
+        assert!(
+            page.contains(&format!(
+                "<td class=\"q\">{column}</td><td class=\"q\">{kind}</td>"
+            )),
+            "{column}: {page}"
+        );
+    }
+    let asked = body(&get(Some(&q), "/query?sql=SELECT+1+FROM+served"));
+    assert!(asked.contains("<details>"), "{asked}");
+    assert!(!asked.contains("<details open>"), "{asked}");
+}
+
+#[test]
+fn a_missing_table_names_the_tables_there_are() {
+    let dir = TempDir::new("query-screen-missing");
+    let q = queries(log_of(&dir, 1));
+    let r = get(Some(&q), "/query.json?sql=SELECT+1+FROM+downloads");
+    assert_eq!(r.status, 400);
+    assert!(
+        body(&r).contains("no such table: downloads; the tables are served"),
+        "{}",
+        body(&r)
+    );
+}
+
+#[test]
+fn the_fields_listed_for_a_table_are_the_ones_its_writer_logs() {
+    use sluis_core::hash::Sha256;
+    use sluis_core::http::server::Peer;
+    use sluis_core::registry::Registry;
+    use sluis_core::servedlog::{ServedLog, record_download};
+
+    let dir = TempDir::new("query-screen-fields");
+    let id = (Registry::Npm, "ms".to_string(), "2.1.3".to_string(), None);
+    let sha = Sha256::of(b"bytes");
+    let peer = Peer {
+        addr: Some(ok("127.0.0.1:9".parse())),
+        subject: Some("client".to_string()),
+        serial: Some("01".to_string()),
+    };
+    let downloads = Arc::new(ok(Log::open(dir.path(), "downloads", SyncPolicy::Every)));
+    record_download(&downloads, &peer, &id, &sha);
+    let served = Arc::new(ok(Log::open(dir.path(), "served", SyncPolicy::Every)));
+    ServedLog::new(Arc::clone(&served), "me".to_string()).record(&id, &sha, "miss", false, Some(1));
+    for log in [downloads, served] {
+        let lines = ok(log.lines(0));
+        let [line] = lines.as_slice() else {
+            unreachable!("one event: {lines:?}");
+        };
+        for key in query::fields_of(log.name()) {
+            assert!(line.get(key).is_some(), "{}: {key} in {line:?}", log.name());
+        }
     }
 }
