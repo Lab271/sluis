@@ -542,7 +542,8 @@ fn the_clients_screen_shows_open_tokens_and_expires_them() {
     let (_dir, admin) = with_enrollment();
     assert_eq!(post(&admin, "/admin/invite", &invite_form("")).status, 200);
     let page = body(&with_session(&admin, "/admin/clients"));
-    assert!(page.contains("<td>laptop</td><td>invited</td>"), "{page}");
+    assert!(page.contains("<td>laptop</td><td class=\"nw\">"), "{page}");
+    assert!(!page.contains("no open tokens"), "{page}");
     assert!(page.contains("Expire</button>"), "{page}");
     let id = page
         .split("name=\"id\" value=\"")
@@ -560,7 +561,7 @@ fn the_clients_screen_shows_open_tokens_and_expires_them() {
         "{:?}",
         r.headers
     );
-    assert!(!body(&with_session(&admin, "/admin/clients")).contains("<td>invited</td>"));
+    assert!(body(&with_session(&admin, "/admin/clients")).contains("no open tokens"));
 }
 
 /// Clients (with the mint form) is in the menu, Invitations is not, Admin is last.
@@ -636,9 +637,11 @@ fn mcdc__web_enrolling_mint_1ccf2461__v2_a_server_url_is_accepted() {
 #[test]
 fn the_enrollment_screens_exist_only_where_enrollment_is_on() {
     let (_dir, admin) = fixture(Policy::default());
-    let off = with_session(&admin, "/admin/invitations");
-    assert_eq!(off.status, 404);
-    assert!(body(&off).contains("enroll-ca"), "{}", body(&off));
+    for path in ["/admin/invitations", "/admin/clients"] {
+        let off = with_session(&admin, path);
+        assert_eq!(off.status, 200, "an explanation, not a missing page");
+        assert!(body(&off).contains("init-enroll"), "{}", body(&off));
+    }
     assert_eq!(post(&admin, "/admin/invite", &invite_form("")).status, 404);
 }
 
