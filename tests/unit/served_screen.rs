@@ -1,5 +1,5 @@
 //! The served screen (#290): the newest artifacts handed out, newest first,
-//! with the package taken apart and never who asked or from where.
+//! with the package taken apart, who asked and from where.
 
 use crate::tmp::TempDir;
 use sluis_core::http::request::RequestHead;
@@ -74,19 +74,36 @@ fn the_newest_artifacts_come_first_and_the_limit_cuts() {
 }
 
 #[test]
-fn neither_who_nor_an_address_is_shown() {
-    let dir = TempDir::new("served-screen-private");
+fn who_and_the_address_are_shown() {
+    let dir = TempDir::new("served-screen-who");
     let log = log_of(&dir, 2);
     for path in ["/served", "/served.json"] {
         let page = get(Some(&log), path);
         assert_eq!(page.status, 200, "{path}");
         let text = body(&page);
         assert!(text.contains("iniconfig"), "{path}");
-        for private in ["alice", "10.1.2.3", "who", "peer"] {
-            assert!(!text.contains(private), "{path} shows {private}");
+        for shown in ["alice", "10.1.2.3"] {
+            assert!(text.contains(shown), "{path} lacks {shown}");
         }
         assert!(page.header("content-security-policy").is_some());
     }
+}
+
+#[test]
+fn an_empty_column_is_left_out() {
+    let dir = TempDir::new("served-screen-columns");
+    let log = ok(Log::open(dir.path(), "downloads", SyncPolicy::Every));
+    ok(log.append_at(
+        1_000,
+        vec![
+            ("event".to_string(), text("downloaded")),
+            ("who".to_string(), text("alice")),
+            ("purl".to_string(), text("pkg:cargo/rand@0.9.5")),
+        ],
+    ));
+    let page = body(&get(Some(&log), "/served"));
+    assert!(page.contains("<td>alice</td>"), "{page}");
+    assert!(!page.contains("<td>-</td>"), "{page}");
 }
 
 #[test]

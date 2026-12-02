@@ -34,7 +34,8 @@ history in the `decisions` log. Sign-out posts to `/sso/logout` and lands on
 `GET /served` lists the newest artifacts handed out: time, ecosystem,
 package, version, cache (`hit`, `miss`, `offline`) and state, newest first.
 `GET /served.json` is the same rows. `?limit=` sets how many (default 50, at
-most 200). It never shows who asked, an address or a certificate name.
+most 200). It also shows who asked (the certificate name, or the local user) and the
+address; a column nobody filled is left out.
 
 `sluis dev` and `sluis server` both have it. On a server the page has no login of its own:
 turn on [Okta sign-in](#okta-sign-in), or restrict it at the network and behind Caddy's login (ADR-0022). The gate's `downloads` log does not record the cache
