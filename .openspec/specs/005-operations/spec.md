@@ -461,7 +461,7 @@ The control plane SHALL have one endpoint, `POST /control/v1/reload`, which read
 - WHEN `/query` is requested, every example on it is run, and a query reads a table the mode lacks
 - THEN the page lists each table with the columns and the members of `fields` its writer logs, no example reads a table the mode lacks, every example answers with rows, and the unknown table gets 400 with the names of the tables there are
 
-**Tests:** `tests/unit/query_screen.rs::every_example_of_every_mode_runs_and_is_linked_without_a_table`, `tests/unit/query_screen.rs::the_page_lists_the_columns_and_collapses_them_after_a_result`, `tests/unit/query_screen.rs::a_missing_table_names_the_tables_there_are`, `tests/unit/query_screen.rs::the_fields_listed_for_a_table_are_the_ones_its_writer_logs`
+**Tests:** `tests/unit/query_screen.rs::every_example_of_every_mode_runs_and_is_linked_without_a_table`, `tests/unit/query_screen.rs::the_page_lists_the_columns_and_collapses_them_after_a_result`, `tests/unit/query_screen.rs::the_tables_section_lists_the_tables_the_mode_has`, `tests/unit/query_screen.rs::a_missing_table_names_the_tables_there_are`, `tests/unit/query_screen.rs::the_fields_listed_for_a_table_are_the_ones_its_writer_logs`
 
 #### Scenario: dev serves the query screen and the server does not
 

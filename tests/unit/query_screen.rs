@@ -296,6 +296,42 @@ fn the_page_lists_the_columns_and_collapses_them_after_a_result() {
 }
 
 #[test]
+fn the_tables_section_lists_the_tables_the_mode_has() {
+    // The server has the gate's `downloads`, `sluis dev` layer 3's `served`;
+    // both have `upstream` and `decisions`.
+    for (mode, names, lacks) in [
+        ("server", ["upstream", "decisions", "downloads"], "served"),
+        ("dev", ["upstream", "decisions", "served"], "downloads"),
+    ] {
+        let dir = TempDir::new(&format!("query-screen-tables-{mode}"));
+        let tables = names
+            .iter()
+            .map(|name| {
+                let log = Arc::new(ok(Log::open(dir.path(), name, SyncPolicy::Every)));
+                (log.name().to_string(), log)
+            })
+            .collect();
+        let page = body(&get(Some(&Queries::new(tables)), "/query"));
+        for name in names {
+            assert!(
+                page.contains(&format!("\">{name}</a></td>")),
+                "{mode} lacks {name}: {page}"
+            );
+        }
+        for named in [
+            format!("\">{lacks}</a>"),
+            format!("FROM {lacks}"),
+            format!("FROM%20{lacks}"),
+        ] {
+            assert!(
+                !page.contains(&named),
+                "{mode} names {lacks}, which it does not have: {page}"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_missing_table_names_the_tables_there_are() {
     let dir = TempDir::new("query-screen-missing");
     let q = queries(log_of(&dir, 1));
