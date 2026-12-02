@@ -535,7 +535,8 @@ pub fn served_html(rows: &[ServedRow]) -> String {
     let cell = |s: &str| format!("<td>{}</td>", escape(s));
     // A column nobody filled (the gate knows no `cache` or `state`) is left out.
     let col = |get: fn(&ServedRow) -> Option<&str>| rows.iter().any(|r| get(r).is_some());
-    let cols: [(&str, fn(&ServedRow) -> Option<&str>); 4] = [
+    type Column<'a> = (&'a str, fn(&ServedRow) -> Option<&str>);
+    let cols: [Column; 4] = [
         ("cache", |r| r.cache.as_deref()),
         ("state", |r| r.state.as_deref()),
         ("who", |r| r.who.as_deref()),
@@ -550,7 +551,10 @@ pub fn served_html(rows: &[ServedRow]) -> String {
     let body: String = rows
         .iter()
         .map(|r| {
-            let extra: String = shown.iter().map(|(_, c)| cell(c(r).unwrap_or("-"))).collect();
+            let extra: String = shown
+                .iter()
+                .map(|(_, c)| cell(c(r).unwrap_or("-")))
+                .collect();
             format!(
                 "<tr>{}{}{}{}{extra}</tr>",
                 cell(&r.at),
