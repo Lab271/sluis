@@ -181,11 +181,13 @@ redirect URI above, assigned to the admin group; the authorization server's
 
 ## Enrollment screens
 
-Where the server has enrollment on (`docs/mtls.md`), the admin page links to
-`/admin/invitations` and `/admin/clients`. The first lists invitations (pending,
+The menu has Invitations and Clients next to Admin (`/admin/invitations`,
+`/admin/clients`). Where the server has enrollment off they say so and name the
+`server.toml` lines to add (`docs/mtls.md`); where it is on: The first lists invitations (pending,
 used, expired, withdrawn; never their secrets), mints one from a form (name,
 server URL, 1 to 24 hours, re-enroll, reason) and withdraws a pending one. The
 second lists the enrolled clients with when each last renewed its certificate
 and when it expires, and revokes one. A minted invitation is shown once, in the
-answer to the form, and cannot be shown again. Every change needs a reason and
+answer to the form, with a link to download it as `NAME.invite` (use it with
+`sluis login --code - < NAME.invite`); it cannot be shown again. Every change needs a reason and
 is recorded in the `decisions` log with the signed-in person.

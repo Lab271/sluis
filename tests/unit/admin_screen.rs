@@ -507,6 +507,12 @@ fn an_invitation_is_minted_once_shown_once_and_recorded() {
         .unwrap_or_default()
         .to_string();
     assert!(secret.len() >= 16, "{invitation}");
+    // The same line is offered as a file.
+    assert!(page.contains("download=\"laptop.invite\""), "{page}");
+    assert!(
+        page.contains("href=\"data:text/plain;charset=utf-8,sluis-invite%3A"),
+        "{page}"
+    );
     // No page shows it again.
     for path in ["/admin/invitations", "/admin/clients", "/admin"] {
         let again = body(&with_session(&admin, path));
@@ -562,7 +568,9 @@ fn enrollment_writes_need_the_token_a_reason_and_a_sane_lifetime() {
 #[test]
 fn the_enrollment_screens_exist_only_where_enrollment_is_on() {
     let (_dir, admin) = fixture(Policy::default());
-    assert_eq!(with_session(&admin, "/admin/invitations").status, 404);
+    let off = with_session(&admin, "/admin/invitations");
+    assert_eq!(off.status, 404);
+    assert!(body(&off).contains("enroll-ca"), "{}", body(&off));
     assert_eq!(post(&admin, "/admin/invite", &invite_form("")).status, 404);
 }
 

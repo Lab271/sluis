@@ -586,7 +586,13 @@ fn nav(path: &str, served: bool, queries: bool, admin: bool, signed_in: bool) ->
         out.push_str(&item("/query", "Query", path == "/query"));
     }
     if admin {
-        out.push_str(&item("/admin", "Admin", path.starts_with("/admin")));
+        out.push_str(&item("/admin", "Admin", path == "/admin"));
+        out.push_str(&item(
+            "/admin/invitations",
+            "Invitations",
+            path == "/admin/invitations",
+        ));
+        out.push_str(&item("/admin/clients", "Clients", path == "/admin/clients"));
     }
     if signed_in {
         out.push_str(

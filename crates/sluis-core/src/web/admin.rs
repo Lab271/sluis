@@ -373,11 +373,7 @@ pub fn rules_response(
     html(
         status,
         "sluis: admin",
-        &rules_html(&policy, controls.as_ref(), notice).replacen(
-            "</h1>",
-            &format!("</h1>{}", super::enrolling::links(a)),
-            1,
-        ),
+        &rules_html(&policy, controls.as_ref(), notice),
     )
 }
 
