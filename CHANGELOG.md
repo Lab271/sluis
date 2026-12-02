@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.46.0] - 2026-12-02
+
+### Added
+
+- The served screen shows who asked (the certificate name, or the local user) and the peer address, and has a header row.
+
+### Changed
+
+- The served screen leaves out a column no row fills, so the server no longer shows empty `cache` and `state` columns.
+
 ## [0.45.1] - 2026-12-02
 
 ### Fixed
