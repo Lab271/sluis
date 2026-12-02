@@ -9,7 +9,7 @@ s3=${1:-1}
 conf=state/config/sluis
 mkdir -p "$conf/tls" "$conf/client"
 if [ ! -f "$conf/tls/ca.pem" ]; then
-DAYS=365 SAN="DNS:localhost, DNS:sluis.local, IP:127.0.0.1" \
+KEEP_CA_KEY=1 DAYS=365 SAN="DNS:localhost, DNS:sluis.local, IP:127.0.0.1" \
 	../../tools/mtls-fixtures.sh "$conf/tls" >/dev/null
 # The container's user is not the file's owner on the host. These keys belong
 # to a laptop-only CA in a git-ignored directory: readable, not secret.
@@ -23,6 +23,10 @@ fi
 # Enrollment (ADR-0029): an intermediate CA signed by the stack's root, so the
 # web's Invitations and Clients screens work. Made once, kept like the CA.
 if [ ! -f "$conf/tls/enroll-ca.pem" ]; then
+	[ -f "$conf/tls/ca.key" ] || {
+		echo "prepare: this stack's CA predates enrollment (no ca.key); run make stack-reset, then make up" >&2
+		exit 1
+	}
 	cargo run -q -- server init-enroll --root-ca "$conf/tls/ca.pem" \
 		--root-key "$conf/tls/ca.key" --dir "$conf/tls" >/dev/null
 	chmod 0644 "$conf/tls/enroll-ca.key"
