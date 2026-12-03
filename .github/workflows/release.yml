@@ -32,9 +32,12 @@ jobs:
         env:
           TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
         run: |
-          git clone --depth 1 "https://x-access-token:${TAP_TOKEN}@github.com/lab271/homebrew-sluis.git" tap
+          echo "token length: ${#TAP_TOKEN}"
+          auth="$(printf 'x-access-token:%s' "$TAP_TOKEN" | base64 | tr -d '\n')"
+          echo "::add-mask::$auth"
+          git -c http.extraheader="Authorization: Basic $auth" clone --depth 1 https://github.com/lab271/homebrew-sluis.git tap
           cd tap
-          git push --dry-run origin HEAD:refs/heads/token-check
+          git -c http.extraheader="Authorization: Basic $auth" push --dry-run origin HEAD:refs/heads/token-check
 
   build:
     name: build (${{ matrix.target }})
@@ -97,7 +100,9 @@ jobs:
           sum() { cut -d' ' -f1 "dist/sluis-${GITHUB_REF_NAME}-$1.tar.gz.sha256"; }
           license="$(sed -n 's/^license *= *"\(.*\)"/\1/p' Cargo.toml | head -1)"
           mkdir tap
-          git clone "https://x-access-token:${TAP_TOKEN}@github.com/lab271/homebrew-sluis.git" tap
+          auth="$(printf 'x-access-token:%s' "$TAP_TOKEN" | base64 | tr -d '\n')"
+          echo "::add-mask::$auth"
+          git -c http.extraheader="Authorization: Basic $auth" clone https://github.com/lab271/homebrew-sluis.git tap
           mkdir -p tap/Formula
           sed -e "s/@VERSION@/$v/g" -e "s|@LICENSE@|$license|" \
               -e "s/@SHA_AARCH64_DARWIN@/$(sum aarch64-apple-darwin)/" \
@@ -109,4 +114,4 @@ jobs:
           git config user.email "noreply@github.com"
           git add Formula/sluis.rb
           git commit -m "sluis $v"
-          git push
+          git -c http.extraheader="Authorization: Basic $auth" push
