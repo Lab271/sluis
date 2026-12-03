@@ -2700,6 +2700,16 @@
     "wildcard_risk": true
   },
   {
+    "id": "enrolled_describe_f58aa758",
+    "file": "crates/sluis-core/src/enrolled.rs",
+    "line": 170,
+    "decision": "self.near_expiry(now)",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
     "id": "enroller_write_crl_0d8e2235",
     "file": "crates/sluis-core/src/enroller.rs",
     "line": 88,
@@ -15430,10 +15440,10 @@
     "wildcard_risk": false
   },
   {
-    "id": "cli_run_9459bc39",
+    "id": "cli_run_55e6ffb6",
     "file": "src/cli.rs",
-    "line": 55,
-    "decision": "match args.first().map(String::as_str) {\n        None | Some(\"help\" | \"--help\" | \"-h\") => {\n            print!(\"{USAGE}\");\n            0\n        }\n        Some(\"admin\") => admin::command(args.get(1..).unwrap_or(&[])),\n        Some(\"audit\") => audit::command(args.get(1..).unwrap_or(&[])),\n        Some(\"dev\") => dev::command(args.get(1..).unwrap_or(&[])),\n        Some(\"login\") => login::command(args.get(1..).unwrap_or(&[])),\n        Some(\"proxy\") => proxy::command(args.get(1..).unwrap_or(&[])),\n        Some(\"server\") => server::command(args.get(1..).unwrap_or(&[])),\n        Some(\"prefetch\") => prefetch::command(args.get(1..).unwrap_or(&[])),\n        Some(\"sbom\") => sbom::command(args.get(1..).unwrap_or(&[])),\n        Some(\"setup\") => setup::command(args.get(1..).unwrap_or(&[])),\n        Some(\"version\" | \"--version\" | \"-V\") => {\n            println!(\"sluis {}\", sluis_core::VERSION);\n            0\n        }\n        Some(other) => {\n            // `eprintln!` is outside rust-limit's allowlist; `writeln!` isn't.\n            // Exit code 2 either way, whether or not stderr accepted the text.\n            let mut stderr = std::io::stderr();\n            if writeln!(stderr, \"sluis: unknown command `{other}`\\n\\n{USAGE}\").is_err() {\n                return 2;\n            }\n            2\n        }\n    }",
+    "line": 57,
+    "decision": "match args.first().map(String::as_str) {\n        None | Some(\"help\" | \"--help\" | \"-h\") => {\n            print!(\"{USAGE}\");\n            0\n        }\n        Some(\"admin\") => admin::command(args.get(1..).unwrap_or(&[])),\n        Some(\"audit\") => audit::command(args.get(1..).unwrap_or(&[])),\n        Some(\"dev\") => dev::command(args.get(1..).unwrap_or(&[])),\n        Some(\"login\") => login::command(args.get(1..).unwrap_or(&[])),\n        Some(\"proxy\") => proxy::command(args.get(1..).unwrap_or(&[])),\n        Some(\"server\") => server::command(args.get(1..).unwrap_or(&[])),\n        Some(\"prefetch\") => prefetch::command(args.get(1..).unwrap_or(&[])),\n        Some(\"sbom\") => sbom::command(args.get(1..).unwrap_or(&[])),\n        Some(\"setup\") => setup::command(args.get(1..).unwrap_or(&[])),\n        Some(\"status\") => status::command(args.get(1..).unwrap_or(&[])),\n        Some(\"version\" | \"--version\" | \"-V\") => {\n            println!(\"sluis {}\", sluis_core::VERSION);\n            0\n        }\n        Some(other) => {\n            // `eprintln!` is outside rust-limit's allowlist; `writeln!` isn't.\n            // Exit code 2 either way, whether or not stderr accepted the text.\n            let mut stderr = std::io::stderr();\n            if writeln!(stderr, \"sluis: unknown command `{other}`\\n\\n{USAGE}\").is_err() {\n                return 2;\n            }\n            2\n        }\n    }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
@@ -15442,7 +15452,7 @@
   {
     "id": "cli_run_46981a77",
     "file": "src/cli.rs",
-    "line": 77,
+    "line": 80,
     "decision": "writeln!(stderr, \"sluis: unknown command `{other}`\\n\\n{USAGE}\").is_err()",
     "conditions": 1,
     "vectors_required": 2,
@@ -16792,7 +16802,7 @@
   {
     "id": "cli_login_redeem_invitation_75393ffd",
     "file": "src/cli/login.rs",
-    "line": 190,
+    "line": 192,
     "decision": "!origin.tls",
     "conditions": 1,
     "vectors_required": 2,
@@ -16802,7 +16812,7 @@
   {
     "id": "cli_login_renewed_ccf89018",
     "file": "src/cli/login.rs",
-    "line": 273,
+    "line": 277,
     "decision": "match result {\n        Ok(()) => {\n            oplog::emit(\n                Level::Info,\n                Layer::Three,\n                \"cert-renewed\",\n                &[(\"name\", name.to_string())],\n            );\n            0\n        }\n        Err(why) => {\n            oplog::emit(\n                Level::Warn,\n                Layer::Three,\n                \"cert-renew-failed\",\n                &[(\"reason\", why)],\n            );\n            600\n        }\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -16812,7 +16822,7 @@
   {
     "id": "cli_login_spawn_renewal_4ca36d8d",
     "file": "src/cli/login.rs",
-    "line": 301,
+    "line": 305,
     "decision": "enrolled(&files).is_none()",
     "conditions": 1,
     "vectors_required": 2,
@@ -16820,10 +16830,10 @@
     "wildcard_risk": false
   },
   {
-    "id": "cli_login_spawn_renewal_ce13be77",
+    "id": "cli_login_spawn_renewal_a0755576",
     "file": "src/cli/login.rs",
-    "line": 306,
-    "decision": "match enrolled(&files) {\n                Some(current) => {\n                    let due = current.0.renew_at();\n                    let now = sluis_core::clock::now_unix();\n                    if now >= due {\n                        renewed(renew_once(&tls, &files, &current), &current.0.name)\n                    } else {\n                        until(due, now)\n                    }\n                }\n                None => 3600,\n            }",
+    "line": 310,
+    "decision": "match enrolled(&files) {\n                Some(current) => {\n                    let due = current.0.renew_at();\n                    let now = sluis_core::clock::now_unix();\n                    if now >= due {\n                        let result = renew_once(&tls, &files, &current);\n                        if let Err(why) = &result {\n                            // Best effort: the failure is logged either way.\n                            let failed = Enrolled {\n                                attempt: now,\n                                failure: why.clone(),\n                                ..current.0.clone()\n                            };\n                            write(&current.1, &failed.to_json()).ok();\n                        }\n                        renewed(result, &current.0.name)\n                    } else {\n                        until(due, now)\n                    }\n                }\n                None => 3600,\n            }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
@@ -16832,8 +16842,18 @@
   {
     "id": "cli_login_spawn_renewal_e55ef3d6",
     "file": "src/cli/login.rs",
-    "line": 310,
+    "line": 314,
     "decision": "now >= due",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_login_spawn_renewal_0d63b394",
+    "file": "src/cli/login.rs",
+    "line": 316,
+    "decision": "let Err(why) = &result",
     "conditions": 1,
     "vectors_required": 2,
     "compiler_void": false,
@@ -16842,7 +16862,7 @@
   {
     "id": "cli_login_spawn_memory_renewal_8f22d89b",
     "file": "src/cli/login.rs",
-    "line": 347,
+    "line": 363,
     "decision": "match look(\n                &tls,\n                &credentials.root,\n                &mut record,\n                sluis_core::clock::now_unix,\n            ) {\n                Look::Waiting(seconds) => seconds,\n                Look::Renewed => renewed(Ok(()), &record.name),\n                Look::Failed(why) => renewed(Err(why), &record.name),\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -18588,5 +18608,35 @@
     "vectors_required": 0,
     "compiler_void": true,
     "wildcard_risk": true
+  },
+  {
+    "id": "cli_status_command_c371c7fd",
+    "file": "src/cli/status.rs",
+    "line": 11,
+    "decision": "!args.is_empty()",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_status_command_a89f93af",
+    "file": "src/cli/status.rs",
+    "line": 14,
+    "decision": "match client_files(None, None, None) {\n        Ok(files) => files,\n        Err(e) => return fail(&mut stderr, \"sluis status\", &e, 1),\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_status_command_4775fbcc",
+    "file": "src/cli/status.rs",
+    "line": 18,
+    "decision": "match enrolled(&files) {\n        Some((record, _)) => {\n            for line in record.describe(sluis_core::clock::now_unix()) {\n                println!(\"{line}\");\n            }\n            0\n        }\n        None => {\n            println!(\"not enrolled (run `sluis login`)\");\n            0\n        }\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
   }
 ]
