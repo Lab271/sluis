@@ -692,6 +692,11 @@ impl Gate {
     /// (ADR-0008): `GET` and `HEAD` only, no cookies, never HTML.
     #[mvl::partial]
     pub fn handle(&self, request: RequestHead) -> Response {
+        let registry = Registry::from_path(&request.path).map_or("other", |(r, _)| r.name());
+        crate::metrics::inc(
+            "sluis_requests_total",
+            &[("layer", "2"), ("registry", registry)],
+        );
         harden_data_plane(self.respond(request))
     }
 

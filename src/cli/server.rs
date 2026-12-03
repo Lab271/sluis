@@ -7,8 +7,9 @@
 use super::layers::{
     ServerLogs, client_files, config_path, describe_advisories, describe_places, describe_policy,
     exit_when_stdin_closes, fail, listen, load_config, load_policy, local, open_advisories,
-    open_log, open_token, parse_web, policy_path, spawn_control_plane, spawn_layers_1_and_2,
-    spawn_osv_refresh, spawn_reverify, spawn_web, warn_plaintext,
+    open_log, open_token, parse_metrics, parse_web, policy_path, spawn_control_plane,
+    spawn_layers_1_and_2, spawn_metrics, spawn_osv_refresh, spawn_reverify, spawn_web,
+    warn_plaintext,
 };
 use sluis_core::control::ControlPlane;
 use sluis_core::enroller::Enroller;
@@ -41,6 +42,9 @@ pub struct Options {
     pub sumdb_key: Option<String>,
     /// `server.toml` (`--config`); `None` is the default place.
     pub config: Option<std::path::PathBuf>,
+    /// Where a scraper reads `/metrics` (`--metrics`, loopback; #203). Off
+    /// unless given: a fixed default port would collide between servers.
+    pub metrics: Option<(String, u16)>,
 }
 
 /// Split `HOST:PORT`.
@@ -100,6 +104,7 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
         listen: ("127.0.0.1".to_string(), 7272),
         control: ("127.0.0.1".to_string(), 7273),
         web: ("127.0.0.1".to_string(), 7274),
+        metrics: None,
         origins: Vec::new(),
         policy: None,
         sumdb_key: None,
@@ -111,6 +116,7 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
             Some("--listen") => options.listen = parse_listen("--listen", arg)?,
             Some("--control") => options.control = parse_listen("--control", arg)?,
             Some("--web") => options.web = parse_web(arg)?,
+            Some("--metrics") => options.metrics = Some(parse_metrics(arg)?),
             Some("--policy") => options.policy = Some(std::path::PathBuf::from(arg)),
             Some("--sumdb-key") => options.sumdb_key = Some(arg.clone()),
             Some("--config") => options.config = Some(std::path::PathBuf::from(arg)),
@@ -123,8 +129,8 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
                 options.origins.push((registry, Origin::parse(url)?));
             }
             None => match arg.as_str() {
-                flag @ ("--listen" | "--control" | "--web" | "--upstream" | "--policy"
-                | "--sumdb-key" | "--config") => awaiting = Some(flag),
+                flag @ ("--listen" | "--control" | "--web" | "--metrics" | "--upstream"
+                | "--policy" | "--sumdb-key" | "--config") => awaiting = Some(flag),
                 other => return Err(format!("unknown argument for server: {other}")),
             },
         }
@@ -761,6 +767,12 @@ fn start(options: &Options, config: ServerConfig) -> Result<(), String> {
     let control = listen(&options.control.0, options.control.1)?;
     let control_addr = local(&control)?;
     let (web, web_addr, sso) = open_web(&options.web, &config)?;
+    let metrics = options
+        .metrics
+        .as_ref()
+        .map(|(host, port)| listen(host, *port))
+        .transpose()?;
+    let metrics_addr = metrics.as_ref().map(local).transpose()?;
     let plane = ControlPlane::new();
 
     println!("sluis server {}", sluis_core::VERSION);
@@ -787,6 +799,12 @@ fn start(options: &Options, config: ServerConfig) -> Result<(), String> {
         "  web:      http://{}:{} (statistics page, read-only: put Caddy in front)",
         web_addr.host, web_addr.port
     );
+    if let Some(addr) = &metrics_addr {
+        println!(
+            "  metrics:  http://{}:{}/metrics (read-only, loopback: a scraper on this machine reads it)",
+            addr.host, addr.port
+        );
+    }
     announce_sso(&sso);
     let warn_open = sso.is_none();
     if warn_open {
@@ -814,6 +832,15 @@ fn start(options: &Options, config: ServerConfig) -> Result<(), String> {
         config.blob_store.as_deref(),
         config.released_blob_store.as_deref(),
     )?;
+    if let Some(metrics) = metrics {
+        spawn_metrics(
+            metrics,
+            gauges(
+                std::sync::Arc::clone(&advisories),
+                std::sync::Arc::clone(&book),
+            ),
+        );
+    }
     spawn_web(
         web,
         sluis_core::web::Sources {
@@ -843,6 +870,60 @@ fn start(options: &Options, config: ServerConfig) -> Result<(), String> {
     // The layers run in their own threads; this one only keeps the process up.
     loop {
         std::thread::park();
+    }
+}
+
+/// The gauges `/metrics` reads at each scrape (#203): how old the advisory
+/// data and the snapshot are, the snapshot's sequence, and the mirror's size
+/// on local disk (an S3-backed mirror shows 0 here).
+#[mvl::partial]
+#[mvl::effect(Fs, Clock)]
+fn gauges(
+    advisories: std::sync::Arc<sluis_core::osv::db::Advisories>,
+    book: std::sync::Arc<sluis_core::book::Book>,
+) -> impl Fn() -> Vec<sluis_core::metrics::Gauge> + Send + Sync + 'static {
+    use sluis_core::metrics::Gauge;
+    move || {
+        let mut out = Vec::new();
+        for registry in Registry::ALL {
+            if let Some(stamp) = advisories.stamp(registry) {
+                out.push(Gauge {
+                    name: "sluis_advisory_data_age_seconds",
+                    help: "Seconds since the advisory data for a registry was replaced.",
+                    labels: vec![("registry", registry.name().to_string())],
+                    value: stamp.elapsed().map_or(0.0, |age| age.as_secs() as f64),
+                });
+            }
+        }
+        let sequence = book.root().join("snapshots").join("sequence");
+        if let Ok(modified) = std::fs::metadata(&sequence).and_then(|m| m.modified()) {
+            out.push(Gauge {
+                name: "sluis_snapshot_age_seconds",
+                help: "Seconds since the server last issued a snapshot.",
+                labels: Vec::new(),
+                value: modified.elapsed().map_or(0.0, |age| age.as_secs() as f64),
+            });
+        }
+        if let Some(n) = std::fs::read_to_string(&sequence)
+            .ok()
+            .and_then(|t| t.trim().parse::<u64>().ok())
+        {
+            out.push(Gauge {
+                name: "sluis_snapshot_sequence",
+                help: "The sequence number of the latest snapshot.",
+                labels: Vec::new(),
+                value: n as f64,
+            });
+        }
+        if let Some(root) = sluis_core::dirs::data_dir() {
+            out.push(Gauge {
+                name: "sluis_mirror_bytes",
+                help: "Bytes in the mirror on local disk.",
+                labels: Vec::new(),
+                value: sluis_core::metrics::dir_bytes_cached(&root.join("store"), 30),
+            });
+        }
+        out
     }
 }
 

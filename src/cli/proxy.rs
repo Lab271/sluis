@@ -27,6 +27,8 @@ use std::time::Duration;
 pub struct Options {
     /// The loopback port package managers talk to (0: any free port).
     pub port: u16,
+    /// `--metrics`: where a scraper reads `/metrics` (#203); off by default.
+    pub metrics: Option<(String, u16)>,
     /// The server this proxy sits in front of.
     pub server: LayerAddr,
     /// Whether the server is reached over mTLS
@@ -121,11 +123,13 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
     let mut config: Option<std::path::PathBuf> = None;
     let mut offline = false;
     let mut no_cache = false;
+    let mut metrics = None;
     let (enroll, args) = take_enroll_token(args);
     let mut awaiting: Option<&str> = None;
     for arg in &args {
         match awaiting.take() {
             Some("--port") => port = arg.parse().map_err(|_| format!("invalid port: {arg}"))?,
+            Some("--metrics") => metrics = Some(super::layers::parse_metrics(arg)?),
             Some("--server") => server = Some(parse_server("--server", arg)?),
             Some("--snapshot-interval-ms") => {
                 let millis: u64 = arg
@@ -146,6 +150,7 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
             Some(other) => return Err(format!("unknown argument for proxy: {other}")),
             None => match arg.as_str() {
                 flag @ ("--port"
+                | "--metrics"
                 | "--server"
                 | "--snapshot-interval-ms"
                 | "--snapshot-max-age-secs"
@@ -185,6 +190,7 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
     let (server, tls) = server;
     Ok(Options {
         port,
+        metrics,
         server,
         tls,
         server_ca,
@@ -380,6 +386,30 @@ fn start(options: &Options, enrolled: Option<Credentials>) -> Result<(), String>
             served_log,
             downstream.purger(),
         );
+    }
+    if let Some((host, port)) = &options.metrics {
+        let metrics = listen(host, *port)?;
+        let at = local(&metrics)?;
+        println!(
+            "  metrics:  http://{}:{}/metrics (read-only, loopback)",
+            at.host, at.port
+        );
+        let store_root = if options.no_cache {
+            None
+        } else {
+            dirs::store_dir()
+        };
+        super::layers::spawn_metrics(metrics, move || {
+            store_root
+                .iter()
+                .map(|root| sluis_core::metrics::Gauge {
+                    name: "sluis_store_bytes",
+                    help: "Bytes in the proxy's store.",
+                    labels: Vec::new(),
+                    value: sluis_core::metrics::dir_bytes_cached(root, 30),
+                })
+                .collect()
+        });
     }
     let mode = if options.offline { " (offline)" } else { "" };
     exit_when_stdin_closes();
