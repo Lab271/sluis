@@ -198,3 +198,48 @@ fn a_warm_second_npm_ci_downloads_nothing_from_upstream() {
         log.join("\n")
     );
 }
+
+/// `X-Cache` says where each answer came from (#368), on the response and on
+/// the request line in the log: artifact and metadata, first fetch and again.
+#[test]
+fn x_cache_on_response_and_in_log() {
+    let server = UpstreamServer::start();
+    let dev = dev_against(&server, XdgSandbox::new("cache-x-cache"));
+    let x_cache =
+        |r: &sluis_core::http::response::Response| r.header("x-cache").map(str::to_string);
+
+    let first = get(dev.port, TARBALL_PATH);
+    assert_eq!(x_cache(&first).as_deref(), Some("MISS"), "fetched now");
+    let second = get(dev.port, TARBALL_PATH);
+    assert_eq!(
+        x_cache(&second).as_deref(),
+        Some("HIT"),
+        "kept in the store"
+    );
+
+    // Metadata: the label follows what upstream saw. The test server sends no
+    // validators, so layer 1 can't revalidate and fetches again.
+    let packument = get(dev.port, "/npm/ms");
+    let before = server.requests(NPM_PACKUMENT);
+    let again = get(dev.port, "/npm/ms");
+    let fetched = server.requests(NPM_PACKUMENT) > before;
+    let label = x_cache(&again).unwrap_or_default();
+    assert_eq!(
+        fetched,
+        label == "MISS",
+        "X-Cache {label} disagrees with upstream: fetched again = {fetched}"
+    );
+    assert!(
+        x_cache(&packument).is_some(),
+        "metadata carries X-Cache too"
+    );
+    assert!(
+        packument.header("sluis-mirror").is_none(),
+        "layer 1's own header doesn't reach the package manager"
+    );
+
+    let log = dev.log().join("\n");
+    for want in ["cache=MISS", "cache=HIT"] {
+        assert!(log.contains(want), "no {want} in the log:\n{log}");
+    }
+}
