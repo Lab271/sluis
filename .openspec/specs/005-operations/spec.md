@@ -393,11 +393,13 @@ The control plane SHALL have one endpoint, `POST /control/v1/reload`, which read
 
 `sluis server` (`--web`, default `127.0.0.1:7274`) and `sluis dev` (`--web`, default `127.0.0.1:7275`) SHALL serve a read-only statistics page on a listener of its own: `GET /` as HTML and `GET /stats.json` as JSON, `HEAD` for both, 405 for any other method and 404 for any other path, with security headers, no cookies and no login of its own. `--web` SHALL take a loopback address only (`127.0.0.1` or `localhost`) and be refused otherwise (exit 2); access from elsewhere is the job of a reverse proxy (ADR-0022). The dev banner prints the page's address as `/<token>/` and says it needs the token; the page does not ask for one and answers on `/` only.
 
+`sluis server` SHALL also answer two probes for an external monitor, before any sign-in and with no cookie and no version: `GET /health`, `200` `{"status":"ok"}` while the process answers, and `GET /ready` (#358), `200` `{"status":"ready"}` when the server can do its job and else `503` `{"status":"not_ready","failing":[...]}` naming each failing check by a fixed word: `advisories` (the oldest registry's data is older than twice `osv-refresh-secs` plus an hour; off when refresh is off), `snapshot` (the snapshot counter cannot be read; not its age, as the issuer reissues only on change, ADR-0013), `store` (a file cannot be written and removed beside the records) and `go_index` (the Go feed has not caught up for 15 minutes; only once Go is in use and the delay is on). Both take `GET` and `HEAD` only, and `/ready` is built from the 30-second cached reading, so a flood of probes costs one read per interval. A reading that was not taken is not ready.
+
 `sluis dev` SHALL also serve a served screen: `GET /served` as HTML and `GET /served.json` as JSON, the newest artifacts handed out, newest first (`?limit=`, default 50, at most 200), each with its time, ecosystem, package, version, cache and state, and, where the log has them, who asked (certificate name or local user) and the peer address, leaving out a column no row fills. `sluis server` SHALL answer 404 there, and its page SHALL NOT link to it, until sign-in exists (E9, ADR-0022). The screen is read-only on the same terms as the page.
 
 `sluis dev` SHALL also serve a query screen: `GET /query` as HTML and `GET /query.json` as JSON, running one SQL `SELECT` (`?sql=...`) over the log table it reads `FROM` (`upstream`, `decisions`, and `served` in `sluis dev` or `downloads` on a server; `?table=` may name it; an unknown table is refused with 400 and the names of the tables there are) with db-core's column engine. The text SHALL be at most 2048 bytes, one statement and start with `SELECT`; anything else (INSERT, DROP, several statements) is refused with 400 and changes nothing. The answer is cut at 500 rows and says so, a query that takes more than 5 seconds gets 504, and a second query while one runs gets 429. The page lists the tables with their columns and the members of `fields` their rows usually carry. With no `sql` the page shows the form and example queries for the tables the mode has, as links. `sluis server` SHALL answer 404 and not link to it, for the same reason as the served screen.
 
-**Implementation:** `crates/sluis-core/src/web/query.rs::run`, `crates/sluis-core/src/web/query.rs::check_sql`, `crates/sluis-core/src/web/query.rs::bounded`, `crates/sluis-core/src/web/query.rs::param`, `crates/sluis-core/src/web.rs::query_response`, `crates/sluis-core/src/web.rs::query_html`,  `crates/sluis-core/src/web.rs::handle_with`, `crates/sluis-core/src/web.rs::served_row`, `crates/sluis-core/src/web.rs::limit_of`, `crates/sluis-core/src/logs.rs::recent`, `crates/sluis-core/src/web.rs::handle`, `crates/sluis-core/src/web.rs::to_json`, `crates/sluis-core/src/web.rs::to_html`, `src/cli/layers.rs::parse_web`, `src/cli/layers.rs::spawn_web`
+**Implementation:** `crates/sluis-core/src/web/query.rs::run`, `crates/sluis-core/src/web/query.rs::check_sql`, `crates/sluis-core/src/web/query.rs::bounded`, `crates/sluis-core/src/web/query.rs::param`, `crates/sluis-core/src/web.rs::query_response`, `crates/sluis-core/src/web.rs::query_html`,  `crates/sluis-core/src/web.rs::handle_with`, `crates/sluis-core/src/web.rs::served_row`, `crates/sluis-core/src/web.rs::limit_of`, `crates/sluis-core/src/logs.rs::recent`, `crates/sluis-core/src/web.rs::handle`, `crates/sluis-core/src/web.rs::to_json`, `crates/sluis-core/src/web.rs::to_html`, `src/cli/layers.rs::parse_web`, `src/cli/layers.rs::spawn_web`, `crates/sluis-core/src/web.rs::ready`, `crates/sluis-core/src/web.rs::failing`, `crates/sluis-core/src/web.rs::is_ready_path`, `crates/sluis-core/src/web.rs::advisory_max_age`, `crates/sluis-core/src/snapshot.rs::issuable`
 
 #### Scenario: the server serves its numbers read-only
 
@@ -498,6 +500,38 @@ The control plane SHALL have one endpoint, `POST /control/v1/reload`, which read
 - THEN it fails and says the page listens on loopback only
 
 **Tests:** `tests/integration/web.rs::a_non_loopback_web_address_is_refused`
+
+#### Scenario: ready says whether the server can do its job
+
+- GIVEN a running server with fresh advisory data and a writable store
+- WHEN `/ready` is requested with GET, HEAD and POST, and `/health` with GET
+- THEN GET is `200` with `{"status":"ready"}` and no cookie, HEAD has no body, POST is 405 and `/health` is still 200
+
+**Tests:** `tests/integration/web.rs::ready_answers_200_when_the_server_can_do_its_job`, `tests/unit/web_nav.rs::ready_says_so_when_nothing_fails_and_carries_nothing`, `tests/unit/web_nav.rs::ready_head_has_the_status_and_no_body_and_other_methods_are_refused`, `tests/unit/web_nav.rs::only_slash_ready_is_the_ready_path`
+
+#### Scenario: not ready names the failing check
+
+- GIVEN a server whose store cannot be written, or a reading that was not taken
+- WHEN `/ready` is requested
+- THEN it is `503` with `"status":"not_ready"` and the fixed name of each failing check, not a path, while `/health` stays `200`
+
+**Tests:** `tests/integration/web.rs::ready_answers_503_when_the_store_cannot_be_written`, `tests/unit/web_nav.rs::not_ready_is_a_503_that_names_each_failing_check`, `tests/unit/web_nav.rs::a_reading_that_was_not_taken_is_not_ready`
+
+#### Scenario: the probes need no session
+
+- GIVEN a server with Okta sign-in
+- WHEN `/ready` and `/health` are requested without a session
+- THEN both answer `200` with no cookie, while `/` redirects to sign-in
+
+**Tests:** `tests/integration/sso.rs::the_probes_answer_without_a_session`
+
+#### Scenario: a late Go feed, an unreadable counter and a stopped refresh
+
+- GIVEN the Go follower, a snapshot directory, and advisory refresh turned off
+- WHEN the lag, the counter and `/ready` are read
+- THEN the lag is `None` until the follower starts and never below zero, a missing counter is fine and an unreadable one is not, and with refresh off the advisory check is off
+
+**Tests:** `tests/unit/goindex.rs::the_follower_reports_how_long_since_it_caught_up`, `tests/unit/snapshot.rs::a_snapshot_can_be_issued_while_its_counter_reads`, `tests/integration/web.rs::ready_ignores_advisory_age_when_refresh_is_off`
 
 ### Requirement 13: sluis ci [SHOULD]
 

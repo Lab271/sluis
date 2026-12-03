@@ -77,6 +77,21 @@ pub struct Stats {
     pub registries_cut: Vec<String>,
     /// The page links to the served screen.
     pub packages: bool,
+    /// What `/ready` judges (#358). The default is "not ready": a reading
+    /// that wasn't taken fails closed.
+    ///
+    /// The oldest advisory data may be this many seconds old; `None` where
+    /// the server doesn't refresh it, and then it isn't judged.
+    pub advisories_max_age: Option<i64>,
+    /// Unix seconds of the oldest advisory data over the registries; `None`
+    /// when one of them has none.
+    pub advisories_oldest: Option<i64>,
+    /// The counter snapshots are numbered by reads, so one can be issued.
+    pub snapshot_ok: bool,
+    /// A file can be written to the store's directory and removed again.
+    pub store_ok: bool,
+    /// Seconds since the Go index was last current; `None` while Go is unused.
+    pub go_lag: Option<i64>,
 }
 
 /// Where the numbers come from.
@@ -96,6 +111,51 @@ pub struct Sources {
     /// Show package names on the served screen (`sluis dev`; the server
     /// waits for sign-in, ADR-0022).
     pub packages: bool,
+    /// How old the advisory data may get before `/ready` says so: `None`
+    /// where nothing refreshes it (`sluis dev`, or a refresh interval of 0).
+    pub advisory_max_age: Option<i64>,
+    /// How far behind the Go feed its index is, if this server follows it.
+    pub go_follow: Option<Arc<crate::registry::go::index::Follow>>,
+}
+
+/// How old the advisory data may get before `/ready` says so, given the
+/// refresh interval: two intervals and an hour, so one failed refresh is no
+/// alarm. `None` where nothing refreshes it (an interval of 0).
+#[mvl::total]
+pub fn advisory_max_age(refresh_secs: u64) -> Option<i64> {
+    let max = refresh_secs.saturating_mul(2).saturating_add(3600);
+    (refresh_secs > 0).then(|| i64::try_from(max).unwrap_or(i64::MAX))
+}
+
+/// How far behind the Go feed the index may be before `/ready` says so: the
+/// follower reads it every 30 s, so this is a stalled thread or an
+/// unreachable feed, not a slow page.
+const GO_LAG_MAX_SECS: i64 = 15 * 60;
+
+/// The checks that fail in `stats` as of `now`, by the coarse names `/ready`
+/// gives out: the endpoint is public, so it says which check and nothing
+/// of why (#358).
+#[mvl::total]
+pub fn failing(stats: &Stats, now: i64) -> Vec<&'static str> {
+    let mut out = Vec::new();
+    if let Some(max) = stats.advisories_max_age {
+        let old = stats
+            .advisories_oldest
+            .is_none_or(|at| now.saturating_sub(at) > max);
+        if old {
+            out.push("advisories");
+        }
+    }
+    if !stats.snapshot_ok {
+        out.push("snapshot");
+    }
+    if !stats.store_ok {
+        out.push("store");
+    }
+    if stats.go_lag.is_some_and(|lag| lag > GO_LAG_MAX_SECS) {
+        out.push("go_index");
+    }
+    out
 }
 
 /// The first second of the window ending `now`.
@@ -123,6 +183,32 @@ pub fn count_events(served: &[Value], decisions: &[Value]) -> (u64, u64) {
         .filter(|v| is(v, "event", &["state"]) && is(v, "to", &["blocked", "recalled"]))
         .count();
     (served as u64, refused as u64)
+}
+
+/// Unix seconds of the oldest advisory data over the registries; `None` when
+/// one of them has none.
+#[mvl::partial]
+fn oldest_advisories(advisories: &Advisories) -> Option<i64> {
+    let at = |registry| {
+        advisories
+            .stamp(registry)
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .and_then(|d| i64::try_from(d.as_secs()).ok())
+    };
+    let all: Option<Vec<i64>> = Registry::ALL.into_iter().map(at).collect();
+    all.and_then(|v| v.into_iter().min())
+}
+
+/// Whether a file can be written beside the records and removed again: the
+/// readiness check for the store (#358). The book reads only `*.cdx.json`
+/// under `store/`, so the marker is never taken for a record.
+#[mvl::partial]
+#[mvl::effect(Fs)]
+fn store_writable(root: &std::path::Path) -> bool {
+    let marker = root.join(".ready-probe");
+    crate::fsutil::write_atomic(&marker, b"ok\n")
+        .and_then(|()| crate::fsutil::remove_if_present(&marker))
+        .is_ok()
 }
 
 /// Read the numbers as of `now`.
@@ -173,6 +259,11 @@ pub fn collect(sources: &Sources, now: i64) -> Stats {
         .and_then(|m| m.modified().ok())
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .and_then(|d| i64::try_from(d.as_secs()).ok());
+    stats.advisories_max_age = sources.advisory_max_age;
+    stats.advisories_oldest = oldest_advisories(&sources.advisories);
+    stats.snapshot_ok = crate::snapshot::issuable(&sources.book.root().join("snapshots"));
+    stats.store_ok = store_writable(sources.book.root());
+    stats.go_lag = sources.go_follow.as_ref().and_then(|f| f.lag(now));
     let policy = sources.policy.in_force();
     stats.policy = policy_digest(&policy)
         .strip_prefix("sha256:")
@@ -694,8 +785,43 @@ pub(crate) fn with_headers(mut response: Response) -> Response {
 /// Okta and handed a login page with a 200). Other methods are refused.
 #[mvl::total]
 pub(crate) fn health(method: &str) -> Response {
+    probe(method, 200, "OK", "{\"status\":\"ok\"}")
+}
+
+/// The readiness answer for an external monitor (#358): `GET /ready`, 200
+/// when nothing in [`failing`] fails, else 503 naming what does. Public like
+/// `/health`, so the names are coarse, and there is no version and no cookie.
+/// Built from the cached reading, so a flood of probes costs one read per
+/// [`CACHE_SECONDS`].
+#[mvl::total]
+pub(crate) fn ready(method: &str, stats: &Stats, now: i64) -> Response {
+    let failed = failing(stats, now);
+    if failed.is_empty() {
+        return probe(method, 200, "OK", "{\"status\":\"ready\"}");
+    }
+    // The names are fixed ASCII words: nothing to escape.
+    let names = failed
+        .iter()
+        .map(|n| format!("\"{n}\""))
+        .collect::<Vec<_>>()
+        .join(",");
+    let body = format!("{{\"status\":\"not_ready\",\"failing\":[{names}]}}");
+    probe(method, 503, "Service Unavailable", &body)
+}
+
+/// Whether `target` (a path, with its query if any) is `/ready`: the one
+/// answer, besides `/health`, that needs no session.
+#[mvl::total]
+pub fn is_ready_path(target: &str) -> bool {
+    target.split_once('?').map_or(target, |(path, _)| path) == "/ready"
+}
+
+/// A probe's JSON answer with `status`: GET and HEAD only, HEAD without the
+/// body, the security headers, nothing else.
+#[mvl::total]
+fn probe(method: &str, status: u16, reason: &str, body: &str) -> Response {
     let mut r = match method {
-        "GET" | "HEAD" => text(200, "OK", "{\"status\":\"ok\"}"),
+        "GET" | "HEAD" => text(status, reason, body),
         _ => {
             let mut r = text(405, "Method Not Allowed", "sluis: this page is read-only\n");
             r.headers
@@ -764,6 +890,7 @@ pub fn handle_full(
             r
         }
         "/health" => return health(&request.method),
+        "/ready" => return ready(&request.method, &cache.get(now), now),
         "/stats.json" => {
             let mut r = text(200, "OK", &to_json(&cache.get(now)));
             r.headers = vec![("Content-Type".to_string(), "application/json".to_string())];

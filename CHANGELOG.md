@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- `GET /ready` on the web listener (#358): `200` when the server can do its job, `503` with `{"status":"not_ready","failing":[...]}` naming each failing check (`advisories`, `snapshot`, `store`, `go_index`). Public like `/health`, no cookie and no version; point the monitor's alert at it and keep `/health` for "is it up". See `docs/web.md`.
+
 ## [0.53.1] - 2026-12-03
 
 ### Fixed

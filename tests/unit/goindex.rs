@@ -161,3 +161,19 @@ fn latest_is_the_highest_release_else_the_highest_pre_release() {
     );
     assert_eq!(latest_of(&[]), None);
 }
+
+/// #358: how far behind the Go feed is, for `/ready`.
+#[test]
+fn the_follower_reports_how_long_since_it_caught_up() {
+    use sluis_core::registry::go::index::Follow;
+    let follow = Follow::default();
+    // Not started (Go unused, or the delay is off): nothing to be late.
+    assert_eq!(follow.lag(1_000), None);
+    follow.started_at(1_000);
+    // Started and not yet caught up: measured from the start.
+    assert_eq!(follow.lag(1_100), Some(100));
+    follow.caught_up_at(1_500);
+    assert_eq!(follow.lag(1_560), Some(60));
+    // A clock that went back is no lag.
+    assert_eq!(follow.lag(1_400), Some(0));
+}

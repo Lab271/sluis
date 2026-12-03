@@ -335,3 +335,20 @@ fn an_unrelated_artifact_is_kept() {
     assert!(p.purger.run().is_empty());
     assert_eq!(cached(&p).as_deref(), Some(CRATE));
 }
+
+/// #358: whether the server could issue a snapshot, for `/ready`: its counter
+/// reads. A server that has issued none has a counter of zero, not a fault.
+#[test]
+fn a_snapshot_can_be_issued_while_its_counter_reads() {
+    let dir = TempDir::new("issuable");
+    let snapshots = dir.path().join("snapshots");
+    assert!(sluis_core::snapshot::issuable(&snapshots), "no counter yet");
+    ok(std::fs::create_dir_all(&snapshots));
+    ok(std::fs::write(snapshots.join("sequence"), "7\n"));
+    assert!(sluis_core::snapshot::issuable(&snapshots));
+    ok(std::fs::write(snapshots.join("sequence"), "seven\n"));
+    assert!(!sluis_core::snapshot::issuable(&snapshots));
+    ok(std::fs::remove_file(snapshots.join("sequence")));
+    ok(std::fs::create_dir(snapshots.join("sequence")));
+    assert!(!sluis_core::snapshot::issuable(&snapshots));
+}

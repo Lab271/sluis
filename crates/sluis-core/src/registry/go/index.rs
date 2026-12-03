@@ -16,6 +16,7 @@ use std::collections::HashMap;
 use std::fs::OpenOptions;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// A table entry's key, in the file and in memory: the start of SHA-256 over
@@ -84,6 +85,39 @@ struct State {
     /// The table holds everything first served since this unix time, once
     /// the backfill has caught up.
     covered_since: Option<i64>,
+}
+
+/// How far behind the feed the thread that follows it is, for the readiness
+/// answer (#358): when it started and when it last read the feed up to the
+/// present. Zero is "never". Shared by the layer and whoever asks.
+#[derive(Debug, Default)]
+pub struct Follow {
+    started: AtomicI64,
+    caught_up: AtomicI64,
+}
+
+impl Follow {
+    /// The follower thread started at `now`.
+    #[mvl::total]
+    pub fn started_at(&self, now: i64) {
+        self.started.store(now, Ordering::SeqCst);
+    }
+
+    /// The follower read the feed up to the present at `now`.
+    #[mvl::total]
+    pub fn caught_up_at(&self, now: i64) {
+        self.caught_up.store(now, Ordering::SeqCst);
+    }
+
+    /// Seconds since the index was last known current, or since the follower
+    /// started if it never was, never below zero; `None` while nobody has used
+    /// Go, so a machine that doesn't isn't judged by it.
+    #[mvl::total]
+    pub fn lag(&self, now: i64) -> Option<i64> {
+        let started = self.started.load(Ordering::SeqCst);
+        let caught_up = self.caught_up.load(Ordering::SeqCst);
+        (started > 0).then(|| now.saturating_sub(caught_up.max(started)).max(0))
+    }
 }
 
 /// The table, shared by layer 1's request threads and the thread that

@@ -323,6 +323,31 @@ fn someone_outside_the_admin_group_is_refused() {
     assert_eq!(get(port, "/", None).status, 303);
 }
 
+/// #358: a monitor has no session. `/ready` and `/health` answer before the
+/// sign-in check, as the same JSON with no cookie, while the page is still
+/// behind it.
+#[test]
+fn the_probes_answer_without_a_session() {
+    let person = Arc::new(Mutex::new(Person {
+        groups: "[\"sluis-admins\"]",
+        nonce: String::new(),
+    }));
+    let (_server, port, _xdg) = server_with_sso("sso-ready", person, Arc::default());
+    assert_eq!(get(port, "/", None).status, 303);
+    let ready = get(port, "/ready", None);
+    assert_eq!(
+        ready.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&ready.body)
+    );
+    assert_eq!(ready.body, b"{\"status\":\"ready\"}");
+    assert!(ready.header("set-cookie").is_none());
+    assert_eq!(get(port, "/ready?probe=1", None).status, 200);
+    assert_eq!(get(port, "/health", None).status, 200);
+    assert_eq!(get(port, "/readyz", None).status, 303);
+}
+
 #[test]
 fn a_server_without_sso_keeps_the_page_as_before() {
     let server = spawn_server(&XdgSandbox::new("sso-off"), &[]);
