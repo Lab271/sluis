@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.47.3] - 2026-12-03
+
+### Fixed
+
+- The web screens are wider (1024px), so the served report no longer wraps (#336).
+
 ## [0.47.2] - 2026-12-03
 
 ### Fixed
