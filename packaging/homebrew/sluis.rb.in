@@ -24,6 +24,8 @@ class Sluis < Formula
     end
   end
 
+  conflicts_with "sluis-source", because: "both install the sluis binary"
+
   def install
     bin.install "sluis"
   end

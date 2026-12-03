@@ -1,4 +1,5 @@
-# Release binaries and the Homebrew formula (lab271/homebrew-sluis).
+# Release binaries and the Homebrew formulas (lab271/homebrew-sluis): sluis
+# (the release binary) and sluis-source (builds the head of main).
 #
 # On a v* tag: builds `sluis` for macOS (arm64, x86_64) and Linux x86_64,
 # attaches tarballs and .sha256 files to the GitHub release, then renders
@@ -12,19 +13,27 @@ name: release
 on:
   push:
     tags: ["v*"]
-  # Checks HOMEBREW_TAP_DEPLOY_KEY can push to the tap, without changing anything.
+  # By hand: with a tag (an existing one, e.g. v0.52.0) it builds and publishes
+  # that release; without one it only checks that HOMEBREW_TAP_DEPLOY_KEY can
+  # push to the tap, changing nothing.
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to release; empty = only check the tap key"
+        required: false
+        default: ""
 
 permissions:
   contents: read
 
 env:
   CARGO_TERM_COLOR: always
+  TAG: ${{ inputs.tag || github.ref_name }}
 
 jobs:
   check-tap:
     name: check-tap (push dry run)
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && inputs.tag == ''
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -42,7 +51,7 @@ jobs:
 
   build:
     name: build (${{ matrix.target }})
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' || inputs.tag != ''
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
@@ -55,6 +64,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ env.TAG }}
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable
         with:
@@ -62,7 +72,7 @@ jobs:
       - run: cargo build --locked --release --target ${{ matrix.target }}
       - name: package
         run: |
-          name="sluis-${GITHUB_REF_NAME}-${{ matrix.target }}"
+          name="sluis-${TAG}-${{ matrix.target }}"
           mkdir "$name"
           cp "target/${{ matrix.target }}/release/sluis" LICENSE README.md "$name/"
           tar -czf "$name.tar.gz" "$name"
@@ -91,16 +101,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 \
-            || gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes
-          gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+          gh release view "$TAG" >/dev/null 2>&1 \
+            || gh release create "$TAG" --title "$TAG" --generate-notes
+          gh release upload "$TAG" dist/* --clobber
       - name: update the tap
         env:
           TAP_KEY: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
         run: |
           set -euo pipefail
-          v="${GITHUB_REF_NAME#v}"
-          sum() { cut -d' ' -f1 "dist/sluis-${GITHUB_REF_NAME}-$1.tar.gz.sha256"; }
+          v="${TAG#v}"
+          sum() { cut -d' ' -f1 "dist/sluis-${TAG}-$1.tar.gz.sha256"; }
           license="$(sed -n 's/^license *= *"\(.*\)"/\1/p' Cargo.toml | head -1)"
           mkdir tap
           install -d -m 700 ~/.ssh
@@ -114,9 +124,11 @@ jobs:
               -e "s/@SHA_X86_64_DARWIN@/$(sum x86_64-apple-darwin)/" \
               -e "s/@SHA_X86_64_LINUX@/$(sum x86_64-unknown-linux-gnu)/" \
               packaging/homebrew/sluis.rb.in > tap/Formula/sluis.rb
+          sed -e "s|@LICENSE@|$license|" \
+              packaging/homebrew/sluis-source.rb.in > tap/Formula/sluis-source.rb
           cd tap
           git config user.name "sluis release"
           git config user.email "noreply@github.com"
-          git add Formula/sluis.rb
+          git add Formula/sluis.rb Formula/sluis-source.rb
           git commit -m "sluis $v"
           git push
