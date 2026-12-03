@@ -944,3 +944,68 @@ fn the_cut_form_is_on_the_page_only_with_a_session_and_a_writable_file() {
     assert!(page.contains("<button>Cut</button>"), "{page}");
     assert!(page.contains("name=\"confirm\""), "{page}");
 }
+
+#[test]
+#[mvl::partial]
+fn the_help_page_is_served_with_the_admin_screens_and_covers_every_section() {
+    assert_eq!(get(None, "/admin/help").status, 404);
+    let (_dir, admin) = fixture(Policy::default());
+    let response = get(Some(&admin), "/admin/help");
+    assert_eq!(response.status, 200);
+    let help = body(&response);
+    let rules = body(&get(Some(&admin), "/admin"));
+    for id in [
+        "keys",
+        "exclusions",
+        "allowed-names",
+        "allowed-sources",
+        "internal",
+        "kill-switch",
+    ] {
+        assert!(help.contains(&format!("id=\"{id}\"")), "no help for {id}");
+        // The (i) panel on the rules page links to the matching anchor.
+        assert!(
+            rules.contains(&format!("href=\"/admin/help#{id}\"")),
+            "no link to {id}"
+        );
+    }
+    assert!(help.contains("sluis server reload"));
+    assert!(help.contains("git</code> revert") || help.contains("git revert"));
+    assert!(rules.contains("href=\"/admin/help\""));
+}
+
+fn cut_jurisdiction(value: &str) -> u16 {
+    let (_dir, admin, path) = with_file("");
+    let form = cut_form(
+        &path,
+        &format!("kind=jurisdiction&value={value}&confirm=yes"),
+    );
+    post(&admin, "/admin/policy", &form).status
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__web_admin_write_cut_target_e21d2987__v1_a_code_with_a_bad_character_is_refused() {
+    assert_eq!(cut_jurisdiction("U%21"), 400);
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__web_admin_write_cut_target_e21d2987__v2_a_code_that_is_too_long_is_refused() {
+    assert_eq!(cut_jurisdiction("ABCDEFGHIJKLMNOPQ"), 400);
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__web_admin_write_cut_target_e21d2987__v3_a_short_code_is_accepted() {
+    assert_eq!(cut_jurisdiction("eu"), 303);
+}

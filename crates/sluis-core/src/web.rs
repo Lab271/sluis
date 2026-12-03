@@ -32,6 +32,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 pub mod admin;
+mod admin_help;
 mod admin_write;
 pub mod detail;
 mod enrolling;
