@@ -29,6 +29,29 @@ pub struct EnrollAdmin {
     pub crl: (PathBuf, PathBuf),
     /// The fingerprint of the root CA, which an invitation carries.
     pub fingerprint: String,
+    /// What the mint form starts with as the control URL; empty when the
+    /// server cannot tell its public name (no sign-in).
+    pub control_url: String,
+}
+
+/// The control URL a client redeems an invitation at: the host of the
+/// sign-in redirect URL (the server's public name) and the control port.
+/// Empty when there is no such host.
+#[mvl::total]
+pub fn default_control_url(redirect_url: &str, port: u16) -> String {
+    let authority = redirect_url
+        .split_once("://")
+        .and_then(|(_, rest)| rest.split('/').next())
+        .unwrap_or("");
+    let host = match authority.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().map(|h| format!("[{h}]")),
+        None => authority.split(':').next().map(str::to_string),
+    }
+    .unwrap_or_default();
+    match host.is_empty() {
+        true => String::new(),
+        false => format!("https://{host}:{port}"),
+    }
 }
 
 /// What the enrollment screens say where the server has enrollment off. It is
@@ -117,18 +140,19 @@ pub fn answer(
 
 /// The form that mints an invitation; nothing without a session.
 #[mvl::total]
-fn mint_form(session: Option<&str>) -> String {
+fn mint_form(session: Option<&str>, control_url: &str) -> String {
     match session {
         Some(session) => format!(
             "<h2>Mint an invitation</h2>\
 <form method=\"post\" action=\"/admin/invite\">{}<div class=\"mint\">\
 <label>client name<input name=\"name\" required></label>\
-<label>control URL<input name=\"url\" placeholder=\"https://HOST:7273\" required></label>\
+<label>control URL<input name=\"url\" value=\"{}\" placeholder=\"https://HOST:7273\" required></label>\
 <label>valid for (hours)<input name=\"hours\" value=\"{}\"></label>\
 <label class=\"wide\">reason (recorded)<input name=\"reason\" required></label>\
 <label><span><input type=\"checkbox\" name=\"reenroll\" value=\"1\">re-enroll a revoked name</span></label>\
 <label><button>Mint</button></label></div></form>",
             field("form", &form_token(session)),
+            escape(control_url),
             DEFAULT_TTL_SECONDS / 3600
         ),
         None => String::new(),
@@ -142,7 +166,7 @@ fn invitations_html(e: &EnrollAdmin, now: i64, session: Option<&str>, done: &str
         "<h1>invitations</h1><p class=\"asof\"><a href=\"/admin\">admin</a> · \
 <a href=\"/admin/clients\">clients</a></p>{done}"
     );
-    out.push_str(&mint_form(session));
+    out.push_str(&mint_form(session, &e.control_url));
     out.push_str("<h2>On record</h2><table><tr><td>id</td><td>for</td><td>state</td><td>minted by</td><td>expires</td><td></td></tr>");
     for row in e.records.invitations(now) {
         let action = match (row.state, session) {
@@ -170,7 +194,7 @@ fn clients_html(e: &EnrollAdmin, now: i64, session: Option<&str>, done: &str) ->
     let mut out = format!(
         "<h1>clients</h1><p class=\"asof\"><a href=\"/admin\">admin</a> · \
 <a href=\"/admin/invitations\">all invitations</a></p>{done}{}",
-        mint_form(session)
+        mint_form(session, &e.control_url)
     );
     // Who holds a token that is not yet redeemed: Expire withdraws it now.
     out.push_str(

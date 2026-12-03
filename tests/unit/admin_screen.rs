@@ -476,6 +476,7 @@ fn with_enrollment() -> (TempDir, Admin) {
         },
         crl: (dir.path().join("a.crl"), dir.path().join("b.crl")),
         fingerprint: "ab".repeat(32),
+        control_url: String::new(),
     });
     (dir, admin)
 }
@@ -574,6 +575,40 @@ fn the_menu_has_clients_not_invitations_and_ends_with_admin() {
     assert!(at("Clients") < at("Admin"), "{page}");
     assert!(page.contains("Mint an invitation"), "{page}");
     assert!(!page.contains(">Invitations</a>"), "{page}");
+}
+
+/// #332: the mint form starts with the control URL the server was told, and
+/// is empty (and required) where it was not.
+#[test]
+fn the_mint_form_prefills_the_control_url() {
+    let (_dir, mut admin) = with_enrollment();
+    let page = body(&with_session(&admin, "/admin/clients"));
+    assert!(page.contains("name=\"url\" value=\"\""), "{page}");
+    if let Some(e) = admin.enrollment.as_mut() {
+        e.control_url = "https://sluis.example.org:7273".to_string();
+    }
+    let page = body(&with_session(&admin, "/admin/clients"));
+    assert!(
+        page.contains("name=\"url\" value=\"https://sluis.example.org:7273\""),
+        "{page}"
+    );
+    assert!(page.contains("required"), "{page}");
+}
+
+#[test]
+fn the_default_control_url_is_the_signin_host_and_the_control_port() {
+    let url = web::default_control_url;
+    assert_eq!(
+        url("https://sluis.example.org/sso/callback", 7273),
+        "https://sluis.example.org:7273"
+    );
+    assert_eq!(
+        url("https://sluis.example.org:8443/sso/callback", 7273),
+        "https://sluis.example.org:7273"
+    );
+    assert_eq!(url("https://[::1]:8443/cb", 7273), "https://[::1]:7273");
+    assert_eq!(url("", 7273), "");
+    assert_eq!(url("https:///cb", 7273), "");
 }
 
 #[test]
