@@ -539,9 +539,9 @@ pub fn spawn_web(
         }
     };
     std::thread::spawn(move || match sso {
-        None => serve(listener, Limits::standard(), answer),
+        None => serve(listener, Limits::web(), answer),
         // The body is read for the admin forms; a POST elsewhere still gets 405.
-        Some(sso) => serve_with(listener, Limits::standard(), true, move |req: Request| {
+        Some(sso) => serve_with(listener, Limits::web(), true, move |req: Request| {
             let note = |why: &str| {
                 oplog::emit_security(
                     Level::Warn,

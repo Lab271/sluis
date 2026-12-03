@@ -4412,7 +4412,7 @@
   {
     "id": "http_request_read_request_head_01b7c5b2",
     "file": "crates/sluis-core/src/http/request.rs",
-    "line": 145,
+    "line": 155,
     "decision": "n == 0",
     "conditions": 1,
     "vectors_required": 2,
@@ -4422,7 +4422,7 @@
   {
     "id": "http_request_read_request_head_ef219db7",
     "file": "crates/sluis-core/src/http/request.rs",
-    "line": 152,
+    "line": 162,
     "decision": "total > limits.max_head_bytes",
     "conditions": 1,
     "vectors_required": 2,
@@ -4432,7 +4432,7 @@
   {
     "id": "http_request_read_request_head_74a25cd7",
     "file": "crates/sluis-core/src/http/request.rs",
-    "line": 155,
+    "line": 165,
     "decision": "line == \"\\r\\n\" || line == \"\\n\"",
     "conditions": 2,
     "vectors_required": 3,
@@ -4442,7 +4442,7 @@
   {
     "id": "http_request_read_request_body_89330203",
     "file": "crates/sluis-core/src/http/request.rs",
-    "line": 186,
+    "line": 196,
     "decision": "head.header(\"transfer-encoding\").is_some()",
     "conditions": 1,
     "vectors_required": 2,
@@ -4452,7 +4452,7 @@
   {
     "id": "http_request_read_request_body_c072a29c",
     "file": "crates/sluis-core/src/http/request.rs",
-    "line": 190,
+    "line": 200,
     "decision": "match head.method.as_str() {\n            \"GET\" | \"HEAD\" => Ok(Vec::new()),\n            _ => Err(BodyError::LengthRequired),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -4462,7 +4462,7 @@
   {
     "id": "http_request_read_request_body_c54f14f0",
     "file": "crates/sluis-core/src/http/request.rs",
-    "line": 199,
+    "line": 209,
     "decision": "length > limits.max_body_bytes",
     "conditions": 1,
     "vectors_required": 2,
@@ -4740,9 +4740,39 @@
     "wildcard_risk": false
   },
   {
-    "id": "http_server_handle_b7f7eec4",
+    "id": "http_server_read_b7f7d4ea",
+    "file": "crates/sluis-core/src/http/server.rs",
+    "line": 287,
+    "decision": "let Some(deadline) = self.deadline",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "http_server_read_e047817f",
     "file": "crates/sluis-core/src/http/server.rs",
     "line": 289,
+    "decision": "left.is_zero()",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "http_server_begin_request_c6c24b2a",
+    "file": "crates/sluis-core/src/http/server.rs",
+    "line": 305,
+    "decision": "!reader.fill_buf().is_ok_and(|first| !first.is_empty())",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "http_server_handle_b7f7eec4",
+    "file": "crates/sluis-core/src/http/server.rs",
+    "line": 334,
     "decision": "served > 0",
     "conditions": 1,
     "vectors_required": 2,
@@ -4750,10 +4780,20 @@
     "wildcard_risk": false
   },
   {
-    "id": "http_server_handle_deb74246",
+    "id": "http_server_handle_eeddd176",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 291,
-    "decision": "reader\n                .get_ref()\n                .socket()\n                .set_read_timeout(Some(limits.idle_timeout))\n                .is_err()",
+    "line": 336,
+    "decision": "reader\n                .get_ref()\n                .stream\n                .socket()\n                .set_read_timeout(Some(limits.idle_timeout))\n                .is_err()",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "http_server_handle_dffed559",
+    "file": "crates/sluis-core/src/http/server.rs",
+    "line": 346,
+    "decision": "!begin_request(&mut reader, limits)",
     "conditions": 1,
     "vectors_required": 2,
     "compiler_void": false,
@@ -4762,7 +4802,7 @@
   {
     "id": "http_server_handle_b7f7eec4_2",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 301,
+    "line": 350,
     "decision": "served > 0",
     "conditions": 1,
     "vectors_required": 2,
@@ -4770,10 +4810,10 @@
     "wildcard_risk": false
   },
   {
-    "id": "http_server_handle_55eb02b1",
+    "id": "http_server_handle_57dea9dc",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 302,
-    "decision": "reader\n                .get_ref()\n                .socket()\n                .set_read_timeout(Some(limits.io_timeout))\n                .is_err()",
+    "line": 351,
+    "decision": "reader\n                .get_ref()\n                .stream\n                .socket()\n                .set_read_timeout(Some(limits.io_timeout))\n                .is_err()",
     "conditions": 1,
     "vectors_required": 2,
     "compiler_void": false,
@@ -4782,7 +4822,7 @@
   {
     "id": "http_server_handle_d6f25255",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 313,
+    "line": 363,
     "decision": "match head_text.and_then(|h| {\n            let http11 = h.lines().next().is_some_and(|l| l.ends_with(\"HTTP/1.1\"));\n            parse_request_head(&h, limits).map(|head| (head, http11))\n        }) {\n            Ok((head, http11)) => {\n                head_only = head.method == \"HEAD\";\n                let wants_close = head\n                    .header(\"connection\")\n                    .is_some_and(|v| v.split(',').any(|t| t.trim().eq_ignore_ascii_case(\"close\")));\n                let body = if with_body {\n                    read_request_body(&mut reader, &head, limits)\n                } else {\n                    Ok(Vec::new())\n                };\n                match body {\n                    Ok(body) => {\n                        served = served.saturating_add(1);\n                        keep =\n                            http11 && !wants_close && served < limits.max_requests_per_connection;\n                        handler(Request {\n                            head,\n                            body,\n                            peer: peer.clone(),\n                        })\n                    }\n                    Err(e) => body_refusal(&e),\n                }\n            }\n            Err(HeadError::TooLarge | HeadError::TooManyHeaders) => text(\n                431,\n                \"Request Header Fields Too Large\",\n                \"request head too large\\n\",\n            ),\n            Err(HeadError::Closed | HeadError::Io(_)) => return,\n            Err(e) => text(400, \"Bad Request\", &format!(\"bad request: {e:?}\\n\")),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -4792,7 +4832,7 @@
   {
     "id": "http_server_handle_34dda443",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 322,
+    "line": 372,
     "decision": "with_body",
     "conditions": 1,
     "vectors_required": 2,
@@ -4802,7 +4842,7 @@
   {
     "id": "http_server_handle_b4614837",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 327,
+    "line": 377,
     "decision": "match body {\n                    Ok(body) => {\n                        served = served.saturating_add(1);\n                        keep =\n                            http11 && !wants_close && served < limits.max_requests_per_connection;\n                        handler(Request {\n                            head,\n                            body,\n                            peer: peer.clone(),\n                        })\n                    }\n                    Err(e) => body_refusal(&e),\n                }",
     "conditions": 0,
     "vectors_required": 0,
@@ -4810,10 +4850,10 @@
     "wildcard_risk": false
   },
   {
-    "id": "http_server_handle_0c3f3470",
+    "id": "http_server_handle_ff49fecc",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 349,
-    "decision": "write_response_keep(reader.get_mut(), &response, !head_only, keep).is_err()",
+    "line": 399,
+    "decision": "write_response_keep(&mut reader.get_mut().stream, &response, !head_only, keep).is_err()",
     "conditions": 1,
     "vectors_required": 2,
     "compiler_void": false,
@@ -4822,7 +4862,7 @@
   {
     "id": "http_server_handle_30da15d4",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 353,
+    "line": 403,
     "decision": "!keep",
     "conditions": 1,
     "vectors_required": 2,
@@ -4832,7 +4872,7 @@
   {
     "id": "http_server_linger_493c084b",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 371,
+    "line": 422,
     "decision": "stream.finish_writing().is_err()",
     "conditions": 1,
     "vectors_required": 2,
@@ -4842,7 +4882,7 @@
   {
     "id": "http_server_linger_8e8ef804",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 374,
+    "line": 425,
     "decision": "stream\n        .socket()\n        .set_read_timeout(Some(Duration::from_millis(200)))\n        .is_err()",
     "conditions": 1,
     "vectors_required": 2,
@@ -4852,7 +4892,7 @@
   {
     "id": "http_server_linger_2eba4a46",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 392,
+    "line": 443,
     "decision": "Instant::now() >= deadline",
     "conditions": 1,
     "vectors_required": 2,
@@ -4862,7 +4902,7 @@
   {
     "id": "http_server_linger_9fcfb9f5",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 395,
+    "line": 446,
     "decision": "match stream.read(&mut chunk) {\n            Ok(0) | Err(_) => return,\n            Ok(_) => {}\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -4872,7 +4912,7 @@
   {
     "id": "http_server_body_refusal_cfaee3db",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 405,
+    "line": 456,
     "decision": "match error {\n        BodyError::LengthRequired => text(\n            411,\n            \"Length Required\",\n            \"sluis: a request with a body needs Content-Length\\n\",\n        ),\n        BodyError::BadLength(value) => text(\n            400,\n            \"Bad Request\",\n            &format!(\"sluis: Content-Length is not a number: {value}\\n\"),\n        ),\n        BodyError::TooLarge => text(\n            413,\n            \"Content Too Large\",\n            \"sluis: the request body is larger than this listener accepts\\n\",\n        ),\n        BodyError::ChunkedUnsupported => text(\n            501,\n            \"Not Implemented\",\n            \"sluis: chunked request bodies are not accepted; send Content-Length\\n\",\n        ),\n        BodyError::Io(_) => text(\n            400,\n            \"Bad Request\",\n            \"sluis: the request body did not arrive\\n\",\n        ),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -16630,10 +16670,10 @@
     "wildcard_risk": false
   },
   {
-    "id": "cli_layers_spawn_web_8ffcfcc1",
+    "id": "cli_layers_spawn_web_f3562857",
     "file": "src/cli/layers.rs",
     "line": 541,
-    "decision": "match sso {\n        None => serve(listener, Limits::standard(), answer),\n        // The body is read for the admin forms; a POST elsewhere still gets 405.\n        Some(sso) => serve_with(listener, Limits::standard(), true, move |req: Request| {\n            let note = |why: &str| {\n                oplog::emit_security(\n                    Level::Warn,\n                    Layer::Three,\n                    \"sso-refused\",\n                    &[(\"why\", why.to_string())],\n                );\n            };\n            let now = sluis_core::web::now();\n            let response = sluis_core::web::signin::guard(&sso, &req, now, &note, |r, who| {\n                match (\n                    &writer,\n                    r.head.method.as_str(),\n                    r.head.path.starts_with(\"/admin/\"),\n                ) {\n                    (Some(admin), \"POST\", true) => {\n                        let done = sluis_core::web::admin_write(admin, r, who, now);\n                        // The path only: never the form or the query.\n                        let path = r.head.path.split('?').next().unwrap_or_default();\n                        oplog::emit_security(\n                            Level::Info,\n                            Layer::Three,\n                            \"admin-write\",\n                            &[\n                                (\"who\", who.to_string()),\n                                (\"path\", path.to_string()),\n                                (\"status\", done.status.to_string()),\n                            ],\n                        );\n                        done\n                    }\n                    _ => answer(r.head.clone()),\n                }\n            });\n            if let Some(event) = sluis_core::web::signin::audit_event(\n                &req.head.method,\n                &req.head.path,\n                response.status,\n            ) {\n                oplog::emit_security(Level::Info, Layer::Three, event, &[]);\n            }\n            response\n        }),\n    }",
+    "decision": "match sso {\n        None => serve(listener, Limits::web(), answer),\n        // The body is read for the admin forms; a POST elsewhere still gets 405.\n        Some(sso) => serve_with(listener, Limits::web(), true, move |req: Request| {\n            let note = |why: &str| {\n                oplog::emit_security(\n                    Level::Warn,\n                    Layer::Three,\n                    \"sso-refused\",\n                    &[(\"why\", why.to_string())],\n                );\n            };\n            let now = sluis_core::web::now();\n            let response = sluis_core::web::signin::guard(&sso, &req, now, &note, |r, who| {\n                match (\n                    &writer,\n                    r.head.method.as_str(),\n                    r.head.path.starts_with(\"/admin/\"),\n                ) {\n                    (Some(admin), \"POST\", true) => {\n                        let done = sluis_core::web::admin_write(admin, r, who, now);\n                        // The path only: never the form or the query.\n                        let path = r.head.path.split('?').next().unwrap_or_default();\n                        oplog::emit_security(\n                            Level::Info,\n                            Layer::Three,\n                            \"admin-write\",\n                            &[\n                                (\"who\", who.to_string()),\n                                (\"path\", path.to_string()),\n                                (\"status\", done.status.to_string()),\n                            ],\n                        );\n                        done\n                    }\n                    _ => answer(r.head.clone()),\n                }\n            });\n            if let Some(event) = sluis_core::web::signin::audit_event(\n                &req.head.method,\n                &req.head.path,\n                response.status,\n            ) {\n                oplog::emit_security(Level::Info, Layer::Three, event, &[]);\n            }\n            response\n        }),\n    }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,

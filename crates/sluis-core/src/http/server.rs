@@ -11,7 +11,7 @@ use super::request::{
 };
 use super::response::{Response, write_response, write_response_keep};
 use super::tls::{Refresh, TlsNote, TlsServer, TlsServerStream};
-use std::io::{self, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -270,6 +270,47 @@ fn refuse_busy(stream: &mut TcpStream) {
     }
 }
 
+/// A connection as it is read: the connection itself, except that while a
+/// request is arriving no read may block past that request's deadline.
+/// `Limits::io_timeout` bounds each read alone, so a peer sending a byte every
+/// few seconds would never trip it (#316).
+struct Within<S> {
+    stream: S,
+    /// When the request being read must be complete; `None` between requests.
+    deadline: Option<Instant>,
+    io_timeout: Duration,
+}
+
+impl<S: Connection> Read for Within<S> {
+    #[mvl::partial]
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if let Some(deadline) = self.deadline {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            let wait = left.min(self.io_timeout);
+            self.stream.socket().set_read_timeout(Some(wait))?;
+        }
+        self.stream.read(buf)
+    }
+}
+
+/// Wait for the first byte of the next request, then start its clock
+/// (`limits.request_timeout`). False when the peer closed, or the wait ran out
+/// (a connection that sends nothing is not a request).
+#[mvl::partial]
+fn begin_request<S: Connection>(reader: &mut BufReader<Within<S>>, limits: &Limits) -> bool {
+    reader.get_mut().deadline = None;
+    if !reader.fill_buf().is_ok_and(|first| !first.is_empty()) {
+        return false;
+    }
+    reader.get_mut().deadline = limits
+        .request_timeout
+        .and_then(|within| Instant::now().checked_add(within));
+    true
+}
+
 /// Answer a connection: for each request read and parse the head (and the
 /// body, if the listener takes one), call the handler, write the response.
 /// The connection stays open for the next request (keep-alive, spike 005
@@ -278,18 +319,23 @@ fn refuse_busy(stream: &mut TcpStream) {
 /// `limits.idle_timeout`. A malformed or oversized head gets a 400 or 431,
 /// a bad or oversized body a 4xx, and the connection is closed after it.
 #[mvl::partial]
-fn handle<S, F>(mut stream: S, limits: &Limits, with_body: bool, peer: Peer, handler: &F)
+fn handle<S, F>(stream: S, limits: &Limits, with_body: bool, peer: Peer, handler: &F)
 where
     S: Connection,
     F: Fn(Request) -> Response,
 {
-    let mut reader = BufReader::new(&mut stream);
+    let mut reader = BufReader::new(Within {
+        stream,
+        deadline: None,
+        io_timeout: limits.io_timeout,
+    });
     let mut served = 0usize;
     loop {
         if served > 0 {
             // Waiting for a next request: don't hold the slot for long.
             if reader
                 .get_ref()
+                .stream
                 .socket()
                 .set_read_timeout(Some(limits.idle_timeout))
                 .is_err()
@@ -297,10 +343,14 @@ where
                 return;
             }
         }
+        if !begin_request(&mut reader, limits) {
+            return;
+        }
         let head_text = read_request_head(&mut reader, limits);
         if served > 0 {
             if reader
                 .get_ref()
+                .stream
                 .socket()
                 .set_read_timeout(Some(limits.io_timeout))
                 .is_err()
@@ -346,7 +396,7 @@ where
             Err(HeadError::Closed | HeadError::Io(_)) => return,
             Err(e) => text(400, "Bad Request", &format!("bad request: {e:?}\n")),
         };
-        if write_response_keep(reader.get_mut(), &response, !head_only, keep).is_err() {
+        if write_response_keep(&mut reader.get_mut().stream, &response, !head_only, keep).is_err() {
             // The client went away; nothing left to do for this connection.
             return;
         }
@@ -354,8 +404,9 @@ where
             break;
         }
     }
-    drop(reader);
-    linger(&mut stream, limits);
+    // What the reader still buffered is dropped with it, as before.
+    let mut within = reader.into_inner();
+    linger(&mut within.stream, limits);
 }
 
 /// How long a finished connection waits for the client to stop sending.

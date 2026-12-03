@@ -1,7 +1,7 @@
 //! Request heads: reading them from a client, bounded, and parsing them.
 
 use super::Limits;
-use std::io::BufRead;
+use std::io::{BufRead, Read};
 
 /// A parsed HTTP/1.x request head.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -133,13 +133,23 @@ fn reject_smuggling(headers: &[(String, String)]) -> Result<(), HeadError> {
 }
 
 /// Read a request head from a client, up to and excluding the blank line that
-/// ends it, bounded by `limits.max_head_bytes`.
+/// ends it, bounded by `limits.max_head_bytes`. A line is read no further than
+/// the bound either: a peer sending one endless line without a newline is
+/// refused after `max_head_bytes`, not buffered until it stops (#316).
 #[mvl::partial]
 pub fn read_request_head<R: BufRead>(reader: &mut R, limits: &Limits) -> Result<String, HeadError> {
     let mut head = String::new();
     loop {
         let mut line = String::new();
+        // One byte past what is left, so that a line which uses it all is seen
+        // to be over the bound.
+        let room = limits
+            .max_head_bytes
+            .saturating_sub(head.len())
+            .saturating_add(1);
         let n = reader
+            .by_ref()
+            .take(u64::try_from(room).unwrap_or(u64::MAX))
             .read_line(&mut line)
             .map_err(|e| HeadError::Io(e.to_string()))?;
         if n == 0 {

@@ -359,6 +359,188 @@ fn an_idle_keep_alive_connection_is_closed() {
     assert_eq!(ok(reader.read_to_end(&mut rest)), 0);
 }
 
+// == the request deadline and the line bound (#316) ==========================
+
+/// Read what the server sends back until it closes or `within` passes; the
+/// time taken, and whether the server was the one to close.
+fn until_closed(stream: &mut TcpStream, within: Duration) -> (Duration, bool, String) {
+    let started = Instant::now();
+    ok(stream.set_read_timeout(Some(Duration::from_millis(100))));
+    let mut got = Vec::new();
+    let mut buf = [0u8; 256];
+    while started.elapsed() < within {
+        match stream.read(&mut buf) {
+            Ok(0) => {
+                let text = String::from_utf8_lossy(&got).into_owned();
+                return (started.elapsed(), true, text);
+            }
+            Ok(n) => got.extend_from_slice(buf.get(..n).unwrap_or_default()),
+            Err(_) => {}
+        }
+    }
+    (
+        started.elapsed(),
+        false,
+        String::from_utf8_lossy(&got).into_owned(),
+    )
+}
+
+#[test]
+fn a_request_dripped_in_slowly_is_cut_at_the_deadline() {
+    // Each read is well inside `io_timeout`, so only the deadline can end this.
+    let port = server_with(Limits {
+        io_timeout: Duration::from_millis(500),
+        request_timeout: Some(Duration::from_millis(400)),
+        ..Limits::standard()
+    });
+    let mut stream = ok(TcpStream::connect(("127.0.0.1", port)));
+    ok(stream.write_all(b"GET / HTTP/1.1\r\nX-Slow: "));
+    let started = Instant::now();
+    let mut cut = false;
+    for _ in 0..40 {
+        std::thread::sleep(Duration::from_millis(100));
+        if stream.write_all(b"a").is_err() {
+            cut = true;
+            break;
+        }
+        let mut probe = [0u8; 1];
+        ok(stream.set_read_timeout(Some(Duration::from_millis(1))));
+        if matches!(stream.read(&mut probe), Ok(0)) {
+            cut = true;
+            break;
+        }
+    }
+    assert!(cut, "the server never let go of a dripping request");
+    assert!(
+        started.elapsed() < Duration::from_millis(1500),
+        "cut after {:?}",
+        started.elapsed()
+    );
+}
+
+#[test]
+fn with_no_deadline_a_drip_is_not_cut() {
+    // What `Limits::standard()` has always done: the proxy listeners keep it.
+    let port = server_with(Limits {
+        io_timeout: Duration::from_millis(500),
+        ..Limits::standard()
+    });
+    let mut stream = ok(TcpStream::connect(("127.0.0.1", port)));
+    ok(stream.write_all(b"GET / HTTP/1.1\r\nX-Slow: "));
+    for _ in 0..8 {
+        std::thread::sleep(Duration::from_millis(100));
+        ok(stream.write_all(b"a"));
+    }
+    ok(stream.write_all(b"\r\n\r\n"));
+    let r = ok(read_response(
+        &mut BufReader::new(stream),
+        &Limits::standard(),
+        false,
+    ));
+    assert_eq!(r.status, 200);
+}
+
+#[test]
+fn a_request_that_arrives_within_the_deadline_is_served() {
+    let port = server_with(Limits {
+        request_timeout: Some(Duration::from_secs(5)),
+        ..Limits::standard()
+    });
+    let mut stream = ok(TcpStream::connect(("127.0.0.1", port)));
+    for part in [&b"GET /slow HT"[..], b"TP/1.1\r\nHo", b"st: x\r\n\r\n"] {
+        ok(stream.write_all(part));
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let r = ok(read_response(
+        &mut BufReader::new(stream),
+        &Limits::standard(),
+        false,
+    ));
+    assert_eq!((r.status, r.body), (200, b"GET /slow".to_vec()));
+}
+
+#[test]
+fn the_deadline_runs_from_a_requests_first_byte_not_from_the_connection() {
+    // Idle between requests for longer than the deadline: the second request
+    // still gets its own full deadline, and the idle wait is `idle_timeout`'s.
+    let port = server_with(Limits {
+        request_timeout: Some(Duration::from_millis(400)),
+        idle_timeout: Duration::from_secs(5),
+        ..Limits::standard()
+    });
+    let stream = ok(TcpStream::connect(("127.0.0.1", port)));
+    let mut writer = ok(stream.try_clone());
+    let mut reader = BufReader::new(stream);
+    for path in ["/a", "/b"] {
+        ok(writer.write_all(format!("GET {path} HTTP/1.1\r\nHost: x\r\n\r\n").as_bytes()));
+        let r = ok(read_response(&mut reader, &Limits::standard(), false));
+        assert_eq!(r.body, format!("GET {path}").into_bytes());
+        std::thread::sleep(Duration::from_millis(700));
+    }
+}
+
+#[test]
+fn a_connection_that_sends_nothing_is_closed_without_an_answer() {
+    let port = server_with(Limits {
+        io_timeout: Duration::from_millis(200),
+        request_timeout: Some(Duration::from_secs(5)),
+        ..Limits::standard()
+    });
+    let mut stream = ok(TcpStream::connect(("127.0.0.1", port)));
+    let (took, closed, said) = until_closed(&mut stream, Duration::from_secs(3));
+    assert!(closed, "still open after {took:?}");
+    assert!(said.is_empty(), "{said}");
+}
+
+#[test]
+fn one_endless_header_line_is_refused_at_the_head_bound() {
+    let port = server_with(Limits {
+        max_head_bytes: 1024,
+        ..Limits::standard()
+    });
+    let mut stream = ok(TcpStream::connect(("127.0.0.1", port)));
+    // No newline, far past the bound: the server answers once it has seen
+    // the bound, without waiting for the line to end.
+    ok(stream.write_all(b"GET /"));
+    ok(stream.write_all(&vec![b'A'; 4096]));
+    let r = ok(read_response(
+        &mut BufReader::new(stream),
+        &Limits::standard(),
+        false,
+    ));
+    assert_eq!(r.status, 431);
+}
+
+#[test]
+fn a_head_line_exactly_at_the_bound_still_parses() {
+    // "GET / HTTP/1.1\r\n" is 16 bytes and the blank line ends the head at 18.
+    let limits = Limits {
+        max_head_bytes: 18,
+        ..Limits::standard()
+    };
+    let at = ok(read_request_head(
+        &mut Cursor::new(b"GET / HTTP/1.1\r\n\r\n".to_vec()),
+        &limits,
+    ));
+    assert_eq!(at, "GET / HTTP/1.1");
+    let over = read_request_head(
+        &mut Cursor::new(b"GET /x HTTP/1.1\r\n\r\n".to_vec()),
+        &limits,
+    );
+    assert_eq!(over, Err(HeadError::TooLarge));
+}
+
+#[test]
+fn the_web_listener_is_small_and_bounded() {
+    let web = Limits::web();
+    let standard = Limits::standard();
+    assert!(web.request_timeout.is_some());
+    assert!(standard.request_timeout.is_none());
+    assert!(web.max_body_bytes < standard.max_body_bytes);
+    assert!(web.max_connections < standard.max_connections);
+    assert!(web.io_timeout <= standard.io_timeout);
+}
+
 // == fail fast ==============================================================
 
 #[test]
