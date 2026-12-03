@@ -614,3 +614,39 @@ fn reverify_is_rate_limited_and_leaves_the_data_plane_alone() {
     );
     let _ = control_port(&stack.server);
 }
+
+/// #279: `verify` and `rescan` took no `--config` and read the default
+/// `server.toml`, whatever the server was started with. The default file here
+/// is broken, so a command that reads it fails, and one given a good file does
+/// not.
+#[test]
+fn verify_and_rescan_read_the_config_they_are_given() {
+    let xdg = XdgSandbox::new("records-config");
+    let default = xdg.root.join("xdg-config/sluis/server.toml");
+    let mut broken = ok(fs::read_to_string(&default));
+    broken.push_str("not-a-key = 1\n");
+    ok(fs::write(&default, broken));
+    let good = xdg.root.join("good.toml");
+    ok(fs::write(&good, "metadata-ttl-secs = 0\n"));
+    let good = good.to_string_lossy().into_owned();
+
+    for command in ["verify", "rescan"] {
+        let default_only = sluis(&xdg, &["server", command]);
+        assert_eq!(default_only.status.code(), Some(1), "{command}");
+        assert!(text(&default_only).contains("unknown key"), "{command}");
+
+        let given = sluis(&xdg, &["server", command, "--config", &good]);
+        assert_eq!(given.status.code(), Some(0), "{command}: {}", text(&given));
+
+        let missing = sluis(&xdg, &["server", command, "--config", "/nonexistent.toml"]);
+        assert_eq!(missing.status.code(), Some(1), "{command}");
+        assert!(text(&missing).contains("no such file"), "{command}");
+
+        let bare = sluis(&xdg, &["server", command, "--config"]);
+        assert_eq!(bare.status.code(), Some(2), "{command}");
+        assert!(text(&bare).contains("--config needs a value"), "{command}");
+    }
+    let extra = sluis(&xdg, &["server", "verify", "--config", &good, "now"]);
+    assert_eq!(extra.status.code(), Some(2));
+    assert!(text(&extra).contains("unexpected argument: now"));
+}

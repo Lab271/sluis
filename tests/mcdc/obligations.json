@@ -17552,7 +17552,7 @@
   {
     "id": "cli_records_command_9fe40085",
     "file": "src/cli/records.rs",
-    "line": 20,
+    "line": 18,
     "decision": "match action {\n        \"verify\" => match verify(args) {\n            Ok(code) => code,\n            Err((message, code)) => fail(&mut stderr, &name, &message, code),\n        },\n        \"rescan\" => match rescan(args) {\n            Ok(code) => code,\n            Err((message, code)) => fail(&mut stderr, &name, &message, code),\n        },\n        _ => match change(action, args) {\n            Ok(()) => 0,\n            Err((message, code)) => fail(&mut stderr, &name, &message, code),\n        },\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -17562,7 +17562,7 @@
   {
     "id": "cli_records_command_2165b38f",
     "file": "src/cli/records.rs",
-    "line": 21,
+    "line": 19,
     "decision": "match verify(args) {\n            Ok(code) => code,\n            Err((message, code)) => fail(&mut stderr, &name, &message, code),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -17572,7 +17572,7 @@
   {
     "id": "cli_records_command_2e35d862",
     "file": "src/cli/records.rs",
-    "line": 25,
+    "line": 23,
     "decision": "match rescan(args) {\n            Ok(code) => code,\n            Err((message, code)) => fail(&mut stderr, &name, &message, code),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -17582,7 +17582,7 @@
   {
     "id": "cli_records_command_1bbc9b55",
     "file": "src/cli/records.rs",
-    "line": 29,
+    "line": 27,
     "decision": "match change(action, args) {\n            Ok(()) => 0,\n            Err((message, code)) => fail(&mut stderr, &name, &message, code),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -17592,7 +17592,7 @@
   {
     "id": "cli_records_target_71aef533",
     "file": "src/cli/records.rs",
-    "line": 39,
+    "line": 37,
     "decision": "match action {\n        \"recall\" => Some((State::Recalled, \"recalled by an administrator\")),\n        \"block\" => Some((State::Blocked, \"blocked by an administrator\")),\n        \"release\" => Some((State::Released, \"released by an administrator\")),\n        _ => None,\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -17602,7 +17602,7 @@
   {
     "id": "cli_records_change_e57db920",
     "file": "src/cli/records.rs",
-    "line": 58,
+    "line": 56,
     "decision": "awaiting_reason",
     "conditions": 1,
     "vectors_required": 2,
@@ -17612,7 +17612,7 @@
   {
     "id": "cli_records_change_6bc11245",
     "file": "src/cli/records.rs",
-    "line": 61,
+    "line": 59,
     "decision": "awaiting_approver",
     "conditions": 1,
     "vectors_required": 2,
@@ -17622,7 +17622,7 @@
   {
     "id": "cli_records_change_69efe931",
     "file": "src/cli/records.rs",
-    "line": 64,
+    "line": 62,
     "decision": "arg == \"--reason\"",
     "conditions": 1,
     "vectors_required": 2,
@@ -17632,7 +17632,7 @@
   {
     "id": "cli_records_change_ba0ec498",
     "file": "src/cli/records.rs",
-    "line": 66,
+    "line": 64,
     "decision": "arg == \"--exception-approved-by\"",
     "conditions": 1,
     "vectors_required": 2,
@@ -17642,7 +17642,7 @@
   {
     "id": "cli_records_change_91afe07f",
     "file": "src/cli/records.rs",
-    "line": 70,
+    "line": 68,
     "decision": "match (arg.starts_with('-'), purl.is_some()) {\n                (false, false) => purl = Some(arg),\n                _ => return Err((format!(\"unexpected argument: {arg}\"), 2)),\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -17652,7 +17652,7 @@
   {
     "id": "cli_records_change_e57db920_2",
     "file": "src/cli/records.rs",
-    "line": 76,
+    "line": 74,
     "decision": "awaiting_reason",
     "conditions": 1,
     "vectors_required": 2,
@@ -17662,7 +17662,7 @@
   {
     "id": "cli_records_change_6bc11245_2",
     "file": "src/cli/records.rs",
-    "line": 79,
+    "line": 77,
     "decision": "awaiting_approver",
     "conditions": 1,
     "vectors_required": 2,
@@ -17672,7 +17672,7 @@
   {
     "id": "cli_records_change_b45a8853",
     "file": "src/cli/records.rs",
-    "line": 82,
+    "line": 80,
     "decision": "approver.is_some()",
     "conditions": 1,
     "vectors_required": 2,
@@ -17682,7 +17682,7 @@
   {
     "id": "cli_records_change_d66c99fa",
     "file": "src/cli/records.rs",
-    "line": 83,
+    "line": 81,
     "decision": "action != \"release\"",
     "conditions": 1,
     "vectors_required": 2,
@@ -17692,7 +17692,7 @@
   {
     "id": "cli_records_change_54adb8fe",
     "file": "src/cli/records.rs",
-    "line": 89,
+    "line": 87,
     "decision": "reason.is_none()",
     "conditions": 1,
     "vectors_required": 2,
@@ -17702,7 +17702,7 @@
   {
     "id": "cli_records_change_73d93b62",
     "file": "src/cli/records.rs",
-    "line": 108,
+    "line": 106,
     "decision": "ids.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -17712,7 +17712,7 @@
   {
     "id": "cli_records_change_d4839296",
     "file": "src/cli/records.rs",
-    "line": 117,
+    "line": 115,
     "decision": "match approver {\n            Some(approver) => {\n                book.release_exception(id, approver, reason.unwrap_or(default_reason))\n            }\n            None => book.set_state(id, state, reason.unwrap_or(default_reason)),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -17722,7 +17722,7 @@
   {
     "id": "cli_records_change_53116a58",
     "file": "src/cli/records.rs",
-    "line": 123,
+    "line": 121,
     "decision": "match changed {\n            Ok(record) => println!(\n                \"{} is now {} (revision {}): {}\",\n                record.purl(),\n                record.state.name(),\n                record.revision,\n                record.reason\n            ),\n            Err(ChangeError::Unknown) => {\n                return Err((\n                    format!(\n                        \"the server has no record of {purl}; an artifact is recorded when it is first fetched\"\n                    ),\n                    1,\n                ));\n            }\n            Err(ChangeError::NoBytes) => {\n                return Err((\n                    format!(\n                        \"{purl} was refused and no bytes were kept; it is released when it is fetched again and verifies\"\n                    ),\n                    1,\n                ));\n            }\n            Err(ChangeError::Permanent) => {\n                return Err((\n                    format!(\n                        \"{} is blocked, and a block is permanent; the exception path is `sluis server release PACKAGE_URL --exception-approved-by NAME --reason TEXT`\",\n                        id.1\n                    ),\n                    1,\n                ));\n            }\n            Err(ChangeError::Io(e)) => return Err((format!(\"cannot write the record: {e}\"), 1)),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -17732,7 +17732,7 @@
   {
     "id": "cli_records_rescan_3257d9f7",
     "file": "src/cli/records.rs",
-    "line": 171,
+    "line": 170,
     "decision": "match (awaiting, arg.as_str()) {\n            (true, value) => {\n                policy_path = Some(std::path::PathBuf::from(value));\n                awaiting = false;\n            }\n            (false, \"--policy\") => awaiting = true,\n            (false, other) => return Err((format!(\"unexpected argument: {other}\"), 2)),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -17742,7 +17742,7 @@
   {
     "id": "cli_records_rescan_6db9c6cd",
     "file": "src/cli/records.rs",
-    "line": 180,
+    "line": 179,
     "decision": "awaiting",
     "conditions": 1,
     "vectors_required": 2,
@@ -17750,13 +17750,33 @@
     "wildcard_risk": false
   },
   {
-    "id": "cli_records_verify_212c7451",
+    "id": "cli_records_verify_7f53fc1f",
     "file": "src/cli/records.rs",
     "line": 195,
-    "decision": "let Some(arg) = args.first()",
+    "decision": "let Some(arg) = rest.first()",
     "conditions": 1,
     "vectors_required": 2,
     "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_records_take_config_c0dd09a3",
+    "file": "src/cli/records.rs",
+    "line": 225,
+    "decision": "match (awaiting, arg.as_str()) {\n            (true, value) => {\n                config = Some(std::path::PathBuf::from(value));\n                awaiting = false;\n            }\n            (false, \"--config\") => awaiting = true,\n            (false, other) => rest.push(other.to_string()),\n        }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_records_take_config_3a9f74f6",
+    "file": "src/cli/records.rs",
+    "line": 234,
+    "decision": "match awaiting {\n        true => Err((\"--config needs a value\".to_string(), 2)),\n        false => Ok((config, rest)),\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
     "wildcard_risk": false
   },
   {

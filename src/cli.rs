@@ -25,8 +25,8 @@ commands:
   server     run layers 1 and 2 (--listen 127.0.0.1:7272, --control 127.0.0.1:7273,
              --upstream REGISTRY=URL, --policy FILE; mTLS on any address when
              server.toml has tls-cert, tls-key, client-ca, client-crl); or change
-             the records: recall|block|release PACKAGE_URL [--reason TEXT], verify,
-             rescan; or reload the policy file now (reload [--control HOST:PORT
+             the records: recall|block|release PACKAGE_URL [--reason TEXT],
+             verify|rescan [--config FILE]; or reload the policy file now (reload [--control HOST:PORT
              | https://HOST:PORT]); or check the configuration (check)
   login      enroll this machine with an invitation from `sluis admin enroll`
              (--code INVITATION, or $SLUIS_INVITE; - reads stdin)

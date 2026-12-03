@@ -125,6 +125,13 @@ fn dev_serves_the_page_without_a_token() {
     command.envs(xdg.env());
     let dev = spawn_dev(command);
     let port = web_port(&dev);
+    // #279: the banner gives the address that works, not `/<token>/`.
+    let banner = ok(dev.log.lock().map(|l| l.join("\n")));
+    assert!(
+        banner.contains(&format!("http://127.0.0.1:{port}/ (statistics page")),
+        "{banner}"
+    );
+    assert!(!banner.contains("<token>"), "{banner}");
     let page = request(port, "GET", "/");
     assert_eq!(page.status, 200);
     assert!(!text(&page).contains(TEST_TOKEN));

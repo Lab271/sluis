@@ -253,9 +253,9 @@ Layer 3 SHALL accept the per-user token in the form each tool can send: raw in `
 
 ### Requirement 9: Record commands on the server's machine [MUST]
 
-`sluis server recall|block|release PACKAGE_URL [--reason TEXT]` SHALL change the state of every stored artifact of the package version (`pkg:cargo/...`, `pkg:npm/...`, `pkg:pypi/...` or `pkg:golang/...`) in the server's store and sign the record again; a running server picks the change up at its next request for it, with no API call. A package URL the server has no record of (an artifact is recorded when first fetched) SHALL exit 1, and a malformed one or a missing one exit 2. A block SHALL be permanent: `release` of a blocked version SHALL refuse, exit 1 and name the exception path, which is `release PACKAGE_URL --exception-approved-by NAME --reason TEXT`; the exception needs a reason, is only for `release`, and records one name, who approved it. `sluis server rescan [--policy FILE]` SHALL check every stored artifact against the advisory data now and recall what a new advisory affects, exiting 1 when some artifacts could not be checked (for instance without advisory data); an administrator's recall is not undone by a rescan. `sluis server verify` SHALL re-hash every stored artifact at the configured rate, print `INTEGRITY INCIDENT` for each failure (that artifact is held in quarantine) and exit 1 when there is one; it takes no argument. These commands read the default `server.toml` (`rescan` and `verify` do not take `--config`; `verify` reads `$XDG_CONFIG_HOME/sluis/server.toml` directly) and write their decisions to the same log tables as the server (spec 006).
+`sluis server recall|block|release PACKAGE_URL [--reason TEXT]` SHALL change the state of every stored artifact of the package version (`pkg:cargo/...`, `pkg:npm/...`, `pkg:pypi/...` or `pkg:golang/...`) in the server's store and sign the record again; a running server picks the change up at its next request for it, with no API call. A package URL the server has no record of (an artifact is recorded when first fetched) SHALL exit 1, and a malformed one or a missing one exit 2. A block SHALL be permanent: `release` of a blocked version SHALL refuse, exit 1 and name the exception path, which is `release PACKAGE_URL --exception-approved-by NAME --reason TEXT`; the exception needs a reason, is only for `release`, and records one name, who approved it. `sluis server rescan [--policy FILE] [--config FILE]` SHALL check every stored artifact against the advisory data now and recall what a new advisory affects, exiting 1 when some artifacts could not be checked (for instance without advisory data); an administrator's recall is not undone by a rescan. `sluis server verify` SHALL re-hash every stored artifact at the configured rate, print `INTEGRITY INCIDENT` for each failure (that artifact is held in quarantine) and exit 1 when there is one; it takes `[--config FILE]` and no other argument. These commands read `server.toml` (`rescan` and `verify` the file `--config` names, which must exist, else the default one; `recall`, `block` and `release` the default one) and write their decisions to the same log tables as the server (spec 006).
 
-**Implementation:** `src/cli/records.rs::command`, `src/cli/records.rs::change`, `src/cli/records.rs::rescan`, `src/cli/records.rs::verify`, `src/cli/records.rs::admin_book`, `src/cli/server.rs::command`
+**Implementation:** `src/cli/records.rs::command`, `src/cli/records.rs::change`, `src/cli/records.rs::rescan`, `src/cli/records.rs::verify`, `src/cli/records.rs::take_config`, `src/cli/records.rs::admin_book`, `src/cli/server.rs::command`
 
 #### Scenario: the commands explain what went wrong
 
@@ -264,6 +264,14 @@ Layer 3 SHALL accept the per-user token in the form each tool can send: raw in `
 - THEN each fails with its own message, exit 2 for the arguments and exit 1 for the version with no record
 
 **Tests:** `tests/integration/retention.rs::record_commands_explain_what_went_wrong`
+
+#### Scenario: verify and rescan read the config they are given
+
+- GIVEN a default `server.toml` that does not load and a good file elsewhere
+- WHEN `sluis server verify` and `sluis server rescan` run without `--config`, with the good file, with a file that is not there, and with `--config` and no value
+- THEN the first fails on the default file (exit 1), the second succeeds, the third exits 1 and says there is no such file, and the last exits 2
+
+**Tests:** `tests/integration/record.rs::verify_and_rescan_read_the_config_they_are_given`
 
 #### Scenario: a block is permanent and only an approved exception lifts it
 
@@ -391,7 +399,7 @@ The control plane SHALL have one endpoint, `POST /control/v1/reload`, which read
 
 ### Requirement 12: The statistics page [SHOULD]
 
-`sluis server` (`--web`, default `127.0.0.1:7274`) and `sluis dev` (`--web`, default `127.0.0.1:7275`) SHALL serve a read-only statistics page on a listener of its own: `GET /` as HTML and `GET /stats.json` as JSON, `HEAD` for both, 405 for any other method and 404 for any other path, with security headers, no cookies and no login of its own. `--web` SHALL take a loopback address only (`127.0.0.1` or `localhost`) and be refused otherwise (exit 2); access from elsewhere is the job of a reverse proxy (ADR-0022). The dev banner prints the page's address as `/<token>/` and says it needs the token; the page does not ask for one and answers on `/` only.
+`sluis server` (`--web`, default `127.0.0.1:7274`) and `sluis dev` (`--web`, default `127.0.0.1:7275`) SHALL serve a read-only statistics page on a listener of its own: `GET /` as HTML and `GET /stats.json` as JSON, `HEAD` for both, 405 for any other method and 404 for any other path, with security headers, no cookies and no login of its own. `--web` SHALL take a loopback address only (`127.0.0.1` or `localhost`) and be refused otherwise (exit 2); access from elsewhere is the job of a reverse proxy (ADR-0022). The dev banner prints the page's address as `/` (#279); the page has no token and answers on `/` only.
 
 `sluis dev` SHALL also serve a served screen: `GET /served` as HTML and `GET /served.json` as JSON, the newest artifacts handed out, newest first (`?limit=`, default 50, at most 200), each with its time, ecosystem, package, version, cache and state, and, where the log has them, who asked (certificate name or local user) and the peer address, leaving out a column no row fills. `sluis server` SHALL answer 404 there, and its page SHALL NOT link to it, until sign-in exists (E9, ADR-0022). The screen is read-only on the same terms as the page.
 
@@ -411,7 +419,7 @@ The control plane SHALL have one endpoint, `POST /control/v1/reload`, which read
 
 - GIVEN `sluis dev`
 - WHEN the page and `/stats.json` are requested without a token
-- THEN both are served, the token is not on the page, and a POST gets 405
+- THEN both are served, the token is not on the page, a POST gets 405, and the banner gives the address as `/`
 
 **Tests:** `tests/integration/web.rs::dev_serves_the_page_without_a_token`
 
