@@ -13,16 +13,6 @@ targets = [
 ]
 
 [advisories]
-# rustls 0.23.46 fixes all four, published 2026-10-14 09:54 UTC: the sluis
-# delay (3 days) holds it until 2026-10-17. None reaches sluis's use (ring
-# provider, no ECH, no brotli, no Debug of session values). Remove these with
-# the upgrade (#228).
-ignore = [
-    { id = "RUSTSEC-2026-0346", reason = "Debug of client session values: sluis never formats them; rustls 0.23.46 held by the delay (#228)" },
-    { id = "RUSTSEC-2026-0347", reason = "ECH: not enabled in sluis; rustls 0.23.46 held by the delay (#228)" },
-    { id = "RUSTSEC-2026-0348", reason = "brotli cert decompression: feature off; rustls 0.23.46 held by the delay (#228)" },
-    { id = "RUSTSEC-2026-0349", reason = "PQ key-exchange downgrade: the ring provider offers no hybrid group; rustls 0.23.46 held by the delay (#228)" },
-]
 
 [licenses]
 # Only what the resolved graph needs; `cargo deny check licenses` reports any
