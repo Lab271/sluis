@@ -297,18 +297,44 @@ impl<S: Connection> Read for Within<S> {
 }
 
 /// Wait for the first byte of the next request, then start its clock
-/// (`limits.request_timeout`). False when the peer closed, or the wait ran out
-/// (a connection that sends nothing is not a request).
+/// (`limits.request_timeout`). The wait is `idle_timeout` after a request that
+/// was answered, `io_timeout` before the first. False when the peer closed,
+/// the wait ran out (a connection that sends nothing is not a request), or the
+/// socket refused a timeout.
 #[mvl::partial]
-fn begin_request<S: Connection>(reader: &mut BufReader<Within<S>>, limits: &Limits) -> bool {
+fn begin_request<S: Connection>(
+    reader: &mut BufReader<Within<S>>,
+    limits: &Limits,
+    served: usize,
+) -> bool {
     reader.get_mut().deadline = None;
+    let wait = if served > 0 {
+        limits.idle_timeout
+    } else {
+        limits.io_timeout
+    };
+    if reader
+        .get_ref()
+        .stream
+        .socket()
+        .set_read_timeout(Some(wait))
+        .is_err()
+    {
+        return false;
+    }
     if !reader.fill_buf().is_ok_and(|first| !first.is_empty()) {
         return false;
     }
     reader.get_mut().deadline = limits
         .request_timeout
         .and_then(|within| Instant::now().checked_add(within));
-    true
+    // The rest of the request is read under io_timeout.
+    reader
+        .get_ref()
+        .stream
+        .socket()
+        .set_read_timeout(Some(limits.io_timeout))
+        .is_ok()
 }
 
 /// Answer a connection: for each request read and parse the head (and the
@@ -331,33 +357,11 @@ where
     });
     let mut served = 0usize;
     loop {
-        if served > 0 {
-            // Waiting for a next request: don't hold the slot for long.
-            if reader
-                .get_ref()
-                .stream
-                .socket()
-                .set_read_timeout(Some(limits.idle_timeout))
-                .is_err()
-            {
-                return;
-            }
-        }
-        if !begin_request(&mut reader, limits) {
+        // A next request waits under the idle timeout, so the slot isn't held long.
+        if !begin_request(&mut reader, limits, served) {
             return;
         }
         let head_text = read_request_head(&mut reader, limits);
-        if served > 0 {
-            if reader
-                .get_ref()
-                .stream
-                .socket()
-                .set_read_timeout(Some(limits.io_timeout))
-                .is_err()
-            {
-                return;
-            }
-        }
         let mut head_only = false;
         let mut keep = false;
         let response = match head_text.and_then(|h| {

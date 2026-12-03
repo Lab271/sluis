@@ -4760,9 +4760,29 @@
     "wildcard_risk": false
   },
   {
+    "id": "http_server_begin_request_b7f7eec4",
+    "file": "crates/sluis-core/src/http/server.rs",
+    "line": 311,
+    "decision": "served > 0",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "http_server_begin_request_48cde7b4",
+    "file": "crates/sluis-core/src/http/server.rs",
+    "line": 316,
+    "decision": "reader\n        .get_ref()\n        .stream\n        .socket()\n        .set_read_timeout(Some(wait))\n        .is_err()",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
     "id": "http_server_begin_request_c6c24b2a",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 305,
+    "line": 325,
     "decision": "!reader.fill_buf().is_ok_and(|first| !first.is_empty())",
     "conditions": 1,
     "vectors_required": 2,
@@ -4770,50 +4790,10 @@
     "wildcard_risk": false
   },
   {
-    "id": "http_server_handle_b7f7eec4",
+    "id": "http_server_handle_c34f641f",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 334,
-    "decision": "served > 0",
-    "conditions": 1,
-    "vectors_required": 2,
-    "compiler_void": false,
-    "wildcard_risk": false
-  },
-  {
-    "id": "http_server_handle_eeddd176",
-    "file": "crates/sluis-core/src/http/server.rs",
-    "line": 336,
-    "decision": "reader\n                .get_ref()\n                .stream\n                .socket()\n                .set_read_timeout(Some(limits.idle_timeout))\n                .is_err()",
-    "conditions": 1,
-    "vectors_required": 2,
-    "compiler_void": false,
-    "wildcard_risk": false
-  },
-  {
-    "id": "http_server_handle_dffed559",
-    "file": "crates/sluis-core/src/http/server.rs",
-    "line": 346,
-    "decision": "!begin_request(&mut reader, limits)",
-    "conditions": 1,
-    "vectors_required": 2,
-    "compiler_void": false,
-    "wildcard_risk": false
-  },
-  {
-    "id": "http_server_handle_b7f7eec4_2",
-    "file": "crates/sluis-core/src/http/server.rs",
-    "line": 350,
-    "decision": "served > 0",
-    "conditions": 1,
-    "vectors_required": 2,
-    "compiler_void": false,
-    "wildcard_risk": false
-  },
-  {
-    "id": "http_server_handle_57dea9dc",
-    "file": "crates/sluis-core/src/http/server.rs",
-    "line": 351,
-    "decision": "reader\n                .get_ref()\n                .stream\n                .socket()\n                .set_read_timeout(Some(limits.io_timeout))\n                .is_err()",
+    "line": 361,
+    "decision": "!begin_request(&mut reader, limits, served)",
     "conditions": 1,
     "vectors_required": 2,
     "compiler_void": false,
@@ -4822,7 +4802,7 @@
   {
     "id": "http_server_handle_d6f25255",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 363,
+    "line": 367,
     "decision": "match head_text.and_then(|h| {\n            let http11 = h.lines().next().is_some_and(|l| l.ends_with(\"HTTP/1.1\"));\n            parse_request_head(&h, limits).map(|head| (head, http11))\n        }) {\n            Ok((head, http11)) => {\n                head_only = head.method == \"HEAD\";\n                let wants_close = head\n                    .header(\"connection\")\n                    .is_some_and(|v| v.split(',').any(|t| t.trim().eq_ignore_ascii_case(\"close\")));\n                let body = if with_body {\n                    read_request_body(&mut reader, &head, limits)\n                } else {\n                    Ok(Vec::new())\n                };\n                match body {\n                    Ok(body) => {\n                        served = served.saturating_add(1);\n                        keep =\n                            http11 && !wants_close && served < limits.max_requests_per_connection;\n                        handler(Request {\n                            head,\n                            body,\n                            peer: peer.clone(),\n                        })\n                    }\n                    Err(e) => body_refusal(&e),\n                }\n            }\n            Err(HeadError::TooLarge | HeadError::TooManyHeaders) => text(\n                431,\n                \"Request Header Fields Too Large\",\n                \"request head too large\\n\",\n            ),\n            Err(HeadError::Closed | HeadError::Io(_)) => return,\n            Err(e) => text(400, \"Bad Request\", &format!(\"bad request: {e:?}\\n\")),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -4832,7 +4812,7 @@
   {
     "id": "http_server_handle_34dda443",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 372,
+    "line": 376,
     "decision": "with_body",
     "conditions": 1,
     "vectors_required": 2,
@@ -4842,7 +4822,7 @@
   {
     "id": "http_server_handle_b4614837",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 377,
+    "line": 381,
     "decision": "match body {\n                    Ok(body) => {\n                        served = served.saturating_add(1);\n                        keep =\n                            http11 && !wants_close && served < limits.max_requests_per_connection;\n                        handler(Request {\n                            head,\n                            body,\n                            peer: peer.clone(),\n                        })\n                    }\n                    Err(e) => body_refusal(&e),\n                }",
     "conditions": 0,
     "vectors_required": 0,
@@ -4852,7 +4832,7 @@
   {
     "id": "http_server_handle_ff49fecc",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 399,
+    "line": 403,
     "decision": "write_response_keep(&mut reader.get_mut().stream, &response, !head_only, keep).is_err()",
     "conditions": 1,
     "vectors_required": 2,
@@ -4862,7 +4842,7 @@
   {
     "id": "http_server_handle_30da15d4",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 403,
+    "line": 407,
     "decision": "!keep",
     "conditions": 1,
     "vectors_required": 2,
@@ -4872,7 +4852,7 @@
   {
     "id": "http_server_linger_493c084b",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 422,
+    "line": 426,
     "decision": "stream.finish_writing().is_err()",
     "conditions": 1,
     "vectors_required": 2,
@@ -4882,7 +4862,7 @@
   {
     "id": "http_server_linger_8e8ef804",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 425,
+    "line": 429,
     "decision": "stream\n        .socket()\n        .set_read_timeout(Some(Duration::from_millis(200)))\n        .is_err()",
     "conditions": 1,
     "vectors_required": 2,
@@ -4892,7 +4872,7 @@
   {
     "id": "http_server_linger_2eba4a46",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 443,
+    "line": 447,
     "decision": "Instant::now() >= deadline",
     "conditions": 1,
     "vectors_required": 2,
@@ -4902,7 +4882,7 @@
   {
     "id": "http_server_linger_9fcfb9f5",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 446,
+    "line": 450,
     "decision": "match stream.read(&mut chunk) {\n            Ok(0) | Err(_) => return,\n            Ok(_) => {}\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -4912,7 +4892,7 @@
   {
     "id": "http_server_body_refusal_cfaee3db",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 456,
+    "line": 460,
     "decision": "match error {\n        BodyError::LengthRequired => text(\n            411,\n            \"Length Required\",\n            \"sluis: a request with a body needs Content-Length\\n\",\n        ),\n        BodyError::BadLength(value) => text(\n            400,\n            \"Bad Request\",\n            &format!(\"sluis: Content-Length is not a number: {value}\\n\"),\n        ),\n        BodyError::TooLarge => text(\n            413,\n            \"Content Too Large\",\n            \"sluis: the request body is larger than this listener accepts\\n\",\n        ),\n        BodyError::ChunkedUnsupported => text(\n            501,\n            \"Not Implemented\",\n            \"sluis: chunked request bodies are not accepted; send Content-Length\\n\",\n        ),\n        BodyError::Io(_) => text(\n            400,\n            \"Bad Request\",\n            \"sluis: the request body did not arrive\\n\",\n        ),\n    }",
     "conditions": 0,
     "vectors_required": 0,
