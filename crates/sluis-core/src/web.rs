@@ -283,7 +283,7 @@ const STYLE: &str = "\
 @media (prefers-color-scheme:dark){:root{--bg:#020C17;--panel:#082646;--line:#12263F;--text:#FFFFFF;--muted:#8AA0B8;--tq:#1EE8ED;--link:#7FF3F6;--slash-or:#FF8D33}}\
 *{box-sizing:border-box}\
 body{margin:0;padding:48px 24px 64px;background:var(--bg);color:var(--text);font:16px/1.5 'Avenir Next','Poppins','Inter',system-ui,sans-serif;overflow-x:hidden}\
-main{position:relative;max-width:1200px;margin:0 auto}\
+main{position:relative;max-width:1024px;margin:0 auto}\
 .slash{position:fixed;top:-40px;right:48px;display:flex;gap:28px;pointer-events:none}\
 .slash i{display:block;height:260px;transform:skewX(14deg)}\
 .slash i:first-child{width:40px;border-radius:7px;background:var(--slash-tq)}\
