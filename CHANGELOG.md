@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- The web listener (`sluis server --web`, `sluis dev --web`) has its own limits (`Limits::web()`): a 64 KiB body, 5 s per read, 10 s for a whole request, 32 connections (#316)
+
+### Fixed
+- `sluis server verify` and `sluis server rescan` take `--config`; the `sluis dev` banner prints the address that works, not `/<token>/` (#279)
+- Stale `--help` text, README and comments corrected (#279)
+- Over https the sign-in cookies are `__Host-sluis_session` and `__Host-sluis_sso_state`, with `Secure`; the callback compares the state in constant time and a refused callback clears the state cookie. Everyone is signed in again once after upgrading (#300)
+- A request head line is read no further than the head limit, so one endless line is refused with `431` instead of being buffered; a peer sending a byte at a time no longer holds a web connection open (#316)
+
 ## [0.53.2] - 2026-12-03
 
 ### Added
