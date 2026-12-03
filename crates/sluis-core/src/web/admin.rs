@@ -179,11 +179,12 @@ fn table_with(head: &[&str], rows: &[Vec<String>], actions: &[String]) -> String
 fn section(id: &str, title: &str, hint: &str, help: &str) -> String {
     format!(
         "<h2 id=\"{id}\">{title}</h2><p class=\"note\">{hint}</p>\
-<details class=\"help\" id=\"help-{id}\"><summary>(i) more information</summary><div>{help}</div></details>"
+<details class=\"help\" id=\"help-{id}\"><summary>(i) more information</summary><div>{help} \
+<a href=\"/admin/help#{id}\">Full guide</a></div></details>"
     )
 }
 
-const KEYS_HELP: &str = "The scalar settings of the policy file (<code>sluis-policy.toml</code>, in git). \
+pub(super) const KEYS_HELP: &str = "The scalar settings of the policy file (<code>sluis-policy.toml</code>, in git). \
 <code>delay_days</code>: a version younger than this fails, so a compromised release is usually recalled before anyone installs it. \
 <code>cve_threshold</code>: an advisory at or above this severity fails (absent: advisories warn only). \
 <code>on_yanked</code>: whether a version the registry withdrew fails or warns. \
@@ -192,30 +193,30 @@ const KEYS_HELP: &str = "The scalar settings of the policy file (<code>sluis-pol
 <code>.pth</code> files, which run code at install or interpreter start. \
 <code>security_fixes</code>: a fix to a known advisory waits hours, not days. \
 This table is read-only: edit the file in git, then run <code>sluis server reload</code>.";
-const EXCLUSIONS_HELP: &str = "Packages that must not be used: a version of an excluded package \
+pub(super) const EXCLUSIONS_HELP: &str = "Packages that must not be used: a version of an excluded package \
 (or every version, when none is listed) fails the gate and the audit, with the reason shown in the failure. \
 Use it for a package you found to be malicious or unwanted before an advisory exists. \
 <b>Add</b> writes an <code>[[exclude]]</code> table (registry, name, optional versions in the registry's range syntax, reason, date) \
 to the policy file; <b>remove</b> deletes it.";
-const NAMES_HELP: &str = "A name within <code>typosquat_distance</code> edits of a popular package \
+pub(super) const NAMES_HELP: &str = "A name within <code>typosquat_distance</code> edits of a popular package \
 (<code>crossenv</code> and <code>cross-env</code>) is held by the server and fails the audit. \
 When the look-alike is the package you meant, list it here with a reason: that exact name in that registry is then allowed. \
 <b>Add</b> writes an <code>[[allow_name]]</code> table; <b>remove</b> deletes it.";
-const SOURCES_HELP: &str = "A locked package fetched from outside the registry (a cargo <code>git+</code> source, \
+pub(super) const SOURCES_HELP: &str = "A locked package fetched from outside the registry (a cargo <code>git+</code> source, \
 an npm git URL or <code>file:</code> path) bypasses every registry, and therefore sluis, so the audit flags it unless it is listed here. \
 An entry names the package and the source as the lockfile records it, with a reason. \
 <b>Add</b> writes an <code>[[allow_source]]</code> table; <b>remove</b> deletes it.";
-const INTERNAL_HELP: &str = "The namespaces your own registries own, against dependency confusion: \
+pub(super) const INTERNAL_HELP: &str = "The namespaces your own registries own, against dependency confusion: \
 a name in such a namespace resolves from its internal registry only, never from the public one (not even when the internal one is down), \
 and is refused from any other origin. Set in the policy file (<code>[[internal]]</code>: registry, namespace, origin); read-only here.";
-const KILL_HELP: &str = "The kill switch cuts an upstream: the server stops fetching new versions from it. \
+pub(super) const KILL_HELP: &str = "The kill switch cuts an upstream: the server stops fetching new versions from it. \
 What the mirror already kept still resolves, so builds that only use what they used before keep working; anything new is refused with a message naming the cut and its reason. \
 A cut names exactly one of <code>registry</code> (<code>cargo</code>, <code>npm</code>, <code>pypi</code>, <code>go</code>: its public upstream; internal registries stay), \
 <code>host</code> (every origin on a host) or <code>jurisdiction</code> (every origin there, for example <code>US</code>), plus a required <code>reason</code>. \
 <b>To activate:</b> add a <code>[[cut]]</code> table to the policy file in git, for example \
 <code>registry = \"pypi\"</code> and <code>reason = \"incident\"</code>. The server applies it at the next request, or at once with <code>sluis server reload</code>, which prints the diff. \
 To lift it, remove the table. An empty table means nothing is cut. \
-<b>From this page:</b> when you are signed in and the server can write the policy file, the form below cuts an upstream and each row has a Lift button. \
+<b>From this page:</b> when you are signed in and the server can write the policy file, the form under the table cuts an upstream and each row has a Lift button. \
 Both ask for a reason and a confirmation, record who did it in the audit log, and edit the same <code>[[cut]]</code> table in the file, \
 which takes effect at the next request. Commit the file to git afterwards so the change is kept.";
 
@@ -374,7 +375,7 @@ pub fn rules_html(policy: &Policy, controls: Option<&Controls>, notice: Option<&
         .collect();
     format!(
         "<h1>admin</h1><p class=\"asof\">the policy in force · \
-<a href=\"/admin/explain\">explain a version</a> · which checks exist: ADR-0026</p>{status}\
+<a href=\"/admin/explain\">explain a version</a> · <a href=\"/admin/help\">help</a> · which checks exist: ADR-0026</p>{status}\
 {}{}\
 {}{}{add_exclusion}\
 {}{}{add_name}\
@@ -491,6 +492,7 @@ pub fn answer(
             let note = done_note(&arg("done"), true);
             Some(rules_response(a, session, note.as_deref(), 200))
         }
+        "/admin/help" => Some(super::admin_help::help_response()),
         "/admin/explain" => {
             let (eco, package, version) = (arg("eco"), arg("package"), arg("version"));
             let mut body = format!(

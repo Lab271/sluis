@@ -87,7 +87,12 @@ when sign-in is configured and `packages` is on; otherwise `/admin` is 404.
 - `/admin` lists the rules in force: the baseline rules in order (ADR-0026)
   and what `sluis-policy.toml` adds (exclusions, allowed names, allowed
   sources). Each section has a one-line hint and an (i) panel that explains it,
-  including how the kill switch is activated.
+  including how the kill switch is activated, and a link to the full guide.
+- `/admin/help` is that guide: how a change reaches the server (policy file,
+  `sluis server check`, `sluis server reload`, rollback with `git revert`),
+  then one section per rules-page section with a worked example and what goes
+  wrong. It shows the same explanations as the (i) panels, so the two agree,
+  and is served under the same sign-in as the other admin pages.
 - `/admin/explain?eco=...&package=...&version=...` runs the same judgement as
   the gate on a version the server has a record of and names the rule that
   decides. It writes nothing. A version never fetched has no record, and the
