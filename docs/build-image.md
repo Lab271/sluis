@@ -22,6 +22,8 @@ is the per-user token, under `$XDG_DATA_HOME/sluis` (`/state/data/sluis` in the
 image): the proxy's own guard on its loopback port, which `sluis setup` reads
 to configure the package managers. It is made at start and is gone with the
 container.
+A proxy that enrolls with `--enroll-token` keeps its certificate, key and CA in
+memory as well, and renews them there: they are in no layer.
 
 Build the image from a checkout you trust (`make image-build`, which gives
 `sluis-build:local`). There is no published image yet.

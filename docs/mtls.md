@@ -58,7 +58,9 @@ sluis proxy --server https://sluis.example.org:7272 --enroll-token env # from $S
 ```
 
 `--enroll-token` redeems the invitation, then starts with the certificate it
-got. Prefer `-` or `env` to the token itself on the command line, where `ps`
+got. With `--no-cache` ([build-image.md](build-image.md)) the key, certificate,
+CA and the server's snapshot key stay in memory, renewal included, and nothing
+is written. Prefer `-` or `env` to the token itself on the command line, where `ps`
 shows it. On a machine that already has a certificate the token is ignored,
 so a restart with the same, now spent, token still starts. The token is
 single-use, short-lived (`--ttl`), bound to the name it was minted for, stored

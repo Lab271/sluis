@@ -4870,9 +4870,29 @@
     "wildcard_risk": false
   },
   {
-    "id": "http_tls_reload_8f4958ae",
+    "id": "http_tls_roots_from_pem_5d221295",
     "file": "crates/sluis-core/src/http/tls.rs",
-    "line": 92,
+    "line": 43,
+    "decision": "roots.is_empty()",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "http_tls_with_pem_89b12372",
+    "file": "crates/sluis-core/src/http/tls.rs",
+    "line": 101,
+    "decision": "certs.is_empty()",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "http_tls_replace_8f4958ae",
+    "file": "crates/sluis-core/src/http/tls.rs",
+    "line": 139,
     "decision": "match self.config.write() {\n            Ok(mut slot) => *slot = current,\n            Err(poisoned) => *poisoned.into_inner() = current,\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -4882,7 +4902,7 @@
   {
     "id": "http_tls_current_70d2aa30",
     "file": "crates/sluis-core/src/http/tls.rs",
-    "line": 101,
+    "line": 147,
     "decision": "match self.config.read() {\n            Ok(slot) => Arc::clone(&slot),\n            Err(poisoned) => Arc::clone(&poisoned.into_inner()),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -4890,19 +4910,9 @@
     "wildcard_risk": false
   },
   {
-    "id": "http_tls_trusting_5d221295",
-    "file": "crates/sluis-core/src/http/tls.rs",
-    "line": 119,
-    "decision": "roots.is_empty()",
-    "conditions": 1,
-    "vectors_required": 2,
-    "compiler_void": false,
-    "wildcard_risk": false
-  },
-  {
     "id": "http_tls_refresh_a5da69e2",
     "file": "crates/sluis-core/src/http/tls.rs",
-    "line": 380,
+    "line": 417,
     "decision": "now == state.stamps",
     "conditions": 1,
     "vectors_required": 2,
@@ -4912,7 +4922,7 @@
   {
     "id": "http_tls_refresh_2e0db9d9",
     "file": "crates/sluis-core/src/http/tls.rs",
-    "line": 381,
+    "line": 418,
     "decision": "match &mut state.refused {\n                Some((why, reported)) if reported.elapsed() >= self.report_every => {\n                    *reported = Instant::now();\n                    Refresh::Refused(why.clone())\n                }\n                _ => Refresh::Unchanged,\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -4922,7 +4932,7 @@
   {
     "id": "http_tls_refresh_f1ef6a9e",
     "file": "crates/sluis-core/src/http/tls.rs",
-    "line": 382,
+    "line": 419,
     "decision": "reported.elapsed() >= self.report_every",
     "conditions": 1,
     "vectors_required": 2,
@@ -4932,7 +4942,7 @@
   {
     "id": "http_tls_refresh_0b234ee1",
     "file": "crates/sluis-core/src/http/tls.rs",
-    "line": 390,
+    "line": 427,
     "decision": "match server_config(&self.files, self.optional_client) {\n            Ok(config) => {\n                state.config = config;\n                state.refused = None;\n                Refresh::Loaded\n            }\n            Err(e) => {\n                state.refused = Some((e.clone(), Instant::now()));\n                Refresh::Refused(e)\n            }\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -4942,7 +4952,7 @@
   {
     "id": "http_tls_refused_032bf05f",
     "file": "crates/sluis-core/src/http/tls.rs",
-    "line": 409,
+    "line": 446,
     "decision": "let Some((reported, left_out)) = seen.get_mut(&peer)",
     "conditions": 1,
     "vectors_required": 2,
@@ -4952,7 +4962,7 @@
   {
     "id": "http_tls_refused_39f51f06",
     "file": "crates/sluis-core/src/http/tls.rs",
-    "line": 410,
+    "line": 447,
     "decision": "reported.elapsed() < self.report_every",
     "conditions": 1,
     "vectors_required": 2,
@@ -4962,7 +4972,7 @@
   {
     "id": "http_tls_refused_b4d71f11",
     "file": "crates/sluis-core/src/http/tls.rs",
-    "line": 419,
+    "line": 456,
     "decision": "seen.len() >= MAX_PEERS",
     "conditions": 1,
     "vectors_required": 2,
@@ -4972,7 +4982,7 @@
   {
     "id": "http_tls_refused_b4d71f11_2",
     "file": "crates/sluis-core/src/http/tls.rs",
-    "line": 422,
+    "line": 459,
     "decision": "seen.len() >= MAX_PEERS",
     "conditions": 1,
     "vectors_required": 2,
@@ -4982,7 +4992,7 @@
   {
     "id": "http_tls_accept_deac22b4",
     "file": "crates/sluis-core/src/http/tls.rs",
-    "line": 455,
+    "line": 492,
     "decision": "!conn.is_handshaking()",
     "conditions": 1,
     "vectors_required": 2,
@@ -4992,7 +5002,7 @@
   {
     "id": "http_tls_why_refused_75376d8f",
     "file": "crates/sluis-core/src/http/tls.rs",
-    "line": 564,
+    "line": 601,
     "decision": "match error\n        .get_ref()\n        .and_then(|inner| inner.downcast_ref::<Error>())\n    {\n        Some(Error::NoCertificatesPresented) => \"no certificate\".to_string(),\n        Some(Error::InvalidCertificate(CertificateError::Revoked)) => \"revoked\".to_string(),\n        Some(Error::InvalidCertificate(CertificateError::UnknownIssuer)) => {\n            \"unknown CA\".to_string()\n        }\n        Some(Error::InvalidCertificate(\n            CertificateError::Expired | CertificateError::ExpiredContext { .. },\n        )) => \"expired\".to_string(),\n        Some(other) => other.to_string(),\n        None => match error.kind() {\n            io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock => \"timeout\".to_string(),\n            io::ErrorKind::UnexpectedEof\n            | io::ErrorKind::ConnectionReset\n            | io::ErrorKind::BrokenPipe => \"closed during the handshake\".to_string(),\n            _ => error.to_string(),\n        },\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -5002,7 +5012,7 @@
   {
     "id": "http_tls_why_refused_45d4689e",
     "file": "crates/sluis-core/src/http/tls.rs",
-    "line": 577,
+    "line": 614,
     "decision": "match error.kind() {\n            io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock => \"timeout\".to_string(),\n            io::ErrorKind::UnexpectedEof\n            | io::ErrorKind::ConnectionReset\n            | io::ErrorKind::BrokenPipe => \"closed during the handshake\".to_string(),\n            _ => error.to_string(),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -5012,7 +5022,7 @@
   {
     "id": "http_tls_server_config_87ce13ec",
     "file": "crates/sluis-core/src/http/tls.rs",
-    "line": 603,
+    "line": 640,
     "decision": "optional_client",
     "conditions": 1,
     "vectors_required": 2,
@@ -5022,7 +5032,7 @@
   {
     "id": "http_tls_read_certs_89b12372",
     "file": "crates/sluis-core/src/http/tls.rs",
-    "line": 640,
+    "line": 677,
     "decision": "certs.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -5032,7 +5042,7 @@
   {
     "id": "http_tls_read_crls_0b97e4b2",
     "file": "crates/sluis-core/src/http/tls.rs",
-    "line": 674,
+    "line": 711,
     "decision": "crls.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -5042,7 +5052,7 @@
   {
     "id": "http_tls_certificate_serial_128e5944",
     "file": "crates/sluis-core/src/http/tls.rs",
-    "line": 692,
+    "line": 729,
     "decision": "let Some((0xa0, _, after)) = der_element(rest)",
     "conditions": 1,
     "vectors_required": 2,
@@ -5052,7 +5062,7 @@
   {
     "id": "http_tls_subject_common_name_128e5944",
     "file": "crates/sluis-core/src/http/tls.rs",
-    "line": 716,
+    "line": 753,
     "decision": "let Some((0xa0, _, after)) = der_element(rest)",
     "conditions": 1,
     "vectors_required": 2,
@@ -5062,7 +5072,7 @@
   {
     "id": "http_tls_subject_common_name_429d4829",
     "file": "crates/sluis-core/src/http/tls.rs",
-    "line": 730,
+    "line": 767,
     "decision": "name.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -5072,7 +5082,7 @@
   {
     "id": "http_tls_subject_common_name_22d8db98",
     "file": "crates/sluis-core/src/http/tls.rs",
-    "line": 739,
+    "line": 776,
     "decision": "oid == [0x55, 0x04, 0x03]",
     "conditions": 1,
     "vectors_required": 2,
@@ -5082,7 +5092,7 @@
   {
     "id": "http_tls_der_element_4fdf0ad9",
     "file": "crates/sluis-core/src/http/tls.rs",
-    "line": 752,
+    "line": 789,
     "decision": "first < 0x80",
     "conditions": 1,
     "vectors_required": 2,
@@ -5092,7 +5102,7 @@
   {
     "id": "http_tls_der_element_7bcec6d5",
     "file": "crates/sluis-core/src/http/tls.rs",
-    "line": 756,
+    "line": 793,
     "decision": "count == 0 || count > 4",
     "conditions": 2,
     "vectors_required": 3,
@@ -11692,7 +11702,7 @@
   {
     "id": "snapshot_pin_b84b812c",
     "file": "crates/sluis-core/src/snapshot.rs",
-    "line": 388,
+    "line": 394,
     "decision": "match &state.key {\n            Some(pinned) if pinned == key => Ok(()),\n            Some(pinned) => Err(match &self.dir {\n                Some(dir) => format!(\n                    \"the server's key is {key}, not the pinned {pinned}; if the server's key really changed, remove {}\",\n                    dir.join(\"server.pub\").display()\n                ),\n                None => format!(\"the server's key is {key}, not the pinned {pinned}\"),\n            }),\n            None => {\n                if let Some(dir) = &self.dir {\n                    crate::fsutil::create_private_dir(dir).map_err(|e| e.to_string())?;\n                    crate::fsutil::write_atomic(&dir.join(\"server.pub\"), key.as_bytes())\n                        .map_err(|e| e.to_string())?;\n                }\n                state.key = Some(key.to_string());\n                Ok(())\n            }\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -11702,7 +11712,7 @@
   {
     "id": "snapshot_pin_9cfe2d58",
     "file": "crates/sluis-core/src/snapshot.rs",
-    "line": 389,
+    "line": 395,
     "decision": "pinned == key",
     "conditions": 1,
     "vectors_required": 2,
@@ -11712,7 +11722,7 @@
   {
     "id": "snapshot_pin_b890793c",
     "file": "crates/sluis-core/src/snapshot.rs",
-    "line": 390,
+    "line": 396,
     "decision": "match &self.dir {\n                Some(dir) => format!(\n                    \"the server's key is {key}, not the pinned {pinned}; if the server's key really changed, remove {}\",\n                    dir.join(\"server.pub\").display()\n                ),\n                None => format!(\"the server's key is {key}, not the pinned {pinned}\"),\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -11722,7 +11732,7 @@
   {
     "id": "snapshot_pin_a5795334",
     "file": "crates/sluis-core/src/snapshot.rs",
-    "line": 398,
+    "line": 404,
     "decision": "let Some(dir) = &self.dir",
     "conditions": 1,
     "vectors_required": 2,
@@ -11732,7 +11742,7 @@
   {
     "id": "snapshot_accept_f0650127",
     "file": "crates/sluis-core/src/snapshot.rs",
-    "line": 421,
+    "line": 427,
     "decision": "match held {\n            Some(held) if snapshot.sequence < held => Err(SnapshotError::Rollback {\n                held,\n                offered: snapshot.sequence,\n            }),\n            Some(held) if snapshot.sequence == held => {\n                state.confirmed = (self.clock)();\n                Ok(Accepted::Same)\n            }\n            _ => {\n                // Kept for offline use and the next start; a failure to keep\n                // it costs only that.\n                if let Some(dir) = &self.dir {\n                    if crate::fsutil::create_private_dir(dir).is_ok() {\n                        match crate::fsutil::write_atomic(\n                            &dir.join(\"snapshot.json\"),\n                            text.as_bytes(),\n                        ) {\n                            Ok(()) | Err(_) => {}\n                        }\n                    }\n                }\n                state.confirmed = (self.clock)();\n                state.current = Some(snapshot.clone());\n                Ok(Accepted::Newer(snapshot))\n            }\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -11742,7 +11752,7 @@
   {
     "id": "snapshot_accept_dd11027d",
     "file": "crates/sluis-core/src/snapshot.rs",
-    "line": 422,
+    "line": 428,
     "decision": "snapshot.sequence < held",
     "conditions": 1,
     "vectors_required": 2,
@@ -11752,7 +11762,7 @@
   {
     "id": "snapshot_accept_91a6db3b",
     "file": "crates/sluis-core/src/snapshot.rs",
-    "line": 426,
+    "line": 432,
     "decision": "snapshot.sequence == held",
     "conditions": 1,
     "vectors_required": 2,
@@ -11762,7 +11772,7 @@
   {
     "id": "snapshot_accept_a5795334",
     "file": "crates/sluis-core/src/snapshot.rs",
-    "line": 433,
+    "line": 439,
     "decision": "let Some(dir) = &self.dir",
     "conditions": 1,
     "vectors_required": 2,
@@ -11772,7 +11782,7 @@
   {
     "id": "snapshot_accept_d7e4915f",
     "file": "crates/sluis-core/src/snapshot.rs",
-    "line": 434,
+    "line": 440,
     "decision": "crate::fsutil::create_private_dir(dir).is_ok()",
     "conditions": 1,
     "vectors_required": 2,
@@ -11782,7 +11792,7 @@
   {
     "id": "snapshot_accept_fb862b99",
     "file": "crates/sluis-core/src/snapshot.rs",
-    "line": 435,
+    "line": 441,
     "decision": "match crate::fsutil::write_atomic(\n                            &dir.join(\"snapshot.json\"),\n                            text.as_bytes(),\n                        ) {\n                            Ok(()) | Err(_) => {}\n                        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -11792,7 +11802,7 @@
   {
     "id": "snapshot_confirm_6ed753e5",
     "file": "crates/sluis-core/src/snapshot.rs",
-    "line": 453,
+    "line": 459,
     "decision": "let Ok(mut state) = self.state.lock()",
     "conditions": 1,
     "vectors_required": 2,
@@ -16592,7 +16602,7 @@
   {
     "id": "cli_layers_open_follower_4038ba44",
     "file": "src/cli/layers.rs",
-    "line": 1009,
+    "line": 1010,
     "decision": "in_memory",
     "conditions": 1,
     "vectors_required": 2,
@@ -16602,7 +16612,7 @@
   {
     "id": "cli_layers_spawn_snapshot_follower_15e29790",
     "file": "src/cli/layers.rs",
-    "line": 1045,
+    "line": 1048,
     "decision": "match follow_once(&follower, &gate, tls.as_ref(), &token) {\n                Ok(Some(snapshot)) => {\n                    oplog::emit(\n                        Level::Info,\n                        Layer::Three,\n                        \"snapshot\",\n                        &[\n                            (\"sequence\", snapshot.sequence.to_string()),\n                            (\"withdrawn\", snapshot.withdrawn.len().to_string()),\n                        ],\n                    );\n                    purge(purger.as_ref());\n                    let checked = served\n                        .as_deref()\n                        .map(|log| retro_check(log, &snapshot))\n                        .unwrap_or_default();\n                    for line in checked {\n                        if reported.insert(line.clone()) {\n                            oplog::emit(\n                                Level::Warn,\n                                Layer::Three,\n                                \"retro-check\",\n                                &[(\"detail\", line)],\n                            );\n                        }\n                    }\n                    complaint = None;\n                }\n                Ok(None) => complaint = None,\n                Err(why) => {\n                    if complaint.as_ref() != Some(&why) {\n                        oplog::emit(\n                            Level::Warn,\n                            Layer::Three,\n                            \"snapshot-failed\",\n                            &[(\"reason\", why.clone())],\n                        );\n                        complaint = Some(why);\n                    }\n                }\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -16612,7 +16622,7 @@
   {
     "id": "cli_layers_spawn_snapshot_follower_7864b518",
     "file": "src/cli/layers.rs",
-    "line": 1062,
+    "line": 1065,
     "decision": "reported.insert(line.clone())",
     "conditions": 1,
     "vectors_required": 2,
@@ -16622,7 +16632,7 @@
   {
     "id": "cli_layers_spawn_snapshot_follower_6297b501",
     "file": "src/cli/layers.rs",
-    "line": 1075,
+    "line": 1078,
     "decision": "complaint.as_ref() != Some(&why)",
     "conditions": 1,
     "vectors_required": 2,
@@ -16632,7 +16642,7 @@
   {
     "id": "cli_layers_follow_once_e97a87cd",
     "file": "src/cli/layers.rs",
-    "line": 1135,
+    "line": 1138,
     "decision": "follower.key().is_none()",
     "conditions": 1,
     "vectors_required": 2,
@@ -16642,7 +16652,7 @@
   {
     "id": "cli_layers_follow_once_bc1b4cfc",
     "file": "src/cli/layers.rs",
-    "line": 1137,
+    "line": 1140,
     "decision": "key.status != 200",
     "conditions": 1,
     "vectors_required": 2,
@@ -16652,7 +16662,7 @@
   {
     "id": "cli_layers_follow_once_5259d76e",
     "file": "src/cli/layers.rs",
-    "line": 1152,
+    "line": 1155,
     "decision": "match response.status {\n        304 => {\n            follower.confirm();\n            Ok(None)\n        }\n        200 => match follower.accept(&String::from_utf8_lossy(&response.body)) {\n            Ok(Accepted::Newer(snapshot)) => Ok(Some(snapshot)),\n            Ok(Accepted::Same) => Ok(None),\n            Err(e) => Err(format!(\"REJECTED, the snapshot held stays in force: {e:?}\")),\n        },\n        other => Err(format!(\"the server answered {other} for the snapshot\")),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -16662,7 +16672,7 @@
   {
     "id": "cli_layers_follow_once_9aa87af0",
     "file": "src/cli/layers.rs",
-    "line": 1157,
+    "line": 1160,
     "decision": "match follower.accept(&String::from_utf8_lossy(&response.body)) {\n            Ok(Accepted::Newer(snapshot)) => Ok(Some(snapshot)),\n            Ok(Accepted::Same) => Ok(None),\n            Err(e) => Err(format!(\"REJECTED, the snapshot held stays in force: {e:?}\")),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -16710,10 +16720,10 @@
     "wildcard_risk": false
   },
   {
-    "id": "cli_login_command_ca89ebdf",
+    "id": "cli_login_command_a4528fe3",
     "file": "src/cli/login.rs",
     "line": 65,
-    "decision": "match enroll(&text) {\n        Ok((_, lines)) => {\n            for line in lines {\n                println!(\"{line}\");\n            }\n            0\n        }\n        Err(e) => fail(&mut stderr, \"sluis login\", &e, 1),\n    }",
+    "decision": "match enroll(&text) {\n        Ok(lines) => {\n            for line in lines {\n                println!(\"{line}\");\n            }\n            0\n        }\n        Err(e) => fail(&mut stderr, \"sluis login\", &e, 1),\n    }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
@@ -16750,9 +16760,9 @@
     "wildcard_risk": false
   },
   {
-    "id": "cli_login_enroll_75393ffd",
+    "id": "cli_login_redeem_invitation_75393ffd",
     "file": "src/cli/login.rs",
-    "line": 181,
+    "line": 203,
     "decision": "!origin.tls",
     "conditions": 1,
     "vectors_required": 2,
@@ -16760,9 +16770,9 @@
     "wildcard_risk": false
   },
   {
-    "id": "cli_login_renew_once_db3aba79",
+    "id": "cli_login_request_renewal_db3aba79",
     "file": "src/cli/login.rs",
-    "line": 239,
+    "line": 273,
     "decision": "response.status != 200",
     "conditions": 1,
     "vectors_required": 2,
@@ -16770,9 +16780,19 @@
     "wildcard_risk": false
   },
   {
+    "id": "cli_login_renewed_ccf89018",
+    "file": "src/cli/login.rs",
+    "line": 309,
+    "decision": "match result {\n        Ok(()) => {\n            oplog::emit(\n                Level::Info,\n                Layer::Three,\n                \"cert-renewed\",\n                &[(\"name\", name.to_string())],\n            );\n            0\n        }\n        Err(why) => {\n            oplog::emit(\n                Level::Warn,\n                Layer::Three,\n                \"cert-renew-failed\",\n                &[(\"reason\", why)],\n            );\n            600\n        }\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
     "id": "cli_login_spawn_renewal_4ca36d8d",
     "file": "src/cli/login.rs",
-    "line": 263,
+    "line": 346,
     "decision": "enrolled(&files).is_none()",
     "conditions": 1,
     "vectors_required": 2,
@@ -16780,10 +16800,10 @@
     "wildcard_risk": false
   },
   {
-    "id": "cli_login_spawn_renewal_daebf213",
+    "id": "cli_login_spawn_renewal_ce13be77",
     "file": "src/cli/login.rs",
-    "line": 268,
-    "decision": "match enrolled(&files) {\n                Some(current) => {\n                    let due = current.0.renew_at();\n                    let now = sluis_core::clock::now_unix();\n                    if now >= due {\n                        match renew_once(&tls, &files, &current) {\n                            Ok(()) => {\n                                oplog::emit(\n                                    Level::Info,\n                                    Layer::Three,\n                                    \"cert-renewed\",\n                                    &[(\"name\", current.0.name.clone())],\n                                );\n                                0\n                            }\n                            Err(why) => {\n                                oplog::emit(\n                                    Level::Warn,\n                                    Layer::Three,\n                                    \"cert-renew-failed\",\n                                    &[(\"reason\", why)],\n                                );\n                                600\n                            }\n                        }\n                    } else {\n                        u64::try_from(due.saturating_sub(now))\n                            .unwrap_or(600)\n                            .min(3600)\n                    }\n                }\n                None => 3600,\n            }",
+    "line": 351,
+    "decision": "match enrolled(&files) {\n                Some(current) => {\n                    let due = current.0.renew_at();\n                    let now = sluis_core::clock::now_unix();\n                    if now >= due {\n                        renewed(renew_once(&tls, &files, &current), &current.0.name)\n                    } else {\n                        until(due, now)\n                    }\n                }\n                None => 3600,\n            }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
@@ -16792,7 +16812,7 @@
   {
     "id": "cli_login_spawn_renewal_e55ef3d6",
     "file": "src/cli/login.rs",
-    "line": 272,
+    "line": 355,
     "decision": "now >= due",
     "conditions": 1,
     "vectors_required": 2,
@@ -16800,10 +16820,20 @@
     "wildcard_risk": false
   },
   {
-    "id": "cli_login_spawn_renewal_53096c05",
+    "id": "cli_login_spawn_memory_renewal_e55ef3d6",
     "file": "src/cli/login.rs",
-    "line": 273,
-    "decision": "match renew_once(&tls, &files, &current) {\n                            Ok(()) => {\n                                oplog::emit(\n                                    Level::Info,\n                                    Layer::Three,\n                                    \"cert-renewed\",\n                                    &[(\"name\", current.0.name.clone())],\n                                );\n                                0\n                            }\n                            Err(why) => {\n                                oplog::emit(\n                                    Level::Warn,\n                                    Layer::Three,\n                                    \"cert-renew-failed\",\n                                    &[(\"reason\", why)],\n                                );\n                                600\n                            }\n                        }",
+    "line": 394,
+    "decision": "now >= due",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_login_spawn_memory_renewal_3a433df7",
+    "file": "src/cli/login.rs",
+    "line": 395,
+    "decision": "match renew_in_memory(&tls, &credentials.root, &record) {\n                    Ok(next) => {\n                        record = next;\n                        renewed(Ok(()), &record.name)\n                    }\n                    Err(why) => renewed(Err(why), &record.name),\n                }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
@@ -17072,7 +17102,7 @@
   {
     "id": "cli_proxy_parse_server_1f54df87",
     "file": "src/cli/proxy.rs",
-    "line": 65,
+    "line": 66,
     "decision": "![origin.tls, loopback].contains(&true)",
     "conditions": 1,
     "vectors_required": 2,
@@ -17082,7 +17112,7 @@
   {
     "id": "cli_proxy_parse_server_key_92da1f75",
     "file": "src/cli/proxy.rs",
-    "line": 83,
+    "line": 84,
     "decision": "valid.contains(&false)",
     "conditions": 1,
     "vectors_required": 2,
@@ -17092,7 +17122,7 @@
   {
     "id": "cli_proxy_take_enroll_token_80d77afd",
     "file": "src/cli/proxy.rs",
-    "line": 97,
+    "line": 98,
     "decision": "match (at, &value) {\n        (Some(i), Some(_)) => args\n            .iter()\n            .enumerate()\n            .filter(|(n, _)| *n != i && *n != i.saturating_add(1))\n            .map(|(_, a)| a.clone())\n            .collect(),\n        _ => args.to_vec(),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -17102,7 +17132,7 @@
   {
     "id": "cli_proxy_parse_options_d4b25968",
     "file": "src/cli/proxy.rs",
-    "line": 126,
+    "line": 127,
     "decision": "match awaiting.take() {\n            Some(\"--port\") => port = arg.parse().map_err(|_| format!(\"invalid port: {arg}\"))?,\n            Some(\"--server\") => server = Some(parse_server(\"--server\", arg)?),\n            Some(\"--snapshot-interval-ms\") => {\n                let millis: u64 = arg\n                    .parse()\n                    .map_err(|_| format!(\"invalid --snapshot-interval-ms: {arg}\"))?;\n                snapshot_interval = Duration::from_millis(millis.max(10));\n            }\n            Some(\"--snapshot-max-age-secs\") => {\n                snapshot_max_age = arg\n                    .parse()\n                    .map_err(|_| format!(\"invalid --snapshot-max-age-secs: {arg}\"))?;\n            }\n            Some(\"--config\") => config = Some(std::path::PathBuf::from(arg)),\n            Some(\"--server-ca\") => server_ca = Some(std::path::PathBuf::from(arg)),\n            Some(\"--client-cert\") => client_cert = Some(std::path::PathBuf::from(arg)),\n            Some(\"--client-key\") => client_key = Some(std::path::PathBuf::from(arg)),\n            Some(\"--server-key\") => server_key = Some(parse_server_key(arg)?),\n            Some(other) => return Err(format!(\"unknown argument for proxy: {other}\")),\n            None => match arg.as_str() {\n                flag @ (\"--port\"\n                | \"--server\"\n                | \"--snapshot-interval-ms\"\n                | \"--snapshot-max-age-secs\"\n                | \"--config\"\n                | \"--server-key\"\n                | \"--server-ca\"\n                | \"--client-cert\"\n                | \"--client-key\") => {\n                    awaiting = Some(flag);\n                }\n                \"--offline\" => offline = true,\n                \"--no-cache\" => no_cache = true,\n                other => return Err(format!(\"unknown argument for proxy: {other}\")),\n            },\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -17112,7 +17142,7 @@
   {
     "id": "cli_proxy_parse_options_9d0a5430",
     "file": "src/cli/proxy.rs",
-    "line": 146,
+    "line": 147,
     "decision": "match arg.as_str() {\n                flag @ (\"--port\"\n                | \"--server\"\n                | \"--snapshot-interval-ms\"\n                | \"--snapshot-max-age-secs\"\n                | \"--config\"\n                | \"--server-key\"\n                | \"--server-ca\"\n                | \"--client-cert\"\n                | \"--client-key\") => {\n                    awaiting = Some(flag);\n                }\n                \"--offline\" => offline = true,\n                \"--no-cache\" => no_cache = true,\n                other => return Err(format!(\"unknown argument for proxy: {other}\")),\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -17122,7 +17152,7 @@
   {
     "id": "cli_proxy_parse_options_f2470780",
     "file": "src/cli/proxy.rs",
-    "line": 164,
+    "line": 165,
     "decision": "let Some(flag) = awaiting",
     "conditions": 1,
     "vectors_required": 2,
@@ -17132,7 +17162,7 @@
   {
     "id": "cli_proxy_parse_options_7d363b84",
     "file": "src/cli/proxy.rs",
-    "line": 167,
+    "line": 168,
     "decision": "[no_cache, offline] == [true, true]",
     "conditions": 1,
     "vectors_required": 2,
@@ -17142,7 +17172,7 @@
   {
     "id": "cli_proxy_parse_options_ec4f0323",
     "file": "src/cli/proxy.rs",
-    "line": 172,
+    "line": 173,
     "decision": "match (server, offline) {\n        (Some(server), _) => server,\n        // Offline never contacts the server, so none is needed.\n        (None, true) => (\n            LayerAddr {\n                host: \"127.0.0.1\".to_string(),\n                port: 0,\n            },\n            false,\n        ),\n        (None, false) => return Err(\"--server URL is required (or --offline)\".to_string()),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -17152,7 +17182,7 @@
   {
     "id": "cli_proxy_command_54dfe99d",
     "file": "src/cli/proxy.rs",
-    "line": 208,
+    "line": 209,
     "decision": "match parse_options(args) {\n        Ok(o) => o,\n        Err(e) => return fail(&mut stderr, \"sluis proxy\", &e, 2),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -17160,20 +17190,20 @@
     "wildcard_risk": false
   },
   {
-    "id": "cli_proxy_command_b1e67785",
+    "id": "cli_proxy_command_8c0523ed",
     "file": "src/cli/proxy.rs",
-    "line": 212,
-    "decision": "let Err(e) = enroll_first(&options)",
-    "conditions": 1,
-    "vectors_required": 2,
-    "compiler_void": false,
+    "line": 213,
+    "decision": "match enroll_first(&options) {\n        Ok(enrolled) => enrolled,\n        Err(e) => return fail(&mut stderr, \"sluis proxy\", &e, 1),\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
     "wildcard_risk": false
   },
   {
-    "id": "cli_proxy_command_f4d48e15",
+    "id": "cli_proxy_command_4f60f4d6",
     "file": "src/cli/proxy.rs",
-    "line": 215,
-    "decision": "match start(&options) {\n        Ok(()) => 0,\n        Err(e) => fail(&mut stderr, \"sluis proxy\", &e, 1),\n    }",
+    "line": 217,
+    "decision": "match start(&options, enrolled) {\n        Ok(()) => 0,\n        Err(e) => fail(&mut stderr, \"sluis proxy\", &e, 1),\n    }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
@@ -17182,7 +17212,7 @@
   {
     "id": "cli_proxy_enroll_first_3b99aece",
     "file": "src/cli/proxy.rs",
-    "line": 235,
+    "line": 240,
     "decision": "files.cert.exists()",
     "conditions": 1,
     "vectors_required": 2,
@@ -17190,9 +17220,29 @@
     "wildcard_risk": false
   },
   {
+    "id": "cli_proxy_enroll_first_a8644ae9",
+    "file": "src/cli/proxy.rs",
+    "line": 245,
+    "decision": "options.no_cache",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_proxy_connect_tls_162a320d",
+    "file": "src/cli/proxy.rs",
+    "line": 266,
+    "decision": "match (options.tls, options.offline, enrolled) {\n        // Enrolled with --no-cache: the credentials are in memory, and so\n        // is their renewal (#338).\n        (true, false, Some(credentials)) => {\n            let tls = super::login::memory_client(&credentials)?;\n            super::login::spawn_memory_renewal(tls.clone(), credentials);\n            Ok(Some(tls))\n        }\n        (true, false, None) => {\n            let files = client_files(\n                options.server_ca.as_deref(),\n                options.client_cert.as_deref(),\n                options.client_key.as_deref(),\n            )?;\n            let tls = TlsClient::with_pinned_ca(&files)?;\n            // A certificate from `sluis login` renews itself.\n            super::login::spawn_renewal(tls.clone(), files);\n            Ok(Some(tls))\n        }\n        _ => Ok(None),\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": true
+  },
+  {
     "id": "cli_proxy_start_a8644ae9",
     "file": "src/cli/proxy.rs",
-    "line": 251,
+    "line": 293,
     "decision": "options.no_cache",
     "conditions": 1,
     "vectors_required": 2,
@@ -17202,7 +17252,7 @@
   {
     "id": "cli_proxy_start_a8644ae9_2",
     "file": "src/cli/proxy.rs",
-    "line": 277,
+    "line": 319,
     "decision": "options.no_cache",
     "conditions": 1,
     "vectors_required": 2,
@@ -17210,19 +17260,9 @@
     "wildcard_risk": false
   },
   {
-    "id": "cli_proxy_start_b3d6e0b5",
-    "file": "src/cli/proxy.rs",
-    "line": 293,
-    "decision": "match (options.tls, options.offline) {\n        (true, false) => {\n            let files = client_files(\n                options.server_ca.as_deref(),\n                options.client_cert.as_deref(),\n                options.client_key.as_deref(),\n            )?;\n            let tls = TlsClient::with_pinned_ca(&files)?;\n            // A certificate from `sluis login` renews itself.\n            super::login::spawn_renewal(tls.clone(), files);\n            Some(tls)\n        }\n        _ => None,\n    }",
-    "conditions": 0,
-    "vectors_required": 0,
-    "compiler_void": true,
-    "wildcard_risk": true
-  },
-  {
     "id": "cli_proxy_start_71a853e9",
     "file": "src/cli/proxy.rs",
-    "line": 311,
+    "line": 339,
     "decision": "let Some(store) = store",
     "conditions": 1,
     "vectors_required": 2,
@@ -17232,7 +17272,7 @@
   {
     "id": "cli_proxy_start_52a58294",
     "file": "src/cli/proxy.rs",
-    "line": 314,
+    "line": 342,
     "decision": "let Some(log) = &served_log",
     "conditions": 1,
     "vectors_required": 2,
@@ -17242,7 +17282,7 @@
   {
     "id": "cli_proxy_start_febbcbcd",
     "file": "src/cli/proxy.rs",
-    "line": 318,
+    "line": 346,
     "decision": "let Some(tls) = &tls",
     "conditions": 1,
     "vectors_required": 2,
@@ -17252,7 +17292,7 @@
   {
     "id": "cli_proxy_start_c0f1b944",
     "file": "src/cli/proxy.rs",
-    "line": 321,
+    "line": 349,
     "decision": "options.offline",
     "conditions": 1,
     "vectors_required": 2,
@@ -17262,7 +17302,7 @@
   {
     "id": "cli_proxy_start_af0c7a70",
     "file": "src/cli/proxy.rs",
-    "line": 338,
+    "line": 366,
     "decision": "options.tls",
     "conditions": 1,
     "vectors_required": 2,
@@ -17272,7 +17312,7 @@
   {
     "id": "cli_proxy_start_c0f1b944_2",
     "file": "src/cli/proxy.rs",
-    "line": 356,
+    "line": 384,
     "decision": "options.offline",
     "conditions": 1,
     "vectors_required": 2,
