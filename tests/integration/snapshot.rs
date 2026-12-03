@@ -227,6 +227,61 @@ fn a_pinned_key_is_not_replaced() {
     assert!(!logged(&proxy, "event=snapshot sequence=3 "));
 }
 
+/// A sandbox whose state directory already holds the `server.pub` an
+/// enrollment pinned (#337).
+fn pinned_by_enrollment(tag: &str, key_hex: &str) -> XdgSandbox {
+    let sandbox = XdgSandbox::new(tag);
+    let state = sandbox.root.join("xdg-state/sluis");
+    ok(std::fs::create_dir_all(&state));
+    ok(std::fs::write(state.join("server.pub"), key_hex));
+    sandbox
+}
+
+/// `--no-cache` keeps nothing, but it still trusts the key enrollment pinned
+/// rather than the first it sees (#337).
+#[test]
+fn a_no_cache_proxy_refuses_a_server_that_is_not_the_one_enrollment_pinned() {
+    let (_a, pinned) = server_key("snapshot-nc-pinned");
+    let (_b, other) = server_key("snapshot-nc-other");
+    let serving = Arc::new(Mutex::new(signed(&other, 3)));
+    let port = fake_gate(other.public_hex().to_string(), Arc::clone(&serving));
+    let sandbox = pinned_by_enrollment("snapshot-nc-wrong", pinned.public_hex());
+    let proxy = spawn_proxy(
+        &sandbox,
+        port,
+        &[
+            "--no-cache".to_string(),
+            "--snapshot-interval-ms".to_string(),
+            "100".to_string(),
+        ],
+    );
+    wait_for("the rejection", || logged(&proxy, "REJECTED"));
+    assert!(!logged(&proxy, "event=snapshot sequence=3 "));
+}
+
+#[test]
+fn a_no_cache_proxy_follows_the_server_enrollment_pinned_and_writes_nothing() {
+    let (_a, key) = server_key("snapshot-nc-right-key");
+    let serving = Arc::new(Mutex::new(signed(&key, 3)));
+    let port = fake_gate(key.public_hex().to_string(), Arc::clone(&serving));
+    let sandbox = pinned_by_enrollment("snapshot-nc-right", key.public_hex());
+    let proxy = spawn_proxy(
+        &sandbox,
+        port,
+        &[
+            "--no-cache".to_string(),
+            "--snapshot-interval-ms".to_string(),
+            "100".to_string(),
+        ],
+    );
+    wait_for("sequence 3", || {
+        logged(&proxy, "event=snapshot sequence=3 ")
+    });
+    // The pin is read, never written: no snapshot.json beside it.
+    let state = sandbox.root.join("xdg-state/sluis");
+    assert!(!state.join("snapshot.json").exists());
+}
+
 #[test]
 fn stale_fails_closed() {
     let stack = Stack::start("snapshot-stale");

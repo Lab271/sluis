@@ -49,7 +49,11 @@ only as long as the certificate is.
 A new container has no pinned server key. Without `--server-key` the proxy
 trusts the key it sees first, every build. Pass the key ([onboarding](onboarding.md#2-point-cargo-npm-uv-pip-and-go-at-sluis)
 says where to find it), a public value, as the build argument above, so a build
-that reaches the wrong server fails instead.
+that reaches the wrong server fails instead. A proxy that enrolled with an
+invitation (`--enroll-token`, [mtls.md](mtls.md)) needs no `--server-key`: the
+server hands over its key with the certificate, and the proxy pins that one.
+`--no-cache` reads a `server.pub` that is already in the state directory the
+same way, and writes none.
 
 ## 1. `COPY --from`: sluis in your build
 
