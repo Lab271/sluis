@@ -95,8 +95,11 @@ when sign-in is configured and `packages` is on; otherwise `/admin` is 404.
 
 Each table has forms to add an entry (an exclusion, an allowed look-alike
 name, an allowed source) and a button to remove one, and the explain page has
-Release, Recall and Block for that version. Every form needs a reason. A
-change:
+Release, Recall and Block for that version. The kill switch has a form to
+cut a registry, a host or a jurisdiction, and each cut has a Lift button; both
+also need a ticked confirmation, because a cut refuses every new version from
+that upstream until it is lifted. Any signed-in admin may cut (roles are
+tracked in #318). Every form needs a reason. A change:
 
 - edits `sluis-policy.toml` in place with the edits `sluis admin` uses, and
   the server follows the file as for any edit; the page then says the file is
