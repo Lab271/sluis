@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.54.0] - 2026-12-03
+
 ### Added
 
 - `sluis-menubar install` sets up SwiftBar, a menu bar plugin and the `brew services` agent on macOS (#364).
