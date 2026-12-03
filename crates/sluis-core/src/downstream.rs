@@ -43,6 +43,35 @@ use std::sync::{Arc, Mutex};
 /// store (`hit`) or through the gate (`miss`). Package managers ignore it.
 pub const CACHE_HEADER: &str = "Sluis-Cache";
 
+/// The header a package manager (or an operator's proxy) can read to see
+/// where a response came from: `HIT` (kept by sluis), `MISS` (fetched now),
+/// `REVALIDATED` (upstream said nothing changed), `STALE` (upstream failed or
+/// dropped it; the kept copy is served) or `OFFLINE`. Set by layer 3 on every
+/// 200 and 304, and logged on the request line.
+pub const X_CACHE_HEADER: &str = "X-Cache";
+
+/// The `X-Cache` value for `response`: layer 3's own store for an artifact
+/// ([`CACHE_HEADER`]), else how layer 1 answered
+/// ([`crate::upstream::MIRROR_HEADER`]). `None` for a refusal or any answer
+/// that says neither.
+#[mvl::total]
+pub fn x_cache(response: &Response) -> Option<&'static str> {
+    if ![200, 304].contains(&response.status) {
+        return None;
+    }
+    match (
+        response.header(CACHE_HEADER),
+        response.header(crate::upstream::MIRROR_HEADER),
+    ) {
+        (Some("hit"), _) | (None, Some("hit")) => Some("HIT"),
+        (Some("miss"), _) | (None, Some("miss")) => Some("MISS"),
+        (Some("offline"), _) => Some("OFFLINE"),
+        (None, Some("revalidated")) => Some("REVALIDATED"),
+        (None, Some("stale" | "removed")) => Some("STALE"),
+        _ => None,
+    }
+}
+
 /// The header on a response whose bytes couldn't be kept in the store (a
 /// full disk, a permission problem), so `sluis dev` can log it. The response
 /// itself is still good. Stripped before it reaches a package manager.

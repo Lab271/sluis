@@ -3,12 +3,15 @@
 //! serving layer 3.
 
 use sluis_core::dirs;
-use sluis_core::downstream::{CACHE_HEADER, Downstream, STORE_ERROR_HEADER};
+use sluis_core::downstream::{
+    CACHE_HEADER, Downstream, STORE_ERROR_HEADER, X_CACHE_HEADER, x_cache,
+};
 use sluis_core::http::Limits;
 use sluis_core::http::server::{Request, serve, serve_requests, serve_tls, serve_with};
 use sluis_core::http::tls::{ClientFiles, Refresh, TlsClient, TlsNote, TlsServer};
 use sluis_core::oplog::{self, Layer, Level};
 use sluis_core::protocol::LayerAddr;
+use sluis_core::upstream::MIRROR_HEADER;
 use sluis_core::upstream::Origin;
 use std::io::Write;
 use std::net::TcpListener;
@@ -138,9 +141,16 @@ pub fn serve_layer3(
                 );
             }
             // Internal to sluis: the package manager doesn't need it.
-            response
-                .headers
-                .retain(|(k, _)| !k.eq_ignore_ascii_case(STORE_ERROR_HEADER));
+            let cache = x_cache(&response);
+            response.headers.retain(|(k, _)| {
+                !k.eq_ignore_ascii_case(STORE_ERROR_HEADER)
+                    && !k.eq_ignore_ascii_case(MIRROR_HEADER)
+            });
+            if let Some(cache) = cache {
+                response
+                    .headers
+                    .push((X_CACHE_HEADER.to_string(), cache.to_string()));
+            }
             // A refusal says why on the same line (#224): a 502 or 503 alone
             // doesn't say which neighbour failed.
             let why = sluis_core::refusal::logged_reason(&response)
@@ -175,6 +185,7 @@ pub fn serve_layer3(
                     ("path", path),
                     ("status", response.status.to_string()),
                     ("source", source.to_string()),
+                    ("cache", cache.unwrap_or("none").to_string()),
                     ("mode", mode.trim().trim_matches(['(', ')']).to_string()),
                     ("reason", why.trim_start_matches(": ").to_string()),
                 ],

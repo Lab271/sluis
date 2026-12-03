@@ -40,7 +40,7 @@ use crate::references::{ArtifactKey, References, artifact_id, artifact_key, desc
 use crate::refusal::{Reason, Refusal};
 use crate::registry::{Registry, cargo, go, npm, pypi};
 use crate::review::{self, Assessment, Now, Target};
-use crate::upstream::UPSTREAM_URL_HEADER;
+use crate::upstream::{MIRROR_HEADER, UPSTREAM_URL_HEADER};
 use crate::verified::{VerifiedBytes, into_response_body, release, verify_artifact};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -1560,6 +1560,15 @@ impl Gate {
         }
     }
 
+    /// `response` with layer 1's answer state on it, if it gave one.
+    #[mvl::total]
+    fn with_mirror(mut response: Response, mirror: Option<String>) -> Response {
+        if let Some(mirror) = mirror {
+            response.headers.push((MIRROR_HEADER.to_string(), mirror));
+        }
+        response
+    }
+
     /// Keep `view` for `package`, unless it alone would fill the space.
     #[mvl::total]
     fn keep_view(&self, registry: Registry, package: &str, view: View) {
@@ -1614,10 +1623,13 @@ impl Gate {
             }
             Err(refusal) => return refusal,
         };
+        // How layer 1 answered, for the `X-Cache` layer 3 sets. It describes
+        // this request, not the document, so a kept view never holds it.
+        let mirror = response.header(MIRROR_HEADER).map(str::to_string);
         if let (304, Some(view)) = (response.status, &kept) {
             // Unchanged at the origin, and nothing the view was built from
             // has changed: the view is what the gate would build again.
-            return Self::answer_from(view, request);
+            return Self::with_mirror(Self::answer_from(view, request), mirror);
         }
         if response.status != 200 {
             return response;
@@ -1685,7 +1697,7 @@ impl Gate {
             // The validators of the unfiltered document don't describe this
             // one, and its caching rules are the gate's to set.
             .filter(|(k, _)| {
-                !["etag", "last-modified", "cache-control"]
+                !["etag", "last-modified", "cache-control", MIRROR_HEADER]
                     .iter()
                     .any(|h| k.eq_ignore_ascii_case(h))
             })
@@ -1704,7 +1716,7 @@ impl Gate {
             headers,
             body,
         };
-        let answer = Self::answer_from(&view, request);
+        let answer = Self::with_mirror(Self::answer_from(&view, request), mirror);
         // Without a validator from layer 1 there is nothing to ask it with.
         if origin_etag.is_some() {
             self.keep_view(registry, &package, view);
