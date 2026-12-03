@@ -8,6 +8,7 @@ use super::layers::{
     local_user, open_follower, open_log, open_token, references_path, serve_layer3,
     spawn_snapshot_follower,
 };
+use super::login::Credentials;
 use sluis_core::downstream::Downstream;
 use sluis_core::guard::Guard;
 use sluis_core::http::Limits;
@@ -209,10 +210,11 @@ pub fn command(args: &[String]) -> i32 {
         Ok(o) => o,
         Err(e) => return fail(&mut stderr, "sluis proxy", &e, 2),
     };
-    if let Err(e) = enroll_first(&options) {
-        return fail(&mut stderr, "sluis proxy", &e, 1);
-    }
-    match start(&options) {
+    let enrolled = match enroll_first(&options) {
+        Ok(enrolled) => enrolled,
+        Err(e) => return fail(&mut stderr, "sluis proxy", &e, 1),
+    };
+    match start(&options, enrolled) {
         Ok(()) => 0,
         Err(e) => fail(&mut stderr, "sluis proxy", &e, 1),
     }
@@ -221,11 +223,14 @@ pub fn command(args: &[String]) -> i32 {
 /// Redeem `--enroll-token` before starting, unless this machine already has
 /// a certificate (a restart with the same token must not fail on a used
 /// one). The invitation names the server when `--server` was left out.
+/// With `--no-cache` what the server issued stays in memory and is returned
+/// (#338); otherwise it goes to the credentials directory, like
+/// `sluis login`.
 #[mvl::partial]
 #[mvl::effect(Console, Env, Fs, Clock, Net)]
-fn enroll_first(options: &Options) -> Result<(), String> {
+fn enroll_first(options: &Options) -> Result<Option<Credentials>, String> {
     let Some(value) = options.enroll.clone() else {
-        return Ok(());
+        return Ok(None);
     };
     let files = client_files(
         options.server_ca.as_deref(),
@@ -234,19 +239,56 @@ fn enroll_first(options: &Options) -> Result<(), String> {
     )?;
     if files.cert.exists() {
         println!("sluis proxy: already enrolled, not redeeming the invitation");
-        return Ok(());
+        return Ok(None);
     }
     let text = super::login::invitation_from(&value)?;
-    let (_, lines) = super::login::enroll(&text)?;
-    for line in lines {
+    if options.no_cache {
+        let credentials = super::login::redeem_invitation(&text)?;
+        println!("enrolled as {}", credentials.issued.name);
+        println!("  credentials held in memory only (--no-cache)");
+        return Ok(Some(credentials));
+    }
+    for line in super::login::enroll(&text)? {
         println!("{line}");
     }
-    Ok(())
+    Ok(None)
+}
+
+/// The mTLS client for the server, with its certificate read before anything
+/// is served: a proxy whose certificate is missing or broken fails at
+/// startup, not at its first request. `None` for plain HTTP and `--offline`.
+#[mvl::partial]
+#[mvl::effect(Console, Env, Fs, Clock, Net)]
+fn connect_tls(
+    options: &Options,
+    enrolled: Option<Credentials>,
+) -> Result<Option<TlsClient>, String> {
+    match (options.tls, options.offline, enrolled) {
+        // Enrolled with --no-cache: the credentials are in memory, and so
+        // is their renewal (#338).
+        (true, false, Some(credentials)) => {
+            let tls = super::login::memory_client(&credentials)?;
+            super::login::spawn_memory_renewal(tls.clone(), credentials);
+            Ok(Some(tls))
+        }
+        (true, false, None) => {
+            let files = client_files(
+                options.server_ca.as_deref(),
+                options.client_cert.as_deref(),
+                options.client_key.as_deref(),
+            )?;
+            let tls = TlsClient::with_pinned_ca(&files)?;
+            // A certificate from `sluis login` renews itself.
+            super::login::spawn_renewal(tls.clone(), files);
+            Ok(Some(tls))
+        }
+        _ => Ok(None),
+    }
 }
 
 #[mvl::partial]
-#[mvl::effect(Console)]
-fn start(options: &Options) -> Result<(), String> {
+#[mvl::effect(Console, Env, Fs, Clock, Net)]
+fn start(options: &Options, enrolled: Option<Credentials>) -> Result<(), String> {
     let limits = Limits::standard();
     let store = if options.no_cache {
         None
@@ -283,27 +325,13 @@ fn start(options: &Options) -> Result<(), String> {
             &load_config(options.config.as_deref())?,
         )?)
     };
-    let follower = open_follower(
-        options.server_key.clone(),
-        options.snapshot_max_age,
-        options.no_cache,
-    )?;
-    // Read before anything is served: a proxy whose certificate is missing
-    // or broken fails at startup, not at its first request.
-    let tls = match (options.tls, options.offline) {
-        (true, false) => {
-            let files = client_files(
-                options.server_ca.as_deref(),
-                options.client_cert.as_deref(),
-                options.client_key.as_deref(),
-            )?;
-            let tls = TlsClient::with_pinned_ca(&files)?;
-            // A certificate from `sluis login` renews itself.
-            super::login::spawn_renewal(tls.clone(), files);
-            Some(tls)
-        }
-        _ => None,
-    };
+    // The key given, else the one the server handed over with the certificate.
+    let pinned = options
+        .server_key
+        .clone()
+        .or_else(|| enrolled.as_ref().map(|c| c.issued.snapshot_key.clone()));
+    let follower = open_follower(pinned, options.snapshot_max_age, options.no_cache)?;
+    let tls = connect_tls(options, enrolled)?;
     let mut downstream =
         Downstream::in_front_of(options.server.clone(), public, limits.in_front().in_front())
             .with_guard(Guard::new(token.clone()))

@@ -22,6 +22,8 @@ is the per-user token, under `$XDG_DATA_HOME/sluis` (`/state/data/sluis` in the
 image): the proxy's own guard on its loopback port, which `sluis setup` reads
 to configure the package managers. It is made at start and is gone with the
 container.
+A proxy that enrolls with `--enroll-token` keeps its certificate, key and CA in
+memory as well, and renews them there: they are in no layer.
 
 Build the image from a checkout you trust (`make image-build`, which gives
 `sluis-build:local`). There is no published image yet.
@@ -93,7 +95,11 @@ the build with an invitation as above.
 A new container has no pinned server key. Without `--server-key` the proxy
 trusts the key it sees first, every build. Pass the key ([onboarding](onboarding.md#2-point-cargo-npm-uv-pip-and-go-at-sluis)
 says where to find it), a public value, as the build argument above, so a build
-that reaches the wrong server fails instead.
+that reaches the wrong server fails instead. A proxy that enrolled with an
+invitation (`--enroll-token`, [mtls.md](mtls.md)) needs no `--server-key`: the
+server hands over its key with the certificate, and the proxy pins that one.
+`--no-cache` reads a `server.pub` that is already in the state directory the
+same way, and writes none.
 
 ## 1. `COPY --from`: sluis in your build
 

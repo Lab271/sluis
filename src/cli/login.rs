@@ -4,16 +4,15 @@
 //! certificate itself, half way through its life.
 
 use super::layers::{client_files, fail};
-use sluis_core::control::{ENROLL_CA_PATH, ENROLL_PATH, RENEW_PATH};
+use sluis_core::control::{ENROLL_CA_PATH, ENROLL_PATH};
 use sluis_core::enroll::Invitation;
-use sluis_core::enrolled::{
-    Enrolled, Issued, RECORD_FILE, parse_issued, redemption_body, refusal, renewal_body,
-};
+use sluis_core::enrolled::{Enrolled, Issued, RECORD_FILE, parse_issued, redemption_body, refusal};
 use sluis_core::fsutil::{create_private_dir, write_atomic};
 use sluis_core::http::client::{fetch, post_via};
 use sluis_core::http::limits::Limits;
 use sluis_core::http::tls::{ClientFiles, TlsClient};
 use sluis_core::oplog::{self, Layer, Level};
+use sluis_core::renewal::{Look, headers, look, request as request_renewal, until};
 use sluis_core::upstream::Origin;
 use sluis_core::x509::{certificate_fingerprint, new_request};
 use std::io::Read;
@@ -63,7 +62,7 @@ pub fn command(args: &[String]) -> i32 {
         Err(e) => return fail(&mut stderr, "sluis login", &e, 2),
     };
     match enroll(&text) {
-        Ok((_, lines)) => {
+        Ok(lines) => {
             for line in lines {
                 println!("{line}");
             }
@@ -71,18 +70,6 @@ pub fn command(args: &[String]) -> i32 {
         }
         Err(e) => fail(&mut stderr, "sluis login", &e, 1),
     }
-}
-
-/// The headers every control-plane request carries.
-#[mvl::total]
-fn headers() -> Vec<(String, String)> {
-    vec![
-        (
-            sluis_core::protocol::PROTOCOL_HEADER.to_string(),
-            sluis_core::protocol::PROTOCOL_VERSION.to_string(),
-        ),
-        ("Content-Type".to_string(), "application/json".to_string()),
-    ]
 }
 
 /// Fetch the CA from the server on a connection that can't be trusted yet,
@@ -172,9 +159,31 @@ fn store(control: &str, root: &str, key: &str, issued: &Issued) -> Result<PathBu
     Ok(dir)
 }
 
+/// What an enrollment gave, before anything is kept: for a `--no-cache`
+/// proxy that is all of it, held in memory (#338).
+#[derive(Debug, Clone)]
+pub struct Credentials {
+    /// The control plane the invitation named: where to renew.
+    pub control: String,
+    /// The server's CA, the one the invitation's fingerprint names.
+    pub root: String,
+    /// The new private key (PEM).
+    pub key: String,
+    pub issued: Issued,
+}
+
+impl Credentials {
+    /// The certificate and the chain behind it, as one PEM text.
+    #[mvl::total]
+    fn certificate_chain(&self) -> String {
+        format!("{}{}", self.issued.certificate, self.issued.chain)
+    }
+}
+
+/// Trade the invitation for credentials, writing nothing.
 #[mvl::partial]
-#[mvl::effect(Fs, Env, Clock, Net)]
-pub fn enroll(text: &str) -> Result<(Origin, Vec<String>), String> {
+#[mvl::effect(Net)]
+pub fn redeem_invitation(text: &str) -> Result<Credentials, String> {
     let invitation = Invitation::parse(text)
         .ok_or("not an invitation: sluis-invite:URL#FINGERPRINT:SECRET".to_string())?;
     let origin = Origin::parse(&invitation.url)?;
@@ -183,13 +192,29 @@ pub fn enroll(text: &str) -> Result<(Origin, Vec<String>), String> {
     }
     let root = fetch_root(&invitation, &origin)?;
     let (key, issued) = redeem(&invitation, &origin, &root)?;
-    let dir = store(&invitation.url, &root, &key, &issued)?;
-    let lines = vec![
-        format!("enrolled as {}", issued.name),
+    Ok(Credentials {
+        control: invitation.url,
+        root,
+        key,
+        issued,
+    })
+}
+
+#[mvl::partial]
+#[mvl::effect(Fs, Env, Clock, Net)]
+pub fn enroll(text: &str) -> Result<Vec<String>, String> {
+    let credentials = redeem_invitation(text)?;
+    let dir = store(
+        &credentials.control,
+        &credentials.root,
+        &credentials.key,
+        &credentials.issued,
+    )?;
+    Ok(vec![
+        format!("enrolled as {}", credentials.issued.name),
         format!("  credentials in {}", dir.display()),
         "  the proxy renews its certificate half way through its life".to_string(),
-    ];
-    Ok((origin, lines))
+    ])
 }
 
 #[mvl::total]
@@ -224,22 +249,7 @@ fn renew_once(
     files: &ClientFiles,
     (record, path): &(Enrolled, PathBuf),
 ) -> Result<(), String> {
-    let origin = Origin::parse(&record.control)?;
-    let (key, csr) = new_request("sluis client")?;
-    let response = post_via(
-        Some(tls),
-        &origin.host,
-        origin.port,
-        RENEW_PATH,
-        &headers(),
-        renewal_body(&csr).as_bytes(),
-        &Limits::standard(),
-    )
-    .map_err(|e| format!("cannot reach {}: {e:?}", record.control))?;
-    if response.status != 200 {
-        return Err(format!("{} ({})", refusal(&response.body), response.status));
-    }
-    let issued = parse_issued(&response.body)?;
+    let (key, issued) = request_renewal(tls, &record.control)?;
     write(&files.key, &key)?;
     write(
         &files.cert,
@@ -252,6 +262,34 @@ fn renew_once(
     };
     write(path, &renewed.to_json())?;
     tls.reload(files)
+}
+
+/// Log how a renewal went, and say how long to wait before the next look:
+/// none after a success (the new certificate sets the next time), ten
+/// minutes after a failure.
+#[mvl::partial]
+#[mvl::effect(Console)]
+fn renewed(result: Result<(), String>, name: &str) -> u64 {
+    match result {
+        Ok(()) => {
+            oplog::emit(
+                Level::Info,
+                Layer::Three,
+                "cert-renewed",
+                &[("name", name.to_string())],
+            );
+            0
+        }
+        Err(why) => {
+            oplog::emit(
+                Level::Warn,
+                Layer::Three,
+                "cert-renew-failed",
+                &[("reason", why)],
+            );
+            600
+        }
+    }
 }
 
 /// Keep the certificate current, in a thread of its own: renew when half its
@@ -270,33 +308,51 @@ pub fn spawn_renewal(tls: TlsClient, files: ClientFiles) {
                     let due = current.0.renew_at();
                     let now = sluis_core::clock::now_unix();
                     if now >= due {
-                        match renew_once(&tls, &files, &current) {
-                            Ok(()) => {
-                                oplog::emit(
-                                    Level::Info,
-                                    Layer::Three,
-                                    "cert-renewed",
-                                    &[("name", current.0.name.clone())],
-                                );
-                                0
-                            }
-                            Err(why) => {
-                                oplog::emit(
-                                    Level::Warn,
-                                    Layer::Three,
-                                    "cert-renew-failed",
-                                    &[("reason", why)],
-                                );
-                                600
-                            }
-                        }
+                        renewed(renew_once(&tls, &files, &current), &current.0.name)
                     } else {
-                        u64::try_from(due.saturating_sub(now))
-                            .unwrap_or(600)
-                            .min(3600)
+                        until(due, now)
                     }
                 }
                 None => 3600,
+            };
+            std::thread::sleep(Duration::from_secs(wait));
+        }
+    });
+}
+
+/// The TLS client for credentials held in memory.
+#[mvl::partial]
+pub fn memory_client(credentials: &Credentials) -> Result<TlsClient, String> {
+    TlsClient::with_pem(
+        &credentials.root,
+        &credentials.certificate_chain(),
+        &credentials.key,
+    )
+}
+
+/// [`spawn_renewal`] for credentials held in memory (`--no-cache`, #338): the
+/// thread keeps the record itself, and a renewed key and certificate go into
+/// `tls` and nowhere else.
+#[mvl::partial]
+#[mvl::effect(Console, Net, Clock)]
+pub fn spawn_memory_renewal(tls: TlsClient, credentials: Credentials) {
+    std::thread::spawn(move || {
+        let mut record = Enrolled {
+            control: credentials.control.clone(),
+            name: credentials.issued.name.clone(),
+            issued: sluis_core::clock::now_unix(),
+            expires: credentials.issued.expires,
+        };
+        loop {
+            let wait = match look(
+                &tls,
+                &credentials.root,
+                &mut record,
+                sluis_core::clock::now_unix,
+            ) {
+                Look::Waiting(seconds) => seconds,
+                Look::Renewed => renewed(Ok(()), &record.name),
+                Look::Failed(why) => renewed(Err(why), &record.name),
             };
             std::thread::sleep(Duration::from_secs(wait));
         }

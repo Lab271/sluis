@@ -316,6 +316,17 @@ pub enum Accepted {
     Same,
 }
 
+/// The server key pinned in `dir`'s `server.pub`, by a first contact or an
+/// enrollment. Reading it writes nothing.
+#[mvl::partial]
+#[mvl::effect(Fs)]
+pub fn pinned_key(dir: &Path) -> Option<String> {
+    fs::read_to_string(dir.join("server.pub"))
+        .ok()
+        .map(|k| k.trim().to_string())
+        .filter(|k| !k.is_empty())
+}
+
 impl Follower {
     /// A follower keeping its state in `dir` (`snapshot.json`, `server.pub`),
     /// with `key` pinned when given; the last snapshot accepted is read back
@@ -323,12 +334,7 @@ impl Follower {
     #[mvl::partial]
     #[mvl::effect(Fs)]
     pub fn open(dir: &Path, key: Option<String>, clock: fn() -> i64) -> Follower {
-        let key = key.or_else(|| {
-            fs::read_to_string(dir.join("server.pub"))
-                .ok()
-                .map(|k| k.trim().to_string())
-                .filter(|k| !k.is_empty())
-        });
+        let key = key.or_else(|| pinned_key(dir));
         let current = key.as_ref().and_then(|k| {
             let text = fs::read_to_string(dir.join("snapshot.json")).ok()?;
             Snapshot::from_signed_json(&text, k).ok()

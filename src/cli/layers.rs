@@ -998,7 +998,8 @@ pub fn local_user() -> String {
 
 /// The downstream's follower of the server's snapshots (ADR-0013), kept
 /// under `$XDG_STATE_HOME/sluis` (or in memory only, for `--no-cache`), with
-/// `key` pinned when given.
+/// `key` pinned when given. In memory it still starts from the `server.pub`
+/// an enrollment pinned (#337): reading it writes nothing.
 #[mvl::partial]
 #[mvl::effect(Fs, Clock)]
 pub fn open_follower(
@@ -1007,6 +1008,8 @@ pub fn open_follower(
     in_memory: bool,
 ) -> Result<std::sync::Arc<sluis_core::snapshot::Follower>, String> {
     if in_memory {
+        let key =
+            key.or_else(|| dirs::state_dir().and_then(|d| sluis_core::snapshot::pinned_key(&d)));
         return Ok(std::sync::Arc::new(
             sluis_core::snapshot::Follower::in_memory(key, sluis_core::clock::now_unix)
                 .with_max_age(max_age),

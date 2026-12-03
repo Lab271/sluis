@@ -5,6 +5,7 @@
 
 use crate::dev::{XdgSandbox, ok, spawn_proxy, spawn_server_at};
 use crate::harness::get;
+use crate::no_cache::tree;
 use crate::split::upstream_args;
 use crate::upstream_server::{CARGO_CRATE, UpstreamServer, fixture};
 use sluis_core::enroll::Invitation;
@@ -341,6 +342,43 @@ fn a_proxy_enrolls_itself_with_a_token_and_restarts_with_the_same_one() {
     drop(first);
     let again = spawn_proxy(&client, listen, &proxy_args);
     assert_eq!(get(again.port, path).status, 200);
+}
+
+/// `--no-cache --enroll-token` (#338): the proxy enrolls, serves over mTLS with
+/// the certificate it got, and keeps the key, the certificate, the CA and the
+/// server's key in memory: nothing new under its data, state or cache
+/// directories (a build's `RUN` would commit them into the image).
+#[test]
+fn a_no_cache_proxy_enrolls_in_memory_and_writes_nothing() {
+    let upstream = UpstreamServer::start();
+    let (server_xdg, _) = enrolling_server("enroll-memory-server");
+    let (listen, control) = (free_port(), free_port());
+    let mut args = upstream_args(&upstream);
+    args.extend([
+        "--listen".to_string(),
+        format!("127.0.0.1:{listen}"),
+        "--control".to_string(),
+        format!("127.0.0.1:{control}"),
+    ]);
+    let _server = spawn_server_at(&server_xdg, listen, control, &args);
+    let client = XdgSandbox::without_advisories("enroll-memory-client");
+    let before = tree(&client.root);
+    let code = invite(&server_xdg, "build-runner", control);
+    let proxy = spawn_proxy(
+        &client,
+        listen,
+        &[
+            "--no-cache".to_string(),
+            "--server".to_string(),
+            format!("https://127.0.0.1:{listen}"),
+            "--enroll-token".to_string(),
+            code,
+        ],
+    );
+    let path = "/cargo/dl/cfg-if/1.0.0/download";
+    assert_eq!(get(proxy.port, path).status, 200);
+    assert_eq!(get(proxy.port, path).status, 200);
+    assert_eq!(tree(&client.root), before);
 }
 
 /// A certificate half way through its life is renewed by the proxy at its

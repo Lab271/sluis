@@ -67,7 +67,7 @@ test-mcdc: ## MC/DC discharge report (VERBOSE=1 for detail)
 	}
 	@mkdir -p target/assurance
 	tools/cargo-test-mcdc-only.sh cargo-mvl-mcdc harvest --obligations=tests/mcdc/obligations.json --run-dir=. 2>/dev/null \
-		> target/assurance/mcdc.json.tmp; mv target/assurance/mcdc.json.tmp target/assurance/mcdc.json
+		> target/assurance/mcdc.json.tmp && mv target/assurance/mcdc.json.tmp target/assurance/mcdc.json
 	@python3 scripts/mcdc_metrics.py target/assurance/mcdc.json $(if $(filter 1,$(VERBOSE)),-v,)
 coverage: ## Unit + integration test coverage report
 	@command -v cargo-llvm-cov >/dev/null 2>&1 || { \
