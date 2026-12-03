@@ -29,7 +29,7 @@ Build the image from a checkout you trust (`make image-build`, which gives
 ## Credentials
 
 The proxy reaches the server over mTLS ([mtls.md](mtls.md)). The client
-certificate and key, and the server's CA, are **build secrets**, never `COPY`
+certificate and key, and the server's CA (or an invitation, below), are **build secrets**, never `COPY`
 or `ARG` (those stay in the image's layers and history):
 
 ```sh
@@ -42,9 +42,53 @@ podman build \
 ```
 
 **Issue the client certificate for the build, and keep it short: 30 days at
-most** (ADR-0008), a day or less for a one-off or CI build that you can mint at
-the start of the job. A key copied out of a build log or a cache is worth
-only as long as the certificate is.
+most** (ADR-0008). A key copied out of a build log or a cache is worth only as
+long as the certificate is.
+
+### An enrolled build: an invitation as the secret
+
+For a build that a trusted controller starts (your laptop, a runner you
+operate), do not hand the build a long-lived key. Mint an invitation instead:
+
+```sh
+sluis admin enroll --for myapp-build --url https://sluis.example.org:7272 > invite.txt
+podman build --secret id=sluis-invite,src=invite.txt \
+  --build-arg SLUIS_SERVER_KEY=<the server's key, hex> -t myapp .
+```
+
+The invitation is single use and stored hashed on the server. A leaked log or
+layer is worthless once the build has redeemed it. The `RUN` redeems it and
+gets a certificate:
+
+```dockerfile
+RUN --mount=type=secret,id=sluis-invite,target=/run/secrets/sluis-invite \
+    --mount=type=tmpfs,target=/root/.local/share/sluis \
+    sluis proxy --no-cache --server "$SLUIS_SERVER" --server-key "$SLUIS_SERVER_KEY" \
+      --enroll-token - </run/secrets/sluis-invite >/tmp/proxy.log 2>&1 & \
+    until grep -q 'proxy:' /tmp/proxy.log; do sleep 0.2; done; \
+    sluis setup && BUILD COMMAND || { cat /tmp/proxy.log; exit 1; }
+```
+
+- **The secret is a file, not `--enroll-token env`.** podman's
+  `RUN --mount=type=secret` has no `env=` (buildah 1.42.2), so read the file
+  the mount provides, from stdin as above. That keeps it off argv, too.
+- **The tmpfs mount is needed until [#338](https://github.com/Lab271/sluis/issues/338)
+  is fixed.** Enrolling writes the client key and certificate under
+  `$XDG_DATA_HOME/sluis` (`/root/.local/share/sluis`), even with `--no-cache`,
+  and a `RUN` commits that directory to the layer: anyone who can pull the
+  image would hold a key. The tmpfs keeps it out of the layer.
+- **The lifetime is 7 days**, fixed by the server; the client cannot ask for
+  less. It is not "a day or less".
+- **A build that reaches the server by name** (`host.containers.internal` on
+  podman's default build network, so `--network host` is not needed) needs
+  that name in the server certificate's SANs and in the invitation's `--url`.
+
+**A hosted CI job cannot get a certificate yet.** Minting an invitation needs
+the server's admin access, which a hosted job does not have, and there is no
+exchange of the job's identity token for a certificate
+([#341](https://github.com/Lab271/sluis/issues/341)). Until then, use
+`sluis audit --standalone` in such a job, or have a trusted controller start
+the build with an invitation as above.
 
 A new container has no pinned server key. Without `--server-key` the proxy
 trusts the key it sees first, every build. Pass the key ([onboarding](onboarding.md#2-point-cargo-npm-uv-pip-and-go-at-sluis)
