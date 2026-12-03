@@ -32,7 +32,7 @@ ASSURANCE_MIN ?= 0.88
 build: ## Build the release binary
 	cargo build --locked --release
 # All three layers in one process (`sluis dev`) on 127.0.0.1:7271, which is
-# where `sluis setup` points cargo and npm. Pass flags with ARGS, e.g.
+# where `sluis setup` points cargo, npm, uv, pip and go. Pass flags with ARGS, e.g.
 # ARGS=--offline or ARGS='--port 7281'.
 serve: build ## Run sluis dev
 	./target/release/sluis dev $(ARGS)
@@ -255,9 +255,9 @@ sbom: ## SBOM of the server image (syft)
 ##@ Support
 
 # The typosquat score's lists (E4-S6): the 5000 most downloaded crates
-# (crates.io API) and npm packages (npm-high-impact, integrity-checked), as
-# crates/sluis-core/src/typosquat/{cargo,npm}.rs. Needs the network; review
-# the diff before committing it.
+# (crates.io API), npm packages (npm-high-impact, integrity-checked) and
+# PyPI projects, as crates/sluis-core/src/typosquat/{cargo,npm,pypi}.rs.
+# Needs the network; review the diff before committing it.
 popular-names: ## Refresh the popular-names lists
 	python3 tools/popular_names.py
 

@@ -27,9 +27,10 @@ pub mod server;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Finding {
     /// A stable rule id: `source`, `excluded`, `dependency-confusion`,
-    /// `typosquat`, `malware`, `advisory`,
-    /// `delay`, `security-fix`, `hash`, `yanked`, `no-publish-time`,
-    /// `no-registry-hash`, `not-checked`.
+    /// `typosquat`, `malware`, `advisory`, `delay`, `security-fix`, `hash`,
+    /// `yanked`, `missing`, `no-lock-hash`, `no-publish-time`,
+    /// `no-registry-hash`, `not-checked`; and, against a server, `blocked`,
+    /// `recalled`, `held` and `unknown` (spec 003, Req 9; docs/audit-json.md).
     pub rule: &'static str,
     pub registry: Registry,
     pub name: String,

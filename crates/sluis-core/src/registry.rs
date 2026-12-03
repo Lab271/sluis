@@ -115,7 +115,8 @@ impl Registry {
         }
     }
 
-    /// The registries' short names for a message: `` `cargo` or `npm` ``.
+    /// The registries' short names for a message: `` `cargo`, `npm`, `pypi`
+    /// or `go` ``.
     #[mvl::total]
     pub fn names() -> String {
         let quoted: Vec<String> = Registry::ALL

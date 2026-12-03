@@ -1,5 +1,6 @@
-//! Command-line parsing and dispatch. Commands arrive with later stories:
-//! `dev` (E1-S3), `setup` (E1-S6), and later `server`, `proxy`, `ci`, `audit`.
+//! Command-line parsing and dispatch: the commands `USAGE` lists, one module
+//! each (ADR-0006). `sluis dev`, `server` and `proxy` are the three layers in
+//! one process or apart; the rest work on a project, a policy or the records.
 
 use std::io::Write;
 
@@ -21,20 +22,24 @@ const USAGE: &str = "usage: sluis <command>
 
 commands:
   dev        run all three layers in one process (--port 7271, --upstream REGISTRY=URL,
-             --policy FILE, --offline to serve only the cache)
+             --policy FILE, --config FILE, --web 127.0.0.1:7275, --offline to serve
+             only the cache, --snapshot-interval-ms N, --snapshot-max-age-secs N)
   server     run layers 1 and 2 (--listen 127.0.0.1:7272, --control 127.0.0.1:7273,
-             --upstream REGISTRY=URL, --policy FILE; mTLS on any address when
-             server.toml has tls-cert, tls-key, client-ca, client-crl); or change
-             the records: recall|block|release PACKAGE_URL [--reason TEXT],
-             verify|rescan [--config FILE]; or reload the policy file now (reload [--control HOST:PORT
-             | https://HOST:PORT]); or check the configuration (check)
+             --web 127.0.0.1:7274, --upstream REGISTRY=URL, --policy FILE,
+             --config FILE; mTLS on any address when server.toml has tls-cert,
+             tls-key, client-ca, client-crl); or change the records:
+             recall|block|release PACKAGE_URL [--reason TEXT],
+             verify|rescan [--config FILE]; or reload the policy file now
+             (reload [--control HOST:PORT | https://HOST:PORT]); or check the
+             configuration (check)
   login      enroll this machine with an invitation from `sluis admin enroll`
              (--code INVITATION, or $SLUIS_INVITE; - reads stdin)
   proxy      run layer 3 in front of a server (--server https://HOST:7272 over
              mTLS with --server-ca, --client-cert, --client-key FILE, or
-             http://127.0.0.1:7272; --port 7271, --server-key HEX
-             to pin the server's key, --offline to serve only the cache, --no-cache
-             to keep nothing on disk)
+             http://127.0.0.1:7272; --port 7271, --config FILE, --server-key HEX
+             to pin the server's key, --enroll-token to enroll at start,
+             --offline to serve only the cache, --no-cache to keep nothing on disk,
+             --snapshot-interval-ms N, --snapshot-max-age-secs N)
   prefetch   cache a project's locked artifacts through sluis dev, for offline builds
              (--port 7271, DIR)
   admin      change the server's policy: exclude|unexclude REGISTRY NAME
@@ -43,7 +48,7 @@ commands:
              (--standalone, --policy FILE, --offline, --format json, -q; update-db)
   sbom       review an SBOM against the sluis server: check FILE (CycloneDX or SPDX JSON;
              --control URL, --format json, -q)
-  setup      point cargo and npm at sluis dev or sluis proxy (--undo, --port 7271)
+  setup      point cargo, npm, uv, pip and go at sluis dev or sluis proxy (--undo, --port 7271)
   status     show this machine's certificate expiry and last renewal
   help       show this help
   version    show the version

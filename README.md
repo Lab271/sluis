@@ -81,18 +81,18 @@ For now you build from source. You need a Rust toolchain; the version is pinned 
 
 ```sh
 cargo build --release
-./target/release/sluis setup          # configure cargo and npm for sluis
+./target/release/sluis setup          # configure cargo, npm, uv, pip and go for sluis
 ./target/release/sluis dev            # default port 7271
 ```
 
-`sluis setup` points cargo and npm at `sluis dev` and gives them your per-user token, which sluis requires on every request (other local processes and web pages can't use it). It writes where each tool reads its user config: `$CARGO_HOME` (or `~/.cargo`) and `$NPM_CONFIG_USERCONFIG` (or `~/.npmrc`). `sluis setup --undo` restores those files byte for byte. The token lives user-only in `$XDG_DATA_HOME/sluis/token`.
+`sluis setup` points cargo, npm, uv, pip and go at `sluis dev` and gives them your per-user token, which sluis requires on every request (other local processes and web pages can't use it). It writes where each tool reads its user config: `$CARGO_HOME` (or `~/.cargo`), `$NPM_CONFIG_USERCONFIG` (or `~/.npmrc`), uv's `uv.toml`, pip's `pip.conf` and go's env file (`go env GOENV`). `sluis setup --undo` restores those files byte for byte. The token lives user-only in `$XDG_DATA_HOME/sluis/token`.
 
 **Server and proxy.** `sluis dev` runs everything in one process. The same layers also run split, on one machine over plain HTTP on loopback:
 
 ```sh
 sluis server                                  # layers 1 and 2: data plane :7272, control plane :7273
-sluis proxy --server http://127.0.0.1:7272    # layer 3, what cargo and npm talk to (:7271)
-sluis setup                                   # points cargo and npm at the proxy
+sluis proxy --server http://127.0.0.1:7272    # layer 3, what the package managers talk to (:7271)
+sluis setup                                   # points the package managers at the proxy
 ```
 
 The server keeps a mirror of everything that is used and holds each new artifact in quarantine until it matches the hash its registry publishes. Every stored artifact has a signed CycloneDX record next to it (no database), metadata served downward lists only released versions, and the logs are queryable column tables under `$XDG_STATE_HOME/sluis/log`, or in S3 (`upstream`, `decisions`, `downloads`; a proxy keeps its own `served`), with the gate recording each artifact it hands out and to whom ([docs/logs.md](docs/logs.md)). An administrator on the server's machine can `sluis server recall|block|release PACKAGE_URL --reason TEXT` an artifact (a block is permanent; the way out is `release … --exception-approved-by NAME --reason TEXT`, and a proxy deletes what the server recalls or blocks), `sluis server reload` makes the server read its policy file again now and prints the diff, and `sluis server verify` re-hashes every stored artifact (a background job does it on the interval in `$XDG_CONFIG_HOME/sluis/server.toml`).
