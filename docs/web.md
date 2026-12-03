@@ -86,7 +86,8 @@ when sign-in is configured and `packages` is on; otherwise `/admin` is 404.
 
 - `/admin` lists the rules in force: the baseline rules in order (ADR-0026)
   and what `sluis-policy.toml` adds (exclusions, allowed names, allowed
-  sources).
+  sources). Each section has a one-line hint and an (i) panel that explains it,
+  including how the kill switch is activated.
 - `/admin/explain?eco=...&package=...&version=...` runs the same judgement as
   the gate on a version the server has a record of and names the rule that
   decides. It writes nothing. A version never fetched has no record, and the

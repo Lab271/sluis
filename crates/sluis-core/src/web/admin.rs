@@ -173,6 +173,49 @@ fn table_with(head: &[&str], rows: &[Vec<String>], actions: &[String]) -> String
     out
 }
 
+/// A section heading, a one-line hint, and an (i) panel with the full
+/// explanation. Both texts are static HTML written here, never user input.
+#[mvl::total]
+fn section(id: &str, title: &str, hint: &str, help: &str) -> String {
+    format!(
+        "<h2 id=\"{id}\">{title}</h2><p class=\"note\">{hint}</p>\
+<details class=\"help\" id=\"help-{id}\"><summary>(i) more information</summary><div>{help}</div></details>"
+    )
+}
+
+const KEYS_HELP: &str = "The scalar settings of the policy file (<code>sluis-policy.toml</code>, in git). \
+<code>delay_days</code>: a version younger than this fails, so a compromised release is usually recalled before anyone installs it. \
+<code>cve_threshold</code>: an advisory at or above this severity fails (absent: advisories warn only). \
+<code>on_yanked</code>: whether a version the registry withdrew fails or warns. \
+<code>typosquat_distance</code>: how many edits from a popular name make a look-alike (0: off). \
+<code>sdists</code> and <code>pth_files</code>: permit or refuse PyPI source distributions and wheels with \
+<code>.pth</code> files, which run code at install or interpreter start. \
+<code>security_fixes</code>: a fix to a known advisory waits hours, not days. \
+This table is read-only: edit the file in git, then run <code>sluis server reload</code>.";
+const EXCLUSIONS_HELP: &str = "Packages that must not be used: a version of an excluded package \
+(or every version, when none is listed) fails the gate and the audit, with the reason shown in the failure. \
+Use it for a package you found to be malicious or unwanted before an advisory exists. \
+<b>Add</b> writes an <code>[[exclude]]</code> table (registry, name, optional versions in the registry's range syntax, reason, date) \
+to the policy file; <b>remove</b> deletes it.";
+const NAMES_HELP: &str = "A name within <code>typosquat_distance</code> edits of a popular package \
+(<code>crossenv</code> and <code>cross-env</code>) is held by the server and fails the audit. \
+When the look-alike is the package you meant, list it here with a reason: that exact name in that registry is then allowed. \
+<b>Add</b> writes an <code>[[allow_name]]</code> table; <b>remove</b> deletes it.";
+const SOURCES_HELP: &str = "A locked package fetched from outside the registry (a cargo <code>git+</code> source, \
+an npm git URL or <code>file:</code> path) bypasses every registry, and therefore sluis, so the audit flags it unless it is listed here. \
+An entry names the package and the source as the lockfile records it, with a reason. \
+<b>Add</b> writes an <code>[[allow_source]]</code> table; <b>remove</b> deletes it.";
+const INTERNAL_HELP: &str = "The namespaces your own registries own, against dependency confusion: \
+a name in such a namespace resolves from its internal registry only, never from the public one (not even when the internal one is down), \
+and is refused from any other origin. Set in the policy file (<code>[[internal]]</code>: registry, namespace, origin); read-only here.";
+const KILL_HELP: &str = "The kill switch cuts an upstream: the server stops fetching new versions from it. \
+What the mirror already kept still resolves, so builds that only use what they used before keep working; anything new is refused with a message naming the cut and its reason. \
+A cut names exactly one of <code>registry</code> (<code>cargo</code>, <code>npm</code>, <code>pypi</code>, <code>go</code>: its public upstream; internal registries stay), \
+<code>host</code> (every origin on a host) or <code>jurisdiction</code> (every origin there, for example <code>US</code>), plus a required <code>reason</code>. \
+<b>To activate:</b> add a <code>[[cut]]</code> table to the policy file in git, for example \
+<code>registry = \"pypi\"</code> and <code>reason = \"incident\"</code>. The server applies it at the next request, or at once with <code>sluis server reload</code>, which prints the diff. \
+To lift it, remove the table. This table is read-only; an Activate form is tracked in #331. An empty table means nothing is cut.";
+
 /// The rules page: every key and table of the policy in force.
 #[mvl::total]
 pub fn rules_html(policy: &Policy, controls: Option<&Controls>, notice: Option<&str>) -> String {
@@ -314,21 +357,57 @@ pub fn rules_html(policy: &Policy, controls: Option<&Controls>, notice: Option<&
     format!(
         "<h1>admin</h1><p class=\"asof\">the policy in force · \
 <a href=\"/admin/explain\">explain a version</a> · which checks exist: ADR-0026</p>{status}\
-<h2>Keys</h2>{}\
-<h2>Exclusions</h2>{}{add_exclusion}\
-<h2>Allowed look-alike names</h2>{}{add_name}\
-<h2>Allowed sources</h2>{}{add_source}\
-<h2>Internal namespaces</h2>{}\
-<h2>Kill switch</h2>{}",
+{}{}\
+{}{}{add_exclusion}\
+{}{}{add_name}\
+{}{}{add_source}\
+{}{}\
+{}{}",
+        section(
+            "keys",
+            "Keys",
+            "The policy's settings, such as the delay for new versions.",
+            KEYS_HELP
+        ),
         table(&["key", "value"], &keys),
+        section(
+            "exclusions",
+            "Exclusions",
+            "Packages that must not be used, each with a reason.",
+            EXCLUSIONS_HELP
+        ),
         table_with(
             &["registry", "name", "versions", "since", "reason"],
             &exclusions,
             &ex_actions
         ),
+        section(
+            "allowed-names",
+            "Allowed look-alike names",
+            "Look-alike names that are what you meant, so they are not held.",
+            NAMES_HELP
+        ),
         table_with(&["registry", "name", "reason"], &names, &name_actions),
+        section(
+            "allowed-sources",
+            "Allowed sources",
+            "Non-registry sources (git, URL, path) the audit accepts.",
+            SOURCES_HELP
+        ),
         table_with(&["name", "source", "reason"], &sources, &source_actions),
+        section(
+            "internal",
+            "Internal namespaces",
+            "Names owned by your own registries, never fetched from the public one.",
+            INTERNAL_HELP
+        ),
         table(&["registry", "namespace", "origin"], &internal),
+        section(
+            "kill-switch",
+            "Kill switch",
+            "Cuts an upstream: known versions keep resolving, new ones are refused.",
+            KILL_HELP
+        ),
         table(&["what", "reason"], &cuts),
     )
 }
@@ -440,5 +519,48 @@ pub fn answer(
             Some(html(200, "sluis: explain", &body))
         }
         _ => super::enrolling::answer(a, path, query, now, session),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[mvl::partial]
+    fn every_section_has_a_hint_and_an_info_panel() {
+        let html = rules_html(&Policy::default(), None, None);
+        for id in [
+            "keys",
+            "exclusions",
+            "allowed-names",
+            "allowed-sources",
+            "internal",
+            "kill-switch",
+        ] {
+            assert!(html.contains(&format!("<h2 id=\"{id}\">")), "{id} heading");
+            assert!(
+                html.contains(&format!("<details class=\"help\" id=\"help-{id}\">")),
+                "{id} panel"
+            );
+        }
+        assert_eq!(html.matches("<details").count(), 6);
+        assert_eq!(html.matches("<h2").count(), 6);
+        assert!(!html.contains("<script"));
+    }
+
+    #[test]
+    #[mvl::partial]
+    fn the_kill_switch_panel_says_how_to_activate() {
+        let html = rules_html(&Policy::default(), None, None);
+        for needle in [
+            "[[cut]]",
+            "sluis server reload",
+            "jurisdiction",
+            "host",
+            "registry",
+        ] {
+            assert!(html.contains(needle), "{needle}");
+        }
     }
 }

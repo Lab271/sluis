@@ -308,6 +308,9 @@ td.act input{width:11em}\
 tr.head td{color:var(--muted);font-size:12px}\
 textarea{width:100%;min-height:96px}\
 td.q{text-align:left}\
+details.help{margin:4px 0 8px}\
+details.help summary{cursor:pointer;width:max-content;font:12px/1.4 'Courier New',ui-monospace,monospace;color:var(--link)}\
+details.help div{margin:6px 0;padding:8px 14px;background:var(--panel);border:1px solid var(--line);border-radius:12px 12px 12px 0;font-size:14px}\
 a{color:var(--link);text-underline-offset:3px}\
 a:visited{color:var(--link)}\
 a:hover{color:var(--text)}\

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.48.0] - 2026-12-03
+
+### Added
+
+- Admin rules page: each section has a one-line hint and an (i) panel explaining it, including how to activate the kill switch (#329).
+
 ## [0.47.3] - 2026-12-03
 
 ### Fixed
