@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.54.1] - 2026-12-03
+
+### Added
+
+- Every `200` and `304` carries `X-Cache: HIT | MISS | REVALIDATED | STALE | OFFLINE`, for artifacts and metadata, and the request log line has the same value as `cache=` (`none` for a refusal). `Sluis-Cache` stays on artifacts as before (#368).
+- The server and `sluis-build` images carry `org.opencontainers.image.description`, which ghcr.io shows on the package page.
+
 ## [0.54.0] - 2026-12-03
 
 ### Added
