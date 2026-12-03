@@ -3,7 +3,7 @@
 # On a v* tag: builds `sluis` for macOS (arm64, x86_64) and Linux x86_64,
 # attaches tarballs and .sha256 files to the GitHub release, then renders
 # packaging/homebrew/sluis.rb.in and pushes it to the tap. The tap push needs
-# the HOMEBREW_TAP_TOKEN secret (contents:write on lab271/homebrew-sluis only).
+# the HOMEBREW_TAP_DEPLOY_KEY secret (a write deploy key on lab271/homebrew-sluis).
 #
 # Every action is pinned by full commit SHA, never by tag (ADR-0007).
 
@@ -12,7 +12,7 @@ name: release
 on:
   push:
     tags: ["v*"]
-  # Checks HOMEBREW_TAP_TOKEN can push to the tap, without changing anything.
+  # Checks HOMEBREW_TAP_DEPLOY_KEY can push to the tap, without changing anything.
   workflow_dispatch:
 
 permissions:
@@ -30,14 +30,15 @@ jobs:
     steps:
       - name: dry-run push to the tap
         env:
-          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          TAP_KEY: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
         run: |
-          echo "token length: ${#TAP_TOKEN}"
-          auth="$(printf 'x-access-token:%s' "$TAP_TOKEN" | base64 | tr -d '\n')"
-          echo "::add-mask::$auth"
-          git -c http.extraheader="Authorization: Basic $auth" clone --depth 1 https://github.com/lab271/homebrew-sluis.git tap
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$TAP_KEY" > ~/.ssh/tap_key
+          chmod 600 ~/.ssh/tap_key
+          export GIT_SSH_COMMAND="ssh -i $HOME/.ssh/tap_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
+          git clone --depth 1 git@github.com:lab271/homebrew-sluis.git tap
           cd tap
-          git -c http.extraheader="Authorization: Basic $auth" push --dry-run origin HEAD:refs/heads/token-check
+          git push --dry-run origin HEAD:refs/heads/key-check
 
   build:
     name: build (${{ matrix.target }})
@@ -93,16 +94,18 @@ jobs:
           gh release upload "$GITHUB_REF_NAME" dist/* --clobber
       - name: update the tap
         env:
-          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          TAP_KEY: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
         run: |
           set -euo pipefail
           v="${GITHUB_REF_NAME#v}"
           sum() { cut -d' ' -f1 "dist/sluis-${GITHUB_REF_NAME}-$1.tar.gz.sha256"; }
           license="$(sed -n 's/^license *= *"\(.*\)"/\1/p' Cargo.toml | head -1)"
           mkdir tap
-          auth="$(printf 'x-access-token:%s' "$TAP_TOKEN" | base64 | tr -d '\n')"
-          echo "::add-mask::$auth"
-          git -c http.extraheader="Authorization: Basic $auth" clone https://github.com/lab271/homebrew-sluis.git tap
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$TAP_KEY" > ~/.ssh/tap_key
+          chmod 600 ~/.ssh/tap_key
+          export GIT_SSH_COMMAND="ssh -i $HOME/.ssh/tap_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
+          git clone git@github.com:lab271/homebrew-sluis.git tap
           mkdir -p tap/Formula
           sed -e "s/@VERSION@/$v/g" -e "s|@LICENSE@|$license|" \
               -e "s/@SHA_AARCH64_DARWIN@/$(sum aarch64-apple-darwin)/" \
@@ -114,4 +117,4 @@ jobs:
           git config user.email "noreply@github.com"
           git add Formula/sluis.rb
           git commit -m "sluis $v"
-          git -c http.extraheader="Authorization: Basic $auth" push
+          git push
