@@ -1,0 +1,43 @@
+# Template for lab271/homebrew-sluis Formula/sluis.rb. The release workflow
+# fills in @VERSION@ and the @SHA_*@ checksums and pushes the result.
+class Sluis < Formula
+  desc "Sovereign software supply chain proxy"
+  homepage "https://github.com/lab271/sluis"
+  version "@VERSION@"
+  license "@LICENSE@"
+
+  on_macos do
+    on_arm do
+      url "https://github.com/lab271/sluis/releases/download/v@VERSION@/sluis-v@VERSION@-aarch64-apple-darwin.tar.gz"
+      sha256 "@SHA_AARCH64_DARWIN@"
+    end
+    on_intel do
+      url "https://github.com/lab271/sluis/releases/download/v@VERSION@/sluis-v@VERSION@-x86_64-apple-darwin.tar.gz"
+      sha256 "@SHA_X86_64_DARWIN@"
+    end
+  end
+
+  on_linux do
+    on_intel do
+      url "https://github.com/lab271/sluis/releases/download/v@VERSION@/sluis-v@VERSION@-x86_64-unknown-linux-gnu.tar.gz"
+      sha256 "@SHA_X86_64_LINUX@"
+    end
+  end
+
+  def install
+    bin.install "sluis"
+  end
+
+  # `brew services start sluis` runs the per-user proxy. Enroll first with
+  # `sluis login --code 'sluis-invite:...'`, then `sluis setup`.
+  service do
+    run [opt_bin/"sluis", "proxy"]
+    keep_alive true
+    log_path var/"log/sluis-proxy.log"
+    error_log_path var/"log/sluis-proxy.log"
+  end
+
+  test do
+    assert_match version.to_s, shell_output("#{bin}/sluis version")
+  end
+end

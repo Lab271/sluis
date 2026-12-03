@@ -109,6 +109,22 @@ pub fn guard<H: Http>(
     }
 }
 
+/// The security event a finished web request amounts to: a sign-in that
+/// ended in the redirect home, a sign-out. A refused sign-in is logged where
+/// it is refused (`note`). Never the query: it carries the code and state.
+#[mvl::total]
+pub fn audit_event(method: &str, path: &str, status: u16) -> Option<&'static str> {
+    if status != 303 {
+        return None;
+    }
+    let path = path.split_once('?').map_or(path, |(p, _)| p);
+    match (method, path) {
+        ("GET", "/sso/callback") => Some("sign-in"),
+        ("POST", "/sso/logout") => Some("sign-out"),
+        _ => None,
+    }
+}
+
 /// Whether a write comes from this site's own pages: the `Origin` is the
 /// site's, or the browser says `Sec-Fetch-Site: same-origin`. The pages send
 /// `Referrer-Policy: no-referrer`, so a browser puts `Origin: null` on their

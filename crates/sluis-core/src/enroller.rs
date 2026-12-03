@@ -182,7 +182,7 @@ impl Enroller {
             return failure(400, "Bad Request", "no peer address");
         };
         if !self.limiter.allow(ip, now) {
-            oplog::emit(
+            oplog::emit_security(
                 Level::Warn,
                 Layer::Server,
                 "enroll-throttled",
@@ -200,7 +200,7 @@ impl Enroller {
         let redeemed = match self.enrollments.redeem(&secret, now) {
             Ok(redeemed) => redeemed,
             Err(Refused) => {
-                oplog::emit(
+                oplog::emit_security(
                     Level::Warn,
                     Layer::Server,
                     "enroll-refused",
@@ -213,7 +213,7 @@ impl Enroller {
             return failure(409, "Conflict", &why);
         }
         let response = self.issue(&redeemed.name, &point, now);
-        oplog::emit(
+        oplog::emit_security(
             Level::Info,
             Layer::Server,
             "enroll-redeemed",
@@ -248,7 +248,7 @@ impl Enroller {
             return failure(403, "Forbidden", "this client is not enrolled");
         }
         let response = self.issue(name, &point, now);
-        oplog::emit(
+        oplog::emit_security(
             Level::Info,
             Layer::Server,
             "enroll-renewed",

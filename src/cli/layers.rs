@@ -483,7 +483,7 @@ pub fn spawn_web(
         // The body is read for the admin forms; a POST elsewhere still gets 405.
         Some(sso) => serve_with(listener, Limits::standard(), true, move |req: Request| {
             let note = |why: &str| {
-                oplog::emit(
+                oplog::emit_security(
                     Level::Warn,
                     Layer::Three,
                     "sso-refused",
@@ -491,16 +491,39 @@ pub fn spawn_web(
                 );
             };
             let now = sluis_core::web::now();
-            sluis_core::web::signin::guard(&sso, &req, now, &note, |r, who| {
+            let response = sluis_core::web::signin::guard(&sso, &req, now, &note, |r, who| {
                 match (
                     &writer,
                     r.head.method.as_str(),
                     r.head.path.starts_with("/admin/"),
                 ) {
-                    (Some(admin), "POST", true) => sluis_core::web::admin_write(admin, r, who, now),
+                    (Some(admin), "POST", true) => {
+                        let done = sluis_core::web::admin_write(admin, r, who, now);
+                        // The path only: never the form or the query.
+                        let path = r.head.path.split('?').next().unwrap_or_default();
+                        oplog::emit_security(
+                            Level::Info,
+                            Layer::Three,
+                            "admin-write",
+                            &[
+                                ("who", who.to_string()),
+                                ("path", path.to_string()),
+                                ("status", done.status.to_string()),
+                            ],
+                        );
+                        done
+                    }
                     _ => answer(r.head.clone()),
                 }
-            })
+            });
+            if let Some(event) = sluis_core::web::signin::audit_event(
+                &req.head.method,
+                &req.head.path,
+                response.status,
+            ) {
+                oplog::emit_security(Level::Info, Layer::Three, event, &[]);
+            }
+            response
         }),
     });
 }
