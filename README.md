@@ -77,7 +77,19 @@ This is the design; M1 builds the skeleton of all three layers and M2 fills in t
 
 ## Quick start
 
-For now you build from source. You need a Rust toolchain; the version is pinned in `rust-toolchain.toml`.
+**macOS with Homebrew:** the proxy as a background service with a menu bar icon (SwiftBar). The proxy talks to a sluis server: you need an invitation.
+
+```sh
+brew install lab271/sluis/sluis
+sluis login --code 'sluis-invite:...'     # once
+sluis-menubar install                     # SwiftBar, the plugin, `brew services start sluis`
+```
+
+The service runs `sluis proxy` with no arguments, so it uses the server you enrolled with: the host from `sluis status` on the gate port 7272. That assumes the server's gate listens on 7272, the default. If yours doesn't, or you enrol nowhere, give `--server URL` yourself.
+
+The logs are the text log in `$(brew --prefix)/var/log/sluis-proxy.log` and the log tables under `$XDG_STATE_HOME/sluis/log`; see [Getting started](docs/onboarding.md#run-it-as-a-service-on-macos-with-a-menu-bar-icon).
+
+**From source.** You build it yourself. You need a Rust toolchain; the version is pinned in `rust-toolchain.toml`.
 
 ```sh
 cargo build --release

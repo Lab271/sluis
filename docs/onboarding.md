@@ -29,6 +29,48 @@ cargo install --locked --path .
 sluis version
 ```
 
+### Run it as a service on macOS, with a menu bar icon
+
+The service runs `sluis proxy` with no arguments. Without `--server` or
+`--offline`, `sluis proxy` on an enrolled machine uses the server it enrolled
+with: the host of the control URL in the invitation (see `sluis status`), on the
+gate port 7272, the default. A server whose gate listens elsewhere needs
+`--server URL`, so run `sluis proxy --server URL` by hand instead. A machine
+that is not enrolled still fails with "--server URL is required".
+
+```sh
+brew install lab271/sluis/sluis
+sluis login --code 'sluis-invite:...'     # once
+sluis-menubar install
+```
+
+`sluis-menubar install` (a script that comes with the formula, not part of the
+`sluis` binary: sluis starts no other programs) does the rest:
+
+- installs [SwiftBar](https://swiftbar.app) with `brew install --cask swiftbar` if it is missing;
+- writes the sluis plugin into SwiftBar's plugin folder and points SwiftBar at it;
+- runs `brew services start sluis`: a launchd agent that starts at login and restarts if it stops (without a login yet, it tells you to log in first);
+- starts SwiftBar. In its menu, Settings, tick "Launch at login" so the icon is back after a reboot.
+
+The icon shows whether the proxy runs, `sluis status` (certificate expiry), Start,
+Stop and Restart, and opens the log. Run it again whenever
+you like: nothing changes twice. `sluis-menubar uninstall` removes the plugin;
+SwiftBar and the service stay. Stop any proxy you started by hand first: both
+want port 7271.
+
+Two logs, and they are different things:
+
+| What | Where | For |
+|---|---|---|
+| Text log (the `ts=… level=…` lines) | `$(brew --prefix)/var/log/sluis-proxy.log` | `tail -f`; launchd needs a fixed path, so it is Homebrew's |
+| Log tables (`served`, `upstream`, `decisions`) | `$XDG_STATE_HOME/sluis/log`, by default `~/.local/state/sluis/log` | queries ([logs.md](logs.md)) |
+
+Nothing rotates the text log; add a `newsyslog` rule if it grows.
+
+If `brew install --cask` finds no casks, your environment sets
+`HOMEBREW_NO_INSTALL_FROM_API`; the script unsets it for that call. `/Applications`
+needs your admin password for the cask.
+
 ## 2. Point cargo, npm, uv, pip and go at sluis
 
 On your own machine, `sluis dev` runs everything in one process:

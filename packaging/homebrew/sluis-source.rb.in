@@ -14,6 +14,14 @@ class SluisSource < Formula
 
   def install
     system "cargo", "install", *std_cargo_args
+    bin.install "packaging/swiftbar/sluis-menubar"
+  end
+
+  def caveats
+    <<~EOS
+      Enroll once:           sluis login --code 'sluis-invite:...'
+      Menu bar icon (macOS): sluis-menubar install
+    EOS
   end
 
   # `brew services start sluis-source` runs the per-user proxy. Enroll first with

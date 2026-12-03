@@ -313,6 +313,46 @@ fn login_enrolls_a_proxy_and_revocation_shuts_it_out() {
     );
 }
 
+/// An enrolled machine's `sluis proxy` with no `--server` (what `brew services`
+/// runs) uses the enrolled server's host on the gate port 7272 (#364).
+#[test]
+fn a_proxy_without_server_uses_the_enrolled_one() {
+    use std::io::{BufRead, BufReader};
+    use std::process::Stdio;
+    let upstream = UpstreamServer::start();
+    let (server_xdg, _) = enrolling_server("enrolled-default-server");
+    let (listen, control) = (free_port(), free_port());
+    let mut args = upstream_args(&upstream);
+    args.extend([
+        "--listen".to_string(),
+        format!("127.0.0.1:{listen}"),
+        "--control".to_string(),
+        format!("127.0.0.1:{control}"),
+    ]);
+    let _server = spawn_server_at(&server_xdg, listen, control, &args);
+    let client = XdgSandbox::new("enrolled-default-client");
+    let code = invite(&server_xdg, "carol-laptop", control);
+    assert!(sluis(&["login", "--code", &code], &client).status.success());
+
+    let mut child = ok(Command::new(env!("CARGO_BIN_EXE_sluis"))
+        .args(["proxy", "--port", "0"])
+        .envs(client.env())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn());
+    let lines = BufReader::new(ok(child.stdout.take().ok_or("no stdout")));
+    let found = lines
+        .lines()
+        .map_while(Result::ok)
+        .find(|l| l.contains("using the enrolled server"));
+    ok(child.kill());
+    ok(child.wait());
+    assert_eq!(
+        found.as_deref(),
+        Some("sluis proxy: no --server, using the enrolled server https://127.0.0.1:7272")
+    );
+}
+
 /// `sluis proxy --enroll-token` enrolls, then serves with the certificate it
 /// got (#310); a restart with the same, now spent, token still starts.
 #[test]

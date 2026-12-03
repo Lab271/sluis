@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `sluis-menubar install` sets up SwiftBar, a menu bar plugin and the `brew services` agent on macOS (#364).
+
+### Changed
+
+- `sluis proxy` with no `--server` on an enrolled machine uses the enrolled server's host on gate port 7272, so `brew services start sluis` runs without arguments (#364).
+
 ## [0.53.3] - 2026-12-03
 
 ### Added
