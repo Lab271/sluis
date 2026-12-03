@@ -245,7 +245,8 @@ fn spawn_proxy_metrics(options: &Options) -> Result<(), String> {
 #[mvl::effect(Console, Env, Fs, Clock, Net)]
 pub fn command(args: &[String]) -> i32 {
     let mut stderr = std::io::stderr();
-    let options = match parse_options(args) {
+    let args = with_enrolled_server(args);
+    let options = match parse_options(args.as_slice()) {
         Ok(o) => o,
         Err(e) => return fail(&mut stderr, "sluis proxy", &e, 2),
     };
@@ -257,6 +258,44 @@ pub fn command(args: &[String]) -> i32 {
         Ok(()) => 0,
         Err(e) => fail(&mut stderr, "sluis proxy", &e, 1),
     }
+}
+
+/// The data-plane URL of the server an enrollment names: its control URL's
+/// host on the gate's default port, 7272.
+#[mvl::total]
+pub fn gate_url(control: &str) -> Option<String> {
+    let origin = Origin::parse(control).ok()?;
+    let host = if origin.host.contains(':') {
+        format!("[{}]", origin.host)
+    } else {
+        origin.host
+    };
+    let scheme = if origin.tls { "https" } else { "http" };
+    Some(format!("{scheme}://{host}:7272"))
+}
+
+/// `args`, with `--server` added from this machine's enrollment when none
+/// of `--server`, `--offline` or `--enroll-token` was given: a service
+/// started by `brew services` has no arguments to carry the server.
+#[mvl::partial]
+#[mvl::effect(Console, Env, Fs)]
+fn with_enrolled_server(args: &[String]) -> Vec<String> {
+    let named = ["--server", "--offline", "--enroll-token"];
+    let mut out = args.to_vec();
+    if args.iter().any(|a| named.contains(&a.as_str())) {
+        return out;
+    }
+    let Ok(files) = client_files(None, None, None) else {
+        return out;
+    };
+    if let Some(url) =
+        super::login::enrolled(&files).and_then(|(record, _)| gate_url(&record.control))
+    {
+        println!("sluis proxy: no --server, using the enrolled server {url}");
+        out.push("--server".to_string());
+        out.push(url);
+    }
+    out
 }
 
 /// Redeem `--enroll-token` before starting, unless this machine already has

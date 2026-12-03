@@ -28,9 +28,13 @@ write_plugin() {
 export PATH=/opt/homebrew/bin:/usr/local/bin:$PATH
 BREW="$(command -v brew)"
 LOG="$(brew --prefix)/var/log/sluis-proxy.log"
-STATE="${XDG_STATE_HOME:-$HOME/.local/state}/sluis/log"
 
-if launchctl print "gui/$(id -u)/homebrew.mxcl.@SERVICE@" 2>/dev/null | grep -q "state = running"; then
+# Homebrew labels the agent sh.brew.NAME (older versions: homebrew.mxcl.NAME).
+running=0
+for label in sh.brew.@SERVICE@ homebrew.mxcl.@SERVICE@; do
+  if launchctl print "gui/$(id -u)/$label" 2>/dev/null | grep -q "state = running"; then running=1; fi
+done
+if [ "$running" = 1 ]; then
   echo "| sfimage=lock.fill"
   echo "---"
   echo "sluis proxy: running | color=green"
@@ -46,7 +50,6 @@ for a in start stop restart; do
 done
 echo "---"
 echo "Open the log | shell=/usr/bin/open param1=-a param2=Console param3=$LOG terminal=false"
-echo "Open the log tables | shell=/usr/bin/open param1=$STATE terminal=false"
 PLUGIN
   chmod +x "$plugin"
 }
@@ -63,7 +66,8 @@ case "${1:-}" in
     if sluis status 2>&1 | grep -q "not enrolled"; then
       echo "not enrolled yet: run \`sluis login --code 'sluis-invite:...'\`, then \`brew services start $svc\`"
     else
-      brew services start "$svc"
+      # restart, not start: it also takes up a job launchd has loaded and failed.
+      brew services restart "$svc"
     fi
     # SwiftBar reads its folder at start: restart it if it runs.
     pkill -x SwiftBar 2>/dev/null || true

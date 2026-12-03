@@ -17460,10 +17460,10 @@
     "wildcard_risk": false
   },
   {
-    "id": "cli_proxy_command_54dfe99d",
+    "id": "cli_proxy_command_d9365f57",
     "file": "src/cli/proxy.rs",
-    "line": 248,
-    "decision": "match parse_options(args) {\n        Ok(o) => o,\n        Err(e) => return fail(&mut stderr, \"sluis proxy\", &e, 2),\n    }",
+    "line": 249,
+    "decision": "match parse_options(args.as_slice()) {\n        Ok(o) => o,\n        Err(e) => return fail(&mut stderr, \"sluis proxy\", &e, 2),\n    }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
@@ -17472,7 +17472,7 @@
   {
     "id": "cli_proxy_command_8c0523ed",
     "file": "src/cli/proxy.rs",
-    "line": 252,
+    "line": 253,
     "decision": "match enroll_first(&options) {\n        Ok(enrolled) => enrolled,\n        Err(e) => return fail(&mut stderr, \"sluis proxy\", &e, 1),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -17482,7 +17482,7 @@
   {
     "id": "cli_proxy_command_4f60f4d6",
     "file": "src/cli/proxy.rs",
-    "line": 256,
+    "line": 257,
     "decision": "match start(&options, enrolled) {\n        Ok(()) => 0,\n        Err(e) => fail(&mut stderr, \"sluis proxy\", &e, 1),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -17490,9 +17490,49 @@
     "wildcard_risk": false
   },
   {
+    "id": "cli_proxy_gate_url_a059cb98",
+    "file": "src/cli/proxy.rs",
+    "line": 268,
+    "decision": "origin.host.contains(':')",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_proxy_gate_url_c3dac83d",
+    "file": "src/cli/proxy.rs",
+    "line": 273,
+    "decision": "origin.tls",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_proxy_with_enrolled_server_399e42d3",
+    "file": "src/cli/proxy.rs",
+    "line": 285,
+    "decision": "args.iter().any(|a| named.contains(&a.as_str()))",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_proxy_with_enrolled_server_200189fa",
+    "file": "src/cli/proxy.rs",
+    "line": 291,
+    "decision": "let Some(url) =\n        super::login::enrolled(&files).and_then(|(record, _)| gate_url(&record.control))",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
     "id": "cli_proxy_enroll_first_3b99aece",
     "file": "src/cli/proxy.rs",
-    "line": 279,
+    "line": 318,
     "decision": "files.cert.exists()",
     "conditions": 1,
     "vectors_required": 2,
@@ -17502,7 +17542,7 @@
   {
     "id": "cli_proxy_enroll_first_a8644ae9",
     "file": "src/cli/proxy.rs",
-    "line": 284,
+    "line": 323,
     "decision": "options.no_cache",
     "conditions": 1,
     "vectors_required": 2,
@@ -17512,7 +17552,7 @@
   {
     "id": "cli_proxy_connect_tls_162a320d",
     "file": "src/cli/proxy.rs",
-    "line": 305,
+    "line": 344,
     "decision": "match (options.tls, options.offline, enrolled) {\n        // Enrolled with --no-cache: the credentials are in memory, and so\n        // is their renewal (#338).\n        (true, false, Some(credentials)) => {\n            let tls = super::login::memory_client(&credentials)?;\n            super::login::spawn_memory_renewal(tls.clone(), credentials);\n            Ok(Some(tls))\n        }\n        (true, false, None) => {\n            let files = client_files(\n                options.server_ca.as_deref(),\n                options.client_cert.as_deref(),\n                options.client_key.as_deref(),\n            )?;\n            let tls = TlsClient::with_pinned_ca(&files)?;\n            // A certificate from `sluis login` renews itself.\n            super::login::spawn_renewal(tls.clone(), files);\n            Ok(Some(tls))\n        }\n        _ => Ok(None),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -17522,7 +17562,7 @@
   {
     "id": "cli_proxy_start_a8644ae9",
     "file": "src/cli/proxy.rs",
-    "line": 332,
+    "line": 371,
     "decision": "options.no_cache",
     "conditions": 1,
     "vectors_required": 2,
@@ -17532,7 +17572,7 @@
   {
     "id": "cli_proxy_start_a8644ae9_2",
     "file": "src/cli/proxy.rs",
-    "line": 358,
+    "line": 397,
     "decision": "options.no_cache",
     "conditions": 1,
     "vectors_required": 2,
@@ -17542,7 +17582,7 @@
   {
     "id": "cli_proxy_start_71a853e9",
     "file": "src/cli/proxy.rs",
-    "line": 378,
+    "line": 417,
     "decision": "let Some(store) = store",
     "conditions": 1,
     "vectors_required": 2,
@@ -17552,7 +17592,7 @@
   {
     "id": "cli_proxy_start_52a58294",
     "file": "src/cli/proxy.rs",
-    "line": 381,
+    "line": 420,
     "decision": "let Some(log) = &served_log",
     "conditions": 1,
     "vectors_required": 2,
@@ -17562,7 +17602,7 @@
   {
     "id": "cli_proxy_start_febbcbcd",
     "file": "src/cli/proxy.rs",
-    "line": 385,
+    "line": 424,
     "decision": "let Some(tls) = &tls",
     "conditions": 1,
     "vectors_required": 2,
@@ -17572,7 +17612,7 @@
   {
     "id": "cli_proxy_start_c0f1b944",
     "file": "src/cli/proxy.rs",
-    "line": 388,
+    "line": 427,
     "decision": "options.offline",
     "conditions": 1,
     "vectors_required": 2,
@@ -17582,7 +17622,7 @@
   {
     "id": "cli_proxy_start_af0c7a70",
     "file": "src/cli/proxy.rs",
-    "line": 405,
+    "line": 444,
     "decision": "options.tls",
     "conditions": 1,
     "vectors_required": 2,
@@ -17592,7 +17632,7 @@
   {
     "id": "cli_proxy_start_c0f1b944_2",
     "file": "src/cli/proxy.rs",
-    "line": 424,
+    "line": 463,
     "decision": "options.offline",
     "conditions": 1,
     "vectors_required": 2,

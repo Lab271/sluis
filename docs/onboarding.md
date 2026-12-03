@@ -31,6 +31,13 @@ sluis version
 
 ### Run it as a service on macOS, with a menu bar icon
 
+The service runs `sluis proxy` with no arguments. Without `--server` or
+`--offline`, `sluis proxy` on an enrolled machine uses the server it enrolled
+with: the host of the control URL in the invitation (see `sluis status`), on the
+gate port 7272, the default. A server whose gate listens elsewhere needs
+`--server URL`, so run `sluis proxy --server URL` by hand instead. A machine
+that is not enrolled still fails with "--server URL is required".
+
 ```sh
 brew install lab271/sluis/sluis
 sluis login --code 'sluis-invite:...'     # once
@@ -46,7 +53,7 @@ sluis-menubar install
 - starts SwiftBar. In its menu, Settings, tick "Launch at login" so the icon is back after a reboot.
 
 The icon shows whether the proxy runs, `sluis status` (certificate expiry), Start,
-Stop and Restart, and opens the log and the log tables. Run it again whenever
+Stop and Restart, and opens the log. Run it again whenever
 you like: nothing changes twice. `sluis-menubar uninstall` removes the plugin;
 SwiftBar and the service stay. Stop any proxy you started by hand first: both
 want port 7271.
