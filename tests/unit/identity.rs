@@ -295,6 +295,56 @@ fn a_certificate_from_another_ca_is_refused() {
     assert_eq!(server.handled.load(Ordering::SeqCst), 0);
 }
 
+fn fixture_text(name: &str) -> String {
+    ok(std::fs::read_to_string(fixture(name)))
+}
+
+/// A client built from PEM text, as a `--no-cache` proxy has it after
+/// enrolling (#338), is as good as one built from the files.
+#[test]
+fn a_client_from_pem_text_is_accepted_like_one_from_files() {
+    let server = listener(&fixture("ca.crl"));
+    let from_text = ok(TlsClient::with_pem(
+        &fixture_text("ca.pem"),
+        &fixture_text("client.pem"),
+        &fixture_text("client.key"),
+    ));
+    assert_eq!(ok(get(&from_text, server.port, "/npm/ms")), 200);
+    let stranger = ok(TlsClient::with_pem(
+        &fixture_text("ca.pem"),
+        &fixture_text("stranger.pem"),
+        &fixture_text("stranger.key"),
+    ));
+    assert!(get(&stranger, server.port, "/npm/ms").is_err());
+}
+
+#[test]
+fn pem_text_without_a_ca_a_certificate_or_a_key_is_refused() {
+    let (ca, cert, key) = (
+        fixture_text("ca.pem"),
+        fixture_text("client.pem"),
+        fixture_text("client.key"),
+    );
+    assert!(TlsClient::with_pem("", &cert, &key).is_err());
+    assert!(TlsClient::with_pem(&ca, "", &key).is_err());
+    assert!(TlsClient::with_pem(&ca, &cert, "").is_err());
+    // A key that is not the certificate's is refused when the client is built.
+    assert!(TlsClient::with_pem(&ca, &cert, &fixture_text("stranger.key")).is_err());
+}
+
+/// A renewed certificate reaches every clone of the client at its next
+/// connection, with no file involved (#338).
+#[test]
+fn replacing_the_certificate_reaches_every_clone() {
+    let server = listener(&fixture("ca.crl"));
+    let held = client("revoked");
+    let clone = held.clone();
+    assert!(get(&held, server.port, "/npm/ms").is_err());
+    held.replace(&client("client"));
+    assert_eq!(ok(get(&held, server.port, "/npm/ms")), 200);
+    assert_eq!(ok(get(&clone, server.port, "/npm/ms")), 200);
+}
+
 #[test]
 fn the_client_refuses_a_server_its_ca_did_not_sign() {
     // The downstream pins sluis's CA: a server certificate from any other

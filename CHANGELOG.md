@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.52.1] - 2026-12-03
+
+### Fixed
+
+- `sluis proxy --no-cache` pins the server key that enrollment pinned and refuses a different server.
+- A `--no-cache` proxy that enrolls with `--enroll-token` keeps its certificate, key, CA and snapshot key in memory, renews them there, and writes none of them to disk.
+
 ## [0.52.0] - 2026-12-03
 
 ### Added

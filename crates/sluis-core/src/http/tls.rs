@@ -30,6 +30,22 @@ pub struct TlsClient {
     config: Arc<RwLock<Arc<rustls::ClientConfig>>>,
 }
 
+/// The CA certificates in PEM text, as the only roots to trust.
+#[mvl::partial]
+fn roots_from_pem(root_pem: &str) -> Result<rustls::RootCertStore, String> {
+    let mut roots = rustls::RootCertStore::empty();
+    for cert in CertificateDer::pem_slice_iter(root_pem.as_bytes()) {
+        let cert = cert.map_err(|e| format!("the CA certificate: {e}"))?;
+        roots
+            .add(cert)
+            .map_err(|e| format!("the CA certificate: {e}"))?;
+    }
+    if roots.is_empty() {
+        return Err("no certificate in the CA".to_string());
+    }
+    Ok(roots)
+}
+
 /// An established client TLS connection over TCP.
 pub struct TlsStream {
     inner: rustls::StreamOwned<rustls::ClientConnection, TcpStream>,
@@ -74,6 +90,30 @@ impl TlsClient {
         Ok(TlsClient::from_config(config))
     }
 
+    /// The same, from PEM text held in memory: what a `--no-cache` proxy
+    /// enrolled with, which never reaches a file (#338).
+    #[mvl::partial]
+    pub fn with_pem(root_pem: &str, cert_pem: &str, key_pem: &str) -> Result<TlsClient, String> {
+        let roots = roots_from_pem(root_pem)?;
+        let certs = CertificateDer::pem_slice_iter(cert_pem.as_bytes())
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| format!("the client certificate: {e}"))?;
+        if certs.is_empty() {
+            return Err("no certificate in the client certificate".to_string());
+        }
+        let key = PrivateKeyDer::from_pem_slice(key_pem.as_bytes())
+            .map_err(|e| format!("the client key: {e}"))?;
+        let config = rustls::ClientConfig::builder_with_provider(Arc::new(
+            rustls::crypto::ring::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .map_err(|e| e.to_string())?
+        .with_root_certificates(roots)
+        .with_client_auth_cert(certs, key)
+        .map_err(|e| format!("the client certificate: {e}"))?;
+        Ok(TlsClient::from_config(config))
+    }
+
     #[mvl::total]
     fn from_config(config: rustls::ClientConfig) -> TlsClient {
         TlsClient {
@@ -87,13 +127,19 @@ impl TlsClient {
     #[mvl::partial]
     #[mvl::effect(Fs)]
     pub fn reload(&self, files: &ClientFiles) -> Result<(), String> {
-        let fresh = TlsClient::with_pinned_ca(files)?;
+        self.replace(&TlsClient::with_pinned_ca(files)?);
+        Ok(())
+    }
+
+    /// Take up `fresh`'s configuration: every clone of this client uses it
+    /// from its next connection on.
+    #[mvl::total]
+    pub fn replace(&self, fresh: &TlsClient) {
         let current = fresh.current();
         match self.config.write() {
             Ok(mut slot) => *slot = current,
             Err(poisoned) => *poisoned.into_inner() = current,
         }
-        Ok(())
     }
 
     #[mvl::total]
@@ -109,16 +155,7 @@ impl TlsClient {
     /// has one.
     #[mvl::partial]
     pub fn trusting(root_pem: &str) -> Result<TlsClient, String> {
-        let mut roots = rustls::RootCertStore::empty();
-        for cert in CertificateDer::pem_slice_iter(root_pem.as_bytes()) {
-            let cert = cert.map_err(|e| format!("the CA certificate: {e}"))?;
-            roots
-                .add(cert)
-                .map_err(|e| format!("the CA certificate: {e}"))?;
-        }
-        if roots.is_empty() {
-            return Err("no certificate in the CA".to_string());
-        }
+        let roots = roots_from_pem(root_pem)?;
         let config = rustls::ClientConfig::builder_with_provider(Arc::new(
             rustls::crypto::ring::default_provider(),
         ))
