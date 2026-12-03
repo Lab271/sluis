@@ -12,6 +12,8 @@ name: release
 on:
   push:
     tags: ["v*"]
+  # Checks HOMEBREW_TAP_TOKEN can push to the tap, without changing anything.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -20,8 +22,23 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  check-tap:
+    name: check-tap (push dry run)
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: dry-run push to the tap
+        env:
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          git clone --depth 1 "https://x-access-token:${TAP_TOKEN}@github.com/lab271/homebrew-sluis.git" tap
+          cd tap
+          git push --dry-run origin HEAD:refs/heads/token-check
+
   build:
     name: build (${{ matrix.target }})
+    if: github.event_name == 'push'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
