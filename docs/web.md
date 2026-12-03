@@ -201,6 +201,43 @@ monitor ([the health check](#the-health-check)). Without it, let only the
 administrator's address reach port 443 in the security group. Ports 7272 (data plane, mTLS) and 7273 (control plane) are
 sluis's own; see [mtls.md](mtls.md).
 
+## Limits on the web listener
+
+The page is for a handful of people behind a proxy, and it shares the
+process's threads and file descriptors with the data plane, so its listener
+runs with small limits (`Limits::web()`):
+
+| Limit | Value |
+|---|---|
+| Request head | 16 KiB, per line as well as in all |
+| Request body | 64 KiB (the forms are under 8 KiB) |
+| A request, first byte to last | 10 s |
+| One read | 5 s |
+| Open connections | 32; further ones get a quick `503` |
+
+The 10 s covers the head and the body together and starts at the request's
+first byte. `io_timeout` alone does not do this: it bounds each read, so a peer
+sending a byte every few seconds never trips it. A connection that sends
+nothing is closed after 5 s without an answer, and an idle keep-alive
+connection after its own, longer idle wait.
+
+Measured on a laptop with the unit-test listener, before and after:
+
+| A peer that | Before | After |
+|---|---|---|
+| sends one header line with no newline | 256 MiB buffered (RSS 7 to 265 MiB), no answer | `431` after 1 MiB |
+| declares a 200 MB body | 150 MiB read (RSS 265 to 417 MiB) | `413` at once, no body read |
+| sends one byte every 8 s | stays open | cut at 10 s |
+| opens 300 idle connections | 44 refused, the rest held 10 s | 268 refused, the rest held 5 s |
+
+The cap protects threads and file descriptors, not availability: 32 idle
+connections still fill the listener for 5 s at a time, and the page, `/health`
+and the sign-in all share those 32 slots. A monitor then sees a `503` from the
+listener (plain text, "at its connection limit"), not from the check itself.
+Rate limiting and per-address caps belong at the proxy, as for
+[the health check](#the-health-check); stock Caddy has none, so use the
+security group or a proxy that has them.
+
 ## When sign-in is off
 
 Without the `sso-*` keys below, `sluis server --web` serves `/`, `/served` and
@@ -233,6 +270,17 @@ too; register `<redirect origin>/signed-out` as a sign-out redirect URI with the
 provider.
 Without the keys the page is served as before, so remove Caddy's basic auth in
 the same change that turns SSO on.
+
+The sign-in sets two cookies, both `HttpOnly`, `SameSite=Lax` and `Path=/`: the
+session and, for the ten minutes between `/sso/login` and the callback, one that
+binds the browser to the sign-in it began. Over https (a `sso-redirect-url`
+starting `https://`) they are `__Host-sluis_session` and
+`__Host-sluis_sso_state`, with `Secure`; the prefix makes a browser refuse a
+copy set from a sibling subdomain. Over the loopback http of `sluis dev` they
+are `sluis_session` and `sluis_sso_state`. A callback whose state cookie does
+not match, or that the provider refuses, clears the state cookie. Upgrading
+from an older version signs everyone out once, because the session cookie has a
+new name.
 
 In Okta: an OIDC web app with the authorization-code grant, PKCE required, the
 redirect URI above, assigned to the admin group; the authorization server's

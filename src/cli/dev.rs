@@ -27,7 +27,7 @@ use std::time::Duration;
 pub struct Options {
     /// The loopback port package managers talk to (0: any free port).
     pub port: u16,
-    /// The statistics page (`--web`), loopback only, behind the token (#240).
+    /// The statistics page (`--web`), loopback only, with no login (#240, ADR-0022).
     pub web: (String, u16),
     /// Registries pointed at another origin (`--upstream cargo=http://...`).
     pub origins: Vec<(Registry, Origin)>,
@@ -211,7 +211,7 @@ fn online_downstream(
     }
     let web = listen(&options.web.0, options.web.1)?;
     println!(
-        "  web:      http://127.0.0.1:{}/<token>/ (statistics page, read-only, needs the token)",
+        "  web:      http://127.0.0.1:{}/ (statistics page, read-only)",
         local(&web)?.port
     );
     println!(

@@ -23,7 +23,7 @@ use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const HELP: &str = "usage: sluis audit [options] [PATH…]
-       sluis audit update-db [cargo|npm|pypi]
+       sluis audit update-db [cargo|npm|pypi|go]
 
 Checks the lockfiles (Cargo.lock, package-lock.json, pnpm-lock.yaml,
 yarn.lock, uv.lock, pylock.toml, a hash-pinned requirements.txt, and go.sum

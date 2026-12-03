@@ -270,7 +270,7 @@ pub fn write(a: &Admin, request: &Request, who: &str, now: i64) -> Response {
     let Ok(body) = std::str::from_utf8(&request.body) else {
         return refuse(400, "the form is not text");
     };
-    let Some(session) = signin::cookie(head, "sluis_session") else {
+    let Some(session) = signin::cookie(head, signin::session_name(a.secure)) else {
         return refuse(403, "no session");
     };
     if param(body, "form").as_deref() != Some(form_token(&session).as_str()) {

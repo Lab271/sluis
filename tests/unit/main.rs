@@ -55,6 +55,7 @@ mod s3_blobs;
 mod served_screen;
 mod serverconfig;
 mod setup;
+mod signin_cookies;
 mod snapshot;
 mod store;
 mod sumdb;

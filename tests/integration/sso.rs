@@ -165,6 +165,25 @@ fn set_cookie(r: &Response, name: &str) -> Option<String> {
         })
 }
 
+/// The whole `Set-Cookie` line of a cookie the response sets.
+fn set_cookie_line(r: &Response, name: &str) -> Option<String> {
+    let prefix = format!("{name}=");
+    r.headers
+        .iter()
+        .filter(|(k, _)| k.eq_ignore_ascii_case("set-cookie"))
+        .find(|(_, v)| v.starts_with(&prefix))
+        .map(|(_, v)| v.clone())
+}
+
+/// That the response clears the sign-in's state cookie (#300).
+fn assert_state_cleared(r: &Response) {
+    let line = set_cookie_line(r, "sluis_sso_state").unwrap_or_default();
+    assert!(
+        line.starts_with("sluis_sso_state=;") && line.contains("Max-Age=0"),
+        "{line}"
+    );
+}
+
 fn param(url: &str, key: &str) -> String {
     url.split(&format!("{key}="))
         .nth(1)
@@ -209,6 +228,15 @@ fn sign_in(port: u16, person: &Mutex<Person>) -> Response {
     assert!(to.contains("code_challenge_method=S256"), "{to}");
     let state_cookie = set_cookie(&start, "sluis_sso_state").unwrap_or_default();
     assert!(state_cookie.starts_with("sluis_sso_state="));
+    // Over loopback http the names stay plain and the cookie has no `Secure`
+    // (a browser refuses a `__Host-` cookie without it); the state cookie
+    // sits at the root, where a `__Host-` one must.
+    let line = set_cookie_line(&start, "sluis_sso_state").unwrap_or_default();
+    assert!(
+        line.contains("Path=/;") && !line.contains("Secure"),
+        "{line}"
+    );
+    assert!(set_cookie_line(&start, "__Host-sluis_sso_state").is_none());
     ok(person.lock().map_err(|e| e.to_string())).nonce = param(&to, "nonce");
     get(
         port,
@@ -235,7 +263,9 @@ fn an_admin_signs_in_sees_the_screens_and_signs_out() {
     for path in ["/stats.json", "/served.json", "/query.json"] {
         assert_eq!(get(port, path, None).status, 401, "{path}");
     }
-    assert_eq!(get(port, "/sso/callback?code=x&state=y", None).status, 403);
+    let stray = get(port, "/sso/callback?code=x&state=y", None);
+    assert_eq!(stray.status, 403);
+    assert_state_cleared(&stray);
     assert_eq!(
         get(
             port,
@@ -248,6 +278,9 @@ fn an_admin_signs_in_sees_the_screens_and_signs_out() {
     let back = sign_in(port, &person);
     assert_eq!(back.status, 303, "{}", String::from_utf8_lossy(&back.body));
     assert_eq!(back.header("location"), Some("/"));
+    // The state is spent: the browser drops its cookie rather than keeping it.
+    assert_state_cleared(&back);
+    assert!(set_cookie_line(&back, "__Host-sluis_session").is_none());
     let session = set_cookie(&back, "sluis_session").unwrap_or_default();
     assert!(session.len() > "sluis_session=".len());
     let cookie_line = back
@@ -320,6 +353,8 @@ fn someone_outside_the_admin_group_is_refused() {
     let back = sign_in(port, &person);
     assert_eq!(back.status, 403);
     assert!(set_cookie(&back, "sluis_session").is_none());
+    // A refused sign-in does not leave its state cookie for ten minutes.
+    assert_state_cleared(&back);
     assert_eq!(get(port, "/", None).status, 303);
 }
 

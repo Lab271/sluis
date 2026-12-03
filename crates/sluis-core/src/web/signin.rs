@@ -1,16 +1,57 @@
 //! The sign-in in front of the web screens (#236): `/sso/login`,
 //! `/sso/callback` and `/sso/logout`, and a session check on everything else.
 //! Modelled on FRANK: an opaque `HttpOnly` cookie, `SameSite=Lax`, and an
-//! `Origin` check on every request that is not a plain read.
+//! `Origin` check on every request that is not a plain read. Over https both
+//! cookies carry the `__Host-` prefix (#300): a browser then refuses one that
+//! is set without `Secure` and `Path=/`, or from a sibling subdomain.
 
 use super::query::param;
+use crate::guard::constant_time_eq;
 use crate::http::request::RequestHead;
 use crate::http::response::Response;
 use crate::http::server::{Request, text};
 use crate::sso::{Http, Refusal, SESSION_SECS, Sso};
 
-const SESSION: &str = "sluis_session";
-const STATE: &str = "sluis_sso_state";
+/// The session cookie's name: `__Host-` over https, plain over loopback http
+/// (a browser refuses a `__Host-` cookie without `Secure`).
+#[mvl::total]
+pub(super) fn session_name(secure: bool) -> &'static str {
+    if secure {
+        "__Host-sluis_session"
+    } else {
+        "sluis_session"
+    }
+}
+
+/// The name of the cookie that binds a browser to the sign-in it began.
+#[mvl::total]
+fn state_name(secure: bool) -> &'static str {
+    if secure {
+        "__Host-sluis_sso_state"
+    } else {
+        "sluis_sso_state"
+    }
+}
+
+/// Whether the request carries a session cookie of either name. For the menu
+/// only: a session is trusted where `guard` reads it under the name its
+/// scheme calls for.
+#[mvl::total]
+pub(super) fn has_session(head: &RequestHead) -> bool {
+    [false, true]
+        .into_iter()
+        .any(|secure| cookie(head, session_name(secure)).is_some())
+}
+
+/// Whether the cookie holds the `state` the callback came back with, compared
+/// in constant time.
+#[mvl::total]
+fn state_bound(bound: Option<&str>, offered: Option<&str>) -> bool {
+    match (bound, offered) {
+        (Some(a), Some(b)) => constant_time_eq(a.as_bytes(), b.as_bytes()),
+        _ => false,
+    }
+}
 
 /// The value of one cookie.
 #[mvl::total]
@@ -55,34 +96,37 @@ pub fn guard<H: Http>(
     let (path, query) = head.path.split_once('?').unwrap_or((&head.path, ""));
     let reading = matches!(head.method.as_str(), "GET" | "HEAD");
     let secure = sso.config().secure();
-    let state_gone = set_cookie(secure, STATE, "", "/sso", 0);
+    let (session, state_cookie) = (session_name(secure), state_name(secure));
+    // `__Host-` needs `Path=/`, so the state cookie lives there too.
+    let state_gone = || set_cookie(secure, state_cookie, "", "/", 0);
     match (path, reading) {
         ("/sso/login", true) => match sso.begin(now) {
-            Ok((url, state)) => {
-                redirect(&url, vec![set_cookie(secure, STATE, &state, "/sso", 600)])
-            }
-            Err(why) => refused(note, &why),
+            Ok((url, state)) => redirect(
+                &url,
+                vec![set_cookie(secure, state_cookie, &state, "/", 600)],
+            ),
+            Err(why) => refused(note, &why, Vec::new()),
         },
         ("/sso/callback", true) => {
             let (state, code) = (param(query, "state"), param(query, "code"));
-            let bound = cookie(head, STATE);
+            let bound = cookie(head, state_cookie);
             // The browser must be the one that began this sign-in.
             let (Some(state), Some(code), true) = (
                 state.as_deref(),
                 code.as_deref(),
-                bound.is_some() && bound == param(query, "state"),
+                state_bound(bound.as_deref(), state.as_deref()),
             ) else {
-                return refused(note, &Refusal::State);
+                return refused(note, &Refusal::State, vec![state_gone()]);
             };
             match sso.finish(state, code, now) {
                 Ok(token) => redirect(
                     "/",
                     vec![
-                        set_cookie(secure, SESSION, &token, "/", SESSION_SECS),
-                        state_gone,
+                        set_cookie(secure, session, &token, "/", SESSION_SECS),
+                        state_gone(),
                     ],
                 ),
-                Err(why) => refused(note, &why),
+                Err(why) => refused(note, &why, vec![state_gone()]),
             }
         }
         ("/sso/logout", false) if head.method == "POST" => logout(sso, head),
@@ -90,7 +134,7 @@ pub fn guard<H: Http>(
         // The external monitor cannot sign in (#315); the answer carries nothing.
         ("/health", _) => super::health(&head.method),
         _ => {
-            let who = cookie(head, SESSION).and_then(|t| sso.who(&t, now));
+            let who = cookie(head, session).and_then(|t| sso.who(&t, now));
             let Some(who) = who else {
                 return if path.ends_with(".json") {
                     super::with_headers(text(401, "Unauthorized", "sluis: sign in first\n"))
@@ -139,15 +183,18 @@ fn own_site<H: Http>(sso: &Sso<H>, head: &RequestHead) -> bool {
 }
 
 /// The answer to a refused sign-in: the browser learns it was refused, the
-/// log learns why.
+/// log learns why. `cookies` are set on the way out (a refused callback
+/// clears its state cookie).
 #[mvl::total]
-fn refused(note: &impl Fn(&str), why: &Refusal) -> Response {
+fn refused(note: &impl Fn(&str), why: &Refusal, cookies: Vec<(String, String)>) -> Response {
     note(&why.to_string());
     let body = match why {
         Refusal::NotInGroup => "sluis: your account is not in the admin group\n",
         _ => "sluis: sign-in refused\n",
     };
-    super::with_headers(text(403, "Forbidden", body))
+    let mut r = text(403, "Forbidden", body);
+    r.headers.extend(cookies);
+    super::with_headers(r)
 }
 
 /// Sign out: end the session, clear the cookie, and go to the page that needs
@@ -157,8 +204,9 @@ fn logout<H: Http>(sso: &Sso<H>, head: &RequestHead) -> Response {
     if !own_site(sso, head) {
         return super::with_headers(text(403, "Forbidden", "sluis: wrong origin\n"));
     }
-    let provider_end = cookie(head, SESSION).and_then(|token| sso.end(&token));
-    let gone = set_cookie(sso.config().secure(), SESSION, "", "/", 0);
+    let secure = sso.config().secure();
+    let provider_end = cookie(head, session_name(secure)).and_then(|token| sso.end(&token));
+    let gone = set_cookie(secure, session_name(secure), "", "/", 0);
     redirect(provider_end.as_deref().unwrap_or("/signed-out"), vec![gone])
 }
 

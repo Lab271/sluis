@@ -518,6 +518,7 @@ pub fn spawn_web(
         advisories: std::sync::Arc::clone(&sources.advisories),
         decisions: std::sync::Arc::clone(&sources.decisions),
         enrollment,
+        secure: sso.as_ref().is_some_and(|s| s.config().secure()),
     });
     let writer = admin.clone();
     let cache = sluis_core::web::cache_over(sources);
@@ -538,9 +539,9 @@ pub fn spawn_web(
         }
     };
     std::thread::spawn(move || match sso {
-        None => serve(listener, Limits::standard(), answer),
+        None => serve(listener, Limits::web(), answer),
         // The body is read for the admin forms; a POST elsewhere still gets 405.
-        Some(sso) => serve_with(listener, Limits::standard(), true, move |req: Request| {
+        Some(sso) => serve_with(listener, Limits::web(), true, move |req: Request| {
             let note = |why: &str| {
                 oplog::emit_security(
                     Level::Warn,

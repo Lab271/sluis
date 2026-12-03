@@ -6,10 +6,8 @@
 
 use super::layers::{fail, load_config, open_book, open_log};
 use sluis_core::book::ChangeError;
-use sluis_core::dirs;
 use sluis_core::record::{State, parse_package_url};
 use sluis_core::reverify;
-use sluis_core::serverconfig::ServerConfig;
 
 /// Run one of the record commands; `args` follow the command's name.
 #[mvl::partial]
@@ -102,7 +100,7 @@ fn change(action: &str, args: &[String]) -> Result<(), (String, i32)> {
             2,
         )
     })?;
-    let (book, _) = admin_book().map_err(|e| (e, 1))?;
+    let (book, _) = admin_book(None).map_err(|e| (e, 1))?;
     // A purl without a file name names its version: every artifact of it.
     let ids = book.artifacts_of(&id);
     if ids.is_empty() {
@@ -165,9 +163,10 @@ fn change(action: &str, args: &[String]) -> Result<(), (String, i32)> {
 #[mvl::partial]
 #[mvl::effect(Console, Fs, Clock, Net)]
 fn rescan(args: &[String]) -> Result<i32, (String, i32)> {
+    let (config_path, args) = take_config(args)?;
     let mut policy_path: Option<std::path::PathBuf> = None;
     let mut awaiting = false;
-    for arg in args {
+    for arg in &args {
         match (awaiting, arg.as_str()) {
             (true, value) => {
                 policy_path = Some(std::path::PathBuf::from(value));
@@ -182,7 +181,7 @@ fn rescan(args: &[String]) -> Result<i32, (String, i32)> {
     }
     let policy = super::layers::load_policy(policy_path.as_deref()).map_err(|e| (e, 1))?;
     let advisories = super::layers::open_advisories().map_err(|e| (e, 1))?;
-    let (book, _) = admin_book().map_err(|e| (e, 1))?;
+    let (book, _) = admin_book(config_path.as_deref()).map_err(|e| (e, 1))?;
     let report = super::layers::rescan(&book, &advisories, &policy.in_force(), None)
         .ok_or_else(|| ("the rescan failed".to_string(), 1))?;
     Ok(i32::from(!report.unchecked.is_empty()))
@@ -192,19 +191,12 @@ fn rescan(args: &[String]) -> Result<i32, (String, i32)> {
 #[mvl::partial]
 #[mvl::effect(Console, Fs, Clock, Net)]
 fn verify(args: &[String]) -> Result<i32, (String, i32)> {
-    if let Some(arg) = args.first() {
+    let (config_path, rest) = take_config(args)?;
+    if let Some(arg) = rest.first() {
         return Err((format!("unexpected argument: {arg}"), 2));
     }
-    let config_path = dirs::config_dir()
-        .map(|d| d.join("server.toml"))
-        .ok_or_else(|| {
-            (
-                "$HOME is not set; no place for the configuration".to_string(),
-                1,
-            )
-        })?;
-    let config = ServerConfig::load(&config_path).map_err(|e| (e, 1))?;
-    let (book, _) = admin_book().map_err(|e| (e, 1))?;
+    let config = load_config(config_path.as_deref()).map_err(|e| (e, 1))?;
+    let (book, _) = admin_book(config_path.as_deref()).map_err(|e| (e, 1))?;
     let report = reverify::run(&book, config.verify_rate_bytes_per_sec)
         .map_err(|e| (format!("re-verification failed: {e}"), 1))?;
     println!(
@@ -219,20 +211,48 @@ fn verify(args: &[String]) -> Result<i32, (String, i32)> {
     Ok(i32::from(!report.failed.is_empty()))
 }
 
+/// `--config FILE` out of `args`: the file, if given, and the arguments that
+/// are not it, in order. `verify` and `rescan` read the same configuration as
+/// the server they work beside, so they take the flag the server takes.
+#[mvl::total]
+fn take_config(
+    args: &[String],
+) -> Result<(Option<std::path::PathBuf>, Vec<String>), (String, i32)> {
+    let mut config = None;
+    let mut rest = Vec::new();
+    let mut awaiting = false;
+    for arg in args {
+        match (awaiting, arg.as_str()) {
+            (true, value) => {
+                config = Some(std::path::PathBuf::from(value));
+                awaiting = false;
+            }
+            (false, "--config") => awaiting = true,
+            (false, other) => rest.push(other.to_string()),
+        }
+    }
+    match awaiting {
+        true => Err(("--config needs a value".to_string(), 2)),
+        false => Ok((config, rest)),
+    }
+}
+
 /// The book, for a command run beside (or without) the server: its
 /// decisions go to the `decisions` table, or to its spool while the server
-/// holds the table (ADR-0023). Same configuration as the server, so the
-/// same table.
+/// holds the table (ADR-0023). Same configuration as the server (the file
+/// `config` names, else the default one), so the same table.
 #[mvl::partial]
 #[mvl::effect(Console, Fs, Clock, Net)]
-fn admin_book() -> Result<
+fn admin_book(
+    config: Option<&std::path::Path>,
+) -> Result<
     (
         std::sync::Arc<sluis_core::book::Book>,
         sluis_core::mirror::Mirror,
     ),
     String,
 > {
-    let config = load_config(None)?;
+    let config = load_config(config)?;
     let decisions = open_log("decisions", sluis_core::logs::SyncPolicy::Every, &config)?;
     open_book(
         true,

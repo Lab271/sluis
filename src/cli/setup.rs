@@ -243,7 +243,7 @@ fn run(options: &Options) -> Result<(), String> {
     };
     // Where each tool really reads its user config: many developers move
     // them out of $HOME (XDG-style dotfiles), and writing the default path
-    // then would leave cargo and npm going around sluis.
+    // then would leave the tools going around sluis.
     let config_home = env_path("XDG_CONFIG_HOME").unwrap_or_else(|| home_dir.join(".config"));
     let places = Places {
         cargo_home: env_path("CARGO_HOME").unwrap_or_else(|| home_dir.join(".cargo")),
