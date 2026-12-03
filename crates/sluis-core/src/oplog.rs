@@ -203,3 +203,14 @@ pub fn emit(level: Level, layer: Layer, event: &str, fields: &[(&str, String)]) 
         Ok(()) | Err(_) => {}
     }
 }
+
+/// Print one operational line marked `class=security`: a sign-in, an admin
+/// change, an enrollment. Never put a secret, a cookie, a token or a code in
+/// `fields`.
+#[mvl::partial]
+#[mvl::effect(Console, Clock)]
+pub fn emit_security(level: Level, layer: Layer, event: &str, fields: &[(&str, String)]) {
+    let mut all = fields.to_vec();
+    all.push(("class", "security".to_string()));
+    emit(level, layer, event, &all);
+}

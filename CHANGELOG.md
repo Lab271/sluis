@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.49.0] - 2026-12-03
+
+### Added
+
+- Security events (sign-in, sign-out, refused sign-in, admin changes, enrollment) are logged with `class=security`, with no query, code, cookie or form body (#324).
+- `docs/logging.md` describes the log streams (#325).
+
 ## [0.48.0] - 2026-12-03
 
 ### Added

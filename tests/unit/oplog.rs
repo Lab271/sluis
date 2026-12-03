@@ -120,3 +120,17 @@ fn a_logged_event_carries_the_request_id_when_there_is_one() {
     log.close().unwrap_or(());
     std::fs::remove_dir_all(&dir).unwrap_or(());
 }
+
+#[test]
+fn a_finished_web_request_is_a_sign_in_or_a_sign_out_only_on_a_redirect() {
+    use sluis_core::web::signin::audit_event;
+    assert_eq!(audit_event("GET", "/sso/callback", 303), Some("sign-in"));
+    assert_eq!(
+        audit_event("GET", "/sso/callback?code=SECRET&state=S", 303),
+        Some("sign-in")
+    );
+    assert_eq!(audit_event("POST", "/sso/logout", 303), Some("sign-out"));
+    assert_eq!(audit_event("GET", "/sso/callback", 403), None);
+    assert_eq!(audit_event("GET", "/", 303), None);
+    assert_eq!(audit_event("GET", "/sso/logout", 303), None);
+}
