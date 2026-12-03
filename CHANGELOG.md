@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.50.0] - 2026-12-03
+
+### Added
+
+- Release binaries for macOS (arm64, x86_64) and Linux (x86_64), built from a `v*` tag and attached to the GitHub release.
+- Homebrew tap: `brew tap lab271/sluis && brew install sluis`, with a `brew services` definition for `sluis proxy` (#335).
+
 ## [0.49.0] - 2026-12-03
 
 ### Added
