@@ -527,6 +527,7 @@ mod tests {
     use super::*;
 
     #[test]
+    #[mvl::partial]
     fn every_section_has_a_hint_and_an_info_panel() {
         let html = rules_html(&Policy::default(), None, None);
         for id in [
@@ -549,6 +550,7 @@ mod tests {
     }
 
     #[test]
+    #[mvl::partial]
     fn the_kill_switch_panel_says_how_to_activate() {
         let html = rules_html(&Policy::default(), None, None);
         for needle in [
