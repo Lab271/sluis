@@ -77,7 +77,17 @@ This is the design; M1 builds the skeleton of all three layers and M2 fills in t
 
 ## Quick start
 
-For now you build from source. You need a Rust toolchain; the version is pinned in `rust-toolchain.toml`.
+**macOS with Homebrew:** the proxy as a background service with a menu bar icon (SwiftBar). The proxy talks to a sluis server: you need an invitation.
+
+```sh
+brew install lab271/sluis/sluis
+sluis login --code 'sluis-invite:...'     # once
+sluis-menubar install                     # SwiftBar, the plugin, `brew services start sluis`
+```
+
+The logs are the text log in `$(brew --prefix)/var/log/sluis-proxy.log` and the log tables under `$XDG_STATE_HOME/sluis/log`; see [Getting started](docs/onboarding.md#run-it-as-a-service-on-macos-with-a-menu-bar-icon).
+
+**From source.** You build it yourself. You need a Rust toolchain; the version is pinned in `rust-toolchain.toml`.
 
 ```sh
 cargo build --release
@@ -266,7 +276,7 @@ sluis is built **from working to working**: every MVP works end to end against t
   - [004 policy](.openspec/specs/004-policy/spec.md)
   - [005 operations](.openspec/specs/005-operations/spec.md)
   - [006 observability and storage](.openspec/specs/006-observability-and-storage/spec.md)
-- [Getting started](docs/onboarding.md): install, setup, and what every refusal means, and [running the proxy as a macOS service](docs/onboarding.md#run-it-as-a-service-on-macos) with a menu bar plugin
+- [Getting started](docs/onboarding.md): install, setup, and what every refusal means
 - [The audit in CI](docs/ci.md), [the policy file](docs/policy.md), [the audit's JSON](docs/audit-json.md), [the statistics page and its Caddy setup](docs/web.md) (`--web`), [the local stack](docs/local-stack.md) (`make up`), [container builds](docs/build-image.md) (`sluis-build`, `sluis proxy --no-cache`)
 
 ## Licence

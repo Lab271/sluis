@@ -9,7 +9,7 @@ Every sluis log is a db-core column table (ADR-0023), written by the process tha
 | `downloads` | server (the gate) | one artifact handed to a downstream, and to whom | fsynced per event |
 | `served` | proxy, `sluis dev` | one artifact handed to a package manager | synced once a second |
 
-Under `brew services` the proxy's stdout and stderr go to `$(brew --prefix)/var/log/sluis-proxy.log`; that text log is not one of these tables ([onboarding](onboarding.md#run-it-as-a-service-on-macos)).
+Under `brew services` the proxy's stdout and stderr go to `$(brew --prefix)/var/log/sluis-proxy.log`; that text log is not one of these tables ([onboarding](onboarding.md#run-it-as-a-service-on-macos-with-a-menu-bar-icon)).
 
 The tables live in `$XDG_STATE_HOME/sluis/log/<name>/` (on Linux `~/.local/state/sluis/log/`). The directory is user-only (0700).
 

@@ -29,16 +29,27 @@ cargo install --locked --path .
 sluis version
 ```
 
-### Run it as a service on macOS
-
-`brew services start sluis` runs `sluis proxy` as a launchd agent: it starts at
-login and restarts if it stops. Enroll first with `sluis login`, and stop any
-proxy you started by hand, as both want port 7271.
+### Run it as a service on macOS, with a menu bar icon
 
 ```sh
-brew services start sluis
-brew services info sluis
+brew install lab271/sluis/sluis
+sluis login --code 'sluis-invite:...'     # once
+sluis-menubar install
 ```
+
+`sluis-menubar install` (a script that comes with the formula, not part of the
+`sluis` binary: sluis starts no other programs) does the rest:
+
+- installs [SwiftBar](https://swiftbar.app) with `brew install --cask swiftbar` if it is missing;
+- writes the sluis plugin into SwiftBar's plugin folder and points SwiftBar at it;
+- runs `brew services start sluis`: a launchd agent that starts at login and restarts if it stops (without a login yet, it tells you to log in first);
+- starts SwiftBar. In its menu, Settings, tick "Launch at login" so the icon is back after a reboot.
+
+The icon shows whether the proxy runs, `sluis status` (certificate expiry), Start,
+Stop and Restart, and opens the log and the log tables. Run it again whenever
+you like: nothing changes twice. `sluis-menubar uninstall` removes the plugin;
+SwiftBar and the service stay. Stop any proxy you started by hand first: both
+want port 7271.
 
 Two logs, and they are different things:
 
@@ -49,10 +60,9 @@ Two logs, and they are different things:
 
 Nothing rotates the text log; add a `newsyslog` rule if it grows.
 
-For a menu bar icon, install [SwiftBar](https://swiftbar.app) (or xbar) and link
-`packaging/swiftbar/sluis.30s.sh` into its plugin folder. It shows whether the
-service runs, `sluis status` (certificate expiry), Start, Stop and Restart, and
-opens the log and the log tables.
+If `brew install --cask` finds no casks, your environment sets
+`HOMEBREW_NO_INSTALL_FROM_API`; the script unsets it for that call. `/Applications`
+needs your admin password for the cask.
 
 ## 2. Point cargo, npm, uv, pip and go at sluis
 

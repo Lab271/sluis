@@ -74,7 +74,7 @@ jobs:
         run: |
           name="sluis-${TAG}-${{ matrix.target }}"
           mkdir "$name"
-          cp "target/${{ matrix.target }}/release/sluis" LICENSE README.md "$name/"
+          cp "target/${{ matrix.target }}/release/sluis" packaging/swiftbar/sluis-menubar LICENSE README.md "$name/"
           tar -czf "$name.tar.gz" "$name"
           shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
