@@ -8,7 +8,7 @@ resolver = "3"
 version = "0.48.0"
 edition = "2024"
 license = "Apache-2.0"
-repository = "https://github.com/iheitlager/sluis"
+repository = "https://github.com/lab271/sluis"
 # 1.89: std's file locks (`File::lock`), which the log spool uses (ADR-0023).
 rust-version = "1.89"
 

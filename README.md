@@ -105,7 +105,7 @@ verify-rate-bytes-per-sec = 20971520  # ...reading at most this fast
 log-retention-days = 30               # rotated log files older than this are deleted
 ```
 
-**Upgrading from 0.1.0:** run `sluis setup` with 0.2.1 or later. It takes 0.1.0's configuration back out of `$HOME` and writes today's where the tools read. (With 0.2.0 itself, follow the manual steps in its [release notes](https://github.com/iheitlager/sluis/releases/tag/v0.2.0).)
+**Upgrading from 0.1.0:** run `sluis setup` with 0.2.1 or later. It takes 0.1.0's configuration back out of `$HOME` and writes today's where the tools read. (With 0.2.0 itself, follow the manual steps in its [release notes](https://github.com/lab271/sluis/releases/tag/v0.2.0).)
 
 What `sluis setup` writes, if you'd rather do it by hand:
 
