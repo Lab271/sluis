@@ -944,3 +944,39 @@ fn the_cut_form_is_on_the_page_only_with_a_session_and_a_writable_file() {
     assert!(page.contains("<button>Cut</button>"), "{page}");
     assert!(page.contains("name=\"confirm\""), "{page}");
 }
+
+fn cut_jurisdiction(value: &str) -> u16 {
+    let (_dir, admin, path) = with_file("");
+    let form = cut_form(
+        &path,
+        &format!("kind=jurisdiction&value={value}&confirm=yes"),
+    );
+    post(&admin, "/admin/policy", &form).status
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__web_admin_write_cut_target_e21d2987__v1_a_code_with_a_bad_character_is_refused() {
+    assert_eq!(cut_jurisdiction("U%21"), 400);
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__web_admin_write_cut_target_e21d2987__v2_a_code_that_is_too_long_is_refused() {
+    assert_eq!(cut_jurisdiction("ABCDEFGHIJKLMNOPQ"), 400);
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__web_admin_write_cut_target_e21d2987__v3_a_short_code_is_accepted() {
+    assert_eq!(cut_jurisdiction("eu"), 303);
+}
