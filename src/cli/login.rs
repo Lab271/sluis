@@ -157,6 +157,8 @@ fn store(control: &str, root: &str, key: &str, issued: &Issued) -> Result<PathBu
         name: issued.name.clone(),
         issued: sluis_core::clock::now_unix(),
         expires: issued.expires,
+        attempt: 0,
+        failure: String::new(),
     };
     write(&files.key, key)?;
     write(&files.server_ca, root)?;
@@ -248,6 +250,8 @@ fn renew_once(
     let renewed = Enrolled {
         issued: sluis_core::clock::now_unix(),
         expires: issued.expires,
+        attempt: sluis_core::clock::now_unix(),
+        failure: String::new(),
         ..record.clone()
     };
     write(path, &renewed.to_json())?;
@@ -281,6 +285,13 @@ pub fn spawn_renewal(tls: TlsClient, files: ClientFiles) {
                                 0
                             }
                             Err(why) => {
+                                // Best effort: the failure is logged either way.
+                                let failed = Enrolled {
+                                    attempt: now,
+                                    failure: why.clone(),
+                                    ..current.0.clone()
+                                };
+                                write(&current.1, &failed.to_json()).ok();
                                 oplog::emit(
                                     Level::Warn,
                                     Layer::Three,

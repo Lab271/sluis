@@ -15,6 +15,7 @@ mod records;
 mod sbom;
 mod server;
 mod setup;
+mod status;
 
 const USAGE: &str = "usage: sluis <command>
 
@@ -43,6 +44,7 @@ commands:
   sbom       review an SBOM against the sluis server: check FILE (CycloneDX or SPDX JSON;
              --control URL, --format json, -q)
   setup      point cargo and npm at sluis dev or sluis proxy (--undo, --port 7271)
+  status     show this machine's certificate expiry and last renewal
   help       show this help
   version    show the version
 ";
@@ -66,6 +68,7 @@ pub fn run(args: &[String]) -> i32 {
         Some("prefetch") => prefetch::command(args.get(1..).unwrap_or(&[])),
         Some("sbom") => sbom::command(args.get(1..).unwrap_or(&[])),
         Some("setup") => setup::command(args.get(1..).unwrap_or(&[])),
+        Some("status") => status::command(args.get(1..).unwrap_or(&[])),
         Some("version" | "--version" | "-V") => {
             println!("sluis {}", sluis_core::VERSION);
             0

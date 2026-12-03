@@ -119,3 +119,20 @@ fn prefetch_explains_what_is_missing() {
     assert_eq!(code, 1);
     assert!(stderr.contains("package-lock.json"), "{stderr}");
 }
+
+#[test]
+fn status_without_an_enrollment_says_so() {
+    let home = std::env::temp_dir().join(format!("sluis-status-{}", std::process::id()));
+    std::fs::create_dir_all(&home).ok();
+    let out = match Command::new(env!("CARGO_BIN_EXE_sluis"))
+        .arg("status")
+        .env("HOME", &home)
+        .env("XDG_DATA_HOME", home.join("data"))
+        .output()
+    {
+        Ok(output) => output,
+        Err(e) => unreachable!("cannot run the sluis binary: {e}"),
+    };
+    assert!(out.status.success());
+    assert!(String::from_utf8_lossy(&out.stdout).contains("not enrolled"));
+}

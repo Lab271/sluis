@@ -39,7 +39,9 @@ sluis login --code 'sluis-invite:...'   # or --code - from stdin, or $SLUIS_INVI
 It checks the server's CA against the fingerprint in the invitation before
 sending the secret, then stores the client key and certificate, `server-ca.pem`
 and the server's snapshot key in `~/.local/share/sluis`. `sluis proxy` renews
-the certificate half way through its 7 days. `sluis admin revoke NAME` shuts a
+the certificate half way through its 7 days. `sluis status` shows when it
+expires and how the last renewal went, and warns when under a quarter of its
+life remains. `sluis admin revoke NAME` shuts a
 machine out at its next connection.
 
 `sluis admin enroll --list` shows every invitation on record (pending, used,
