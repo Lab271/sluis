@@ -426,6 +426,26 @@ pub fn parse_metrics(value: &str) -> Result<(String, u16), String> {
     )
 }
 
+/// `--metrics VALUE` out of the arguments, and the arguments without it. The
+/// value is checked later by [`parse_metrics`], where a failure can be
+/// reported; a `--metrics` with no value is left for the caller's parser to
+/// refuse.
+#[mvl::total]
+pub fn take_metrics(args: &[String]) -> (Option<String>, Vec<String>) {
+    let at = args.iter().position(|a| a == "--metrics");
+    let value = at.and_then(|i| args.get(i.saturating_add(1))).cloned();
+    let rest = match (at, &value) {
+        (Some(i), Some(_)) => args
+            .iter()
+            .enumerate()
+            .filter(|(n, _)| *n != i && *n != i.saturating_add(1))
+            .map(|(_, a)| a.clone())
+            .collect(),
+        _ => args.to_vec(),
+    };
+    (value, rest)
+}
+
 #[mvl::total]
 fn parse_loopback(flag: &str, value: &str, advice: &str) -> Result<(String, u16), String> {
     let (host, port) = value

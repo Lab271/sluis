@@ -42,9 +42,10 @@ pub struct Options {
     pub sumdb_key: Option<String>,
     /// `server.toml` (`--config`); `None` is the default place.
     pub config: Option<std::path::PathBuf>,
-    /// Where a scraper reads `/metrics` (`--metrics`, loopback; #203). Off
-    /// unless given: a fixed default port would collide between servers.
-    pub metrics: Option<(String, u16)>,
+    /// Where a scraper reads `/metrics` (`--metrics ADDR`, loopback; #203).
+    /// Off unless given: a fixed default port would collide between servers.
+    /// Checked when the listener opens.
+    pub metrics: Option<String>,
 }
 
 /// Split `HOST:PORT`.
@@ -100,23 +101,23 @@ fn check_exposure(options: &Options, tls: bool) -> Result<(), String> {
 /// Parse `sluis server` arguments.
 #[mvl::total]
 pub fn parse_options(args: &[String]) -> Result<Options, String> {
+    let (metrics, args) = super::layers::take_metrics(args);
     let mut options = Options {
         listen: ("127.0.0.1".to_string(), 7272),
         control: ("127.0.0.1".to_string(), 7273),
         web: ("127.0.0.1".to_string(), 7274),
-        metrics: None,
+        metrics,
         origins: Vec::new(),
         policy: None,
         sumdb_key: None,
         config: None,
     };
     let mut awaiting: Option<&str> = None;
-    for arg in args {
+    for arg in &args {
         match awaiting.take() {
             Some("--listen") => options.listen = parse_listen("--listen", arg)?,
             Some("--control") => options.control = parse_listen("--control", arg)?,
             Some("--web") => options.web = parse_web(arg)?,
-            Some("--metrics") => options.metrics = Some(parse_metrics(arg)?),
             Some("--policy") => options.policy = Some(std::path::PathBuf::from(arg)),
             Some("--sumdb-key") => options.sumdb_key = Some(arg.clone()),
             Some("--config") => options.config = Some(std::path::PathBuf::from(arg)),
@@ -129,8 +130,8 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
                 options.origins.push((registry, Origin::parse(url)?));
             }
             None => match arg.as_str() {
-                flag @ ("--listen" | "--control" | "--web" | "--metrics" | "--upstream"
-                | "--policy" | "--sumdb-key" | "--config") => awaiting = Some(flag),
+                flag @ ("--listen" | "--control" | "--web" | "--upstream" | "--policy"
+                | "--sumdb-key" | "--config") => awaiting = Some(flag),
                 other => return Err(format!("unknown argument for server: {other}")),
             },
         }
@@ -766,13 +767,8 @@ fn start(options: &Options, config: ServerConfig) -> Result<(), String> {
     let layer1_addr = local(&layer1)?;
     let control = listen(&options.control.0, options.control.1)?;
     let control_addr = local(&control)?;
-    let (web, web_addr, sso) = open_web(&options.web, &config)?;
-    let metrics = options
-        .metrics
-        .as_ref()
-        .map(|(host, port)| listen(host, *port))
-        .transpose()?;
-    let metrics_addr = metrics.as_ref().map(local).transpose()?;
+    let (web, web_addr, sso, metrics) =
+        open_web(&options.web, &config, options.metrics.as_deref())?;
     let plane = ControlPlane::new();
 
     println!("sluis server {}", sluis_core::VERSION);
@@ -799,12 +795,7 @@ fn start(options: &Options, config: ServerConfig) -> Result<(), String> {
         "  web:      http://{}:{} (statistics page, read-only: put Caddy in front)",
         web_addr.host, web_addr.port
     );
-    if let Some(addr) = &metrics_addr {
-        println!(
-            "  metrics:  http://{}:{}/metrics (read-only, loopback: a scraper on this machine reads it)",
-            addr.host, addr.port
-        );
-    }
+    announce_metrics(metrics.as_ref().map(|(_, addr)| addr));
     announce_sso(&sso);
     let warn_open = sso.is_none();
     if warn_open {
@@ -832,15 +823,11 @@ fn start(options: &Options, config: ServerConfig) -> Result<(), String> {
         config.blob_store.as_deref(),
         config.released_blob_store.as_deref(),
     )?;
-    if let Some(metrics) = metrics {
-        spawn_metrics(
-            metrics,
-            gauges(
-                std::sync::Arc::clone(&advisories),
-                std::sync::Arc::clone(&book),
-            ),
-        );
-    }
+    spawn_server_metrics(
+        metrics.map(|(listener, _)| listener),
+        std::sync::Arc::clone(&advisories),
+        std::sync::Arc::clone(&book),
+    );
     spawn_web(
         web,
         sluis_core::web::Sources {
@@ -870,6 +857,45 @@ fn start(options: &Options, config: ServerConfig) -> Result<(), String> {
     // The layers run in their own threads; this one only keeps the process up.
     loop {
         std::thread::park();
+    }
+}
+
+/// The scraper's listener (`--metrics`), bound early so a bad address stops
+/// the start, with where it listens.
+#[mvl::partial]
+#[mvl::effect(Fs)]
+fn open_metrics(address: Option<&str>) -> Result<Option<(TcpListener, LayerAddr)>, String> {
+    let Some(address) = address else {
+        return Ok(None);
+    };
+    let (host, port) = parse_metrics(address)?;
+    let listener = listen(&host, port)?;
+    let addr = local(&listener)?;
+    Ok(Some((listener, addr)))
+}
+
+/// The `metrics:` line of the banner, when the listener is on.
+#[mvl::partial]
+#[mvl::effect(Console)]
+fn announce_metrics(addr: Option<&LayerAddr>) {
+    if let Some(addr) = addr {
+        println!(
+            "  metrics:  http://{}:{}/metrics (read-only, loopback: a scraper on this machine reads it)",
+            addr.host, addr.port
+        );
+    }
+}
+
+/// Serve `/metrics` once the book is open, when the listener is on.
+#[mvl::partial]
+#[mvl::effect(Fs, Clock)]
+fn spawn_server_metrics(
+    listener: Option<TcpListener>,
+    advisories: std::sync::Arc<sluis_core::osv::db::Advisories>,
+    book: std::sync::Arc<sluis_core::book::Book>,
+) {
+    if let Some(listener) = listener {
+        spawn_metrics(listener, gauges(advisories, book));
     }
 }
 
@@ -934,16 +960,28 @@ fn gauges(
 /// Okta sign-in, when the config asks for it.
 type OpenSso = Option<std::sync::Arc<sluis_core::sso::Sso<sluis_core::sso::Network>>>;
 
-/// The web listener, its address and the Okta sign-in settings, if any.
+/// The web listener and its address, the Okta sign-in settings, and the
+/// scraper's listener with its address.
+type WebListeners = (
+    TcpListener,
+    LayerAddr,
+    OpenSso,
+    Option<(TcpListener, LayerAddr)>,
+);
+
+/// The web listener, its address, the Okta sign-in settings if any, and the
+/// scraper's listener when `--metrics` asks for one: all the loopback
+/// listeners that serve people or scrapers, opened together.
 #[mvl::partial]
 #[mvl::effect(Fs)]
 fn open_web(
     address: &(String, u16),
     config: &ServerConfig,
-) -> Result<(TcpListener, LayerAddr, OpenSso), String> {
+    metrics: Option<&str>,
+) -> Result<WebListeners, String> {
     let web = listen(&address.0, address.1)?;
     let addr = local(&web)?;
-    Ok((web, addr, open_sso(config)?))
+    Ok((web, addr, open_sso(config)?, open_metrics(metrics)?))
 }
 
 /// The warning that the web screens have no sign-in: on the console beside
