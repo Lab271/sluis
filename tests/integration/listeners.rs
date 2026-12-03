@@ -314,3 +314,58 @@ fn control_plane_serves_no_html_and_no_cookies() {
     }
     let _ = NPM_PACKUMENT;
 }
+
+/// `/metrics` (#203): a scraper's loopback listener on the server and on the
+/// proxy, with counters that moved after a fetch, and nothing else served.
+#[test]
+fn metrics_listeners_report_a_fetch() {
+    let upstream = UpstreamServer::start();
+    let mut server_args = upstream_args(&upstream);
+    server_args.extend(["--metrics".to_string(), "127.0.0.1:0".to_string()]);
+    let server = spawn_server(&XdgSandbox::new("listeners-metrics-s"), &server_args);
+    let proxy = spawn_proxy(
+        &XdgSandbox::new("listeners-metrics-p"),
+        server.port,
+        &["--metrics".to_string(), "127.0.0.1:0".to_string()],
+    );
+    let metrics_port = |spawned: &crate::dev::Spawned| {
+        let lines = spawned.log.lock().map(|l| l.clone()).unwrap_or_default();
+        lines
+            .iter()
+            .find_map(|line| crate::dev::announced_port(line, "metrics:"))
+            .unwrap_or_else(|| unreachable!("no metrics line in:\n{}", lines.join("\n")))
+    };
+
+    assert_eq!(get(proxy.port, "/npm/ms").status, 200);
+
+    let from_server = get(metrics_port(&server), "/metrics");
+    assert_eq!(from_server.status, 200);
+    let server_text = body(&from_server);
+    assert!(
+        server_text.contains("sluis_requests_total{layer=\"2\",registry=\"npm\"}"),
+        "{server_text}"
+    );
+    assert!(
+        server_text.contains("sluis_upstream_request_seconds_count{registry=\"npm\"}"),
+        "{server_text}"
+    );
+
+    let from_proxy = get(metrics_port(&proxy), "/metrics");
+    assert_eq!(from_proxy.status, 200);
+    let proxy_text = body(&from_proxy);
+    assert!(
+        proxy_text.contains("sluis_requests_total{layer=\"3\",registry=\"npm\"}"),
+        "{proxy_text}"
+    );
+    assert!(
+        proxy_text.contains("sluis_cache_total{layer=\"3\""),
+        "{proxy_text}"
+    );
+
+    // Nothing but /metrics, and no write.
+    assert_eq!(get(metrics_port(&server), "/").status, 404);
+    assert_eq!(
+        raw_request(metrics_port(&server), "POST", "/metrics", &[], b"").status,
+        405
+    );
+}

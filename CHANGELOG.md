@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.53.2] - 2026-12-03
+
+### Added
+- `--metrics ADDR` on `sluis server` and `sluis proxy` serves Prometheus-text `/metrics` on a loopback port of its own: request, cache, mirror and upstream counters, an upstream latency histogram, and data-age, snapshot and store-size gauges (#203)
+
 ## [0.53.1] - 2026-12-03
 
 ### Fixed

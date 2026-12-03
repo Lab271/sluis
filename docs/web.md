@@ -19,6 +19,45 @@ is refused. `sluis dev` and `sluis server` also have [the served screen](#the-se
 `ADDR` must be loopback; anything else is refused at startup (ADR-0022).
 sluis never binds ports 80 or 443.
 
+## Metrics for a scraper
+
+`sluis server --metrics ADDR` and `sluis proxy --metrics ADDR` serve
+`GET /metrics` in the Prometheus text format, for Grafana Alloy or Prometheus
+running on the same machine (for example `--metrics 127.0.0.1:7276`). The flag is off unless given (a fixed default
+port would collide between servers); `ADDR` must be loopback, like `--web`
+(ADR-0022). It carries no token and no sign-in: it is not on the web listener
+and never goes through Caddy, so only a process on the machine reaches it.
+
+What it holds is what the logs cannot give cheaply. Verdicts, served blobs and
+recalls are in the `decisions`, `served` and `upstream` logs; chart them from
+the shipped logs ([logging.md](logging.md)).
+
+| Series | Kind | Where |
+|---|---|---|
+| `sluis_requests_total{layer,registry}` | counter | server (layer 2), proxy (layer 3) |
+| `sluis_cache_total{layer,registry,source}` | counter | proxy |
+| `sluis_mirror_total{result}` | counter | server |
+| `sluis_upstream_errors_total{registry}` | counter | server |
+| `sluis_upstream_request_seconds{registry}` | histogram | server |
+| `sluis_advisory_data_age_seconds{registry}` | gauge | server |
+| `sluis_snapshot_age_seconds`, `sluis_snapshot_sequence` | gauge | server |
+| `sluis_mirror_bytes` | gauge | server (local disk; 0 for an S3 mirror) |
+| `sluis_store_bytes` | gauge | proxy |
+
+Counters start at zero when the process restarts. The byte gauges walk the
+disk at most every 30 seconds. An Alloy scrape of the server:
+
+```
+prometheus.scrape "sluis" {
+  targets    = [{"__address__" = "127.0.0.1:7276"}]
+  forward_to = [prometheus.remote_write.grafana.receiver]
+}
+```
+
+Alert on the gauges in Grafana, for example `sluis_advisory_data_age_seconds`
+or `sluis_snapshot_age_seconds` above a threshold, so the thresholds change
+without a redeploy.
+
 ## The menu, artifact lists and sign-out
 
 Every page has a menu on top: Overview, Served and Query (where the mode has

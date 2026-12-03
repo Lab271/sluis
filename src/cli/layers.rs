@@ -151,6 +151,16 @@ pub fn serve_layer3(
                 Some(_) => "fetched",
                 None => "none",
             };
+            let registry =
+                sluis_core::registry::Registry::from_path(&path).map_or("other", |(r, _)| r.name());
+            sluis_core::metrics::inc(
+                "sluis_requests_total",
+                &[("layer", "3"), ("registry", registry)],
+            );
+            sluis_core::metrics::inc(
+                "sluis_cache_total",
+                &[("layer", "3"), ("registry", registry), ("source", source)],
+            );
             let level = if response.status >= 500 {
                 Level::Warn
             } else {
@@ -403,18 +413,67 @@ pub fn spawn_control_plane(
 /// Caddy's job.
 #[mvl::total]
 pub fn parse_web(value: &str) -> Result<(String, u16), String> {
+    parse_loopback("--web", value, "put Caddy in front for other access")
+}
+
+/// `--metrics HOST:PORT`: the scraper's listener, loopback only (#203).
+#[mvl::total]
+pub fn parse_metrics(value: &str) -> Result<(String, u16), String> {
+    parse_loopback(
+        "--metrics",
+        value,
+        "a scraper on this machine (Grafana Alloy) reads it",
+    )
+}
+
+/// `--metrics VALUE` out of the arguments, and the arguments without it. The
+/// value is checked later by [`parse_metrics`], where a failure can be
+/// reported; a `--metrics` with no value is left for the caller's parser to
+/// refuse.
+#[mvl::total]
+pub fn take_metrics(args: &[String]) -> (Option<String>, Vec<String>) {
+    let at = args.iter().position(|a| a == "--metrics");
+    let value = at.and_then(|i| args.get(i.saturating_add(1))).cloned();
+    let rest = match (at, &value) {
+        (Some(i), Some(_)) => args
+            .iter()
+            .enumerate()
+            .filter(|(n, _)| *n != i && *n != i.saturating_add(1))
+            .map(|(_, a)| a.clone())
+            .collect(),
+        _ => args.to_vec(),
+    };
+    (value, rest)
+}
+
+#[mvl::total]
+fn parse_loopback(flag: &str, value: &str, advice: &str) -> Result<(String, u16), String> {
     let (host, port) = value
         .rsplit_once(':')
-        .ok_or_else(|| format!("--web needs HOST:PORT, got {value}"))?;
+        .ok_or_else(|| format!("{flag} needs HOST:PORT, got {value}"))?;
     let port = port
         .parse::<u16>()
-        .map_err(|_| format!("invalid port in --web: {value}"))?;
+        .map_err(|_| format!("invalid port in {flag}: {value}"))?;
     if !["127.0.0.1", "localhost"].contains(&host) {
         return Err(format!(
-            "--web listens on loopback only (127.0.0.1 or localhost); put Caddy in front for other access: {value}"
+            "{flag} listens on loopback only (127.0.0.1 or localhost); {advice}: {value}"
         ));
     }
     Ok((host.to_string(), port))
+}
+
+/// Serve `GET /metrics` on `listener` (loopback, read-only, no token: only a
+/// process on this machine reaches it). `gauges` is read at each scrape.
+#[mvl::partial]
+pub fn spawn_metrics<G>(listener: TcpListener, gauges: G)
+where
+    G: Fn() -> Vec<sluis_core::metrics::Gauge> + Send + Sync + 'static,
+{
+    std::thread::spawn(move || {
+        sluis_core::http::server::serve(listener, Limits::standard(), move |head| {
+            sluis_core::metrics::handle(&head, &gauges)
+        });
+    });
 }
 
 /// Serve the statistics page on `listener`; with `sso`, only to a person who
