@@ -17,6 +17,7 @@ The binaries printed free text (`GET … -> 200`, `INTEGRITY INCIDENT`, `RECALLE
 7. **The log tables** (`decisions`, `downloads`, `served`, `upstream`, ADR-0023) carry a `request-id` member, and a `request_id` column, when an id is in scope: set for entries made while serving a request, absent for background work. Readers ignore unknown members (schema stays 1).
 8. **Protocol:** the header is optional in both directions; an older peer neither sends nor needs it, so the protocol version is unchanged (spec 002 Req 18).
 9. **Not operational events:** the startup banners (their `listening on` lines are how the tests find ports) and the output of admin commands (`sluis recall`, `sluis audit`, …) stay human-readable plain text.
+10. **Security events (#324).** A line that records a sign-in, a sign-out, a refused sign-in, an admin change or an enrollment step carries a last field `class=security`. A log shipper sends those lines to the security stream and the rest to the application stream ([docs/logging.md](../../docs/logging.md)). Such a line holds who, what path and what status, never a query, a code, a state, a cookie, a token or a form body.
 
 ## Consequences
 
