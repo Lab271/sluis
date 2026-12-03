@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.51.0] - 2026-12-03
+
+### Added
+
+- The kill switch can be activated and lifted from the admin page, with a reason and a confirmation, and is recorded in the audit log.
+- Help page `/admin/help` with full explanations, how to provision each setting and how to roll back; each (i) panel links to its section.
+
+## [0.50.0] - 2026-12-03
+
+### Added
+
+- Release binaries for macOS (arm64, x86_64) and Linux (x86_64), built from a `v*` tag and attached to the GitHub release.
+- Homebrew tap: `brew tap lab271/sluis && brew install sluis`, with a `brew services` definition for `sluis proxy` (#335).
+
+## [0.49.0] - 2026-12-03
+
+### Added
+
+- Security events (sign-in, sign-out, refused sign-in, admin changes, enrollment) are logged with `class=security`, with no query, code, cookie or form body (#324).
+- `docs/logging.md` describes the log streams (#325).
+
 ## [0.48.0] - 2026-12-03
 
 ### Added

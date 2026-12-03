@@ -26,7 +26,7 @@ import tarfile
 import time
 import urllib.request
 
-AGENT = "sluis-popular-names (https://github.com/iheitlager/sluis)"
+AGENT = "sluis-popular-names (https://github.com/lab271/sluis)"
 # hugovk/top-pypi-packages at this commit, and the SHA-256 of its
 # top-pypi-packages.min.json there.
 PYPI_COMMIT = "08c860407d0ff380abec1c24e27655bfaab92302"

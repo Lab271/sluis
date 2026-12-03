@@ -9,7 +9,18 @@ exactly those bytes.
 
 ## 1. Install
 
-sluis has no published releases yet. Build it from a checkout you trust:
+With Homebrew (macOS and Linux):
+
+```sh
+brew tap lab271/sluis
+brew install sluis
+sluis version
+```
+
+(`brew install lab271/sluis/sluis` does both steps at once.)
+
+`brew services start sluis` keeps `sluis proxy` running in the background;
+enroll first with `sluis login` (below). Or build it from a checkout you trust:
 
 ```sh
 cargo install --locked --path .
