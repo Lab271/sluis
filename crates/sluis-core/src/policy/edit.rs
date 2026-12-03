@@ -1,11 +1,11 @@
 //! Edits to the policy file that `sluis admin` makes (E4-S3, #309): adding and
-//! removing an `[[exclude]]`, `[[allow_name]]` or `[[allow_source]]` table as
+//! removing an `[[exclude]]`, `[[allow_name]]`, `[[allow_source]]` or `[[cut]]` table as
 //! text, so everything else in the file
 //! (comments, order, other tables) stays as the humans who keep it in git
 //! wrote it. Every result is parsed again before it is returned: an edit
 //! never produces a file the server would refuse.
 
-use crate::policy::{AllowedName, AllowedSource, Exclusion, Policy, parse};
+use crate::policy::{AllowedName, AllowedSource, Cut, CutOff, Exclusion, Policy, parse};
 use crate::registry::Registry;
 use crate::toml;
 
@@ -150,6 +150,63 @@ fn source_position(policy: &Policy, name: &str, source: &str) -> Option<usize> {
         .allowed_sources
         .iter()
         .position(|a| a.name == name && a.source == source)
+}
+
+/// `text` with `cut` appended as a `[[cut]]` table. Refused if that
+/// registry, host or jurisdiction is already cut.
+#[mvl::total]
+pub fn add_cut(text: &str, cut: &Cut) -> Result<String, String> {
+    let policy = parse(text).map_err(|e| format!("line {}: {}", e.line, e.what))?;
+    if policy.cuts.iter().any(|c| same_cut(&c.what, &cut.what)) {
+        return Err(format!("{} is already cut", cut_words(&cut.what)));
+    }
+    let (key, value) = match &cut.what {
+        CutOff::Registry(r) => ("registry", r.name().to_string()),
+        CutOff::Host(h) => ("host", h.clone()),
+        CutOff::Jurisdiction(j) => ("jurisdiction", j.clone()),
+    };
+    let fields = [(key, quote(&value)), ("reason", quote(&cut.reason))];
+    let out = append_table(text, "cut", &fields);
+    let check = parse(&out).map_err(|e| format!("line {}: {}", e.line, e.what))?;
+    if !check.cuts.contains(cut) {
+        return Err("the cut didn't read back as written".to_string());
+    }
+    Ok(out)
+}
+
+/// `text` without the `[[cut]]` table for `what`. Refused if there is no
+/// such table.
+#[mvl::total]
+pub fn remove_cut(text: &str, what: &CutOff) -> Result<String, String> {
+    let policy = parse(text).map_err(|e| format!("line {}: {}", e.line, e.what))?;
+    let index = policy
+        .cuts
+        .iter()
+        .position(|c| same_cut(&c.what, what))
+        .ok_or_else(|| format!("{} is not cut", cut_words(what)))?;
+    remove_table(text, "cut", index)
+}
+
+/// What a cut cuts, in words: `registry cargo`, `host example.com`.
+#[mvl::total]
+pub fn cut_words(what: &CutOff) -> String {
+    match what {
+        CutOff::Registry(r) => format!("registry {}", r.name()),
+        CutOff::Host(h) => format!("host {h}"),
+        CutOff::Jurisdiction(j) => format!("jurisdiction {j}"),
+    }
+}
+
+/// Whether two cuts cut the same thing; hosts and jurisdictions compare
+/// without regard to case, as the server matches them.
+#[mvl::total]
+fn same_cut(a: &CutOff, b: &CutOff) -> bool {
+    match (a, b) {
+        (CutOff::Registry(x), CutOff::Registry(y)) => x == y,
+        (CutOff::Host(x), CutOff::Host(y)) => x.eq_ignore_ascii_case(y),
+        (CutOff::Jurisdiction(x), CutOff::Jurisdiction(y)) => x.eq_ignore_ascii_case(y),
+        _ => false,
+    }
 }
 
 /// `text` with a `[[table]]` and its fields appended after a blank line.

@@ -2,10 +2,10 @@
 //! table added or removed as text, everything else kept byte for byte.
 
 use sluis_core::policy::edit::{
-    add_allowed_name, add_allowed_source, add_exclusion, remove_allowed_name,
-    remove_allowed_source, remove_exclusion,
+    add_allowed_name, add_allowed_source, add_cut, add_exclusion, remove_allowed_name,
+    remove_allowed_source, remove_cut, remove_exclusion,
 };
-use sluis_core::policy::{self, AllowedName, AllowedSource, Exclusion};
+use sluis_core::policy::{self, AllowedName, AllowedSource, Cut, CutOff, Exclusion};
 use sluis_core::registry::Registry;
 
 const EXAMPLE: &str = include_str!("../fixtures/policy/sluis-policy.toml");
@@ -201,4 +201,57 @@ fn an_allowed_source_is_added_and_removed_keeping_the_rest() {
     let one = ok(remove_allowed_source(&two, "tool", source));
     assert_eq!(ok(policy::parse(&one)).allowed_sources.len(), 1);
     assert_eq!(ok(remove_allowed_source(&one, "tool", "path")), "");
+}
+
+fn cut(what: CutOff) -> Cut {
+    Cut {
+        what,
+        reason: "incident".to_string(),
+    }
+}
+
+#[test]
+fn a_cut_is_added_and_read_back_and_the_rest_of_the_file_is_kept() {
+    let pypi = cut(CutOff::Registry(Registry::Pypi));
+    let text = ok(add_cut(EXAMPLE, &pypi));
+    assert!(text.starts_with(EXAMPLE), "{text}");
+    let policy = ok(policy::parse(&text));
+    assert!(policy.cuts.contains(&pypi), "{text}");
+    let host = cut(CutOff::Host("registry.example.com".to_string()));
+    let both = ok(add_cut(&text, &host));
+    assert_eq!(ok(policy::parse(&both)).cuts.len(), policy.cuts.len() + 1);
+}
+
+#[test]
+fn the_same_cut_twice_is_refused_whatever_the_case() {
+    let once = ok(add_cut("", &cut(CutOff::Host("Example.COM".to_string()))));
+    let why = err(add_cut(
+        &once,
+        &cut(CutOff::Host("example.com".to_string())),
+    ));
+    assert!(why.contains("already cut"), "{why}");
+    let us = ok(add_cut("", &cut(CutOff::Jurisdiction("US".to_string()))));
+    let why = err(add_cut(&us, &cut(CutOff::Jurisdiction("us".to_string()))));
+    assert!(why.contains("already cut"), "{why}");
+}
+
+#[test]
+fn a_cut_is_lifted_and_only_its_table_goes() {
+    let text = ok(add_cut(
+        "delay_days = 3\n",
+        &cut(CutOff::Registry(Registry::Npm)),
+    ));
+    let both = ok(add_cut(&text, &cut(CutOff::Registry(Registry::Pypi))));
+    let lifted = ok(remove_cut(&both, &CutOff::Registry(Registry::Npm)));
+    let policy = ok(policy::parse(&lifted));
+    assert_eq!(policy.cuts, vec![cut(CutOff::Registry(Registry::Pypi))]);
+    assert!(lifted.starts_with("delay_days = 3\n"), "{lifted}");
+    let none = ok(remove_cut(&lifted, &CutOff::Registry(Registry::Pypi)));
+    assert!(!none.contains("[[cut]]"), "{none}");
+}
+
+#[test]
+fn lifting_a_cut_that_is_not_there_is_refused() {
+    let why = err(remove_cut("", &CutOff::Registry(Registry::Go)));
+    assert!(why.contains("is not cut"), "{why}");
 }

@@ -16,7 +16,7 @@ use crate::http::response::Response;
 use crate::http::server::{Request, text};
 use crate::json::Value;
 use crate::policy::edit;
-use crate::policy::{AllowedName, AllowedSource, Exclusion};
+use crate::policy::{AllowedName, AllowedSource, Cut, CutOff, Exclusion};
 use crate::record::State;
 use crate::registry::Registry;
 use crate::time::format_rfc3339;
@@ -154,6 +154,46 @@ pub fn add_forms(c: &Controls) -> (String, String, String) {
 /// The remove button of one row: its fields are hidden, the reason typed.
 #[mvl::total]
 pub fn remove_form(c: &Controls, action: &str, fields: &[(&str, &str)]) -> String {
+    row_form(c, action, fields, "Remove", "")
+}
+
+/// The Lift button of one kill switch row: the reason typed, and a
+/// confirmation the server insists on.
+#[mvl::total]
+pub fn lift_form(c: &Controls, fields: &[(&str, &str)]) -> String {
+    row_form(
+        c,
+        "uncut",
+        fields,
+        "Lift",
+        "<label><input type=\"checkbox\" name=\"confirm\" value=\"yes\" required>confirm</label> ",
+    )
+}
+
+/// The form that cuts an upstream: what to cut, the reason, and the
+/// confirmation the server insists on.
+#[mvl::total]
+pub fn cut_form(c: &Controls) -> String {
+    format!(
+        "<form method=\"post\" action=\"/admin/policy\"><p>{}\
+<select name=\"kind\"><option>registry</option><option>host</option><option>jurisdiction</option></select> \
+<input name=\"value\" placeholder=\"cargo, a host name or US\" required> \
+<input name=\"reason\" placeholder=\"reason (required)\" required> \
+<label><input type=\"checkbox\" name=\"confirm\" value=\"yes\" required>\
+new versions from it are refused until it is lifted</label> \
+<button>Cut</button></p></form>",
+        hidden(c, "cut")
+    )
+}
+
+#[mvl::total]
+fn row_form(
+    c: &Controls,
+    action: &str,
+    fields: &[(&str, &str)],
+    button: &str,
+    extra: &str,
+) -> String {
     let fields: String = fields
         .iter()
         .map(|(k, v)| {
@@ -165,7 +205,7 @@ pub fn remove_form(c: &Controls, action: &str, fields: &[(&str, &str)]) -> Strin
         .collect();
     format!(
         "<form method=\"post\" action=\"/admin/policy\">{}{fields}\
-<input name=\"reason\" placeholder=\"reason\" required> <button>Remove</button></form>",
+<input name=\"reason\" placeholder=\"reason\" required> {extra}<button>{button}</button></form>",
         hidden(c, action)
     )
 }
@@ -291,6 +331,9 @@ fn edited(
         Registry::from_name(&arg("eco"))
             .ok_or_else(|| format!("unknown registry; one of {}", Registry::names()))
     };
+    if matches!(action, "cut" | "uncut") {
+        return cut_edit(action, body, text, reason);
+    }
     let name = arg("name");
     if name.is_empty() {
         return Err("a package name is required".to_string());
@@ -362,6 +405,59 @@ fn edited(
         "unallow-source" => edit::remove_allowed_source(text, &name, &source)
             .map(|t| (t, format!("unallow-source {name} {source}"))),
         _ => Err("unknown action".to_string()),
+    }
+}
+
+/// The `cut` and `uncut` actions: the kill switch. Both need the
+/// confirmation, which the browser asks for and this insists on.
+#[mvl::total]
+fn cut_edit(
+    action: &str,
+    body: &str,
+    text: &str,
+    reason: &str,
+) -> Result<(String, String), String> {
+    if param(body, "confirm").as_deref() != Some("yes") {
+        return Err("confirm that you mean to change the kill switch".to_string());
+    }
+    let what = cut_target(
+        param(body, "kind").unwrap_or_default().trim(),
+        param(body, "value").unwrap_or_default().trim(),
+    )?;
+    let words = edit::cut_words(&what);
+    if action == "uncut" {
+        return edit::remove_cut(text, &what).map(|t| (t, format!("uncut {words}")));
+    }
+    let cut = Cut {
+        what,
+        reason: reason.to_string(),
+    };
+    edit::add_cut(text, &cut).map(|t| (t, format!("cut {words}")))
+}
+
+/// What a form names to cut: a registry, a plain host name, or a
+/// jurisdiction such as `US`.
+#[mvl::total]
+fn cut_target(kind: &str, value: &str) -> Result<CutOff, String> {
+    if value.is_empty() {
+        return Err("say what to cut".to_string());
+    }
+    let word = |extra: &[char]| {
+        value
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || extra.contains(&c))
+    };
+    match kind {
+        "registry" => Registry::from_name(value)
+            .map(CutOff::Registry)
+            .ok_or_else(|| format!("unknown registry; one of {}", Registry::names())),
+        "host" if word(&['.', '-']) => Ok(CutOff::Host(value.to_ascii_lowercase())),
+        "host" => Err("a host is a plain name such as registry.example.com".to_string()),
+        "jurisdiction" if word(&['-', '_']) && value.chars().count() <= 16 => {
+            Ok(CutOff::Jurisdiction(value.to_ascii_uppercase()))
+        }
+        "jurisdiction" => Err("a jurisdiction is a short code such as US or EU".to_string()),
+        _ => Err("cut a registry, a host or a jurisdiction".to_string()),
     }
 }
 
@@ -440,6 +536,9 @@ fn policy_change(
         .ok();
         return refuse(500, &format!("cannot write {}: {e}", file.display()));
     }
+    // The page the redirect lands on shows the policy in force: bring the
+    // new file into force now rather than at the gate's next request.
+    let _ = a.policy.current();
     redirect(&format!("/admin?done={}", enc(&action)))
 }
 

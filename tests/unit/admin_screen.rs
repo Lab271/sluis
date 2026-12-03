@@ -834,3 +834,149 @@ fn mcdc__web_admin_write_state_change_8086a1e8__v3_a_block_is_a_plain_state_chan
     let state = admin.book.record(&left_pad()).map(|r| r.state);
     assert_eq!(state, Some(State::Blocked));
 }
+
+fn cut_form(path: &std::path::Path, fields: &str) -> String {
+    format!(
+        "form={}&hash={}&do=cut&reason=incident&{fields}",
+        token(),
+        hash_of(path)
+    )
+}
+
+#[test]
+fn the_kill_switch_is_activated_and_lifted_and_both_are_recorded() {
+    let (_dir, admin, path) = with_file("delay_days = 3\n");
+    let r = post(
+        &admin,
+        "/admin/policy",
+        &cut_form(&path, "kind=registry&value=pypi&confirm=yes"),
+    );
+    assert_eq!(r.status, 303, "{}", body(&r));
+    let text = ok(std::fs::read_to_string(&path));
+    assert!(text.starts_with("delay_days = 3\n"), "{text}");
+    assert!(
+        text.contains("[[cut]]\nregistry = \"pypi\"\nreason = \"incident\""),
+        "{text}"
+    );
+    let page = body(&with_session(&admin, "/admin"));
+    assert!(page.contains("registry pypi"));
+    assert!(page.contains("<button>Lift</button>"));
+    let lift = format!(
+        "form={}&hash={}&do=uncut&reason=resolved&kind=registry&value=pypi&confirm=yes",
+        token(),
+        hash_of(&path)
+    );
+    assert_eq!(post(&admin, "/admin/policy", &lift).status, 303);
+    assert!(!ok(std::fs::read_to_string(&path)).contains("[[cut]]"));
+    let events = ok(admin.decisions.recent(10));
+    let actions: Vec<String> = events
+        .iter()
+        .filter(|e| e.get("event").and_then(|v| v.as_str()) == Some("admin"))
+        .filter_map(|e| e.get("subject").and_then(|v| v.as_str()))
+        .map(str::to_string)
+        .collect();
+    assert!(
+        actions.contains(&"cut registry pypi".to_string()),
+        "{actions:?}"
+    );
+    assert!(
+        actions.contains(&"uncut registry pypi".to_string()),
+        "{actions:?}"
+    );
+}
+
+#[test]
+fn cutting_or_lifting_without_the_confirmation_changes_nothing() {
+    let (_dir, admin, path) = with_file("");
+    let before = hash_of(&path);
+    let r = post(
+        &admin,
+        "/admin/policy",
+        &cut_form(&path, "kind=registry&value=pypi"),
+    );
+    assert_eq!(r.status, 400, "{}", body(&r));
+    assert!(body(&r).contains("confirm"), "{}", body(&r));
+    assert_eq!(hash_of(&path), before);
+    let (_dir, admin, path) = with_file("[[cut]]\nregistry = \"npm\"\nreason = \"x\"\n");
+    let before = hash_of(&path);
+    let lift = format!(
+        "form={}&hash={before}&do=uncut&reason=ok&kind=registry&value=npm",
+        token()
+    );
+    assert_eq!(post(&admin, "/admin/policy", &lift).status, 400);
+    assert_eq!(hash_of(&path), before);
+}
+
+#[test]
+fn a_cut_that_names_nothing_sensible_is_refused_and_says_why() {
+    let (_dir, admin, path) = with_file("");
+    let before = hash_of(&path);
+    for fields in [
+        "kind=registry&value=maven",
+        "kind=host&value=https%3A%2F%2Fevil.test%2Fpath",
+        "kind=host&value=",
+        "kind=jurisdiction&value=a+very+long+jurisdiction+name",
+        "kind=everything&value=all",
+    ] {
+        let r = post(
+            &admin,
+            "/admin/policy",
+            &cut_form(&path, &format!("{fields}&confirm=yes")),
+        );
+        assert_eq!(r.status, 400, "{fields}: {}", body(&r));
+        assert!(body(&r).contains("Nothing was changed"), "{fields}");
+    }
+    assert_eq!(hash_of(&path), before);
+    let twice = cut_form(&path, "kind=host&value=Example.com&confirm=yes");
+    assert_eq!(post(&admin, "/admin/policy", &twice).status, 303);
+    let again = cut_form(&path, "kind=host&value=example.com&confirm=yes");
+    let r = post(&admin, "/admin/policy", &again);
+    assert_eq!(r.status, 400);
+    assert!(body(&r).contains("already cut"), "{}", body(&r));
+}
+
+#[test]
+fn the_cut_form_is_on_the_page_only_with_a_session_and_a_writable_file() {
+    let (_dir, admin, _path) = with_file("");
+    let anon = body(&get(Some(&admin), "/admin"));
+    assert!(!anon.contains("<button>Cut</button>"), "{anon}");
+    let page = body(&with_session(&admin, "/admin"));
+    assert!(page.contains("<button>Cut</button>"), "{page}");
+    assert!(page.contains("name=\"confirm\""), "{page}");
+}
+
+fn cut_jurisdiction(value: &str) -> u16 {
+    let (_dir, admin, path) = with_file("");
+    let form = cut_form(
+        &path,
+        &format!("kind=jurisdiction&value={value}&confirm=yes"),
+    );
+    post(&admin, "/admin/policy", &form).status
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__web_admin_write_cut_target_e21d2987__v1_a_code_with_a_bad_character_is_refused() {
+    assert_eq!(cut_jurisdiction("U%21"), 400);
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__web_admin_write_cut_target_e21d2987__v2_a_code_that_is_too_long_is_refused() {
+    assert_eq!(cut_jurisdiction("ABCDEFGHIJKLMNOPQ"), 400);
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__web_admin_write_cut_target_e21d2987__v3_a_short_code_is_accepted() {
+    assert_eq!(cut_jurisdiction("eu"), 303);
+}

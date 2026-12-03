@@ -214,7 +214,10 @@ A cut names exactly one of <code>registry</code> (<code>cargo</code>, <code>npm<
 <code>host</code> (every origin on a host) or <code>jurisdiction</code> (every origin there, for example <code>US</code>), plus a required <code>reason</code>. \
 <b>To activate:</b> add a <code>[[cut]]</code> table to the policy file in git, for example \
 <code>registry = \"pypi\"</code> and <code>reason = \"incident\"</code>. The server applies it at the next request, or at once with <code>sluis server reload</code>, which prints the diff. \
-To lift it, remove the table. This table is read-only; an Activate form is tracked in #331. An empty table means nothing is cut.";
+To lift it, remove the table. An empty table means nothing is cut. \
+<b>From this page:</b> when you are signed in and the server can write the policy file, the form below cuts an upstream and each row has a Lift button. \
+Both ask for a reason and a confirmation, record who did it in the audit log, and edit the same <code>[[cut]]</code> table in the file, \
+which takes effect at the next request. Commit the file to git afterwards so the change is kept.";
 
 /// The rules page: every key and table of the policy in force.
 #[mvl::total]
@@ -310,6 +313,21 @@ pub fn rules_html(policy: &Policy, controls: Option<&Controls>, notice: Option<&
         .collect();
     let (add_exclusion, add_name, add_source) =
         controls.map_or((String::new(), String::new(), String::new()), w::add_forms);
+    let add_cut = controls.map_or(String::new(), w::cut_form);
+    let cut_actions: Vec<String> = policy
+        .cuts
+        .iter()
+        .map(|c| {
+            let (kind, value) = match &c.what {
+                CutOff::Registry(r) => ("registry", r.name().to_string()),
+                CutOff::Host(h) => ("host", h.clone()),
+                CutOff::Jurisdiction(j) => ("jurisdiction", j.clone()),
+            };
+            controls.map_or(String::new(), |ctl| {
+                w::lift_form(ctl, &[("kind", kind), ("value", &value)])
+            })
+        })
+        .collect();
     let status = match (controls, notice) {
         (_, Some(n)) => format!("<p><b>{}</b></p>", escape(n)),
         (None, None) => "<p>Read-only: this page cannot change the policy file (no file, or the server cannot write it). Use <code>sluis admin</code>.</p>".to_string(),
@@ -362,7 +380,7 @@ pub fn rules_html(policy: &Policy, controls: Option<&Controls>, notice: Option<&
 {}{}{add_name}\
 {}{}{add_source}\
 {}{}\
-{}{}",
+{}{}{add_cut}",
         section(
             "keys",
             "Keys",
@@ -408,7 +426,7 @@ pub fn rules_html(policy: &Policy, controls: Option<&Controls>, notice: Option<&
             "Cuts an upstream: known versions keep resolving, new ones are refused.",
             KILL_HELP
         ),
-        table(&["what", "reason"], &cuts),
+        table_with(&["what", "reason"], &cuts, &cut_actions),
     )
 }
 

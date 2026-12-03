@@ -85,6 +85,11 @@ file fails at; the policy in force stays).
 
 Each cut names exactly one of `registry`, `host` or `jurisdiction`.
 
+A signed-in admin can cut and lift from `/admin` (`docs/web.md`): the form
+adds a `[[cut]]` table, Lift removes it, both with a reason and a confirmation
+and an audit record. The page shows the change at once; commit the file to git
+afterwards.
+
 ## Advisories on the server
 
 The gate checks every artifact against OSV's advisories before it releases
