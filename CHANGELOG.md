@@ -7,8 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.53.2] - 2026-12-03
+
 ### Added
-- `--metrics ADDR` on `sluis server` and `sluis proxy` (loopback, off unless given): `GET /metrics` in the Prometheus text format for a scraper on the same machine (#203). Counters: requests by layer and registry, cache results, mirror results, upstream errors and latency (histogram). Gauges on the server: advisory data age per registry, snapshot age and sequence, mirror bytes; on the proxy: store bytes. Verdicts, served blobs and recalls stay in the logs. The Go index lag is not exposed yet.
+- `--metrics ADDR` on `sluis server` and `sluis proxy` serves Prometheus-text `/metrics` on a loopback port of its own: request, cache, mirror and upstream counters, an upstream latency histogram, and data-age, snapshot and store-size gauges (#203)
 
 ## [0.53.1] - 2026-12-03
 
