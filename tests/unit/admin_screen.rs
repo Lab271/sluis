@@ -66,6 +66,7 @@ fn fixture(policy: Policy) -> (TempDir, Admin) {
             SyncPolicy::Every,
         ))),
         enrollment: None,
+        secure: false,
     };
     (dir, admin)
 }
@@ -231,11 +232,21 @@ fn hash_of(path: &std::path::Path) -> String {
     web::admin_file_hash(&std::fs::read_to_string(path).unwrap_or_default())
 }
 
+/// The session cookie as the browser sends it: `__Host-` over https.
+fn session_cookie(admin: &Admin) -> String {
+    let name = if admin.secure {
+        "__Host-sluis_session"
+    } else {
+        "sluis_session"
+    };
+    format!("{name}={SESSION}")
+}
+
 fn post(admin: &Admin, path: &str, form: &str) -> Response {
     let mut head = RequestHead::get(path);
     head.method = "POST".to_string();
     head.headers
-        .push(("Cookie".to_string(), format!("sluis_session={SESSION}")));
+        .push(("Cookie".to_string(), session_cookie(admin)));
     let request = Request {
         head,
         body: form.as_bytes().to_vec(),
@@ -247,7 +258,7 @@ fn post(admin: &Admin, path: &str, form: &str) -> Response {
 fn with_session(admin: &Admin, path: &str) -> Response {
     let mut head = RequestHead::get(path);
     head.headers
-        .push(("Cookie".to_string(), format!("sluis_session={SESSION}")));
+        .push(("Cookie".to_string(), session_cookie(admin)));
     web::handle_full(head, &cache(), NOW, None, None, None, Some(admin))
 }
 
@@ -280,6 +291,35 @@ fn a_signed_in_admin_adds_an_exclusion_and_it_is_recorded_with_who_and_the_hashe
     assert_eq!(field("reason").as_deref(), Some("bad release"));
     assert_eq!(field("before"), Some(before));
     assert_eq!(field("after"), Some(hash_of(&path)));
+}
+
+#[test]
+fn over_https_the_session_is_the_host_prefixed_cookie() {
+    let (_dir, mut admin, path) = with_file("");
+    admin.secure = true;
+    let page = body(&with_session(&admin, "/admin"));
+    assert!(
+        page.contains(&token()),
+        "the form carries this session's token"
+    );
+    assert_eq!(
+        post(&admin, "/admin/policy", &exclude_form(&path, "")).status,
+        303
+    );
+    // The plain name is not a session there: a sibling site could have set it.
+    let mut head = RequestHead::get("/admin/policy");
+    head.method = "POST".to_string();
+    head.headers
+        .push(("Cookie".to_string(), format!("sluis_session={SESSION}")));
+    let request = Request {
+        head,
+        body: exclude_form(&path, "").into_bytes(),
+        peer: Peer::default(),
+    };
+    assert_eq!(
+        web::admin_write(&admin, &request, "okta|sub-1", NOW).status,
+        403
+    );
 }
 
 #[test]

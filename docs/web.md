@@ -234,6 +234,17 @@ provider.
 Without the keys the page is served as before, so remove Caddy's basic auth in
 the same change that turns SSO on.
 
+The sign-in sets two cookies, both `HttpOnly`, `SameSite=Lax` and `Path=/`: the
+session and, for the ten minutes between `/sso/login` and the callback, one that
+binds the browser to the sign-in it began. Over https (a `sso-redirect-url`
+starting `https://`) they are `__Host-sluis_session` and
+`__Host-sluis_sso_state`, with `Secure`; the prefix makes a browser refuse a
+copy set from a sibling subdomain. Over the loopback http of `sluis dev` they
+are `sluis_session` and `sluis_sso_state`. A callback whose state cookie does
+not match, or that the provider refuses, clears the state cookie. Upgrading
+from an older version signs everyone out once, because the session cookie has a
+new name.
+
 In Okta: an OIDC web app with the authorization-code grant, PKCE required, the
 redirect URI above, assigned to the admin group; the authorization server's
 `groups` claim must include that group.

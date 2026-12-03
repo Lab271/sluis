@@ -268,6 +268,14 @@ fn logout_from_another_origin_is_refused() {
 }
 
 #[test]
+fn the_host_prefixed_session_cookie_shows_sign_out_too() {
+    let html = body(&get(None, "/", Some("__Host-sluis_session=tok")));
+    assert!(html.contains("Sign out"));
+    let lookalike = body(&get(None, "/", Some("x__Host-sluis_session=tok")));
+    assert!(!lookalike.contains("Sign out"));
+}
+
+#[test]
 fn a_lookalike_cookie_does_not_show_sign_out() {
     let html = body(&get(None, "/", Some("x_sluis_session=tok")));
     assert!(!html.contains("Sign out"));

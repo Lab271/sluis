@@ -518,6 +518,7 @@ pub fn spawn_web(
         advisories: std::sync::Arc::clone(&sources.advisories),
         decisions: std::sync::Arc::clone(&sources.decisions),
         enrollment,
+        secure: sso.as_ref().is_some_and(|s| s.config().secure()),
     });
     let writer = admin.clone();
     let cache = sluis_core::web::cache_over(sources);

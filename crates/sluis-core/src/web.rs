@@ -795,13 +795,13 @@ pub fn handle_full(
                         path,
                         query,
                         now,
-                        signin::cookie(&request, "sluis_session").as_deref(),
+                        signin::cookie(&request, signin::session_name(a.secure)).as_deref(),
                     )
                 })
             })
             .unwrap_or_else(|| text(404, "Not Found", "sluis: not found\n")),
     };
-    let signed_in = signin::cookie(&request, "sluis_session").is_some();
+    let signed_in = signin::has_session(&request);
     response = with_nav(
         response,
         &nav(

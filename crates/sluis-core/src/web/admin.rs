@@ -34,6 +34,9 @@ pub struct Admin {
     pub decisions: Arc<Log>,
     /// The enrollment screens (#303 to #305), when the server enrolls.
     pub enrollment: Option<super::enrolling::EnrollAdmin>,
+    /// Whether sign-in runs over https, which names the session cookie
+    /// (`__Host-sluis_session`, else `sluis_session`).
+    pub secure: bool,
 }
 
 /// The facts the gate would judge `record` on today: what the record keeps

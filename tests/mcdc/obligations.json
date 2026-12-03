@@ -14110,10 +14110,10 @@
     "wildcard_risk": false
   },
   {
-    "id": "web_handle_full_2618022a",
+    "id": "web_handle_full_05253d3d",
     "file": "crates/sluis-core/src/web.rs",
     "line": 757,
-    "decision": "match path {\n        \"/\" => {\n            let mut r = text(200, \"OK\", &to_html(&cache.get(now)));\n            r.headers = vec![(\n                \"Content-Type\".to_string(),\n                \"text/html; charset=utf-8\".to_string(),\n            )];\n            r\n        }\n        \"/health\" => return health(&request.method),\n        \"/stats.json\" => {\n            let mut r = text(200, \"OK\", &to_json(&cache.get(now)));\n            r.headers = vec![(\"Content-Type\".to_string(), \"application/json\".to_string())];\n            r\n        }\n        \"/served\" | \"/served.json\" if served.is_some() => {\n            let rows = served.map_or_else(Vec::new, |log| served_rows(log, limit_of(query)));\n            let (body, kind) = if path == \"/served\" {\n                (served_html(&rows), \"text/html; charset=utf-8\")\n            } else {\n                (served_json(&rows), \"application/json\")\n            };\n            let mut r = text(200, \"OK\", &body);\n            r.headers = vec![(\"Content-Type\".to_string(), kind.to_string())];\n            r\n        }\n        \"/query\" | \"/query.json\" if queries.is_some() => {\n            let Some(queries) = queries else {\n                return with_headers(text(404, \"Not Found\", \"sluis: not found\\n\"));\n            };\n            query_response(queries, path == \"/query\", query)\n        }\n        _ => details\n            .and_then(|d| detail::answer(d, path, query))\n            .or_else(|| {\n                admin.and_then(|a| {\n                    admin::answer(\n                        a,\n                        path,\n                        query,\n                        now,\n                        signin::cookie(&request, \"sluis_session\").as_deref(),\n                    )\n                })\n            })\n            .unwrap_or_else(|| text(404, \"Not Found\", \"sluis: not found\\n\")),\n    }",
+    "decision": "match path {\n        \"/\" => {\n            let mut r = text(200, \"OK\", &to_html(&cache.get(now)));\n            r.headers = vec![(\n                \"Content-Type\".to_string(),\n                \"text/html; charset=utf-8\".to_string(),\n            )];\n            r\n        }\n        \"/health\" => return health(&request.method),\n        \"/stats.json\" => {\n            let mut r = text(200, \"OK\", &to_json(&cache.get(now)));\n            r.headers = vec![(\"Content-Type\".to_string(), \"application/json\".to_string())];\n            r\n        }\n        \"/served\" | \"/served.json\" if served.is_some() => {\n            let rows = served.map_or_else(Vec::new, |log| served_rows(log, limit_of(query)));\n            let (body, kind) = if path == \"/served\" {\n                (served_html(&rows), \"text/html; charset=utf-8\")\n            } else {\n                (served_json(&rows), \"application/json\")\n            };\n            let mut r = text(200, \"OK\", &body);\n            r.headers = vec![(\"Content-Type\".to_string(), kind.to_string())];\n            r\n        }\n        \"/query\" | \"/query.json\" if queries.is_some() => {\n            let Some(queries) = queries else {\n                return with_headers(text(404, \"Not Found\", \"sluis: not found\\n\"));\n            };\n            query_response(queries, path == \"/query\", query)\n        }\n        _ => details\n            .and_then(|d| detail::answer(d, path, query))\n            .or_else(|| {\n                admin.and_then(|a| {\n                    admin::answer(\n                        a,\n                        path,\n                        query,\n                        now,\n                        signin::cookie(&request, signin::session_name(a.secure)).as_deref(),\n                    )\n                })\n            })\n            .unwrap_or_else(|| text(404, \"Not Found\", \"sluis: not found\\n\")),\n    }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
@@ -14202,7 +14202,7 @@
   {
     "id": "web_admin_candidate_of_9272e6f5",
     "file": "crates/sluis-core/src/web/admin.rs",
-    "line": 44,
+    "line": 47,
     "decision": "match advisories.bearing_on(record.registry, &record.package, &version) {\n        Ok(mut bearing) => match bearing.pop() {\n            Some(b) => (Found::Checked(b.affecting), b.fixed),\n            None => (Found::Checked(Vec::new()), Vec::new()),\n        },\n        Err(e) => (Found::Unavailable(format!(\"{e:?}\")), Vec::new()),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -14212,7 +14212,7 @@
   {
     "id": "web_admin_candidate_of_8ce3dd45",
     "file": "crates/sluis-core/src/web/admin.rs",
-    "line": 45,
+    "line": 48,
     "decision": "match bearing.pop() {\n            Some(b) => (Found::Checked(b.affecting), b.fixed),\n            None => (Found::Checked(Vec::new()), Vec::new()),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -14222,7 +14222,7 @@
   {
     "id": "web_admin_kind_7ad33fe8",
     "file": "crates/sluis-core/src/web/admin.rs",
-    "line": 72,
+    "line": 75,
     "decision": "match ruling {\n        Ruling::Warn(h) => (\"warns\", h),\n        Ruling::Hold(h) => (\"holds\", h),\n        Ruling::HoldUntil(_, h) => (\"holds until its delay is over\", h),\n        Ruling::HoldForReview(h) => (\"holds for review\", h),\n        Ruling::Block(h) => (\"blocks\", h),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -14232,7 +14232,7 @@
   {
     "id": "web_admin_explain_html_149b5094",
     "file": "crates/sluis-core/src/web/admin.rs",
-    "line": 86,
+    "line": 89,
     "decision": "match verdict {\n        Verdict::Release => (\"released\", \"-\", \"no rule holds it\".to_string()),\n        Verdict::Hold(h) => (\"held\", h.rule, h.reason.clone()),\n        Verdict::Block(h) => (\"blocked\", h.rule, h.reason.clone()),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -14242,7 +14242,7 @@
   {
     "id": "web_admin_explain_html_110662f7",
     "file": "crates/sluis-core/src/web/admin.rs",
-    "line": 102,
+    "line": 105,
     "decision": "rows.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -14252,7 +14252,7 @@
   {
     "id": "web_admin_explain_form_f88c6c3d",
     "file": "crates/sluis-core/src/web/admin.rs",
-    "line": 128,
+    "line": 131,
     "decision": "r.name() == eco",
     "conditions": 1,
     "vectors_required": 2,
@@ -14262,7 +14262,7 @@
   {
     "id": "web_admin_table_with_cfae8f32",
     "file": "crates/sluis-core/src/web/admin.rs",
-    "line": 159,
+    "line": 162,
     "decision": "!actions.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -14272,7 +14272,7 @@
   {
     "id": "web_admin_rules_html_6ed876cf",
     "file": "crates/sluis-core/src/web/admin.rs",
-    "line": 227,
+    "line": 230,
     "decision": "p == Permit::Allow",
     "conditions": 1,
     "vectors_required": 2,
@@ -14282,7 +14282,7 @@
   {
     "id": "web_admin_rules_html_4db11eeb",
     "file": "crates/sluis-core/src/web/admin.rs",
-    "line": 322,
+    "line": 325,
     "decision": "match &c.what {\n                CutOff::Registry(r) => (\"registry\", r.name().to_string()),\n                CutOff::Host(h) => (\"host\", h.clone()),\n                CutOff::Jurisdiction(j) => (\"jurisdiction\", j.clone()),\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -14292,7 +14292,7 @@
   {
     "id": "web_admin_rules_html_bbf66d6e",
     "file": "crates/sluis-core/src/web/admin.rs",
-    "line": 332,
+    "line": 335,
     "decision": "match (controls, notice) {\n        (_, Some(n)) => format!(\"<p><b>{}</b></p>\", escape(n)),\n        (None, None) => \"<p>Read-only: this page cannot change the policy file (no file, or the server cannot write it). Use <code>sluis admin</code>.</p>\".to_string(),\n        _ => String::new(),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -14302,7 +14302,7 @@
   {
     "id": "web_admin_rules_html_b7eee8fe",
     "file": "crates/sluis-core/src/web/admin.rs",
-    "line": 368,
+    "line": 371,
     "decision": "match &c.what {\n                CutOff::Registry(r) => format!(\"registry {}\", r.name()),\n                CutOff::Host(h) => format!(\"host {h}\"),\n                CutOff::Jurisdiction(j) => format!(\"jurisdiction {j}\"),\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -14312,7 +14312,7 @@
   {
     "id": "web_admin_html_a1ecca1f",
     "file": "crates/sluis-core/src/web/admin.rs",
-    "line": 437,
+    "line": 440,
     "decision": "status == 200",
     "conditions": 1,
     "vectors_required": 2,
@@ -14322,7 +14322,7 @@
   {
     "id": "web_admin_done_note_71990082",
     "file": "crates/sluis-core/src/web/admin.rs",
-    "line": 451,
+    "line": 454,
     "decision": "ahead_of_git",
     "conditions": 1,
     "vectors_required": 2,
@@ -14332,7 +14332,7 @@
   {
     "id": "web_admin_answer_b20a2462",
     "file": "crates/sluis-core/src/web/admin.rs",
-    "line": 490,
+    "line": 493,
     "decision": "match path {\n        \"/admin\" => {\n            let note = done_note(&arg(\"done\"), true);\n            Some(rules_response(a, session, note.as_deref(), 200))\n        }\n        \"/admin/help\" => Some(super::admin_help::help_response()),\n        \"/admin/explain\" => {\n            let (eco, package, version) = (arg(\"eco\"), arg(\"package\"), arg(\"version\"));\n            let mut body = format!(\n                \"<h1>explain</h1><p class=\\\"asof\\\"><a href=\\\"/admin\\\">admin</a></p>{}\",\n                explain_form(&eco, &package, &version)\n            );\n            if let Some(note) = done_note(&arg(\"done\"), false) {\n                body.push_str(&format!(\"<p><b>{}</b></p>\", escape(&note)));\n            }\n            if !package.is_empty() && !version.is_empty() {\n                let found = a.book.records().into_iter().find(|r| {\n                    r.registry.name() == eco && r.package == package && r.version == version\n                });\n                match found {\n                    Some(record) => {\n                        let policy = a.policy.in_force();\n                        let candidate = candidate_of(&record, &a.advisories);\n                        let verdict = baseline::judge(&policy, &candidate, now);\n                        let facts = baseline::VersionFacts::from(&candidate);\n                        let rulings = baseline::rulings(&policy, &facts, None, now);\n                        body.push_str(&explain_html(&record, &verdict, &rulings));\n                        if let Some(session) = session {\n                            body.push_str(&w::state_form(\n                                session,\n                                &eco,\n                                &package,\n                                &version,\n                                record.state.name(),\n                            ));\n                        }\n                        body.push_str(&format!(\n                            \"<p class=\\\"asof\\\">as of {} · <a href=\\\"/artifact?eco={}&amp;package={}&amp;version={}\\\">the record</a></p>\",\n                            format_rfc3339(now),\n                            enc(&eco),\n                            enc(&package),\n                            enc(&version)\n                        ));\n                    }\n                    None => body.push_str(\n                        \"<p>This server has no record of that version: it has not been asked for yet.</p>\",\n                    ),\n                }\n            }\n            Some(html(200, \"sluis: explain\", &body))\n        }\n        _ => super::enrolling::answer(a, path, query, now, session),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -14342,7 +14342,7 @@
   {
     "id": "web_admin_answer_c0bba3b8",
     "file": "crates/sluis-core/src/web/admin.rs",
-    "line": 502,
+    "line": 505,
     "decision": "let Some(note) = done_note(&arg(\"done\"), false)",
     "conditions": 1,
     "vectors_required": 2,
@@ -14352,7 +14352,7 @@
   {
     "id": "web_admin_answer_c04e1c2d",
     "file": "crates/sluis-core/src/web/admin.rs",
-    "line": 505,
+    "line": 508,
     "decision": "!package.is_empty() && !version.is_empty()",
     "conditions": 2,
     "vectors_required": 3,
@@ -14362,7 +14362,7 @@
   {
     "id": "web_admin_answer_f8883e79",
     "file": "crates/sluis-core/src/web/admin.rs",
-    "line": 509,
+    "line": 512,
     "decision": "match found {\n                    Some(record) => {\n                        let policy = a.policy.in_force();\n                        let candidate = candidate_of(&record, &a.advisories);\n                        let verdict = baseline::judge(&policy, &candidate, now);\n                        let facts = baseline::VersionFacts::from(&candidate);\n                        let rulings = baseline::rulings(&policy, &facts, None, now);\n                        body.push_str(&explain_html(&record, &verdict, &rulings));\n                        if let Some(session) = session {\n                            body.push_str(&w::state_form(\n                                session,\n                                &eco,\n                                &package,\n                                &version,\n                                record.state.name(),\n                            ));\n                        }\n                        body.push_str(&format!(\n                            \"<p class=\\\"asof\\\">as of {} · <a href=\\\"/artifact?eco={}&amp;package={}&amp;version={}\\\">the record</a></p>\",\n                            format_rfc3339(now),\n                            enc(&eco),\n                            enc(&package),\n                            enc(&version)\n                        ));\n                    }\n                    None => body.push_str(\n                        \"<p>This server has no record of that version: it has not been asked for yet.</p>\",\n                    ),\n                }",
     "conditions": 0,
     "vectors_required": 0,
@@ -14372,7 +14372,7 @@
   {
     "id": "web_admin_answer_8aaae8e6",
     "file": "crates/sluis-core/src/web/admin.rs",
-    "line": 517,
+    "line": 520,
     "decision": "let Some(session) = session",
     "conditions": 1,
     "vectors_required": 2,
@@ -15090,9 +15090,9 @@
     "wildcard_risk": false
   },
   {
-    "id": "web_signin_set_cookie_0512093e",
+    "id": "web_signin_session_name_0512093e",
     "file": "crates/sluis-core/src/web/signin.rs",
-    "line": 27,
+    "line": 19,
     "decision": "secure",
     "conditions": 1,
     "vectors_required": 2,
@@ -15100,10 +15100,40 @@
     "wildcard_risk": false
   },
   {
-    "id": "web_signin_guard_ad64526b",
+    "id": "web_signin_state_name_0512093e",
     "file": "crates/sluis-core/src/web/signin.rs",
-    "line": 59,
-    "decision": "match (path, reading) {\n        (\"/sso/login\", true) => match sso.begin(now) {\n            Ok((url, state)) => {\n                redirect(&url, vec![set_cookie(secure, STATE, &state, \"/sso\", 600)])\n            }\n            Err(why) => refused(note, &why),\n        },\n        (\"/sso/callback\", true) => {\n            let (state, code) = (param(query, \"state\"), param(query, \"code\"));\n            let bound = cookie(head, STATE);\n            // The browser must be the one that began this sign-in.\n            let (Some(state), Some(code), true) = (\n                state.as_deref(),\n                code.as_deref(),\n                bound.is_some() && bound == param(query, \"state\"),\n            ) else {\n                return refused(note, &Refusal::State);\n            };\n            match sso.finish(state, code, now) {\n                Ok(token) => redirect(\n                    \"/\",\n                    vec![\n                        set_cookie(secure, SESSION, &token, \"/\", SESSION_SECS),\n                        state_gone,\n                    ],\n                ),\n                Err(why) => refused(note, &why),\n            }\n        }\n        (\"/sso/logout\", false) if head.method == \"POST\" => logout(sso, head),\n        (\"/signed-out\", true) => signed_out(),\n        // The external monitor cannot sign in (#315); the answer carries nothing.\n        (\"/health\", _) => super::health(&head.method),\n        _ => {\n            let who = cookie(head, SESSION).and_then(|t| sso.who(&t, now));\n            let Some(who) = who else {\n                return if path.ends_with(\".json\") {\n                    super::with_headers(text(401, \"Unauthorized\", \"sluis: sign in first\\n\"))\n                } else {\n                    redirect(\"/sso/login\", Vec::new())\n                };\n            };\n            // A write with a session needs this site's own Origin (CSRF).\n            if !reading {\n                if !own_site(sso, head) {\n                    return super::with_headers(text(403, \"Forbidden\", \"sluis: wrong origin\\n\"));\n                }\n            }\n            inner(request, &who)\n        }\n    }",
+    "line": 29,
+    "decision": "secure",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "web_signin_state_bound_4e728c15",
+    "file": "crates/sluis-core/src/web/signin.rs",
+    "line": 50,
+    "decision": "match (bound, offered) {\n        (Some(a), Some(b)) => constant_time_eq(a.as_bytes(), b.as_bytes()),\n        _ => false,\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": true
+  },
+  {
+    "id": "web_signin_set_cookie_0512093e",
+    "file": "crates/sluis-core/src/web/signin.rs",
+    "line": 68,
+    "decision": "secure",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "web_signin_guard_1a96961f",
+    "file": "crates/sluis-core/src/web/signin.rs",
+    "line": 102,
+    "decision": "match (path, reading) {\n        (\"/sso/login\", true) => match sso.begin(now) {\n            Ok((url, state)) => redirect(\n                &url,\n                vec![set_cookie(secure, state_cookie, &state, \"/\", 600)],\n            ),\n            Err(why) => refused(note, &why, Vec::new()),\n        },\n        (\"/sso/callback\", true) => {\n            let (state, code) = (param(query, \"state\"), param(query, \"code\"));\n            let bound = cookie(head, state_cookie);\n            // The browser must be the one that began this sign-in.\n            let (Some(state), Some(code), true) = (\n                state.as_deref(),\n                code.as_deref(),\n                state_bound(bound.as_deref(), state.as_deref()),\n            ) else {\n                return refused(note, &Refusal::State, vec![state_gone()]);\n            };\n            match sso.finish(state, code, now) {\n                Ok(token) => redirect(\n                    \"/\",\n                    vec![\n                        set_cookie(secure, session, &token, \"/\", SESSION_SECS),\n                        state_gone(),\n                    ],\n                ),\n                Err(why) => refused(note, &why, vec![state_gone()]),\n            }\n        }\n        (\"/sso/logout\", false) if head.method == \"POST\" => logout(sso, head),\n        (\"/signed-out\", true) => signed_out(),\n        // The external monitor cannot sign in (#315); the answer carries nothing.\n        (\"/health\", _) => super::health(&head.method),\n        _ => {\n            let who = cookie(head, session).and_then(|t| sso.who(&t, now));\n            let Some(who) = who else {\n                return if path.ends_with(\".json\") {\n                    super::with_headers(text(401, \"Unauthorized\", \"sluis: sign in first\\n\"))\n                } else {\n                    redirect(\"/sso/login\", Vec::new())\n                };\n            };\n            // A write with a session needs this site's own Origin (CSRF).\n            if !reading {\n                if !own_site(sso, head) {\n                    return super::with_headers(text(403, \"Forbidden\", \"sluis: wrong origin\\n\"));\n                }\n            }\n            inner(request, &who)\n        }\n    }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
@@ -15112,7 +15142,7 @@
   {
     "id": "web_signin_guard_7182fda7",
     "file": "crates/sluis-core/src/web/signin.rs",
-    "line": 88,
+    "line": 132,
     "decision": "head.method == \"POST\"",
     "conditions": 1,
     "vectors_required": 2,
@@ -15120,20 +15150,20 @@
     "wildcard_risk": false
   },
   {
-    "id": "web_signin_guard_9384c782",
+    "id": "web_signin_guard_217a2bd5",
     "file": "crates/sluis-core/src/web/signin.rs",
-    "line": 60,
-    "decision": "match sso.begin(now) {\n            Ok((url, state)) => {\n                redirect(&url, vec![set_cookie(secure, STATE, &state, \"/sso\", 600)])\n            }\n            Err(why) => refused(note, &why),\n        }",
+    "line": 103,
+    "decision": "match sso.begin(now) {\n            Ok((url, state)) => redirect(\n                &url,\n                vec![set_cookie(secure, state_cookie, &state, \"/\", 600)],\n            ),\n            Err(why) => refused(note, &why, Vec::new()),\n        }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
     "wildcard_risk": false
   },
   {
-    "id": "web_signin_guard_f33e0a2b",
+    "id": "web_signin_guard_ecfe98e1",
     "file": "crates/sluis-core/src/web/signin.rs",
-    "line": 77,
-    "decision": "match sso.finish(state, code, now) {\n                Ok(token) => redirect(\n                    \"/\",\n                    vec![\n                        set_cookie(secure, SESSION, &token, \"/\", SESSION_SECS),\n                        state_gone,\n                    ],\n                ),\n                Err(why) => refused(note, &why),\n            }",
+    "line": 121,
+    "decision": "match sso.finish(state, code, now) {\n                Ok(token) => redirect(\n                    \"/\",\n                    vec![\n                        set_cookie(secure, session, &token, \"/\", SESSION_SECS),\n                        state_gone(),\n                    ],\n                ),\n                Err(why) => refused(note, &why, vec![state_gone()]),\n            }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
@@ -15142,7 +15172,7 @@
   {
     "id": "web_signin_guard_349564c9",
     "file": "crates/sluis-core/src/web/signin.rs",
-    "line": 95,
+    "line": 139,
     "decision": "path.ends_with(\".json\")",
     "conditions": 1,
     "vectors_required": 2,
@@ -15152,7 +15182,7 @@
   {
     "id": "web_signin_guard_4048b3b4",
     "file": "crates/sluis-core/src/web/signin.rs",
-    "line": 102,
+    "line": 146,
     "decision": "!reading",
     "conditions": 1,
     "vectors_required": 2,
@@ -15162,7 +15192,7 @@
   {
     "id": "web_signin_guard_4683e42c",
     "file": "crates/sluis-core/src/web/signin.rs",
-    "line": 103,
+    "line": 147,
     "decision": "!own_site(sso, head)",
     "conditions": 1,
     "vectors_required": 2,
@@ -15172,7 +15202,7 @@
   {
     "id": "web_signin_audit_event_68905353",
     "file": "crates/sluis-core/src/web/signin.rs",
-    "line": 117,
+    "line": 161,
     "decision": "status != 303",
     "conditions": 1,
     "vectors_required": 2,
@@ -15182,7 +15212,7 @@
   {
     "id": "web_signin_audit_event_b3dd6d35",
     "file": "crates/sluis-core/src/web/signin.rs",
-    "line": 121,
+    "line": 165,
     "decision": "match (method, path) {\n        (\"GET\", \"/sso/callback\") => Some(\"sign-in\"),\n        (\"POST\", \"/sso/logout\") => Some(\"sign-out\"),\n        _ => None,\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -15192,7 +15222,7 @@
   {
     "id": "web_signin_own_site_5567c3c1",
     "file": "crates/sluis-core/src/web/signin.rs",
-    "line": 135,
+    "line": 179,
     "decision": "head.header(\"Origin\") == Some(sso.config().origin().as_str())",
     "conditions": 1,
     "vectors_required": 2,
@@ -15202,7 +15232,7 @@
   {
     "id": "web_signin_refused_f4c5d5e3",
     "file": "crates/sluis-core/src/web/signin.rs",
-    "line": 146,
+    "line": 191,
     "decision": "match why {\n        Refusal::NotInGroup => \"sluis: your account is not in the admin group\\n\",\n        _ => \"sluis: sign-in refused\\n\",\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -15212,7 +15242,7 @@
   {
     "id": "web_signin_logout_4683e42c",
     "file": "crates/sluis-core/src/web/signin.rs",
-    "line": 157,
+    "line": 204,
     "decision": "!own_site(sso, head)",
     "conditions": 1,
     "vectors_required": 2,
@@ -16592,7 +16622,7 @@
   {
     "id": "cli_layers_spawn_web_07b4fb83",
     "file": "src/cli/layers.rs",
-    "line": 534,
+    "line": 535,
     "decision": "warn_open",
     "conditions": 1,
     "vectors_required": 2,
@@ -16602,7 +16632,7 @@
   {
     "id": "cli_layers_spawn_web_8ffcfcc1",
     "file": "src/cli/layers.rs",
-    "line": 540,
+    "line": 541,
     "decision": "match sso {\n        None => serve(listener, Limits::standard(), answer),\n        // The body is read for the admin forms; a POST elsewhere still gets 405.\n        Some(sso) => serve_with(listener, Limits::standard(), true, move |req: Request| {\n            let note = |why: &str| {\n                oplog::emit_security(\n                    Level::Warn,\n                    Layer::Three,\n                    \"sso-refused\",\n                    &[(\"why\", why.to_string())],\n                );\n            };\n            let now = sluis_core::web::now();\n            let response = sluis_core::web::signin::guard(&sso, &req, now, &note, |r, who| {\n                match (\n                    &writer,\n                    r.head.method.as_str(),\n                    r.head.path.starts_with(\"/admin/\"),\n                ) {\n                    (Some(admin), \"POST\", true) => {\n                        let done = sluis_core::web::admin_write(admin, r, who, now);\n                        // The path only: never the form or the query.\n                        let path = r.head.path.split('?').next().unwrap_or_default();\n                        oplog::emit_security(\n                            Level::Info,\n                            Layer::Three,\n                            \"admin-write\",\n                            &[\n                                (\"who\", who.to_string()),\n                                (\"path\", path.to_string()),\n                                (\"status\", done.status.to_string()),\n                            ],\n                        );\n                        done\n                    }\n                    _ => answer(r.head.clone()),\n                }\n            });\n            if let Some(event) = sluis_core::web::signin::audit_event(\n                &req.head.method,\n                &req.head.path,\n                response.status,\n            ) {\n                oplog::emit_security(Level::Info, Layer::Three, event, &[]);\n            }\n            response\n        }),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -16612,7 +16642,7 @@
   {
     "id": "cli_layers_spawn_web_32d17269",
     "file": "src/cli/layers.rs",
-    "line": 554,
+    "line": 555,
     "decision": "match (\n                    &writer,\n                    r.head.method.as_str(),\n                    r.head.path.starts_with(\"/admin/\"),\n                ) {\n                    (Some(admin), \"POST\", true) => {\n                        let done = sluis_core::web::admin_write(admin, r, who, now);\n                        // The path only: never the form or the query.\n                        let path = r.head.path.split('?').next().unwrap_or_default();\n                        oplog::emit_security(\n                            Level::Info,\n                            Layer::Three,\n                            \"admin-write\",\n                            &[\n                                (\"who\", who.to_string()),\n                                (\"path\", path.to_string()),\n                                (\"status\", done.status.to_string()),\n                            ],\n                        );\n                        done\n                    }\n                    _ => answer(r.head.clone()),\n                }",
     "conditions": 0,
     "vectors_required": 0,
@@ -16622,7 +16652,7 @@
   {
     "id": "cli_layers_spawn_web_12e276a9",
     "file": "src/cli/layers.rs",
-    "line": 578,
+    "line": 579,
     "decision": "let Some(event) = sluis_core::web::signin::audit_event(\n                &req.head.method,\n                &req.head.path,\n                response.status,\n            )",
     "conditions": 1,
     "vectors_required": 2,
@@ -16632,7 +16662,7 @@
   {
     "id": "cli_layers_open_book_f07c3bf7",
     "file": "src/cli/layers.rs",
-    "line": 612,
+    "line": 613,
     "decision": "match blob_store {\n        Some(location) => sluis_core::objstore::open(location)\n            .and_then(|store| sluis_core::mirror::Mirror::open_with(root.clone(), store))\n            .and_then(|mirror| match released_blob_store {\n                Some(released) => {\n                    sluis_core::objstore::open(released).map(|store| mirror.with_released(store))\n                }\n                None => Ok(mirror),\n            }),\n        None => sluis_core::mirror::Mirror::open(root.clone()),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -16642,7 +16672,7 @@
   {
     "id": "cli_layers_open_book_da9f5327",
     "file": "src/cli/layers.rs",
-    "line": 615,
+    "line": 616,
     "decision": "match released_blob_store {\n                Some(released) => {\n                    sluis_core::objstore::open(released).map(|store| mirror.with_released(store))\n                }\n                None => Ok(mirror),\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -16652,7 +16682,7 @@
   {
     "id": "cli_layers_open_book_3fff63a9",
     "file": "src/cli/layers.rs",
-    "line": 627,
+    "line": 628,
     "decision": "admin",
     "conditions": 1,
     "vectors_required": 2,
@@ -16662,7 +16692,7 @@
   {
     "id": "cli_layers_load_policy_1daad952",
     "file": "src/cli/layers.rs",
-    "line": 661,
+    "line": 662,
     "decision": "match path {\n        Some(path) => (path.to_path_buf(), true),\n        None => (policy_path()?, false),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -16672,7 +16702,7 @@
   {
     "id": "cli_layers_describe_policy_18074b4f",
     "file": "src/cli/layers.rs",
-    "line": 682,
+    "line": 683,
     "decision": "match policy.path() {\n        Some(path) if path.exists() => path.display().to_string(),\n        Some(path) => format!(\"{} (absent: the defaults)\", path.display()),\n        None => \"the defaults\".to_string(),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -16682,7 +16712,7 @@
   {
     "id": "cli_layers_describe_policy_5062c324",
     "file": "src/cli/layers.rs",
-    "line": 683,
+    "line": 684,
     "decision": "path.exists()",
     "conditions": 1,
     "vectors_required": 2,
@@ -16692,7 +16722,7 @@
   {
     "id": "cli_layers_describe_advisories_19da11ad",
     "file": "src/cli/layers.rs",
-    "line": 705,
+    "line": 706,
     "decision": "states.iter().all(|(_, s)| s.is_ok())",
     "conditions": 1,
     "vectors_required": 2,
@@ -16702,7 +16732,7 @@
   {
     "id": "cli_layers_describe_advisories_e37d7095",
     "file": "src/cli/layers.rs",
-    "line": 712,
+    "line": 713,
     "decision": "match s {\n            Ok(days) => format!(\"{} {days}d\", r.name()),\n            Err(why) => format!(\"{} {why}\", r.name()),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -16712,7 +16742,7 @@
   {
     "id": "cli_layers_config_path_555a5ff8",
     "file": "src/cli/layers.rs",
-    "line": 725,
+    "line": 726,
     "decision": "match given {\n        Some(path) => Ok(path.to_path_buf()),\n        None => dirs::config_dir()\n            .map(|d| d.join(\"server.toml\"))\n            .ok_or_else(|| \"$HOME is not set; no place for the configuration\".to_string()),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -16722,7 +16752,7 @@
   {
     "id": "cli_layers_describe_places_9b0cd4ba",
     "file": "src/cli/layers.rs",
-    "line": 743,
+    "line": 744,
     "decision": "match &config {\n        Some(path) if path.exists() => \"\",\n        _ => \" (absent: the defaults)\",\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -16732,7 +16762,7 @@
   {
     "id": "cli_layers_describe_places_5062c324",
     "file": "src/cli/layers.rs",
-    "line": 744,
+    "line": 745,
     "decision": "path.exists()",
     "conditions": 1,
     "vectors_required": 2,
@@ -16742,7 +16772,7 @@
   {
     "id": "cli_layers_load_config_8f81fa26",
     "file": "src/cli/layers.rs",
-    "line": 771,
+    "line": 772,
     "decision": "![given.is_some(), !path.exists()].contains(&false)",
     "conditions": 1,
     "vectors_required": 2,
@@ -16752,7 +16782,7 @@
   {
     "id": "cli_layers_spawn_osv_refresh_746a3ccd",
     "file": "src/cli/layers.rs",
-    "line": 802,
+    "line": 803,
     "decision": "config.osv_refresh_secs == 0",
     "conditions": 1,
     "vectors_required": 2,
@@ -16762,7 +16792,7 @@
   {
     "id": "cli_layers_spawn_osv_refresh_dcfdcc7e",
     "file": "src/cli/layers.rs",
-    "line": 814,
+    "line": 815,
     "decision": "recent",
     "conditions": 1,
     "vectors_required": 2,
@@ -16772,7 +16802,7 @@
   {
     "id": "cli_layers_spawn_osv_refresh_d16f3d62",
     "file": "src/cli/layers.rs",
-    "line": 815,
+    "line": 816,
     "decision": "match advisories.check(registry) {\n                        Ok(()) => continue,\n                        Err(e) => oplog::emit(\n                            Level::Warn,\n                            Layer::Server,\n                            \"advisories-unusable\",\n                            &[\n                                (\"registry\", registry.name().to_string()),\n                                (\"error\", format!(\"{e:?}\")),\n                                (\"note\", \"fetching it again\".to_string()),\n                            ],\n                        ),\n                    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -16782,7 +16812,7 @@
   {
     "id": "cli_layers_spawn_osv_refresh_4ba1bbbd",
     "file": "src/cli/layers.rs",
-    "line": 829,
+    "line": 830,
     "decision": "match db::update(advisories.root(), registry, &bulk_endpoint()) {\n                    Ok(report) => {\n                        oplog::emit(\n                            Level::Info,\n                            Layer::Server,\n                            \"advisories-updated\",\n                            &[\n                                (\"registry\", registry.name().to_string()),\n                                (\"advisories\", report.advisories.to_string()),\n                            ],\n                        );\n                        let scope: Option<Vec<(Registry, String)>> = report\n                            .changed\n                            .map(|names| names.into_iter().map(|n| (registry, n)).collect());\n                        rescan(&book, &advisories, &policy.in_force(), scope.as_deref());\n                    }\n                    Err(e) => oplog::emit(\n                        Level::Error,\n                        Layer::Server,\n                        \"advisories-update-failed\",\n                        &[\n                            (\"registry\", registry.name().to_string()),\n                            (\"error\", format!(\"{e:?}\")),\n                            (\"note\", \"the data in force stays\".to_string()),\n                        ],\n                    ),\n                }",
     "conditions": 0,
     "vectors_required": 0,
@@ -16792,7 +16822,7 @@
   {
     "id": "cli_layers_rescan_32046829",
     "file": "src/cli/layers.rs",
-    "line": 872,
+    "line": 873,
     "decision": "match sluis_core::rescan::run(\n        book,\n        advisories,\n        policy,\n        scope,\n        sluis_core::clock::now_unix(),\n    ) {\n        Ok(report) => {\n            for (purl, reason) in &report.recalled {\n                oplog::emit(\n                    Level::Warn,\n                    Layer::Server,\n                    \"recalled\",\n                    &[(\"purl\", purl.to_string()), (\"reason\", reason.to_string())],\n                );\n            }\n            for purl in &report.lifted {\n                oplog::emit(\n                    Level::Info,\n                    Layer::Server,\n                    \"released-again\",\n                    &[\n                        (\"purl\", purl.to_string()),\n                        (\"reason\", \"its advisory no longer applies\".to_string()),\n                    ],\n                );\n            }\n            for (purl, why) in &report.unchecked {\n                oplog::emit(\n                    Level::Warn,\n                    Layer::Server,\n                    \"rescan-unchecked\",\n                    &[(\"purl\", purl.to_string()), (\"reason\", why.to_string())],\n                );\n            }\n            oplog::emit(\n                Level::Info,\n                Layer::Server,\n                \"rescan\",\n                &[\n                    (\"checked\", report.checked.to_string()),\n                    (\"recalled\", report.recalled.len().to_string()),\n                    (\"released-again\", report.lifted.len().to_string()),\n                ],\n            );\n            Some(report)\n        }\n        Err(e) => {\n            oplog::emit(\n                Level::Error,\n                Layer::Server,\n                \"rescan-failed\",\n                &[(\"error\", e.to_string())],\n            );\n            None\n        }\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -16802,7 +16832,7 @@
   {
     "id": "cli_layers_spawn_reverify_4bcf4b8f",
     "file": "src/cli/layers.rs",
-    "line": 940,
+    "line": 941,
     "decision": "config.verify_interval_secs == 0",
     "conditions": 1,
     "vectors_required": 2,
@@ -16812,7 +16842,7 @@
   {
     "id": "cli_layers_spawn_reverify_f83481cb",
     "file": "src/cli/layers.rs",
-    "line": 946,
+    "line": 947,
     "decision": "match sluis_core::reverify::run(&book, config.verify_rate_bytes_per_sec) {\n                Ok(report) => {\n                    for (purl, reason) in &report.failed {\n                        oplog::emit(\n                            Level::Error,\n                            Layer::Server,\n                            \"integrity-incident\",\n                            &[(\"purl\", purl.to_string()), (\"detail\", reason.to_string())],\n                        );\n                    }\n                    oplog::emit(\n                        Level::Info,\n                        Layer::Server,\n                        \"reverification\",\n                        &[\n                            (\"checked\", report.checked.to_string()),\n                            (\"failed\", report.failed.len().to_string()),\n                        ],\n                    );\n                }\n                Err(e) => oplog::emit(\n                    Level::Error,\n                    Layer::Server,\n                    \"reverification-failed\",\n                    &[(\"error\", e.to_string())],\n                ),\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -16822,7 +16852,7 @@
   {
     "id": "cli_layers_record_download_db3aba79",
     "file": "src/cli/layers.rs",
-    "line": 1036,
+    "line": 1037,
     "decision": "response.status != 200",
     "conditions": 1,
     "vectors_required": 2,
@@ -16832,7 +16862,7 @@
   {
     "id": "cli_layers_open_follower_4038ba44",
     "file": "src/cli/layers.rs",
-    "line": 1069,
+    "line": 1070,
     "decision": "in_memory",
     "conditions": 1,
     "vectors_required": 2,
@@ -16842,7 +16872,7 @@
   {
     "id": "cli_layers_spawn_snapshot_follower_15e29790",
     "file": "src/cli/layers.rs",
-    "line": 1107,
+    "line": 1108,
     "decision": "match follow_once(&follower, &gate, tls.as_ref(), &token) {\n                Ok(Some(snapshot)) => {\n                    oplog::emit(\n                        Level::Info,\n                        Layer::Three,\n                        \"snapshot\",\n                        &[\n                            (\"sequence\", snapshot.sequence.to_string()),\n                            (\"withdrawn\", snapshot.withdrawn.len().to_string()),\n                        ],\n                    );\n                    purge(purger.as_ref());\n                    let checked = served\n                        .as_deref()\n                        .map(|log| retro_check(log, &snapshot))\n                        .unwrap_or_default();\n                    for line in checked {\n                        if reported.insert(line.clone()) {\n                            oplog::emit(\n                                Level::Warn,\n                                Layer::Three,\n                                \"retro-check\",\n                                &[(\"detail\", line)],\n                            );\n                        }\n                    }\n                    complaint = None;\n                }\n                Ok(None) => complaint = None,\n                Err(why) => {\n                    if complaint.as_ref() != Some(&why) {\n                        oplog::emit(\n                            Level::Warn,\n                            Layer::Three,\n                            \"snapshot-failed\",\n                            &[(\"reason\", why.clone())],\n                        );\n                        complaint = Some(why);\n                    }\n                }\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -16852,7 +16882,7 @@
   {
     "id": "cli_layers_spawn_snapshot_follower_7864b518",
     "file": "src/cli/layers.rs",
-    "line": 1124,
+    "line": 1125,
     "decision": "reported.insert(line.clone())",
     "conditions": 1,
     "vectors_required": 2,
@@ -16862,7 +16892,7 @@
   {
     "id": "cli_layers_spawn_snapshot_follower_6297b501",
     "file": "src/cli/layers.rs",
-    "line": 1137,
+    "line": 1138,
     "decision": "complaint.as_ref() != Some(&why)",
     "conditions": 1,
     "vectors_required": 2,
@@ -16872,7 +16902,7 @@
   {
     "id": "cli_layers_follow_once_e97a87cd",
     "file": "src/cli/layers.rs",
-    "line": 1197,
+    "line": 1198,
     "decision": "follower.key().is_none()",
     "conditions": 1,
     "vectors_required": 2,
@@ -16882,7 +16912,7 @@
   {
     "id": "cli_layers_follow_once_bc1b4cfc",
     "file": "src/cli/layers.rs",
-    "line": 1199,
+    "line": 1200,
     "decision": "key.status != 200",
     "conditions": 1,
     "vectors_required": 2,
@@ -16892,7 +16922,7 @@
   {
     "id": "cli_layers_follow_once_5259d76e",
     "file": "src/cli/layers.rs",
-    "line": 1214,
+    "line": 1215,
     "decision": "match response.status {\n        304 => {\n            follower.confirm();\n            Ok(None)\n        }\n        200 => match follower.accept(&String::from_utf8_lossy(&response.body)) {\n            Ok(Accepted::Newer(snapshot)) => Ok(Some(snapshot)),\n            Ok(Accepted::Same) => Ok(None),\n            Err(e) => Err(format!(\"REJECTED, the snapshot held stays in force: {e:?}\")),\n        },\n        other => Err(format!(\"the server answered {other} for the snapshot\")),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -16902,7 +16932,7 @@
   {
     "id": "cli_layers_follow_once_9aa87af0",
     "file": "src/cli/layers.rs",
-    "line": 1219,
+    "line": 1220,
     "decision": "match follower.accept(&String::from_utf8_lossy(&response.body)) {\n            Ok(Accepted::Newer(snapshot)) => Ok(Some(snapshot)),\n            Ok(Accepted::Same) => Ok(None),\n            Err(e) => Err(format!(\"REJECTED, the snapshot held stays in force: {e:?}\")),\n        }",
     "conditions": 0,
     "vectors_required": 0,
