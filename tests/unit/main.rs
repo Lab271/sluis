@@ -47,6 +47,7 @@ mod record;
 mod references;
 mod refusal;
 mod registry;
+mod renewal;
 mod rescan;
 mod review;
 mod s3_blobs;

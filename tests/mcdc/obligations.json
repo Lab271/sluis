@@ -10670,6 +10670,36 @@
     "wildcard_risk": true
   },
   {
+    "id": "renewal_request_db3aba79",
+    "file": "crates/sluis-core/src/renewal.rs",
+    "line": 68,
+    "decision": "response.status != 200",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "renewal_look_c8187436",
+    "file": "crates/sluis-core/src/renewal.rs",
+    "line": 107,
+    "decision": "now < due",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "renewal_look_0ca4379b",
+    "file": "crates/sluis-core/src/renewal.rs",
+    "line": 110,
+    "decision": "match renew_in_memory(tls, root, record, clock) {\n        Ok(next) => {\n            *record = next;\n            Look::Renewed\n        }\n        Err(why) => Look::Failed(why),\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
     "id": "rescan_run_aa03bb38",
     "file": "crates/sluis-core/src/rescan.rs",
     "line": 55,
@@ -16682,7 +16712,7 @@
   {
     "id": "cli_login_invitation_from_5351b709",
     "file": "src/cli/login.rs",
-    "line": 31,
+    "line": 30,
     "decision": "match value {\n        \"-\" => {\n            let mut text = String::new();\n            std::io::stdin()\n                .take(4096)\n                .read_to_string(&mut text)\n                .map_err(|e| format!(\"cannot read stdin: {e}\"))?;\n            Ok(text)\n        }\n        \"env\" => std::env::var(\"SLUIS_INVITE\").map_err(|_| \"$SLUIS_INVITE is not set\".to_string()),\n        text => Ok(text.to_string()),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -16692,7 +16722,7 @@
   {
     "id": "cli_login_invitation_text_23fa2cfc",
     "file": "src/cli/login.rs",
-    "line": 49,
+    "line": 48,
     "decision": "match args {\n        [flag, value] if flag == \"--code\" => invitation_from(value),\n        [] => invitation_from(\"env\").map_err(|_| format!(\"no invitation given\\n{USAGE}\")),\n        _ => Err(USAGE.to_string()),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -16702,7 +16732,7 @@
   {
     "id": "cli_login_invitation_text_4d237a9b",
     "file": "src/cli/login.rs",
-    "line": 50,
+    "line": 49,
     "decision": "flag == \"--code\"",
     "conditions": 1,
     "vectors_required": 2,
@@ -16712,7 +16742,7 @@
   {
     "id": "cli_login_command_f9bac818",
     "file": "src/cli/login.rs",
-    "line": 61,
+    "line": 60,
     "decision": "match invitation_text(args) {\n        Ok(text) => text,\n        Err(e) => return fail(&mut stderr, \"sluis login\", &e, 2),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -16722,7 +16752,7 @@
   {
     "id": "cli_login_command_a4528fe3",
     "file": "src/cli/login.rs",
-    "line": 65,
+    "line": 64,
     "decision": "match enroll(&text) {\n        Ok(lines) => {\n            for line in lines {\n                println!(\"{line}\");\n            }\n            0\n        }\n        Err(e) => fail(&mut stderr, \"sluis login\", &e, 1),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -16732,7 +16762,7 @@
   {
     "id": "cli_login_fetch_root_db3aba79",
     "file": "src/cli/login.rs",
-    "line": 104,
+    "line": 91,
     "decision": "response.status != 200",
     "conditions": 1,
     "vectors_required": 2,
@@ -16742,7 +16772,7 @@
   {
     "id": "cli_login_fetch_root_f90d284c",
     "file": "src/cli/login.rs",
-    "line": 111,
+    "line": 98,
     "decision": "certificate_fingerprint(&root).as_deref() != Some(invitation.fingerprint.as_str())",
     "conditions": 1,
     "vectors_required": 2,
@@ -16752,7 +16782,7 @@
   {
     "id": "cli_login_redeem_db3aba79",
     "file": "src/cli/login.rs",
-    "line": 141,
+    "line": 128,
     "decision": "response.status != 200",
     "conditions": 1,
     "vectors_required": 2,
@@ -16762,18 +16792,8 @@
   {
     "id": "cli_login_redeem_invitation_75393ffd",
     "file": "src/cli/login.rs",
-    "line": 203,
+    "line": 190,
     "decision": "!origin.tls",
-    "conditions": 1,
-    "vectors_required": 2,
-    "compiler_void": false,
-    "wildcard_risk": false
-  },
-  {
-    "id": "cli_login_request_renewal_db3aba79",
-    "file": "src/cli/login.rs",
-    "line": 273,
-    "decision": "response.status != 200",
     "conditions": 1,
     "vectors_required": 2,
     "compiler_void": false,
@@ -16782,7 +16802,7 @@
   {
     "id": "cli_login_renewed_ccf89018",
     "file": "src/cli/login.rs",
-    "line": 309,
+    "line": 273,
     "decision": "match result {\n        Ok(()) => {\n            oplog::emit(\n                Level::Info,\n                Layer::Three,\n                \"cert-renewed\",\n                &[(\"name\", name.to_string())],\n            );\n            0\n        }\n        Err(why) => {\n            oplog::emit(\n                Level::Warn,\n                Layer::Three,\n                \"cert-renew-failed\",\n                &[(\"reason\", why)],\n            );\n            600\n        }\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -16792,7 +16812,7 @@
   {
     "id": "cli_login_spawn_renewal_4ca36d8d",
     "file": "src/cli/login.rs",
-    "line": 346,
+    "line": 301,
     "decision": "enrolled(&files).is_none()",
     "conditions": 1,
     "vectors_required": 2,
@@ -16802,7 +16822,7 @@
   {
     "id": "cli_login_spawn_renewal_ce13be77",
     "file": "src/cli/login.rs",
-    "line": 351,
+    "line": 306,
     "decision": "match enrolled(&files) {\n                Some(current) => {\n                    let due = current.0.renew_at();\n                    let now = sluis_core::clock::now_unix();\n                    if now >= due {\n                        renewed(renew_once(&tls, &files, &current), &current.0.name)\n                    } else {\n                        until(due, now)\n                    }\n                }\n                None => 3600,\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -16812,7 +16832,7 @@
   {
     "id": "cli_login_spawn_renewal_e55ef3d6",
     "file": "src/cli/login.rs",
-    "line": 355,
+    "line": 310,
     "decision": "now >= due",
     "conditions": 1,
     "vectors_required": 2,
@@ -16820,20 +16840,10 @@
     "wildcard_risk": false
   },
   {
-    "id": "cli_login_spawn_memory_renewal_e55ef3d6",
+    "id": "cli_login_spawn_memory_renewal_8f22d89b",
     "file": "src/cli/login.rs",
-    "line": 394,
-    "decision": "now >= due",
-    "conditions": 1,
-    "vectors_required": 2,
-    "compiler_void": false,
-    "wildcard_risk": false
-  },
-  {
-    "id": "cli_login_spawn_memory_renewal_3a433df7",
-    "file": "src/cli/login.rs",
-    "line": 395,
-    "decision": "match renew_in_memory(&tls, &credentials.root, &record) {\n                    Ok(next) => {\n                        record = next;\n                        renewed(Ok(()), &record.name)\n                    }\n                    Err(why) => renewed(Err(why), &record.name),\n                }",
+    "line": 347,
+    "decision": "match look(\n                &tls,\n                &credentials.root,\n                &mut record,\n                sluis_core::clock::now_unix,\n            ) {\n                Look::Waiting(seconds) => seconds,\n                Look::Renewed => renewed(Ok(()), &record.name),\n                Look::Failed(why) => renewed(Err(why), &record.name),\n            }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,

@@ -56,6 +56,8 @@ pub mod downstream;
 pub mod enroller;
 #[cfg(feature = "gate")]
 pub mod gate;
+#[cfg(all(feature = "gate", feature = "upstream"))]
+pub mod renewal;
 #[cfg(feature = "gate")]
 pub mod rescan;
 #[cfg(feature = "gate")]

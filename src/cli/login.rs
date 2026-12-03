@@ -4,16 +4,15 @@
 //! certificate itself, half way through its life.
 
 use super::layers::{client_files, fail};
-use sluis_core::control::{ENROLL_CA_PATH, ENROLL_PATH, RENEW_PATH};
+use sluis_core::control::{ENROLL_CA_PATH, ENROLL_PATH};
 use sluis_core::enroll::Invitation;
-use sluis_core::enrolled::{
-    Enrolled, Issued, RECORD_FILE, parse_issued, redemption_body, refusal, renewal_body,
-};
+use sluis_core::enrolled::{Enrolled, Issued, RECORD_FILE, parse_issued, redemption_body, refusal};
 use sluis_core::fsutil::{create_private_dir, write_atomic};
 use sluis_core::http::client::{fetch, post_via};
 use sluis_core::http::limits::Limits;
 use sluis_core::http::tls::{ClientFiles, TlsClient};
 use sluis_core::oplog::{self, Layer, Level};
+use sluis_core::renewal::{Look, headers, look, request as request_renewal, until};
 use sluis_core::upstream::Origin;
 use sluis_core::x509::{certificate_fingerprint, new_request};
 use std::io::Read;
@@ -71,18 +70,6 @@ pub fn command(args: &[String]) -> i32 {
         }
         Err(e) => fail(&mut stderr, "sluis login", &e, 1),
     }
-}
-
-/// The headers every control-plane request carries.
-#[mvl::total]
-fn headers() -> Vec<(String, String)> {
-    vec![
-        (
-            sluis_core::protocol::PROTOCOL_HEADER.to_string(),
-            sluis_core::protocol::PROTOCOL_VERSION.to_string(),
-        ),
-        ("Content-Type".to_string(), "application/json".to_string()),
-    ]
 }
 
 /// Fetch the CA from the server on a connection that can't be trusted yet,
@@ -253,29 +240,6 @@ pub fn enrolled(files: &ClientFiles) -> Option<(Enrolled, PathBuf)> {
     Some((record, path))
 }
 
-/// Ask the server to renew: a new key, and the certificate it issued over the
-/// one `tls` presents.
-#[mvl::partial]
-#[mvl::effect(Net)]
-fn request_renewal(tls: &TlsClient, control: &str) -> Result<(String, Issued), String> {
-    let origin = Origin::parse(control)?;
-    let (key, csr) = new_request("sluis client")?;
-    let response = post_via(
-        Some(tls),
-        &origin.host,
-        origin.port,
-        RENEW_PATH,
-        &headers(),
-        renewal_body(&csr).as_bytes(),
-        &Limits::standard(),
-    )
-    .map_err(|e| format!("cannot reach {control}: {e:?}"))?;
-    if response.status != 200 {
-        return Err(format!("{} ({})", refusal(&response.body), response.status));
-    }
-    Ok((key, parse_issued(&response.body)?))
-}
-
 /// Renew now: a new key, a new certificate over the one in force, and
 /// `tls` takes it up for its next connection.
 #[mvl::partial]
@@ -326,15 +290,6 @@ fn renewed(result: Result<(), String>, name: &str) -> u64 {
             600
         }
     }
-}
-
-/// How long to sleep until `due`: at most an hour, so a changed clock or
-/// record is noticed.
-#[mvl::total]
-fn until(due: i64, now: i64) -> u64 {
-    u64::try_from(due.saturating_sub(now))
-        .unwrap_or(600)
-        .min(3600)
 }
 
 /// Keep the certificate current, in a thread of its own: renew when half its
@@ -389,39 +344,17 @@ pub fn spawn_memory_renewal(tls: TlsClient, credentials: Credentials) {
             expires: credentials.issued.expires,
         };
         loop {
-            let now = sluis_core::clock::now_unix();
-            let due = record.renew_at();
-            let wait = if now >= due {
-                match renew_in_memory(&tls, &credentials.root, &record) {
-                    Ok(next) => {
-                        record = next;
-                        renewed(Ok(()), &record.name)
-                    }
-                    Err(why) => renewed(Err(why), &record.name),
-                }
-            } else {
-                until(due, now)
+            let wait = match look(
+                &tls,
+                &credentials.root,
+                &mut record,
+                sluis_core::clock::now_unix,
+            ) {
+                Look::Waiting(seconds) => seconds,
+                Look::Renewed => renewed(Ok(()), &record.name),
+                Look::Failed(why) => renewed(Err(why), &record.name),
             };
             std::thread::sleep(Duration::from_secs(wait));
         }
     });
-}
-
-/// Renew now, keeping the new key and certificate in `tls` only. Returns the
-/// record of the new certificate.
-#[mvl::partial]
-#[mvl::effect(Net, Clock)]
-fn renew_in_memory(tls: &TlsClient, root: &str, record: &Enrolled) -> Result<Enrolled, String> {
-    let (key, issued) = request_renewal(tls, &record.control)?;
-    let fresh = TlsClient::with_pem(
-        root,
-        &format!("{}{}", issued.certificate, issued.chain),
-        &key,
-    )?;
-    tls.replace(&fresh);
-    Ok(Enrolled {
-        issued: sluis_core::clock::now_unix(),
-        expires: issued.expires,
-        ..record.clone()
-    })
 }
