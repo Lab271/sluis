@@ -45,9 +45,9 @@ if curl -sS --max-time 10 --cacert "$conf/tls/ca.pem" --cert "$conf/tls/client.p
 	-o /dev/null https://localhost:7272/ 2>/dev/null; then ok "data plane takes a client certificate from sluis's CA"
 else bad "data plane refused a valid client certificate"; fi
 
-# 6. With S3 (the default), Garage holds both artifact buckets (ADR-0021).
+# 6. With S3 (the default), Garage holds both artifact buckets (ADR-0021) and the log bucket (ADR-0023).
 if ${CONTAINER_ENGINE:-podman} ps --format '{{.Names}}' | grep -qx sluis-garage; then
-	for bucket in sluis-quarantine sluis-released; do
+	for bucket in sluis-quarantine sluis-released sluis-logs; do
 		if ${CONTAINER_ENGINE:-podman} exec sluis-garage /garage bucket info "$bucket" >/dev/null 2>&1; then ok "Garage bucket $bucket"
 		else bad "Garage bucket $bucket"; fi
 	done
