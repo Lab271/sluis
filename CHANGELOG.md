@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.53.0] - 2026-12-03
+
+### Added
+- `sluis status` shows certificate expiry and the last renewal result, and warns when under 25% of the certificate's life remains
+
 ## [0.52.1] - 2026-12-03
 
 ### Fixed
