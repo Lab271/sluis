@@ -63,6 +63,8 @@ fn the_record_round_trips_and_renews_half_way() {
         name: "bob".to_string(),
         issued: 1000,
         expires: 3000,
+        attempt: 0,
+        failure: String::new(),
     };
     assert_eq!(
         Enrolled::from_json(record.to_json().as_bytes()),
@@ -70,4 +72,64 @@ fn the_record_round_trips_and_renews_half_way() {
     );
     assert_eq!(record.renew_at(), 2000);
     assert!(Enrolled::from_json(b"{}").is_none());
+}
+
+#[test]
+fn a_record_remembers_a_failed_renewal_and_old_records_still_load() {
+    let failed = Enrolled {
+        control: "https://h:1".to_string(),
+        name: "bob".to_string(),
+        issued: 1000,
+        expires: 3000,
+        attempt: 2500,
+        failure: "cannot reach".to_string(),
+    };
+    assert_eq!(
+        Enrolled::from_json(failed.to_json().as_bytes()),
+        Some(failed)
+    );
+    let old = br#"{"control":"c","name":"n","issued":1,"expires":2}"#;
+    let old = Enrolled::from_json(old);
+    assert_eq!(old.as_ref().map(|r| r.attempt), Some(0));
+    assert_eq!(old.map(|r| r.failure), Some(String::new()));
+}
+
+#[test]
+fn the_warning_starts_when_a_quarter_of_the_life_remains() {
+    let record = Enrolled {
+        control: "c".to_string(),
+        name: "n".to_string(),
+        issued: 0,
+        expires: 400,
+        attempt: 0,
+        failure: String::new(),
+    };
+    assert!(!record.near_expiry(300));
+    assert!(record.near_expiry(301));
+    assert!(record.near_expiry(500));
+}
+
+#[test]
+fn status_lines_show_expiry_renewal_and_the_warning() {
+    let mut record = Enrolled {
+        control: "https://h:1".to_string(),
+        name: "bob".to_string(),
+        issued: 0,
+        expires: 4000,
+        attempt: 0,
+        failure: String::new(),
+    };
+    let lines = record.describe(100);
+    assert!(lines.iter().any(|l| l.contains("expires 1970-01-01")));
+    assert!(lines.iter().any(|l| l == "last renewal: none yet"));
+    assert!(!lines.iter().any(|l| l.starts_with("WARNING")));
+    record.attempt = 3500;
+    record.failure = "refused".to_string();
+    let lines = record.describe(3500);
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.contains("failed at") && l.ends_with("refused"))
+    );
+    assert!(lines.iter().any(|l| l.starts_with("WARNING")));
 }

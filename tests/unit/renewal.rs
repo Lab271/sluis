@@ -157,6 +157,8 @@ fn world(tag: &str) -> World {
             name: issued.name,
             issued: start,
             expires: issued.expires,
+            attempt: 0,
+            failure: String::new(),
         },
     }
 }

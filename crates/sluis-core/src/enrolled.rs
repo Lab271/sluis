@@ -84,6 +84,10 @@ pub struct Enrolled {
     pub name: String,
     pub issued: i64,
     pub expires: i64,
+    /// When the last renewal was tried, 0 if none has been.
+    pub attempt: i64,
+    /// Why the last renewal failed; empty if it worked or none was tried.
+    pub failure: String,
 }
 
 impl Enrolled {
@@ -95,6 +99,8 @@ impl Enrolled {
             ("name".to_string(), Value::String(self.name.clone())),
             ("issued".to_string(), number(self.issued)),
             ("expires".to_string(), number(self.expires)),
+            ("attempt".to_string(), number(self.attempt)),
+            ("failure".to_string(), Value::String(self.failure.clone())),
         ])
         .to_json()
     }
@@ -107,6 +113,9 @@ impl Enrolled {
             name: text(&value, "name")?,
             issued: number(&value, "issued")?,
             expires: number(&value, "expires")?,
+            // Records from before #306 carry neither.
+            attempt: number(&value, "attempt").unwrap_or(0),
+            failure: text(&value, "failure").unwrap_or_default(),
         })
     }
 
@@ -115,5 +124,52 @@ impl Enrolled {
     pub fn renew_at(&self) -> i64 {
         let life = self.expires.saturating_sub(self.issued);
         self.issued.saturating_add(life.checked_div(2).unwrap_or(0))
+    }
+
+    /// True when under a quarter of the certificate's life remains.
+    #[mvl::total]
+    pub fn near_expiry(&self, now: i64) -> bool {
+        let life = self.expires.saturating_sub(self.issued);
+        let left = self.expires.saturating_sub(now).max(0);
+        left.saturating_mul(4) < life
+    }
+
+    /// The lines `sluis status` prints at time `now`.
+    #[mvl::total]
+    pub fn describe(&self, now: i64) -> Vec<String> {
+        let left = self.expires.saturating_sub(now);
+        let mut lines = vec![
+            format!("enrolled as {} with {}", self.name, self.control),
+            if left > 0 {
+                format!(
+                    "certificate expires {} (in {}h)",
+                    crate::time::format_rfc3339(self.expires),
+                    left.checked_div(3600).unwrap_or(0)
+                )
+            } else {
+                format!(
+                    "certificate expired {}",
+                    crate::time::format_rfc3339(self.expires)
+                )
+            },
+            if self.attempt == 0 {
+                "last renewal: none yet".to_string()
+            } else if self.failure.is_empty() {
+                format!(
+                    "last renewal: ok at {}",
+                    crate::time::format_rfc3339(self.attempt)
+                )
+            } else {
+                format!(
+                    "last renewal: failed at {}: {}",
+                    crate::time::format_rfc3339(self.attempt),
+                    self.failure
+                )
+            },
+        ];
+        if self.near_expiry(now) {
+            lines.push("WARNING: under 25% of the certificate's life remains".to_string());
+        }
+        lines
     }
 }
