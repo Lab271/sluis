@@ -266,7 +266,7 @@ sluis is built **from working to working**: every MVP works end to end against t
   - [004 policy](.openspec/specs/004-policy/spec.md)
   - [005 operations](.openspec/specs/005-operations/spec.md)
   - [006 observability and storage](.openspec/specs/006-observability-and-storage/spec.md)
-- [Getting started](docs/onboarding.md): install, setup, and what every refusal means
+- [Getting started](docs/onboarding.md): install, setup, and what every refusal means, and [running the proxy as a macOS service](docs/onboarding.md#run-it-as-a-service-on-macos) with a menu bar plugin
 - [The audit in CI](docs/ci.md), [the policy file](docs/policy.md), [the audit's JSON](docs/audit-json.md), [the statistics page and its Caddy setup](docs/web.md) (`--web`), [the local stack](docs/local-stack.md) (`make up`), [container builds](docs/build-image.md) (`sluis-build`, `sluis proxy --no-cache`)
 
 ## Licence

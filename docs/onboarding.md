@@ -29,6 +29,31 @@ cargo install --locked --path .
 sluis version
 ```
 
+### Run it as a service on macOS
+
+`brew services start sluis` runs `sluis proxy` as a launchd agent: it starts at
+login and restarts if it stops. Enroll first with `sluis login`, and stop any
+proxy you started by hand, as both want port 7271.
+
+```sh
+brew services start sluis
+brew services info sluis
+```
+
+Two logs, and they are different things:
+
+| What | Where | For |
+|---|---|---|
+| Text log (the `ts=… level=…` lines) | `$(brew --prefix)/var/log/sluis-proxy.log` | `tail -f`; launchd needs a fixed path, so it is Homebrew's |
+| Log tables (`served`, `upstream`, `decisions`) | `$XDG_STATE_HOME/sluis/log`, by default `~/.local/state/sluis/log` | queries ([logs.md](logs.md)) |
+
+Nothing rotates the text log; add a `newsyslog` rule if it grows.
+
+For a menu bar icon, install [SwiftBar](https://swiftbar.app) (or xbar) and link
+`packaging/swiftbar/sluis.30s.sh` into its plugin folder. It shows whether the
+service runs, `sluis status` (certificate expiry), Start, Stop and Restart, and
+opens the log and the log tables.
+
 ## 2. Point cargo, npm, uv, pip and go at sluis
 
 On your own machine, `sluis dev` runs everything in one process:
