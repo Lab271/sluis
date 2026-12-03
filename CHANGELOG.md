@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.47.2] - 2026-12-03
+
+### Fixed
+
+- The Mint form's control URL starts as the sign-in host on the control port instead of empty (#332).
+
 ## [0.47.1] - 2026-12-02
 
 ### Fixed
