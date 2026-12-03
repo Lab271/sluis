@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.53.1] - 2026-12-03
+
+### Fixed
+- Regenerated the MC/DC obligations snapshot after `sluis status` (no user-visible change)
+
 ## [0.53.0] - 2026-12-03
 
 ### Added
