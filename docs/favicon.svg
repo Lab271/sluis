@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="sluis">
+  <title>sluis</title>
+  <defs>
+    <clipPath id="r"><rect width="64" height="64" rx="14"/></clipPath>
+  </defs>
+  <g clip-path="url(#r)">
+    <rect width="64" height="64" fill="#0f2a43"/>
+    <!-- upper pound: high water -->
+    <path d="M0 24 Q8 20 16 24 T32 24 V64 H0 Z" fill="#38bdf8"/>
+    <!-- lower pound: low water -->
+    <path d="M32 40 Q40 36 48 40 T64 40 V64 H32 Z" fill="#0ea5e9" opacity=".75"/>
+    <!-- lock gate -->
+    <rect x="28" y="12" width="8" height="52" fill="#f8fafc"/>
+    <rect x="28" y="12" width="8" height="5" fill="#e2e8f0"/>
+    <!-- gate rungs -->
+    <path d="M28 30h8M28 44h8M28 58h8" stroke="#0f2a43" stroke-width="2"/>
+  </g>
+</svg>
