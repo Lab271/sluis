@@ -7,12 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.52.0] - 2026-12-03
+
+### Added
+
+- The admin page has a help page (`/admin/help`) with full explanations, how to provision each setting and how to roll back; each (i) panel links to its section.
+
 ## [0.51.0] - 2026-12-03
 
 ### Added
 
 - The kill switch can be activated and lifted from the admin page, with a reason and a confirmation, and is recorded in the audit log.
-- Help page `/admin/help` with full explanations, how to provision each setting and how to roll back; each (i) panel links to its section.
 
 ## [0.50.0] - 2026-12-03
 
