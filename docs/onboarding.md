@@ -17,7 +17,9 @@ brew install sluis
 sluis version
 ```
 
-(`brew install lab271/sluis/sluis` does both steps at once.)
+(`brew install lab271/sluis/sluis` does both steps at once.) To build from
+source instead of downloading the binary, install `sluis-source`; the two
+conflict, so pick one.
 
 `brew services start sluis` keeps `sluis proxy` running in the background;
 enroll first with `sluis login` (below). Or build it from a checkout you trust:

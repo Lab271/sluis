@@ -1,4 +1,5 @@
-# Release binaries and the Homebrew formula (lab271/homebrew-sluis).
+# Release binaries and the Homebrew formulas (lab271/homebrew-sluis): sluis
+# (the binary) and sluis-source (built from the tagged source).
 #
 # On a v* tag: builds `sluis` for macOS (arm64, x86_64) and Linux x86_64,
 # attaches tarballs and .sha256 files to the GitHub release, then renders
@@ -114,9 +115,12 @@ jobs:
               -e "s/@SHA_X86_64_DARWIN@/$(sum x86_64-apple-darwin)/" \
               -e "s/@SHA_X86_64_LINUX@/$(sum x86_64-unknown-linux-gnu)/" \
               packaging/homebrew/sluis.rb.in > tap/Formula/sluis.rb
+          src="$(curl -fsSL "https://github.com/lab271/sluis/archive/refs/tags/${GITHUB_REF_NAME}.tar.gz" | sha256sum | cut -d' ' -f1)"
+          sed -e "s/@VERSION@/$v/g" -e "s|@LICENSE@|$license|" -e "s/@SHA_SOURCE@/$src/" \
+              packaging/homebrew/sluis-source.rb.in > tap/Formula/sluis-source.rb
           cd tap
           git config user.name "sluis release"
           git config user.email "noreply@github.com"
-          git add Formula/sluis.rb
+          git add Formula/sluis.rb Formula/sluis-source.rb
           git commit -m "sluis $v"
           git push

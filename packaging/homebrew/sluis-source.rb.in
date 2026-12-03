@@ -1,0 +1,31 @@
+# Template for lab271/homebrew-sluis Formula/sluis-source.rb: builds from the
+# tagged source with the locked dependencies. The release workflow fills in
+# @VERSION@, @LICENSE@ and @SHA_SOURCE@ and pushes the result.
+class SluisSource < Formula
+  desc "Sovereign software supply chain proxy (built from source)"
+  homepage "https://github.com/lab271/sluis"
+  url "https://github.com/lab271/sluis/archive/refs/tags/v@VERSION@.tar.gz"
+  sha256 "@SHA_SOURCE@"
+  license "@LICENSE@"
+
+  depends_on "rust" => :build
+
+  conflicts_with "sluis", because: "both install the sluis binary"
+
+  def install
+    system "cargo", "install", *std_cargo_args
+  end
+
+  # `brew services start sluis-source` runs the per-user proxy. Enroll first with
+  # `sluis login --code 'sluis-invite:...'`, then `sluis setup`.
+  service do
+    run [opt_bin/"sluis", "proxy"]
+    keep_alive true
+    log_path var/"log/sluis-proxy.log"
+    error_log_path var/"log/sluis-proxy.log"
+  end
+
+  test do
+    assert_match version.to_s, shell_output("#{bin}/sluis version")
+  end
+end

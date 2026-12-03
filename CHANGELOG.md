@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.51.1] - 2026-12-03
+
+### Added
+
+- Homebrew formula `sluis-source`, which builds from the tagged source with the locked dependencies, next to the binary formula `sluis`.
+
+### Fixed
+
+- The release builds macOS on `macos-latest` (Intel cross-compiled) and pushes the formulas to the tap with a deploy key; v0.50.0 produced no release.
+
 ## [0.51.0] - 2026-12-03
 
 ### Added
