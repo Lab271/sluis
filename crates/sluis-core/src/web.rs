@@ -42,7 +42,7 @@ pub use admin_write::{
     file_hash as admin_file_hash, form_token as admin_form_token, write as admin_write,
 };
 pub use detail::Details;
-pub use enrolling::EnrollAdmin;
+pub use enrolling::{EnrollAdmin, default_control_url};
 pub use query::Queries;
 
 /// How long the numbers are kept before the logs are read again.

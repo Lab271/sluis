@@ -629,7 +629,7 @@ struct Enrollment {
 /// ask for enrollment.
 #[mvl::partial]
 #[mvl::effect(Fs, Clock)]
-fn open_enrollment(config: &ServerConfig) -> Result<Option<Enrollment>, String> {
+fn open_enrollment(config: &ServerConfig, control_port: u16) -> Result<Option<Enrollment>, String> {
     use sluis_core::enroller::{crl_path, load_signer, state_dir, write_crl};
     let (Some(tls), Some(files)) = (&config.tls, &config.enroll) else {
         return Ok(None);
@@ -654,6 +654,9 @@ fn open_enrollment(config: &ServerConfig) -> Result<Option<Enrollment>, String> 
         files: files.clone(),
         crl: (tls.client_crl.clone(), crl.clone()),
         fingerprint,
+        control_url: config.sso.as_ref().map_or(String::new(), |sso| {
+            sluis_core::web::default_control_url(&sso.redirect_url, control_port)
+        }),
     };
     Ok(Some(Enrollment {
         records,
@@ -725,7 +728,7 @@ fn server_tls(config: &ServerConfig, enrollment: Option<&Enrollment>) -> Result<
 #[mvl::effect(Console, Fs, Clock)]
 fn start(options: &Options, config: ServerConfig) -> Result<(), String> {
     warn_plaintext("sluis server", &options.origins);
-    let enrollment = open_enrollment(&config)?;
+    let enrollment = open_enrollment(&config, options.control.1)?;
     let (listen_tls, control_tls) = server_tls(&config, enrollment.as_ref())?;
     let scheme = if listen_tls.is_some() {
         "https"

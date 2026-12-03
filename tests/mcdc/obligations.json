@@ -14400,9 +14400,29 @@
     "wildcard_risk": false
   },
   {
+    "id": "web_enrolling_default_control_url_68e09cfa",
+    "file": "crates/sluis-core/src/web/enrolling.rs",
+    "line": 46,
+    "decision": "match authority.strip_prefix('[') {\n        Some(v6) => v6.split(']').next().map(|h| format!(\"[{h}]\")),\n        None => authority.split(':').next().map(str::to_string),\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "web_enrolling_default_control_url_5b5755d2",
+    "file": "crates/sluis-core/src/web/enrolling.rs",
+    "line": 51,
+    "decision": "match host.is_empty() {\n        true => String::new(),\n        false => format!(\"https://{host}:{port}\"),\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
     "id": "web_enrolling_note_4212b4fa",
     "file": "crates/sluis-core/src/web/enrolling.rs",
-    "line": 82,
+    "line": 105,
     "decision": "match done.is_empty() {\n        true => String::new(),\n        false => format!(\"<p><b>Done: {}.</b></p>\", escape(done)),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -14412,7 +14432,7 @@
   {
     "id": "web_enrolling_answer_0692ddd4",
     "file": "crates/sluis-core/src/web/enrolling.rs",
-    "line": 103,
+    "line": 126,
     "decision": "match path {\n        \"/admin/invitations\" => Some(html(\n            200,\n            \"sluis: invitations\",\n            &invitations_html(e, now, session, &done),\n        )),\n        \"/admin/clients\" => Some(html(\n            200,\n            \"sluis: clients\",\n            &clients_html(e, now, session, &done),\n        )),\n        _ => None,\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -14420,10 +14440,10 @@
     "wildcard_risk": true
   },
   {
-    "id": "web_enrolling_mint_form_fd52ab56",
+    "id": "web_enrolling_mint_form_ee627d12",
     "file": "crates/sluis-core/src/web/enrolling.rs",
-    "line": 121,
-    "decision": "match session {\n        Some(session) => format!(\n            \"<h2>Mint an invitation</h2>\\\n<form method=\\\"post\\\" action=\\\"/admin/invite\\\">{}<div class=\\\"mint\\\">\\\n<label>client name<input name=\\\"name\\\" required></label>\\\n<label>control URL<input name=\\\"url\\\" placeholder=\\\"https://HOST:7273\\\" required></label>\\\n<label>valid for (hours)<input name=\\\"hours\\\" value=\\\"{}\\\"></label>\\\n<label class=\\\"wide\\\">reason (recorded)<input name=\\\"reason\\\" required></label>\\\n<label><span><input type=\\\"checkbox\\\" name=\\\"reenroll\\\" value=\\\"1\\\">re-enroll a revoked name</span></label>\\\n<label><button>Mint</button></label></div></form>\",\n            field(\"form\", &form_token(session)),\n            DEFAULT_TTL_SECONDS / 3600\n        ),\n        None => String::new(),\n    }",
+    "line": 144,
+    "decision": "match session {\n        Some(session) => format!(\n            \"<h2>Mint an invitation</h2>\\\n<form method=\\\"post\\\" action=\\\"/admin/invite\\\">{}<div class=\\\"mint\\\">\\\n<label>client name<input name=\\\"name\\\" required></label>\\\n<label>control URL<input name=\\\"url\\\" value=\\\"{}\\\" placeholder=\\\"https://HOST:7273\\\" required></label>\\\n<label>valid for (hours)<input name=\\\"hours\\\" value=\\\"{}\\\"></label>\\\n<label class=\\\"wide\\\">reason (recorded)<input name=\\\"reason\\\" required></label>\\\n<label><span><input type=\\\"checkbox\\\" name=\\\"reenroll\\\" value=\\\"1\\\">re-enroll a revoked name</span></label>\\\n<label><button>Mint</button></label></div></form>\",\n            field(\"form\", &form_token(session)),\n            escape(control_url),\n            DEFAULT_TTL_SECONDS / 3600\n        ),\n        None => String::new(),\n    }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
@@ -14432,7 +14452,7 @@
   {
     "id": "web_enrolling_invitations_html_0ac732fd",
     "file": "crates/sluis-core/src/web/enrolling.rs",
-    "line": 148,
+    "line": 172,
     "decision": "match (row.state, session) {\n            (InviteState::Pending, Some(s)) => {\n                button_form(s, \"/admin/invite/withdraw\", &[(\"id\", &row.id)], \"Withdraw\")\n            }\n            _ => String::new(),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -14442,7 +14462,7 @@
   {
     "id": "web_enrolling_clients_html_0160c393",
     "file": "crates/sluis-core/src/web/enrolling.rs",
-    "line": 204,
+    "line": 228,
     "decision": "pending.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -14452,7 +14472,7 @@
   {
     "id": "web_enrolling_clients_html_001abe8f",
     "file": "crates/sluis-core/src/web/enrolling.rs",
-    "line": 216,
+    "line": 240,
     "decision": "match (c.live, session) {\n            (true, Some(s)) => {\n                button_form(s, \"/admin/client/revoke\", &[(\"name\", &c.name)], \"Revoke\")\n            }\n            _ => String::new(),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -14462,7 +14482,7 @@
   {
     "id": "web_enrolling_clients_html_f9e1214a",
     "file": "crates/sluis-core/src/web/enrolling.rs",
-    "line": 231,
+    "line": 255,
     "decision": "clients.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -14472,7 +14492,7 @@
   {
     "id": "web_enrolling_write_ec80aff4",
     "file": "crates/sluis-core/src/web/enrolling.rs",
-    "line": 260,
+    "line": 284,
     "decision": "match path {\n        \"/admin/invite\" => mint(e, body, (who, now), record),\n        \"/admin/invite/withdraw\" => {\n            let id = arg(\"id\");\n            if record(\"withdraw-invitation\", &id, Vec::new()).is_err() {\n                return Some(refuse(500, \"cannot record the change; nothing was changed\"));\n            }\n            let back = match arg(\"from\").as_str() {\n                \"clients\" => \"/admin/clients\",\n                _ => \"/admin/invitations\",\n            };\n            match e.records.revoke_invite(&id) {\n                Ok(name) => redirect(&format!(\n                    \"{back}?done={}\",\n                    super::detail::enc(&format!(\"withdrew the invitation for {name}\"))\n                )),\n                Err(why) => refuse(409, &why),\n            }\n        }\n        \"/admin/client/revoke\" => {\n            let name = arg(\"name\");\n            if record(\"revoke-client\", &name, Vec::new()).is_err() {\n                return Some(refuse(500, \"cannot record the change; nothing was changed\"));\n            }\n            let revoked = load_signer(&e.files).and_then(|(ca, _)| {\n                revoke_and_publish(&e.records, &ca, (&e.crl.0, &e.crl.1), (&name, now))\n            });\n            match revoked {\n                Ok(n) => redirect(&format!(\n                    \"/admin/clients?done={}\",\n                    super::detail::enc(&format!(\"revoked {name}: {n} certificate(s) on the CRL\"))\n                )),\n                Err(why) => refuse(409, &why),\n            }\n        }\n        _ => return None,\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -14482,7 +14502,7 @@
   {
     "id": "web_enrolling_write_3f93a5e5",
     "file": "crates/sluis-core/src/web/enrolling.rs",
-    "line": 264,
+    "line": 288,
     "decision": "record(\"withdraw-invitation\", &id, Vec::new()).is_err()",
     "conditions": 1,
     "vectors_required": 2,
@@ -14492,7 +14512,7 @@
   {
     "id": "web_enrolling_write_18329afe",
     "file": "crates/sluis-core/src/web/enrolling.rs",
-    "line": 267,
+    "line": 291,
     "decision": "match arg(\"from\").as_str() {\n                \"clients\" => \"/admin/clients\",\n                _ => \"/admin/invitations\",\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -14502,7 +14522,7 @@
   {
     "id": "web_enrolling_write_c14fd141",
     "file": "crates/sluis-core/src/web/enrolling.rs",
-    "line": 271,
+    "line": 295,
     "decision": "match e.records.revoke_invite(&id) {\n                Ok(name) => redirect(&format!(\n                    \"{back}?done={}\",\n                    super::detail::enc(&format!(\"withdrew the invitation for {name}\"))\n                )),\n                Err(why) => refuse(409, &why),\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -14512,7 +14532,7 @@
   {
     "id": "web_enrolling_write_d264619e",
     "file": "crates/sluis-core/src/web/enrolling.rs",
-    "line": 281,
+    "line": 305,
     "decision": "record(\"revoke-client\", &name, Vec::new()).is_err()",
     "conditions": 1,
     "vectors_required": 2,
@@ -14522,7 +14542,7 @@
   {
     "id": "web_enrolling_write_913cb3c0",
     "file": "crates/sluis-core/src/web/enrolling.rs",
-    "line": 287,
+    "line": 311,
     "decision": "match revoked {\n                Ok(n) => redirect(&format!(\n                    \"/admin/clients?done={}\",\n                    super::detail::enc(&format!(\"revoked {name}: {n} certificate(s) on the CRL\"))\n                )),\n                Err(why) => refuse(409, &why),\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -14532,7 +14552,7 @@
   {
     "id": "web_enrolling_mint_9e8efc29",
     "file": "crates/sluis-core/src/web/enrolling.rs",
-    "line": 317,
+    "line": 341,
     "decision": "match e.records.mint(\n        &name,\n        who,\n        (now, hours.saturating_mul(3600)),\n        arg(\"reenroll\") == \"1\",\n    ) {\n        Ok(secret) => secret,\n        Err(why) => return refuse(400, &why),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -14542,7 +14562,7 @@
   {
     "id": "web_enrolling_mint_ebecc9b7",
     "file": "crates/sluis-core/src/web/enrolling.rs",
-    "line": 334,
+    "line": 358,
     "decision": "record(\"mint-invitation\", &name, extra).is_err()",
     "conditions": 1,
     "vectors_required": 2,
@@ -14552,7 +14572,7 @@
   {
     "id": "web_enrolling_mint_1ccf2461",
     "file": "crates/sluis-core/src/web/enrolling.rs",
-    "line": 339,
+    "line": 363,
     "decision": "Invitation::parse(&rendered).is_none()",
     "conditions": 1,
     "vectors_required": 2,
@@ -17972,7 +17992,7 @@
   {
     "id": "cli_server_with_enrollment_67b64fb5",
     "file": "src/cli/server.rs",
-    "line": 674,
+    "line": 677,
     "decision": "match enrollment {\n        Some(e) => plane.with_enrollment(std::sync::Arc::new(Enroller::new(\n            e.records,\n            e.signer,\n            e.root_pem,\n            snapshot_key.to_string(),\n        ))),\n        None => plane,\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -17982,7 +18002,7 @@
   {
     "id": "cli_server_enrollment_note_5933a61c",
     "file": "src/cli/server.rs",
-    "line": 688,
+    "line": 691,
     "decision": "enrollment.is_some()",
     "conditions": 1,
     "vectors_required": 2,
@@ -17992,7 +18012,7 @@
   {
     "id": "cli_server_start_78d3350a",
     "file": "src/cli/server.rs",
-    "line": 730,
+    "line": 733,
     "decision": "listen_tls.is_some()",
     "conditions": 1,
     "vectors_required": 2,
@@ -18002,7 +18022,7 @@
   {
     "id": "cli_server_start_543d512f",
     "file": "src/cli/server.rs",
-    "line": 745,
+    "line": 748,
     "decision": "match &options.sumdb_key {\n        Some(key) => upstream.with_sumdb_key(key)?,\n        None => upstream,\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -18012,7 +18032,7 @@
   {
     "id": "cli_server_start_07b4fb83",
     "file": "src/cli/server.rs",
-    "line": 789,
+    "line": 792,
     "decision": "warn_open",
     "conditions": 1,
     "vectors_required": 2,
@@ -18022,7 +18042,7 @@
   {
     "id": "cli_server_announce_sso_8a4001ca",
     "file": "src/cli/server.rs",
-    "line": 888,
+    "line": 891,
     "decision": "let Some(sso) = sso",
     "conditions": 1,
     "vectors_required": 2,
@@ -18032,7 +18052,7 @@
   {
     "id": "cli_server_open_sso_accdcedb",
     "file": "src/cli/server.rs",
-    "line": 915,
+    "line": 918,
     "decision": "mode & 0o077 != 0",
     "conditions": 1,
     "vectors_required": 2,
