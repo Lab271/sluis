@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.53.3] - 2026-12-03
+
 ### Added
 - The web listener (`sluis server --web`, `sluis dev --web`) has its own limits (`Limits::web()`): a 64 KiB body, 5 s per read, 10 s for a whole request, 32 connections (#316)
 
