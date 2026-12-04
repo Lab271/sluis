@@ -136,3 +136,25 @@ fn status_without_an_enrollment_says_so() {
     assert!(out.status.success());
     assert!(String::from_utf8_lossy(&out.stdout).contains("not enrolled"));
 }
+
+#[test]
+fn renew_without_an_enrollment_says_so() {
+    let home = std::env::temp_dir().join(format!("sluis-renew-{}", std::process::id()));
+    std::fs::create_dir_all(&home).ok();
+    let out = match Command::new(env!("CARGO_BIN_EXE_sluis"))
+        .arg("renew")
+        .env("HOME", &home)
+        .env("XDG_DATA_HOME", home.join("data"))
+        .output()
+    {
+        Ok(output) => output,
+        Err(e) => unreachable!("cannot run the sluis binary: {e}"),
+    };
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("not enrolled"));
+}
+
+#[test]
+fn renew_takes_no_arguments() {
+    assert_eq!(sluis(&["renew", "now"]).status.code(), Some(2));
+}

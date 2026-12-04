@@ -50,6 +50,7 @@ commands:
              --control URL, --format json, -q)
   setup      point cargo, npm, uv, pip and go at sluis dev or sluis proxy (--undo, --port 7271)
   status     show this machine's certificate expiry and last renewal
+  renew      renew this machine's certificate now
   help       show this help
   version    show the version
 ";
@@ -68,6 +69,7 @@ pub fn run(args: &[String]) -> i32 {
         Some("audit") => audit::command(args.get(1..).unwrap_or(&[])),
         Some("dev") => dev::command(args.get(1..).unwrap_or(&[])),
         Some("login") => login::command(args.get(1..).unwrap_or(&[])),
+        Some("renew") => login::renew_command(args.get(1..).unwrap_or(&[])),
         Some("proxy") => proxy::command(args.get(1..).unwrap_or(&[])),
         Some("server") => server::command(args.get(1..).unwrap_or(&[])),
         Some("prefetch") => prefetch::command(args.get(1..).unwrap_or(&[])),

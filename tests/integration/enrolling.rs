@@ -478,3 +478,35 @@ fn a_proxy_renews_a_certificate_that_is_half_way_through_its_life() {
     let response = get(proxy.port, "/cargo/dl/cfg-if/1.0.0/download");
     assert_eq!(response.status, 200);
 }
+
+/// `sluis renew` does not wait for half the certificate's life: a fresh one
+/// is replaced at once, and the command says when the new one expires.
+#[test]
+fn renew_replaces_the_certificate_now_and_says_when_it_expires() {
+    let upstream = UpstreamServer::start();
+    let (server_xdg, _) = enrolling_server("enrolling-renew-now-server");
+    let (listen, control) = (free_port(), free_port());
+    let mut args = upstream_args(&upstream);
+    args.extend([
+        "--listen".to_string(),
+        format!("127.0.0.1:{listen}"),
+        "--control".to_string(),
+        format!("127.0.0.1:{control}"),
+    ]);
+    let _server = spawn_server_at(&server_xdg, listen, control, &args);
+    let client = XdgSandbox::new("enrolling-renew-now-client");
+    let done = sluis(
+        &["login", "--code", &invite(&server_xdg, "bob-now", control)],
+        &client,
+    );
+    assert!(done.status.success(), "{}", text(&done.stderr));
+    let dir = client.root.join("xdg-data/sluis");
+    let before = ok(std::fs::read(dir.join("client.pem")));
+
+    let out = sluis(&["renew"], &client);
+    let said = text(&out.stdout);
+    assert!(out.status.success(), "{said}{}", text(&out.stderr));
+    assert!(said.contains("certificate expires"), "{said}");
+    assert!(said.contains("last renewal: ok"), "{said}");
+    assert_ne!(ok(std::fs::read(dir.join("client.pem"))), before);
+}

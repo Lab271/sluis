@@ -41,7 +41,10 @@ sending the secret, then stores the client key and certificate, `server-ca.pem`
 and the server's snapshot key in `~/.local/share/sluis`. `sluis proxy` renews
 the certificate half way through its 7 days. `sluis status` shows when it
 expires and how the last renewal went, and warns when under a quarter of its
-life remains. `sluis admin revoke NAME` shuts a
+life remains. `sluis renew` renews it now instead of waiting: a running proxy
+reads its certificate at start, so restart it afterwards (`sluis-bar` does that
+for you). A certificate that has already expired cannot renew itself: ask the
+operator for a new invitation and run `sluis login` again. `sluis admin revoke NAME` shuts a
 machine out at its next connection.
 
 `sluis admin enroll --list` shows every invitation on record (pending, used,
