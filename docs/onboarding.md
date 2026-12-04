@@ -71,7 +71,9 @@ The commands, in a terminal or from the icon:
 | | Log in… | enrolls with an invitation (below) |
 | | Open the log | the text log |
 
-The icon is a closed lock while the proxy runs and an open one when it does not.
+The icon is the sluis favicon (`docs/favicon.svg`: a canal lock, two water levels
+and a gate), in colour while the proxy runs and in greys when it does not. The
+first line of the menu says so too, in green ("running") or red ("not running").
 
 **Log in…** asks for the invitation, `sluis-invite:URL#FINGERPRINT:SECRET`, and
 shows the server it derives from it: the control URL's host with the port

@@ -26,12 +26,8 @@ final class Bar: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func refreshIcon() {
         let running = service.proxyState().running
-        let image = NSImage(
-            systemSymbolName: running ? "lock.fill" : "lock.open.fill",
-            accessibilityDescription: running ? "sluis proxy running" : "sluis proxy stopped")
-        image?.isTemplate = true
-        item.button?.image = image
-        item.button?.toolTip = running ? "sluis proxy: running" : "sluis proxy: stopped"
+        item.button?.image = sluisIcon(running: running)
+        item.button?.toolTip = running ? "sluis proxy: running" : "sluis proxy: not running"
     }
 
     // MARK: menu
@@ -42,7 +38,9 @@ final class Bar: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let enrollment = service.enrollment()
         let installed = service.installed
 
-        text(proxy.running ? "sluis proxy: running" : "sluis proxy: stopped", bold: true)
+        text(
+            proxy.running ? "● sluis proxy: running" : "● sluis proxy: not running",
+            bold: true, color: proxy.running ? .systemGreen : .systemRed)
         if let enrollment {
             for line in enrollment.lines { text(line, mono: true) }
             text("server " + (service.server() ?? "unknown"), mono: true)
@@ -66,14 +64,17 @@ final class Bar: NSObject, NSApplicationDelegate, NSMenuDelegate {
         action("Quit sluis bar", #selector(quit), key: "q")
     }
 
-    private func text(_ title: String, bold: Bool = false, mono: Bool = false) {
+    private func text(_ title: String, bold: Bool = false, mono: Bool = false, color: NSColor? = nil) {
         let entry = NSMenuItem(title: title, action: nil, keyEquivalent: "")
         entry.isEnabled = false
-        if bold || mono {
+        if bold || mono || color != nil {
             let font = mono
                 ? NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
-                : NSFont.boldSystemFont(ofSize: 13)
-            entry.attributedTitle = NSAttributedString(string: title, attributes: [.font: font])
+                : bold ? NSFont.boldSystemFont(ofSize: 13) : NSFont.menuFont(ofSize: 0)
+            var attributes: [NSAttributedString.Key: Any] = [.font: font]
+            // An explicit colour: a disabled item would otherwise be drawn grey.
+            if let color { attributes[.foregroundColor] = color }
+            entry.attributedTitle = NSAttributedString(string: title, attributes: attributes)
         }
         menu.addItem(entry)
     }
