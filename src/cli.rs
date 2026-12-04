@@ -2,14 +2,13 @@
 //! each (ADR-0006). `sluis dev`, `server` and `proxy` are the three layers in
 //! one process or apart; the rest work on a project, a policy or the records.
 
-use std::io::Write;
-
 mod admin;
 mod audit;
 mod dev;
 mod enrolling;
 mod layers;
 mod login;
+mod logout;
 mod prefetch;
 mod proxy;
 mod records;
@@ -48,6 +47,7 @@ commands:
              (--standalone, --policy FILE, --offline, --format json, -q; update-db)
   sbom       review an SBOM against the sluis server: check FILE (CycloneDX or SPDX JSON;
              --control URL, --format json, -q)
+  logout     forget this machine's enrollment: delete its credentials (--port 7271)
   setup      point cargo, npm, uv, pip and go at sluis dev or sluis proxy (--undo, --port 7271)
   status     show this machine's certificate expiry and last renewal
   renew      renew this machine's certificate now
@@ -69,6 +69,7 @@ pub fn run(args: &[String]) -> i32 {
         Some("audit") => audit::command(args.get(1..).unwrap_or(&[])),
         Some("dev") => dev::command(args.get(1..).unwrap_or(&[])),
         Some("login") => login::command(args.get(1..).unwrap_or(&[])),
+        Some("logout") => logout::command(args.get(1..).unwrap_or(&[])),
         Some("renew") => login::renew_command(args.get(1..).unwrap_or(&[])),
         Some("proxy") => proxy::command(args.get(1..).unwrap_or(&[])),
         Some("server") => server::command(args.get(1..).unwrap_or(&[])),
@@ -80,14 +81,11 @@ pub fn run(args: &[String]) -> i32 {
             println!("sluis {}", sluis_core::VERSION);
             0
         }
-        Some(other) => {
-            // `eprintln!` is outside rust-limit's allowlist; `writeln!` isn't.
-            // Exit code 2 either way, whether or not stderr accepted the text.
-            let mut stderr = std::io::stderr();
-            if writeln!(stderr, "sluis: unknown command `{other}`\n\n{USAGE}").is_err() {
-                return 2;
-            }
-            2
-        }
+        Some(other) => layers::fail(
+            &mut std::io::stderr(),
+            "sluis",
+            &format!("unknown command `{other}`\n\n{USAGE}"),
+            2,
+        ),
     }
 }

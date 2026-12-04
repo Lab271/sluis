@@ -1049,3 +1049,16 @@ fn mcdc__web_admin_write_cut_target_e21d2987__v2_a_code_that_is_too_long_is_refu
 fn mcdc__web_admin_write_cut_target_e21d2987__v3_a_short_code_is_accepted() {
     assert_eq!(cut_jurisdiction("eu"), 303);
 }
+
+// #372: `/help` says whether this server enrolls, without a session.
+#[test]
+fn the_help_page_says_whether_enrollment_is_on() {
+    let (_off_dir, off) = fixture(Policy::default());
+    let page = body(&get(Some(&off), "/help"));
+    assert!(page.contains("This server has enrollment off"));
+    assert!(!page.contains("This server enrolls machines"));
+    let (_on_dir, on) = with_enrollment();
+    let page = body(&get(Some(&on), "/help"));
+    assert!(page.contains("This server enrolls machines"));
+    assert!(!page.contains("enrollment off"));
+}

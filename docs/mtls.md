@@ -14,6 +14,8 @@ Okta (E9) will issue the same certificates later.
 
 ## Enrollment by invitation
 
+The steps for a machine, and how to clean up, are in [enrollment.md](enrollment.md); the server serves them at `/help` with no sign-in. This section is the CA side.
+
 Once, on a machine that holds the root CA's key (it stays offline):
 
 ```sh
