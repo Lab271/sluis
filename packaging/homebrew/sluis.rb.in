@@ -33,6 +33,7 @@ class Sluis < Formula
   def caveats
     <<~EOS
       Enroll once:           sluis login --code 'sluis-invite:...'
+      Point the tools at it: sluis setup
       Menu bar icon (macOS): sluis-menubar install
     EOS
   end
