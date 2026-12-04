@@ -311,6 +311,24 @@ fn login_enrolls_a_proxy_and_revocation_shuts_it_out() {
         get(shut_out.port, "/cargo/dl/cfg-if/1.0.0/download").status,
         200
     );
+
+    // `sluis logout` (#371) refuses while a proxy listens, then forgets the
+    // enrollment and says the server still has to revoke.
+    let busy = sluis(&["logout", "--port", &proxy.port.to_string()], &client);
+    assert_eq!(busy.status.code(), Some(1));
+    assert!(text(&busy.stderr).contains("a proxy is listening"));
+    assert!(text(&sluis(&["status"], &client).stdout).contains("alice-laptop"));
+    let gone = sluis(&["logout", "--port", &free_port().to_string()], &client);
+    assert!(gone.status.success(), "{}", text(&gone.stderr));
+    assert!(text(&gone.stdout).contains("removed"));
+    assert!(text(&gone.stdout).contains("sluis admin revoke alice-laptop"));
+    assert!(text(&sluis(&["status"], &client).stdout).contains("not enrolled"));
+    let again = sluis(&["logout", "--port", &free_port().to_string()], &client);
+    assert!(text(&again.stdout).contains("nothing to remove"));
+    assert_eq!(
+        sluis(&["logout", "--port", "x"], &client).status.code(),
+        Some(2)
+    );
 }
 
 /// An enrolled machine's `sluis proxy` with no `--server` (what `brew services`

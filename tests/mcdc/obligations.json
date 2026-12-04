@@ -14992,7 +14992,7 @@
   {
     "id": "web_help_state_75b324aa",
     "file": "crates/sluis-core/src/web/help.rs",
-    "line": 61,
+    "line": 63,
     "decision": "match enrolls {\n        Some(true) => \"<p><b>This server enrolls machines.</b></p>\",\n        Some(false) => {\n            \"<p><b>This server has enrollment off</b>: it has no enrollment CA and cannot hand out invitations. \\\nAn administrator turns it on with <code>sluis server init-enroll</code> (see <code>docs/mtls.md</code>).</p>\"\n        }\n        None => \"\",\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -15710,10 +15710,10 @@
     "wildcard_risk": false
   },
   {
-    "id": "cli_run_55e6ffb6",
+    "id": "cli_run_6fd981fe",
     "file": "src/cli.rs",
-    "line": 62,
-    "decision": "match args.first().map(String::as_str) {\n        None | Some(\"help\" | \"--help\" | \"-h\") => {\n            print!(\"{USAGE}\");\n            0\n        }\n        Some(\"admin\") => admin::command(args.get(1..).unwrap_or(&[])),\n        Some(\"audit\") => audit::command(args.get(1..).unwrap_or(&[])),\n        Some(\"dev\") => dev::command(args.get(1..).unwrap_or(&[])),\n        Some(\"login\") => login::command(args.get(1..).unwrap_or(&[])),\n        Some(\"proxy\") => proxy::command(args.get(1..).unwrap_or(&[])),\n        Some(\"server\") => server::command(args.get(1..).unwrap_or(&[])),\n        Some(\"prefetch\") => prefetch::command(args.get(1..).unwrap_or(&[])),\n        Some(\"sbom\") => sbom::command(args.get(1..).unwrap_or(&[])),\n        Some(\"setup\") => setup::command(args.get(1..).unwrap_or(&[])),\n        Some(\"status\") => status::command(args.get(1..).unwrap_or(&[])),\n        Some(\"version\" | \"--version\" | \"-V\") => {\n            println!(\"sluis {}\", sluis_core::VERSION);\n            0\n        }\n        Some(other) => {\n            // `eprintln!` is outside rust-limit's allowlist; `writeln!` isn't.\n            // Exit code 2 either way, whether or not stderr accepted the text.\n            let mut stderr = std::io::stderr();\n            if writeln!(stderr, \"sluis: unknown command `{other}`\\n\\n{USAGE}\").is_err() {\n                return 2;\n            }\n            2\n        }\n    }",
+    "line": 64,
+    "decision": "match args.first().map(String::as_str) {\n        None | Some(\"help\" | \"--help\" | \"-h\") => {\n            print!(\"{USAGE}\");\n            0\n        }\n        Some(\"admin\") => admin::command(args.get(1..).unwrap_or(&[])),\n        Some(\"audit\") => audit::command(args.get(1..).unwrap_or(&[])),\n        Some(\"dev\") => dev::command(args.get(1..).unwrap_or(&[])),\n        Some(\"login\") => login::command(args.get(1..).unwrap_or(&[])),\n        Some(\"logout\") => logout::command(args.get(1..).unwrap_or(&[])),\n        Some(\"proxy\") => proxy::command(args.get(1..).unwrap_or(&[])),\n        Some(\"server\") => server::command(args.get(1..).unwrap_or(&[])),\n        Some(\"prefetch\") => prefetch::command(args.get(1..).unwrap_or(&[])),\n        Some(\"sbom\") => sbom::command(args.get(1..).unwrap_or(&[])),\n        Some(\"setup\") => setup::command(args.get(1..).unwrap_or(&[])),\n        Some(\"status\") => status::command(args.get(1..).unwrap_or(&[])),\n        Some(\"version\" | \"--version\" | \"-V\") => {\n            println!(\"sluis {}\", sluis_core::VERSION);\n            0\n        }\n        Some(other) => {\n            // `eprintln!` is outside rust-limit's allowlist; `writeln!` isn't.\n            // Exit code 2 either way, whether or not stderr accepted the text.\n            let mut stderr = std::io::stderr();\n            if writeln!(stderr, \"sluis: unknown command `{other}`\\n\\n{USAGE}\").is_err() {\n                return 2;\n            }\n            2\n        }\n    }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
@@ -15722,7 +15722,7 @@
   {
     "id": "cli_run_46981a77",
     "file": "src/cli.rs",
-    "line": 85,
+    "line": 88,
     "decision": "writeln!(stderr, \"sluis: unknown command `{other}`\\n\\n{USAGE}\").is_err()",
     "conditions": 1,
     "vectors_required": 2,
@@ -17157,6 +17157,116 @@
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_logout_port_of_78795422",
+    "file": "src/cli/logout.rs",
+    "line": 19,
+    "decision": "match args {\n        [] => Ok(7271),\n        [flag, value] if flag == \"--port\" => value\n            .parse()\n            .map_err(|_| format!(\"`{value}` is not a port\\n{USAGE}\")),\n        _ => Err(USAGE.to_string()),\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": true
+  },
+  {
+    "id": "cli_logout_port_of_301ad206",
+    "file": "src/cli/logout.rs",
+    "line": 21,
+    "decision": "flag == \"--port\"",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_logout_remove_all_1516acb0",
+    "file": "src/cli/logout.rs",
+    "line": 43,
+    "decision": "existed",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_logout_command_e06c3a6a",
+    "file": "src/cli/logout.rs",
+    "line": 55,
+    "decision": "match port_of(args) {\n        Ok(port) => port,\n        Err(e) => return fail(&mut stderr, \"sluis logout\", &e, 2),\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_logout_command_8c66798e",
+    "file": "src/cli/logout.rs",
+    "line": 59,
+    "decision": "match client_files(None, None, None) {\n        Ok(files) => files,\n        Err(e) => return fail(&mut stderr, \"sluis logout\", &e, 1),\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_logout_command_e9b97b2b",
+    "file": "src/cli/logout.rs",
+    "line": 63,
+    "decision": "proxy_is_listening(port)",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_logout_command_35b72f6b",
+    "file": "src/cli/logout.rs",
+    "line": 75,
+    "decision": "let Some((_, record_path)) = &record",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_logout_command_9640d714",
+    "file": "src/cli/logout.rs",
+    "line": 78,
+    "decision": "let Some(state) = sluis_core::dirs::state_dir()",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_logout_command_55c7cafa",
+    "file": "src/cli/logout.rs",
+    "line": 81,
+    "decision": "match remove_all(paths) {\n        Ok(removed) if removed.is_empty() => {\n            println!(\"not enrolled; nothing to remove\");\n            0\n        }\n        Ok(removed) => {\n            for path in &removed {\n                println!(\"removed {}\", path.display());\n            }\n            if let Some((record, _)) = record {\n                println!(\n                    \"the server still lists {} until an administrator runs `sluis admin revoke {}`\",\n                    record.name, record.name\n                );\n            }\n            0\n        }\n        Err(e) => fail(&mut stderr, \"sluis logout\", &e, 1),\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_logout_command_671e920b",
+    "file": "src/cli/logout.rs",
+    "line": 82,
+    "decision": "removed.is_empty()",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_logout_command_ce9e8957",
+    "file": "src/cli/logout.rs",
+    "line": 90,
+    "decision": "let Some((record, _)) = record",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
     "wildcard_risk": false
   },
   {

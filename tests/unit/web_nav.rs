@@ -350,6 +350,7 @@ fn help_explains_enrolling_and_cleaning_up_and_has_the_menu() {
         "sluis admin revoke NAME",
         "sluis admin enroll --withdraw ID",
         "sluis setup --undo",
+        "sluis logout",
         "~/.local/share/sluis",
         "id=\"cleanup-machine\"",
     ] {

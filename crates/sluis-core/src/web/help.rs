@@ -39,9 +39,11 @@ const MACHINE_CLEANUP: &str = "<h2 id=\"cleanup-machine\">Clean up on the machin
 <pre>sluis setup --undo                     # restore the package managers' own configuration\n\
 brew services stop sluis               # or stop the proxy you started by hand\n\
 sluis-menubar uninstall                # macOS menu bar plugin; SwiftBar itself stays\n\
-rm -r ~/.local/share/sluis             # client.key, client.pem, server-ca.pem, enrolled.json\n\
-rm ~/.local/state/sluis/server.pub     # the server's snapshot key</pre>\
-<p>The directories follow <code>$XDG_DATA_HOME</code> and <code>$XDG_STATE_HOME</code> if you set them.</p>";
+sluis logout                           # delete the key, certificate, CA, snapshot key and record</pre>\
+<p><code>sluis logout</code> removes <code>client.key</code>, <code>client.pem</code>, <code>server-ca.pem</code> and <code>enrolled.json</code> \
+from <code>~/.local/share/sluis</code> and <code>server.pub</code> from <code>~/.local/state/sluis</code> \
+(both follow <code>$XDG_DATA_HOME</code> and <code>$XDG_STATE_HOME</code>). It refuses while a proxy listens on port 7271 (<code>--port N</code>) \
+and does not tell the server: only the revoke ends the certificate.</p>";
 
 const TROUBLE: &str = "<h2 id=\"trouble\">When it goes wrong</h2>\
 <ul>\

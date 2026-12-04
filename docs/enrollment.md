@@ -65,13 +65,16 @@ Revoke it on the server first, then:
 sluis setup --undo                     # restore the package managers' own configuration
 brew services stop sluis               # or stop the proxy you started by hand
 sluis-menubar uninstall                # macOS menu bar plugin; SwiftBar itself stays
-rm -r ~/.local/share/sluis             # client.key, client.pem, server-ca.pem, enrolled.json
-rm ~/.local/state/sluis/server.pub     # the server's snapshot key
+sluis logout                           # delete the key, certificate, CA, snapshot key and record
 ```
 
-The directories follow `$XDG_DATA_HOME` and `$XDG_STATE_HOME` if you set them.
+`sluis logout` removes `client.key`, `client.pem`, `server-ca.pem` and
+`enrolled.json` from `~/.local/share/sluis` and `server.pub` from
+`~/.local/state/sluis` (both follow `$XDG_DATA_HOME` and `$XDG_STATE_HOME`). It
+refuses while a proxy listens on port 7271 (`--port N` if yours is elsewhere),
+and it does not tell the server: only the revoke above ends the certificate.
 `~/.local/state/sluis/log` holds the machine's own logs; keep or remove it as
-you like. There is no `sluis logout` yet (#371).
+you like.
 
 ## When it goes wrong
 
