@@ -64,6 +64,24 @@ final class ParseTests: XCTestCase {
         XCTAssertFalse(JobState.notLoaded.running)
     }
 
+    func testControls() {
+        // Running: Stop and Restart, no Start.
+        XCTAssertEqual(
+            controls(proxy: .loaded(pid: 7), enrolled: true),
+            Controls(start: false, stop: true, restart: true))
+        // Stopped, or loaded but not running: only Start.
+        XCTAssertEqual(
+            controls(proxy: .notLoaded, enrolled: true),
+            Controls(start: true, stop: false, restart: false))
+        XCTAssertEqual(
+            controls(proxy: .loaded(pid: nil), enrolled: true),
+            Controls(start: true, stop: false, restart: false))
+        // Not enrolled: nothing to start.
+        XCTAssertEqual(
+            controls(proxy: .notLoaded, enrolled: false),
+            Controls(start: false, stop: false, restart: false))
+    }
+
     func testCommands() {
         XCTAssertEqual(parseCommand([]), .help)
         XCTAssertEqual(

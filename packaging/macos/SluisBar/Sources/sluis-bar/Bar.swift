@@ -51,9 +51,10 @@ final class Bar: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         if enrollment == nil { action("Log in…", #selector(login)) }
         if installed {
-            action("Start", #selector(start), enabled: !proxy.running && enrollment != nil)
-            action("Stop", #selector(stop), enabled: proxy != .notLoaded)
-            action("Restart", #selector(restart), enabled: enrollment != nil)
+            let offered = controls(proxy: proxy, enrolled: enrollment != nil)
+            action("Start", #selector(start), enabled: offered.start)
+            action("Stop", #selector(stop), enabled: offered.stop)
+            action("Restart", #selector(restart), enabled: offered.restart)
             menu.addItem(.separator())
             action("Uninstall service…", #selector(uninstall))
         } else {

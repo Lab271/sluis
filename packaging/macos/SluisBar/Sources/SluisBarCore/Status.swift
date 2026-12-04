@@ -42,6 +42,17 @@ public enum JobState: Equatable {
     }
 }
 
+/// Which of Start, Stop and Restart the menu offers: Start while the proxy is
+/// not running (and only once enrolled: it would fail without a certificate),
+/// Stop and Restart while it runs.
+public struct Controls: Equatable {
+    public let start, stop, restart: Bool
+}
+
+public func controls(proxy: JobState, enrolled: Bool) -> Controls {
+    Controls(start: !proxy.running && enrolled, stop: proxy.running, restart: proxy.running)
+}
+
 /// Parses the output of `launchctl print` for a job that is loaded: running
 /// when it has a `pid = N` line.
 public func parseJob(_ output: String) -> JobState {
