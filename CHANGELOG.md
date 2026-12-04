@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.56.0] - 2026-12-04
+
+### Added
+
+- `sluis-bar version` (also `--version`, `-V`) prints the version, and the menu bar menu shows it above Quit.
+
 ## [0.55.0] - 2026-12-04
 
 ### Added
