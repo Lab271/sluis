@@ -282,6 +282,7 @@ sluis is built **from working to working**: every MVP works end to end against t
   - [005 operations](.openspec/specs/005-operations/spec.md)
   - [006 observability and storage](.openspec/specs/006-observability-and-storage/spec.md)
 - [Getting started](docs/onboarding.md): install, setup, and what every refusal means
+- [Enrolling a machine, and cleaning up](docs/enrollment.md), also served at `/help` on the server's web page
 - [The audit in CI](docs/ci.md), [the policy file](docs/policy.md), [the audit's JSON](docs/audit-json.md), [the statistics page and its Caddy setup](docs/web.md) (`--web`), [the local stack](docs/local-stack.md) (`make up`), [container builds](docs/build-image.md) (`sluis-build`, `sluis proxy --no-cache`)
 
 ## Licence
