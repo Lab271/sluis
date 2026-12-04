@@ -5,6 +5,8 @@ public enum Command: Equatable {
     case install(setup: Bool, bar: Bool, sluis: String?, dryRun: Bool)
     case uninstall(undoSetup: Bool, dryRun: Bool)
     case start, stop, restart, status
+    /// Renew the certificate now.
+    case renew
     /// The menu bar app; launchd starts it.
     case run
     case help
@@ -14,12 +16,14 @@ public let usage = """
 usage: sluis-bar install [--no-setup] [--no-bar] [--sluis PATH] [--dry-run]
        sluis-bar uninstall [--keep-setup] [--dry-run]
        sluis-bar start | stop | restart | status
+       sluis-bar renew
        sluis-bar run
 
   install     run the proxy as a launchd service at login, with the menu bar icon,
               and point cargo, npm, uv, pip and go at it (`sluis setup`)
   uninstall   remove both, and put the package managers' config back
   start, stop, restart, status   the proxy service
+  renew       renew the certificate now (`sluis renew`) and restart the proxy
   run         the menu bar app (launchd starts it; you rarely need to)
 
   --no-setup    leave the package managers alone
@@ -54,11 +58,11 @@ public func parseCommand(_ arguments: [String]) -> Command? {
         let undo = !flag("--keep-setup")
         let dryRun = flag("--dry-run")
         return rest.isEmpty ? .uninstall(undoSetup: undo, dryRun: dryRun) : nil
-    case "start", "stop", "restart", "status", "run":
+    case "start", "stop", "restart", "status", "renew", "run":
         guard rest.isEmpty else { return nil }
         return [
             "start": Command.start, "stop": .stop, "restart": .restart,
-            "status": .status, "run": .run,
+            "status": .status, "renew": .renew, "run": .run,
         ][verb]
     case "help", "--help", "-h":
         return .help

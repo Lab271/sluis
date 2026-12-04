@@ -91,6 +91,7 @@ final class ParseTests: XCTestCase {
             .install(setup: false, bar: false, sluis: "/x/sluis", dryRun: true))
         XCTAssertEqual(parseCommand(["uninstall", "--keep-setup"]), .uninstall(undoSetup: false, dryRun: false))
         XCTAssertEqual(parseCommand(["restart"]), .restart)
+        XCTAssertEqual(parseCommand(["renew"]), .renew)
         XCTAssertEqual(parseCommand(["run"]), .run)
         XCTAssertNil(parseCommand(["install", "--sluis"]))
         XCTAssertNil(parseCommand(["install", "--bogus"]))
@@ -148,12 +149,21 @@ private final class FakeRunner: Runner {
     var inputs: [String] = []
     var enrolled = true
     var loginStatus: Int32 = 0
+    var renewStatus: Int32 = 0
+    /// The proxy's pid when launchd has it running.
+    var proxyPid: Int?
 
     func run(_ executable: String, _ arguments: [String], input: String?) -> Output {
         calls.append(([executable] + arguments).joined(separator: " "))
         if let input { inputs.append(input) }
         switch (executable, arguments.first) {
-        case ("/bin/launchctl", "print"): return Output(status: 113, text: "Could not find service")
+        case ("/bin/launchctl", "print"):
+            if let proxyPid { return Output(status: 0, text: "state = running\n\tpid = \(proxyPid)\n") }
+            return Output(status: 113, text: "Could not find service")
+        case (_, "renew"):
+            return Output(
+                status: renewStatus,
+                text: renewStatus == 0 ? "renewed laptop, expires in 30 days\n" : "server unreachable\n")
         case (_, "status"):
             return Output(
                 status: 0,
@@ -192,6 +202,28 @@ final class ServiceTests: XCTestCase {
 
     private func plistExists(_ label: String) -> Bool {
         FileManager.default.fileExists(atPath: Paths(home: home).plist(label))
+    }
+
+    func testRenewRestartsARunningProxyToUseTheNewCertificate() throws {
+        runner.proxyPid = 4242
+        let lines = try service().renew()
+        XCTAssertTrue(runner.calls.contains("/opt/homebrew/bin/sluis renew"))
+        XCTAssertTrue(runner.calls.contains("/bin/launchctl kickstart -k gui/502/io.lab271.sluis"))
+        XCTAssertEqual(lines.first, "renewed laptop, expires in 30 days")
+        XCTAssertEqual(lines.last, "proxy: restarted with the new certificate")
+    }
+
+    func testRenewLeavesAStoppedProxyStopped() throws {
+        _ = try service().renew()
+        XCTAssertTrue(runner.calls.contains("/opt/homebrew/bin/sluis renew"))
+        XCTAssertFalse(runner.calls.contains { $0.contains("kickstart") })
+    }
+
+    func testRenewFailureIsReportedAndTheProxyIsLeftAlone() {
+        runner.proxyPid = 4242
+        runner.renewStatus = 1
+        XCTAssertThrowsError(try service().renew()) { XCTAssertEqual("\($0)", "server unreachable") }
+        XCTAssertFalse(runner.calls.contains { $0.contains("kickstart") })
     }
 
     func testInstallWhenEnrolled() throws {

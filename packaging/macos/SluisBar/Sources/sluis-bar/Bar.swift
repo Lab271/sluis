@@ -55,12 +55,13 @@ final class Bar: NSObject, NSApplicationDelegate, NSMenuDelegate {
             action("Start", #selector(start), enabled: offered.start)
             action("Stop", #selector(stop), enabled: offered.stop)
             action("Restart", #selector(restart), enabled: offered.restart)
-            menu.addItem(.separator())
-            action("Uninstall service…", #selector(uninstall))
-        } else {
-            action("Install service", #selector(install))
+            action("Renew certificate", #selector(renew), enabled: enrollment != nil)
         }
+        menu.addItem(.separator())
         action("Open the log", #selector(openLog))
+        menu.addItem(.separator())
+        action(installed ? "Uninstall service…" : "Install service",
+               installed ? #selector(uninstall) : #selector(install))
         menu.addItem(.separator())
         action("Quit sluis bar", #selector(quit), key: "q")
     }
@@ -117,6 +118,7 @@ final class Bar: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func start() { perform("Start") { try self.service.start(); return [] } }
     @objc private func stop() { perform("Stop") { try self.service.stop(); return [] } }
     @objc private func restart() { perform("Restart") { try self.service.restart(); return [] } }
+    @objc private func renew() { perform("Renew certificate") { try self.service.renew() } }
 
     @objc private func install() {
         // Registered, not started: this app is the one the agent would start.

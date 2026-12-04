@@ -142,6 +142,24 @@ public final class Service {
         launchd.restart(label: Labels.proxy, plist: paths.plist(Labels.proxy))
     }
 
+    // MARK: certificate
+
+    /// Renew the certificate now (`sluis renew`). The proxy reads its
+    /// certificate at start, so a running one is restarted to use the new one.
+    /// Returns the lines to show.
+    public func renew() throws -> [String] {
+        let out = runner.run(sluis, ["renew"], input: nil)
+        guard out.status == 0 else {
+            throw ServiceError(out.text.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        var lines = out.text.split(whereSeparator: \.isNewline).map(String.init)
+        if proxyState().running {
+            launchd.change(["kickstart", "-k", "\(launchd.domain)/\(Labels.proxy)"])
+            lines.append("proxy: restarted with the new certificate")
+        }
+        return lines
+    }
+
     // MARK: login
 
     /// Enroll with an invitation, and aim the proxy at `server` (the invitation's

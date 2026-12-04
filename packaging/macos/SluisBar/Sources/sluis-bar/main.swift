@@ -97,6 +97,8 @@ do {
         try service.restart()
         settle()
         exit(printStatus(service) ? 0 : 1)
+    case .renew:
+        for line in try makeService().renew() { print(line) }
     case .status:
         exit(printStatus(makeService()) ? 0 : 1)
     case .run:
