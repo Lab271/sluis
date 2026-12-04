@@ -41,8 +41,12 @@ that is not enrolled still fails with "--server URL is required".
 ```sh
 brew install lab271/sluis/sluis
 sluis login --code 'sluis-invite:...'     # once
+sluis setup                               # once: point the package managers at the proxy
 sluis-menubar install
 ```
+
+The service keeps the proxy running; `sluis setup` (below) is what sends cargo, npm,
+uv, pip and go through it.
 
 `sluis-menubar install` (a script that comes with the formula, not part of the
 `sluis` binary: sluis starts no other programs) does the rest:

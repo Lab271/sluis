@@ -82,8 +82,11 @@ This is the design; M1 builds the skeleton of all three layers and M2 fills in t
 ```sh
 brew install lab271/sluis/sluis
 sluis login --code 'sluis-invite:...'     # once
+sluis setup                               # points cargo, npm, uv, pip and go at the proxy
 sluis-menubar install                     # SwiftBar, the plugin, `brew services start sluis`
 ```
+
+The service only keeps the proxy running on `127.0.0.1:7271`. `sluis setup` is what makes your package managers use it; `sluis setup --undo` puts their config files back byte for byte. Check with `sluis status` (certificate) and the menu bar icon (proxy running).
 
 The service runs `sluis proxy` with no arguments, so it uses the server you enrolled with: the host from `sluis status` on the gate port 7272. That assumes the server's gate listens on 7272, the default. If yours doesn't, or you enrol nowhere, give `--server URL` yourself.
 
