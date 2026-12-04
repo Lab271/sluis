@@ -17,6 +17,9 @@ final class Bar: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         menu.delegate = self
+        // Otherwise AppKit enables every item that has an action, and
+        // `isEnabled = false` (Start while running, Stop while stopped) is ignored.
+        menu.autoenablesItems = false
         item.menu = menu
         refreshIcon()
         timer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
@@ -55,10 +58,10 @@ final class Bar: NSObject, NSApplicationDelegate, NSMenuDelegate {
             action("Start", #selector(start), enabled: offered.start)
             action("Stop", #selector(stop), enabled: offered.stop)
             action("Restart", #selector(restart), enabled: offered.restart)
-            action("Renew certificate", #selector(renew), enabled: enrollment != nil)
         }
         menu.addItem(.separator())
         action("Open the log", #selector(openLog))
+        if installed { action("Renew certificate", #selector(renew), enabled: enrollment != nil) }
         menu.addItem(.separator())
         action(installed ? "Uninstall service…" : "Install service",
                installed ? #selector(uninstall) : #selector(install))

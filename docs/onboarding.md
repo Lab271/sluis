@@ -68,9 +68,9 @@ The commands, in a terminal or from the icon:
 | `sluis-bar uninstall` | Uninstall service… | stops the proxy, removes both agents and the icon, runs `sluis setup --undo` (`--keep-setup` skips that) |
 | `sluis-bar start`, `stop`, `restart` | Start, Stop, Restart | the proxy; `stop` keeps it off across logins until `start` |
 | `sluis-bar status` | the menu's header | whether the proxy runs, `sluis status` (certificate expiry), and the server |
-| `sluis-bar renew` | Renew certificate | `sluis renew` now, then restarts a running proxy so it uses the new certificate |
 | | Log in… | enrolls with an invitation (below) |
 | | Open the log | the text log |
+| `sluis-bar renew` | Renew certificate | `sluis renew` now, then restarts a running proxy so it uses the new certificate |
 
 The icon is the sluis favicon (`docs/favicon.svg`: a canal lock, two water levels
 and a gate), in colour while the proxy runs and in greys when it does not. The
