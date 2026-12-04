@@ -36,6 +36,7 @@ mod admin_help;
 mod admin_write;
 pub mod detail;
 mod enrolling;
+mod help;
 pub mod query;
 pub mod signin;
 pub use admin::Admin;
@@ -639,6 +640,7 @@ fn nav(path: &str, served: bool, queries: bool, admin: bool, signed_in: bool) ->
     if admin {
         out.push_str(&item("/admin", "Admin", path == "/admin"));
     }
+    out.push_str(&item("/help", "Help", path == "/help"));
     if signed_in {
         out.push_str(
             "<form method=\"post\" action=\"/sso/logout\"><button>Sign out</button></form>",
@@ -764,6 +766,7 @@ pub fn handle_full(
             r
         }
         "/health" => return health(&request.method),
+        "/help" => help::response(admin.map(|a| a.enrollment.is_some())),
         "/stats.json" => {
             let mut r = text(200, "OK", &to_json(&cache.get(now)));
             r.headers = vec![("Content-Type".to_string(), "application/json".to_string())];

@@ -337,3 +337,49 @@ fn health_is_the_only_page_the_guard_opens_besides_signin() {
         assert_eq!(through_guard("GET", path, None).status, status, "{path}");
     }
 }
+
+// #372: the help page for a machine that was just handed an invitation. It has
+// no session and no certificate yet, so the guard lets `/help` (GET) through.
+#[test]
+fn help_explains_enrolling_and_cleaning_up_and_has_the_menu() {
+    let out = get(None, "/help", None);
+    assert_eq!(out.status, 200);
+    let html = body(&out);
+    for needle in [
+        "sluis login --code",
+        "sluis admin revoke NAME",
+        "sluis admin enroll --withdraw ID",
+        "sluis setup --undo",
+        "sluis logout",
+        "~/.local/share/sluis",
+        "id=\"cleanup-machine\"",
+    ] {
+        assert!(html.contains(needle), "{needle}");
+    }
+    assert!(html.contains("<main><nav>") && html.contains("href=\"/help\" class=\"here\""));
+    // No admin area on this listener: the page does not claim either way.
+    assert!(!html.contains("This server enrolls") && !html.contains("enrollment off"));
+}
+
+#[test]
+fn help_is_served_through_the_guard_without_a_session() {
+    let mut head = RequestHead::get("/help");
+    let request = |head: RequestHead| Request {
+        head,
+        body: Vec::new(),
+        peer: Peer::default(),
+    };
+    let served = signin::guard(&sso(), &request(head.clone()), 2_000, &|_| {}, |r, who| {
+        assert_eq!(who, "");
+        web::handle_full(r.head.clone(), &cache(), 2_000, None, None, None, None)
+    });
+    assert_eq!(served.status, 200);
+    assert!(body(&served).contains("sluis login --code"));
+    assert!(header(&served, "Set-Cookie").is_none());
+    // Only reading: anything else is turned away like every other page.
+    head.method = "POST".to_string();
+    let out = signin::guard(&sso(), &request(head), 2_000, &|_| {}, |_, _| {
+        unreachable!("a write to /help has no session")
+    });
+    assert_eq!(out.status, 303);
+}

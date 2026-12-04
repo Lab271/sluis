@@ -71,7 +71,8 @@ fn off() -> Response {
 <li>Add the two lines it prints to <code>server.toml</code>: \
 <code>enroll-ca</code> and <code>enroll-ca-key</code>.</li>\
 <li>Restart the server. This page then shows the invitations and the clients \
-(see docs/mtls.md).</li></ol>",
+(see docs/mtls.md).</li></ol>\
+<p>The steps for a machine, and for cleaning up: <a href=\"/help\">help</a>.</p>",
     )
 }
 
@@ -164,7 +165,8 @@ fn mint_form(session: Option<&str>, control_url: &str) -> String {
 fn invitations_html(e: &EnrollAdmin, now: i64, session: Option<&str>, done: &str) -> String {
     let mut out = format!(
         "<h1>invitations</h1><p class=\"asof\"><a href=\"/admin\">admin</a> · \
-<a href=\"/admin/clients\">clients</a></p>{done}"
+<a href=\"/admin/clients\">clients</a> · \
+<a href=\"/help#cleanup-server\">how to enroll and clean up</a></p>{done}"
     );
     out.push_str(&mint_form(session, &e.control_url));
     out.push_str("<h2>On record</h2><table><tr><td>id</td><td>for</td><td>state</td><td>minted by</td><td>expires</td><td></td></tr>");
@@ -193,7 +195,8 @@ fn invitations_html(e: &EnrollAdmin, now: i64, session: Option<&str>, done: &str
 fn clients_html(e: &EnrollAdmin, now: i64, session: Option<&str>, done: &str) -> String {
     let mut out = format!(
         "<h1>clients</h1><p class=\"asof\"><a href=\"/admin\">admin</a> · \
-<a href=\"/admin/invitations\">all invitations</a></p>{done}{}",
+<a href=\"/admin/invitations\">all invitations</a> · \
+<a href=\"/help#cleanup-server\">how to enroll and clean up</a></p>{done}{}",
         mint_form(session, &e.control_url)
     );
     // Who holds a token that is not yet redeemed: Expire withdraws it now.

@@ -133,6 +133,8 @@ pub fn guard<H: Http>(
         ("/signed-out", true) => signed_out(),
         // The external monitor cannot sign in (#315); the answer carries nothing.
         ("/health", _) => super::health(&head.method),
+        // A machine that was just handed an invitation has no session (#372).
+        ("/help", true) => inner(request, ""),
         _ => {
             let who = cookie(head, session).and_then(|t| sso.who(&t, now));
             let Some(who) = who else {
