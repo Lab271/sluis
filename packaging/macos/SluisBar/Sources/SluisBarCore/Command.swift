@@ -9,6 +9,8 @@ public enum Command: Equatable {
     case renew
     /// The menu bar app; launchd starts it.
     case run
+    /// Print the version.
+    case version
     case help
 }
 
@@ -18,6 +20,7 @@ usage: sluis-bar install [--no-setup] [--no-bar] [--sluis PATH] [--dry-run]
        sluis-bar start | stop | restart | status
        sluis-bar renew
        sluis-bar run
+       sluis-bar version
 
   install     run the proxy as a launchd service at login, with the menu bar icon,
               and point cargo, npm, uv, pip and go at it (`sluis setup`)
@@ -25,6 +28,7 @@ usage: sluis-bar install [--no-setup] [--no-bar] [--sluis PATH] [--dry-run]
   start, stop, restart, status   the proxy service
   renew       renew the certificate now (`sluis renew`) and restart the proxy
   run         the menu bar app (launchd starts it; you rarely need to)
+  version     print the version (also --version, -V)
 
   --no-setup    leave the package managers alone
   --no-bar      the proxy service only, no menu bar icon
@@ -64,6 +68,8 @@ public func parseCommand(_ arguments: [String]) -> Command? {
             "start": Command.start, "stop": .stop, "restart": .restart,
             "status": .status, "renew": .renew, "run": .run,
         ][verb]
+    case "version", "--version", "-V":
+        return rest.isEmpty ? .version : nil
     case "help", "--help", "-h":
         return .help
     default:
