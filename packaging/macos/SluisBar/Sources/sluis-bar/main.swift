@@ -74,6 +74,8 @@ do {
     switch command {
     case .help:
         print(usage)
+    case .version:
+        print("sluis-bar \(version)")
     case .install(let setup, let bar, let sluis, let dryRun):
         let service = makeService(sluis: sluis, dryRun: dryRun)
         try service.install(setup: setup, bar: bar ? .start : .none)

@@ -66,6 +66,8 @@ final class Bar: NSObject, NSApplicationDelegate, NSMenuDelegate {
         action(installed ? "Uninstall service…" : "Install service",
                installed ? #selector(uninstall) : #selector(install))
         menu.addItem(.separator())
+        // Qualified: NSObject has a `version` of its own.
+        text("sluis-bar \(SluisBarCore.version)")
         action("Quit sluis bar", #selector(quit), key: "q")
     }
 

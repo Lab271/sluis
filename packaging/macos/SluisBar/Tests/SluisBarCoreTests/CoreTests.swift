@@ -93,6 +93,10 @@ final class ParseTests: XCTestCase {
         XCTAssertEqual(parseCommand(["restart"]), .restart)
         XCTAssertEqual(parseCommand(["renew"]), .renew)
         XCTAssertEqual(parseCommand(["run"]), .run)
+        for spelling in ["version", "--version", "-V"] {
+            XCTAssertEqual(parseCommand([spelling]), .version, spelling)
+        }
+        XCTAssertNil(parseCommand(["version", "now"]))
         XCTAssertNil(parseCommand(["install", "--sluis"]))
         XCTAssertNil(parseCommand(["install", "--bogus"]))
         XCTAssertNil(parseCommand(["start", "now"]))
