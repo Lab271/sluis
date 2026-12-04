@@ -7,19 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-### Added
-
-- `sluis-bar`, a macOS menu bar app and service installer written in Swift (`packaging/macos/SluisBar`). `sluis-bar install` runs the proxy as a launchd agent at login, with a lock icon in the menu bar, and runs `sluis setup`; `uninstall`, `start`, `stop`, `restart` and `status` do what they say. The icon's Log in… dialog enrolls with an invitation and takes the server from its control URL (port 7273 becomes the gate port 7272), which you can change. The release tarballs and both formulas ship it on macOS.
-- The tap's README (`packaging/homebrew/README.md`) is now part of this repo and is pushed to `lab271/homebrew-sluis` by the release workflow.
-
-### Changed
-
-- On macOS the proxy runs as `sluis-bar`'s own launchd agent (`io.lab271.sluis`) and logs to `~/Library/Logs/sluis/proxy.log`; `sluis-bar install` stops the `brew services` agent. The formulas keep their `service` block for Linux.
-
-### Removed
-
-- `sluis-menubar` and the SwiftBar plugin. `sluis-bar install` removes the plugin file it wrote; SwiftBar itself stays installed.
-
 ## [0.54.1] - 2026-12-03
 
 ### Added
