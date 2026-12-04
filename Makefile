@@ -6,7 +6,7 @@
 
 .DEFAULT_GOAL := help
 
-.PHONY: help build serve check test test-unit test-integration test-split test-slow lint fmt version stop clean deny vet mvl-check tools mcdc-obligations check-mcdc-fresh test-mcdc e2e-container coverage popular-names check-docs check-state-model assurance check-assurance quality quality-baseline image image-build build-smoke up down trust untrust stack-smoke stack-test stack-proxy stack-reset sbom
+.PHONY: help build bar-build bar-test serve check test test-unit test-integration test-split test-slow lint fmt version stop clean deny vet mvl-check tools mcdc-obligations check-mcdc-fresh test-mcdc e2e-container coverage popular-names check-docs check-state-model assurance check-assurance quality quality-baseline image image-build build-smoke up down trust untrust stack-smoke stack-test stack-proxy stack-reset sbom
 
 # The listener flood test holds more than 256 sockets, in the test process and
 # in the server it spawns; macOS allows 256 open files per process by default.
@@ -26,6 +26,8 @@ MVL_FILES    := $(shell find src crates -name '*.rs' | LC_ALL=C sort)
 # or untested). Raise it as
 # tests land; never lower it to pass.
 ASSURANCE_MIN ?= 0.88
+# The macOS menu bar app (Swift).
+BAR_DIR := packaging/macos/SluisBar
 
 ##@ Everyday
 
@@ -41,6 +43,15 @@ fmt: ## Format the code
 	cargo fmt
 version: ## Print the workspace version
 	@sed -n 's/^version *= *"\([^"]*\)".*/\1/p' Cargo.toml | head -1
+# `sluis-bar`, the macOS menu bar app and service installer (a SwiftPM package,
+# not part of the Cargo workspace). It needs Xcode's Swift toolchain, so these
+# two targets run on macOS only; CI runs `bar-test` on a macOS runner.
+bar-build: ## Build the menu bar app
+	@test "$$(uname)" = Darwin || { echo "the menu bar app builds on macOS only"; exit 1; }
+	swift build --configuration release --package-path $(BAR_DIR)
+bar-test: ## Test the menu bar app
+	@test "$$(uname)" = Darwin || { echo "the menu bar app tests run on macOS only"; exit 1; }
+	swift test --package-path $(BAR_DIR)
 
 ##@ Tests
 

@@ -1,0 +1,32 @@
+# The macOS menu bar app (packaging/macos/SluisBar, a SwiftPM package with no
+# third-party dependencies): build and test it on a macOS runner. A separate
+# workflow so that a change to it does not run the Rust gates in ci.yml, and a
+# Rust change does not need a macOS runner.
+#
+# Every action is pinned by full commit SHA, never by tag (ADR-0007).
+
+name: bar
+
+on:
+  push:
+    branches: [main]
+    paths: &bar_paths
+      - "packaging/macos/**"
+      - ".github/workflows/bar.yml"
+  pull_request:
+    paths: *bar_paths
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: sluis-bar (swift build, swift test)
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: make bar-build
+      - run: make bar-test

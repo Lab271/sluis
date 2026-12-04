@@ -1,9 +1,11 @@
 # Release binaries and the Homebrew formulas (lab271/homebrew-sluis): sluis
 # (the release binary) and sluis-source (builds the head of main).
 #
-# On a v* tag: builds `sluis` for macOS (arm64, x86_64) and Linux x86_64,
+# On a v* tag: builds `sluis` for macOS (arm64, x86_64) and Linux x86_64, and on
+# macOS `sluis-bar` too (the menu bar app, packaging/macos/SluisBar),
 # attaches tarballs and .sha256 files to the GitHub release, then renders
-# packaging/homebrew/sluis.rb.in and pushes it to the tap. The tap push needs
+# packaging/homebrew/sluis.rb.in and pushes it to the tap, with the tap's
+# README (packaging/homebrew/README.md). The tap push needs
 # the HOMEBREW_TAP_DEPLOY_KEY secret (a write deploy key on lab271/homebrew-sluis).
 #
 # Every action is pinned by full commit SHA, never by tag (ADR-0007).
@@ -58,8 +60,8 @@ jobs:
       fail-fast: true
       matrix:
         include:
-          - { target: aarch64-apple-darwin, os: macos-latest }
-          - { target: x86_64-apple-darwin, os: macos-latest }
+          - { target: aarch64-apple-darwin, os: macos-latest, swift_arch: arm64 }
+          - { target: x86_64-apple-darwin, os: macos-latest, swift_arch: x86_64 }
           - { target: x86_64-unknown-linux-gnu, os: ubuntu-latest }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -70,11 +72,19 @@ jobs:
         with:
           targets: ${{ matrix.target }}
       - run: cargo build --locked --release --target ${{ matrix.target }}
+      - name: build sluis-bar (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          args=(--configuration release --arch ${{ matrix.swift_arch }} --package-path packaging/macos/SluisBar)
+          swift build "${args[@]}"
+          echo "BAR=$(swift build "${args[@]}" --show-bin-path)/sluis-bar" >> "$GITHUB_ENV"
       - name: package
         run: |
           name="sluis-${TAG}-${{ matrix.target }}"
           mkdir "$name"
-          cp "target/${{ matrix.target }}/release/sluis" packaging/swiftbar/sluis-menubar LICENSE README.md "$name/"
+          cp "target/${{ matrix.target }}/release/sluis" LICENSE README.md "$name/"
+          if [ -n "${BAR:-}" ]; then cp "$BAR" "$name/"; fi
           tar -czf "$name.tar.gz" "$name"
           shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -126,9 +136,10 @@ jobs:
               packaging/homebrew/sluis.rb.in > tap/Formula/sluis.rb
           sed -e "s|@LICENSE@|$license|" \
               packaging/homebrew/sluis-source.rb.in > tap/Formula/sluis-source.rb
+          cp packaging/homebrew/README.md tap/README.md
           cd tap
           git config user.name "sluis release"
           git config user.email "noreply@github.com"
-          git add Formula/sluis.rb Formula/sluis-source.rb
+          git add Formula/sluis.rb Formula/sluis-source.rb README.md
           git commit -m "sluis $v"
           git push

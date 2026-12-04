@@ -72,6 +72,48 @@ pub fn command(args: &[String]) -> i32 {
     }
 }
 
+/// Run `sluis renew`: renew this machine's certificate now, without waiting
+/// for the proxy to do it half way through its life. A running proxy reads
+/// its certificate at start, so it has to be restarted to use this one.
+#[mvl::partial]
+#[mvl::effect(Console, Env, Fs, Clock, Net)]
+pub fn renew_command(args: &[String]) -> i32 {
+    let mut stderr = std::io::stderr();
+    if !args.is_empty() {
+        return fail(&mut stderr, "sluis renew", "takes no arguments", 2);
+    }
+    let files = match client_files(None, None, None) {
+        Ok(files) => files,
+        Err(e) => return fail(&mut stderr, "sluis renew", &e, 1),
+    };
+    let Some(current) = enrolled(&files) else {
+        return fail(
+            &mut stderr,
+            "sluis renew",
+            "not enrolled (run `sluis login`)",
+            1,
+        );
+    };
+    let result =
+        TlsClient::with_pinned_ca(&files).and_then(|tls| renew_once(&tls, &files, &current));
+    if let Err(e) = result {
+        let now = sluis_core::clock::now_unix();
+        let hint = if current.0.expires <= now {
+            " (the certificate has expired: ask for a new invitation and run `sluis login`)"
+        } else {
+            ""
+        };
+        return fail(&mut stderr, "sluis renew", &format!("{e}{hint}"), 1);
+    }
+    let lines = enrolled(&files).map_or_else(Vec::new, |(record, _)| {
+        record.describe(sluis_core::clock::now_unix())
+    });
+    for line in lines {
+        println!("{line}");
+    }
+    0
+}
+
 /// Fetch the CA from the server on a connection that can't be trusted yet,
 /// and take it only if it is the one the invitation names. The secret is
 /// not sent until then, and never over that connection.
