@@ -27,19 +27,22 @@ class Sluis < Formula
   conflicts_with "sluis-source", because: "both install the sluis binary"
 
   def install
-    bin.install "sluis", "sluis-menubar"
+    bin.install "sluis"
+    bin.install "sluis-bar" if OS.mac?
   end
 
   def caveats
     <<~EOS
-      Enroll once:           sluis login --code 'sluis-invite:...'
-      Point the tools at it: sluis setup
-      Menu bar icon (macOS): sluis-menubar install
+      Enroll once:                  sluis login --code 'sluis-invite:...'
+      macOS, service and menu bar:  sluis-bar install (runs sluis setup too)
+      Linux, point the tools at it: sluis setup
     EOS
   end
 
-  # `brew services start sluis` runs the per-user proxy. Enroll first with
-  # `sluis login --code 'sluis-invite:...'`, then `sluis setup`.
+  # Linux: `brew services start sluis` runs the per-user proxy. Enroll first
+  # with `sluis login --code 'sluis-invite:...'`, then `sluis setup`. On macOS,
+  # `sluis-bar install` runs the proxy as its own launchd agent, and stops this
+  # brew service if it finds one.
   service do
     run [opt_bin/"sluis", "proxy"]
     keep_alive true

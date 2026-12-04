@@ -21,8 +21,9 @@ sluis version
 of main from source instead, `brew install --HEAD sluis-source`; it conflicts
 with `sluis`, so pick one.
 
-`brew services start sluis` keeps `sluis proxy` running in the background;
-enroll first with `sluis login` (below). Or build it from a checkout you trust:
+On macOS, `sluis-bar install` keeps `sluis proxy` running in the background
+(below); on Linux, `brew services start sluis` does. Enroll first with `sluis
+login`. Or build it from a checkout you trust:
 
 ```sh
 cargo install --locked --path .
@@ -35,45 +36,62 @@ The service runs `sluis proxy` with no arguments. Without `--server` or
 `--offline`, `sluis proxy` on an enrolled machine uses the server it enrolled
 with: the host of the control URL in the invitation (see `sluis status`), on the
 gate port 7272, the default. A server whose gate listens elsewhere needs
-`--server URL`, so run `sluis proxy --server URL` by hand instead. A machine
-that is not enrolled still fails with "--server URL is required".
+`--server URL`: set it in the menu bar icon's Log in… dialog (below), or run
+`sluis proxy --server URL` by hand instead. A machine that is not enrolled still
+fails with "--server URL is required", so the service stays off until you log in.
 
 ```sh
 brew install lab271/sluis/sluis
 sluis login --code 'sluis-invite:...'     # once
-sluis setup                               # once: point the package managers at the proxy
-sluis-menubar install
+sluis-bar install
 ```
 
-The service keeps the proxy running; `sluis setup` (below) is what sends cargo, npm,
-uv, pip and go through it.
+`sluis-bar install` (a Swift program that comes with the formula, built from
+`packaging/macos/SluisBar`; it is not part of the `sluis` binary: sluis starts
+no other programs) does the rest:
 
-`sluis-menubar install` (a script that comes with the formula, not part of the
-`sluis` binary: sluis starts no other programs) does the rest:
+- writes two launchd agents in `~/Library/LaunchAgents`: the proxy, `io.lab271.sluis`, and the menu bar icon, `io.lab271.sluis-bar`. Both start at login; launchd restarts the proxy if it stops;
+- runs `sluis setup` to point cargo, npm, uv, pip and go at the proxy, once you are enrolled;
+- starts both. Without a login yet, the proxy stays off (launchd would restart a failing proxy forever) and the icon says "not enrolled";
+- stops `brew services` for `sluis` if it runs, and removes the plugin the old `sluis-menubar` wrote into SwiftBar. SwiftBar itself stays.
 
-- installs [SwiftBar](https://swiftbar.app) with `brew install --cask swiftbar` if it is missing;
-- writes the sluis plugin into SwiftBar's plugin folder and points SwiftBar at it;
-- runs `brew services start sluis`: a launchd agent that starts at login and restarts if it stops (without a login yet, it tells you to log in first);
-- starts SwiftBar. In its menu, Settings, tick "Launch at login" so the icon is back after a reboot.
+It is safe to run again: nothing changes twice. `--no-setup` leaves the package
+managers alone, `--no-bar` installs the service without the icon, and
+`--dry-run` prints what would change and changes nothing. Stop any proxy you
+started by hand first: both want port 7271.
 
-The icon shows whether the proxy runs, `sluis status` (certificate expiry), Start,
-Stop and Restart, and opens the log. Run it again whenever
-you like: nothing changes twice. `sluis-menubar uninstall` removes the plugin;
-SwiftBar and the service stay. Stop any proxy you started by hand first: both
-want port 7271.
+The commands, in a terminal or from the icon:
+
+| Command | Menu | Does |
+|---|---|---|
+| `sluis-bar install` | Install service | the steps above |
+| `sluis-bar uninstall` | Uninstall service… | stops the proxy, removes both agents and the icon, runs `sluis setup --undo` (`--keep-setup` skips that) |
+| `sluis-bar start`, `stop`, `restart` | Start, Stop, Restart | the proxy; `stop` keeps it off across logins until `start` |
+| `sluis-bar status` | the menu's header | whether the proxy runs, `sluis status` (certificate expiry), and the server |
+| | Log in… | enrolls with an invitation (below) |
+| | Open the log | the text log |
+
+The icon is a closed lock while the proxy runs and an open one when it does not.
+
+**Log in…** asks for the invitation, `sluis-invite:URL#FINGERPRINT:SECRET`, and
+shows the server it derives from it: the control URL's host with the port
+changed from the control port 7273 to the gate port 7272. Change it only if your
+gate listens elsewhere; a server that differs from the derived one is written
+into the proxy's launchd agent as `--server`. Then it runs `sluis login`,
+`sluis setup` and starts the proxy.
 
 Two logs, and they are different things:
 
 | What | Where | For |
 |---|---|---|
-| Text log (the `ts=… level=…` lines) | `$(brew --prefix)/var/log/sluis-proxy.log` | `tail -f`; launchd needs a fixed path, so it is Homebrew's |
+| Text log (the `ts=… level=…` lines) | `~/Library/Logs/sluis/proxy.log` | `tail -f`; launchd needs a fixed path |
 | Log tables (`served`, `upstream`, `decisions`) | `$XDG_STATE_HOME/sluis/log`, by default `~/.local/state/sluis/log` | queries ([logs.md](logs.md)) |
 
 Nothing rotates the text log; add a `newsyslog` rule if it grows.
 
-If `brew install --cask` finds no casks, your environment sets
-`HOMEBREW_NO_INSTALL_FROM_API`; the script unsets it for that call. `/Applications`
-needs your admin password for the cask.
+`sluis-bar` is not code-signed. Homebrew installs it without the quarantine
+flag, so macOS runs it; a copy you download in a browser needs
+`xattr -d com.apple.quarantine sluis-bar` first.
 
 ## 2. Point cargo, npm, uv, pip and go at sluis
 
