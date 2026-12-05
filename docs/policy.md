@@ -284,6 +284,16 @@ userinfo, a port, another scheme or a different path depth is denied.
 A deny wins over an allow. An owner on neither list is quarantined until an
 administrator releases it. No policy means every git source is quarantined.
 
+### Pointing cargo at it
+
+Cargo replaces a git source per URL, so there is no block per owner.
+`sluis setup --lockfile Cargo.lock` (repeatable) reads the git dependencies
+of a lockfile and writes, into cargo's `config.toml`, a `[source.git-…]` block
+for each repository, replaced by a `[source.sluis-git-…]` block on the data
+plane (`http://127.0.0.1:7271/git/<token>/HOST/OWNER/REPO`). The file then
+holds the token, so setup writes it user-only (0600). `sluis setup --undo`
+takes the blocks out again. Run setup again when a new git dependency appears.
+
 ### How the gate enforces it
 
 The data plane serves a repository at `/git/HOST/OWNER/REPO/`: `GET

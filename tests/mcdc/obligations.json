@@ -20270,30 +20270,20 @@
     "wildcard_risk": false
   },
   {
-    "id": "cli_setup_parse_options_51ec676d",
-    "file": "src/cli/setup.rs",
-    "line": 31,
-    "decision": "awaiting_port",
-    "conditions": 1,
-    "vectors_required": 2,
-    "compiler_void": false,
-    "wildcard_risk": false
-  },
-  {
-    "id": "cli_setup_parse_options_c99731bd",
+    "id": "cli_setup_parse_options_2fe19e02",
     "file": "src/cli/setup.rs",
     "line": 36,
-    "decision": "match arg.as_str() {\n            \"--undo\" => options.undo = true,\n            \"--port\" => awaiting_port = true,\n            other => return Err(format!(\"unknown argument for setup: {other}\")),\n        }",
+    "decision": "match (awaiting.take(), arg.as_str()) {\n            (Some(\"--port\"), value) => {\n                options.port = value\n                    .parse()\n                    .map_err(|_| format!(\"invalid port: {value}\"))?;\n            }\n            (Some(_), value) => options.lockfiles.push(PathBuf::from(value)),\n            (None, \"--undo\") => options.undo = true,\n            (None, flag @ (\"--port\" | \"--lockfile\")) => awaiting = Some(flag),\n            (None, other) => return Err(format!(\"unknown argument for setup: {other}\")),\n        }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
     "wildcard_risk": false
   },
   {
-    "id": "cli_setup_parse_options_51ec676d_2",
+    "id": "cli_setup_parse_options_f2470780",
     "file": "src/cli/setup.rs",
-    "line": 42,
-    "decision": "awaiting_port",
+    "line": 48,
+    "decision": "let Some(flag) = awaiting",
     "conditions": 1,
     "vectors_required": 2,
     "compiler_void": false,
@@ -20302,7 +20292,7 @@
   {
     "id": "cli_setup_command_aa67566f",
     "file": "src/cli/setup.rs",
-    "line": 53,
+    "line": 59,
     "decision": "match parse_options(args) {\n        Ok(o) => o,\n        Err(e) => return fail(&mut stderr, \"sluis setup\", &e, 2),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -20312,7 +20302,7 @@
   {
     "id": "cli_setup_command_bdec0d36",
     "file": "src/cli/setup.rs",
-    "line": 57,
+    "line": 63,
     "decision": "match run(&options) {\n        Ok(()) => 0,\n        Err(e) => fail(&mut stderr, \"sluis setup\", &e, 1),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -20322,7 +20312,7 @@
   {
     "id": "cli_setup_fail_e1aa6501",
     "file": "src/cli/setup.rs",
-    "line": 68,
+    "line": 74,
     "decision": "match writeln!(stderr, \"{prefix}: {message}\") {\n        Ok(()) | Err(_) => {}\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -20330,10 +20320,50 @@
     "wildcard_risk": false
   },
   {
+    "id": "cli_setup_git_repos_19bc9c92",
+    "file": "src/cli/setup.rs",
+    "line": 128,
+    "decision": "!url.starts_with(\"git+\")",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_setup_git_repos_5c75c5a3",
+    "file": "src/cli/setup.rs",
+    "line": 131,
+    "decision": "let Some(repo) = sluis_core::policy::git::normalize(url)",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_setup_git_repos_aeb9b077",
+    "file": "src/cli/setup.rs",
+    "line": 132,
+    "decision": "!repos.contains(&repo)",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
     "id": "cli_setup_targets_36288c31",
     "file": "src/cli/setup.rs",
-    "line": 213,
+    "line": 285,
     "decision": "let Some(go_env) = &places.go_env",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_setup_all_targets_1ad1311a",
+    "file": "src/cli/setup.rs",
+    "line": 311,
+    "decision": "matches!((options.undo, repos.is_empty()), (true, _) | (_, false))",
     "conditions": 1,
     "vectors_required": 2,
     "compiler_void": false,
@@ -20342,7 +20372,7 @@
   {
     "id": "cli_setup_run_ea7cfd34",
     "file": "src/cli/setup.rs",
-    "line": 234,
+    "line": 332,
     "decision": "options.undo",
     "conditions": 1,
     "vectors_required": 2,
@@ -20352,7 +20382,7 @@
   {
     "id": "cli_setup_run_0d9e2a68",
     "file": "src/cli/setup.rs",
-    "line": 261,
+    "line": 359,
     "decision": "!options.undo",
     "conditions": 1,
     "vectors_required": 2,
@@ -20362,7 +20392,7 @@
   {
     "id": "cli_setup_run_16ef2a02",
     "file": "src/cli/setup.rs",
-    "line": 266,
+    "line": 364,
     "decision": "let (false, false) = (options.undo, options.port == DEFAULT_PORT)",
     "conditions": 1,
     "vectors_required": 2,
@@ -20372,7 +20402,7 @@
   {
     "id": "cli_setup_run_ea7cfd34_2",
     "file": "src/cli/setup.rs",
-    "line": 275,
+    "line": 374,
     "decision": "options.undo",
     "conditions": 1,
     "vectors_required": 2,
@@ -20382,7 +20412,7 @@
   {
     "id": "cli_setup_pip_user_config_50950064",
     "file": "src/cli/setup.rs",
-    "line": 288,
+    "line": 387,
     "decision": "std::env::consts::OS == \"macos\"",
     "conditions": 1,
     "vectors_required": 2,
@@ -20392,7 +20422,7 @@
   {
     "id": "cli_setup_go_env_file_98d06138",
     "file": "src/cli/setup.rs",
-    "line": 302,
+    "line": 401,
     "decision": "match std::env::var(\"GOENV\").ok().filter(|v| !v.is_empty()) {\n        Some(off) if off == \"off\" => None,\n        Some(path) => Some(PathBuf::from(path)),\n        None => {\n            let base = if std::env::consts::OS == \"macos\" {\n                home.join(\"Library\").join(\"Application Support\")\n            } else {\n                config_home.to_path_buf()\n            };\n            Some(base.join(\"go\").join(\"env\"))\n        }\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -20402,7 +20432,7 @@
   {
     "id": "cli_setup_go_env_file_6e24959b",
     "file": "src/cli/setup.rs",
-    "line": 303,
+    "line": 402,
     "decision": "off == \"off\"",
     "conditions": 1,
     "vectors_required": 2,
@@ -20412,7 +20442,7 @@
   {
     "id": "cli_setup_go_env_file_50950064",
     "file": "src/cli/setup.rs",
-    "line": 306,
+    "line": 405,
     "decision": "std::env::consts::OS == \"macos\"",
     "conditions": 1,
     "vectors_required": 2,
@@ -20422,7 +20452,7 @@
   {
     "id": "cli_setup_go_bypasses_3e5c652b",
     "file": "src/cli/setup.rs",
-    "line": 334,
+    "line": 433,
     "decision": "places.go_env.is_none()",
     "conditions": 1,
     "vectors_required": 2,
@@ -20432,7 +20462,7 @@
   {
     "id": "cli_setup_legacy_path_afc689fa",
     "file": "src/cli/setup.rs",
-    "line": 347,
+    "line": 446,
     "decision": "match name {\n        \"cargo-config\" => home.join(\".cargo\").join(\"config.toml\"),\n        \"cargo-credentials\" => home.join(\".cargo\").join(\"credentials.toml\"),\n        // Added after 0.1.0, so their logs always name the file.\n        \"uv-config\" => home.join(\".config\").join(\"uv\").join(\"uv.toml\"),\n        \"pip-config\" => home.join(\".config\").join(\"pip\").join(\"pip.conf\"),\n        _ => home.join(\".npmrc\"),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -20442,7 +20472,7 @@
   {
     "id": "cli_setup_revert_2d3596ba",
     "file": "src/cli/setup.rs",
-    "line": 388,
+    "line": 487,
     "decision": "match edit.table {\n            Some(_) => setup::revert_toml_key(&content, edit),\n            None => setup::revert_ini_key(&content, edit),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -20452,7 +20482,7 @@
   {
     "id": "cli_setup_revert_b5fb57b3",
     "file": "src/cli/setup.rs",
-    "line": 393,
+    "line": 492,
     "decision": "recorded.existed",
     "conditions": 1,
     "vectors_required": 2,
@@ -20462,7 +20492,7 @@
   {
     "id": "cli_setup_revert_031c5d81",
     "file": "src/cli/setup.rs",
-    "line": 395,
+    "line": 494,
     "decision": "recorded.path.exists()",
     "conditions": 1,
     "vectors_required": 2,
@@ -20472,7 +20502,7 @@
   {
     "id": "cli_setup_apply_target_a00ae205",
     "file": "src/cli/setup.rs",
-    "line": 413,
+    "line": 512,
     "decision": "let Some(recorded) = read_log(log_path, legacy)?",
     "conditions": 1,
     "vectors_required": 2,
@@ -20482,7 +20512,7 @@
   {
     "id": "cli_setup_apply_target_7d5152d7",
     "file": "src/cli/setup.rs",
-    "line": 416,
+    "line": 515,
     "decision": "recorded.path != target.path",
     "conditions": 1,
     "vectors_required": 2,
@@ -20492,7 +20522,7 @@
   {
     "id": "cli_setup_apply_target_82def29a",
     "file": "src/cli/setup.rs",
-    "line": 428,
+    "line": 527,
     "decision": "match (table, target.ini) {\n            (Some(t), true) => setup::set_section_key(&content, t, key, value),\n            (Some(t), false) => setup::set_toml_key(&content, t, key, value),\n            (None, _) => setup::set_ini_key(&content, key, value),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -20502,7 +20532,7 @@
   {
     "id": "cli_setup_apply_target_5cec5481",
     "file": "src/cli/setup.rs",
-    "line": 436,
+    "line": 535,
     "decision": "target.secret",
     "conditions": 1,
     "vectors_required": 2,
@@ -20512,7 +20542,7 @@
   {
     "id": "cli_setup_read_or_empty_f5dee4ae",
     "file": "src/cli/setup.rs",
-    "line": 465,
+    "line": 564,
     "decision": "match std::fs::read_to_string(path) {\n        Ok(s) => Ok(s),\n        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),\n        Err(e) => Err(format!(\"cannot read {}: {e}\", path.display())),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -20522,7 +20552,7 @@
   {
     "id": "cli_setup_read_or_empty_c89b1440",
     "file": "src/cli/setup.rs",
-    "line": 467,
+    "line": 566,
     "decision": "e.kind() == std::io::ErrorKind::NotFound",
     "conditions": 1,
     "vectors_required": 2,
@@ -20532,7 +20562,7 @@
   {
     "id": "cli_setup_write_secret_file_c47834fc",
     "file": "src/cli/setup.rs",
-    "line": 480,
+    "line": 579,
     "decision": "let Some(parent) = path.parent()",
     "conditions": 1,
     "vectors_required": 2,
@@ -20542,7 +20572,7 @@
   {
     "id": "cli_setup_write_secret_file_5062c324",
     "file": "src/cli/setup.rs",
-    "line": 483,
+    "line": 582,
     "decision": "path.exists()",
     "conditions": 1,
     "vectors_required": 2,
@@ -20552,7 +20582,7 @@
   {
     "id": "cli_setup_write_file_c47834fc",
     "file": "src/cli/setup.rs",
-    "line": 499,
+    "line": 598,
     "decision": "let Some(parent) = path.parent()",
     "conditions": 1,
     "vectors_required": 2,
@@ -20562,7 +20592,7 @@
   {
     "id": "cli_setup_serialize_log_1516acb0",
     "file": "src/cli/setup.rs",
-    "line": 509,
+    "line": 608,
     "decision": "existed",
     "conditions": 1,
     "vectors_required": 2,
@@ -20572,7 +20602,7 @@
   {
     "id": "cli_setup_parse_log_fe961cb6",
     "file": "src/cli/setup.rs",
-    "line": 553,
+    "line": 652,
     "decision": "path.is_some()",
     "conditions": 1,
     "vectors_required": 2,
@@ -20582,7 +20612,7 @@
   {
     "id": "cli_setup_parse_log_a14c2d5c",
     "file": "src/cli/setup.rs",
-    "line": 556,
+    "line": 655,
     "decision": "match lines.next()? {\n        \"existed=1\" => true,\n        \"existed=0\" => false,\n        _ => return None,\n    }",
     "conditions": 0,
     "vectors_required": 0,
