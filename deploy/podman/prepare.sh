@@ -7,7 +7,12 @@ set -eu
 cd "$(dirname "$0")"
 s3=${1:-1}
 conf=state/config/sluis
-mkdir -p "$conf/tls" "$conf/client"
+mkdir -p "$conf/tls" "$conf/client" state/policy
+# The container's user (65532) must write here; laptop-only, git-ignored.
+chmod 0777 state/policy
+# An explicit --policy must exist; an empty file is the default policy.
+[ -f state/policy/sluis-policy.toml ] || : >state/policy/sluis-policy.toml
+chmod 0666 state/policy/sluis-policy.toml
 if [ ! -f "$conf/tls/ca.pem" ]; then
 KEEP_CA_KEY=1 DAYS=365 SAN="DNS:localhost, DNS:sluis.local, IP:127.0.0.1" \
 	../../tools/mtls-fixtures.sh "$conf/tls" >/dev/null
