@@ -7,6 +7,7 @@
 #![forbid(unsafe_code)]
 
 pub mod audit;
+pub mod clamd;
 pub mod clock;
 pub mod dirs;
 pub mod enroll;

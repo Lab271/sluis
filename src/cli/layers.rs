@@ -245,6 +245,7 @@ pub fn spawn_layers_1_and_2(
     logs: &ServerLogs,
     blob_store: Option<&str>,
     released_blob_store: Option<&str>,
+    scanner: Option<sluis_core::clamd::Clamd>,
 ) -> Result<std::sync::Arc<sluis_core::book::Book>, String> {
     use sluis_core::gate::{Gate, INCIDENT_HEADER};
     use sluis_core::guard::Guard;
@@ -307,6 +308,10 @@ pub fn spawn_layers_1_and_2(
         .with_watched_policy(policy)
         .with_advisories(advisories)
         .with_downloads(std::sync::Arc::clone(&downloads));
+    let gate = match scanner {
+        Some(scanner) => gate.with_scanner(scanner),
+        None => gate,
+    };
     std::thread::spawn(move || {
         serve_server_listener(layer2, limits, false, tls, guard, move |req| {
             let id = oplog::id_of(&req.head);
@@ -530,6 +535,7 @@ pub fn spawn_web(
         decisions: std::sync::Arc::clone(&sources.decisions),
         enrollment,
         secure: sso.as_ref().is_some_and(|s| s.config().secure()),
+        scanner: sources.scanner.clone(),
     });
     let writer = admin.clone();
     let cache = sluis_core::web::cache_over(sources);

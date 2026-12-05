@@ -46,6 +46,10 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
+/// The start of the reason of a block the malware scan made. Not
+/// [`BY_POLICY`]: such a block stays until an administrator releases it.
+pub const MALWARE: &str = "malware: ";
+
 /// The header on a response the gate refused for integrity, so `sluis dev`
 /// can log the incident. Never forwarded to a package manager.
 pub const INCIDENT_HEADER: &str = "Sluis-Incident";
@@ -136,6 +140,9 @@ pub struct Gate {
     /// only, and only ever a shortcut: a view that doesn't match what the
     /// request finds now is built again.
     views: Views,
+    /// The `clamd` every fetched artifact is scanned by before it is judged
+    /// (#373); `None` is no scan.
+    scanner: Option<crate::clamd::Clamd>,
 }
 
 /// The views, by registry and package.
@@ -221,6 +228,18 @@ impl Gate {
             reviewing: Arc::default(),
             issuer,
             views: Arc::default(),
+            scanner: None,
+        }
+    }
+
+    /// The same gate, scanning every fetched artifact with `clamd` before it
+    /// is judged: a detection blocks it for good, and a scan that gives no
+    /// answer holds it back (#373).
+    #[mvl::total]
+    pub fn with_scanner(self, scanner: crate::clamd::Clamd) -> Gate {
+        Gate {
+            scanner: Some(scanner),
+            ..self
         }
     }
 
@@ -1133,8 +1152,20 @@ impl Gate {
             // npm's lifecycle scripts and cargo's build.rs arrive with E10.
             Registry::Cargo | Registry::Npm | Registry::Go => InstallCode::default(),
         };
+        // The bytes that match their published hash go to the malware scan
+        // (#373); the labelled bytes can't be borrowed, so it reads them
+        // here, and its verdict is applied below once they verify.
+        let scan = match &self.scanner {
+            Some(scanner) if native.verify(&body) => Some(scanner.scan(&body)),
+            _ => None,
+        };
         match verify_artifact("sluis gate", key, Some(&native), body) {
             Ok(bytes) => {
+                if let Err(refusal) =
+                    self.scanned(registry, key, &id, &native, &sluis_hash, &url, scan)
+                {
+                    return refusal;
+                }
                 let judged = self.judged(registry, key, &id, &native, &sluis_hash, &url, &install);
                 let judged = match judged {
                     Ok(judged) => judged,
@@ -1297,6 +1328,75 @@ impl Gate {
                 "its record no longer says released",
             )
             .into_response_for(Some(registry))),
+        }
+    }
+
+    /// The malware scan of verified bytes (#373): `Ok` if no scanner is set
+    /// or it found nothing; else the refusal. A detection is written as a
+    /// block that isn't by policy, so the baseline never re-judges it and an
+    /// administrator must release it. A scan with no answer fails closed: the
+    /// bytes are refused as an incident and nothing is recorded, so the next
+    /// request scans again.
+    #[mvl::partial]
+    #[allow(clippy::too_many_arguments)]
+    fn scanned(
+        &self,
+        registry: Registry,
+        key: &ArtifactKey,
+        id: &Id,
+        native: &NativeHash,
+        sluis_hash: &Sha256,
+        url: &str,
+        scan: Option<Result<crate::clamd::Scan, crate::clamd::ScanError>>,
+    ) -> Result<(), Response> {
+        // A scanner is set exactly when `scan` is `Some` for verified bytes.
+        let Some(outcome) = scan else {
+            return Ok(());
+        };
+        let what = describe(key);
+        match outcome {
+            Ok(crate::clamd::Scan::Clean) => Ok(()),
+            Ok(crate::clamd::Scan::Found(signature)) => {
+                let reason = format!("{MALWARE}ClamAV found {signature}");
+                let facts = self.facts.get(id);
+                let draft = Draft {
+                    sluis_sha256: Some(sluis_hash.clone()),
+                    native: native.clone(),
+                    upstream_url: url.to_string(),
+                    published_at: facts.published_at,
+                    licence: facts.licence,
+                    yanked: facts.yanked,
+                    install_code: None,
+                    advisories: Vec::new(),
+                    state: State::Blocked,
+                    reason: reason.clone(),
+                };
+                let action = match self.book.write(id, draft) {
+                    Ok(_) => "blocked",
+                    Err(_) => "refused (the record could not be written)",
+                };
+                self.book
+                    .note_incident(&format!("{} {}: {reason}", id.1, id.2), action);
+                Err(
+                    Refusal::withheld("sluis gate", &what, State::Blocked.name(), &reason)
+                        .into_response_for(Some(registry)),
+                )
+            }
+            Err(why) => {
+                self.book.note_incident(
+                    &format!("{} {}: malware scan failed: {why}", id.1, id.2),
+                    "refused, nothing released",
+                );
+                Err(incident(
+                    Refusal::withheld(
+                        "sluis gate",
+                        &what,
+                        "held",
+                        &format!("the malware scan gave no answer ({why})"),
+                    ),
+                    registry,
+                ))
+            }
         }
     }
 
