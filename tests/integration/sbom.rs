@@ -25,15 +25,15 @@ fn sbom(purls: &[&str]) -> String {
 }
 
 /// A server over mTLS, the only way `sluis sbom check` reaches one.
-struct Tls {
+pub(crate) struct Tls {
     _upstream: UpstreamServer,
-    xdg: XdgSandbox,
-    listen: u16,
+    pub(crate) xdg: XdgSandbox,
+    pub(crate) listen: u16,
     _server: Spawned,
 }
 
 impl Tls {
-    fn start(tag: &str) -> Tls {
+    pub(crate) fn start(tag: &str) -> Tls {
         let upstream = UpstreamServer::start();
         let xdg = mtls::tls_server_sandbox(tag);
         let (listen, control) = (mtls::free_port(), mtls::free_port());
@@ -50,7 +50,7 @@ impl Tls {
     }
 
     /// A proxy resolving through the server as the certificate `who`.
-    fn proxy(&self, tag: &str, who: &str) -> Spawned {
+    pub(crate) fn proxy(&self, tag: &str, who: &str) -> Spawned {
         spawn_proxy(
             &XdgSandbox::new(tag),
             self.listen,
