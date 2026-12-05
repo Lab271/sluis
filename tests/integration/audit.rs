@@ -1365,7 +1365,10 @@ fn bypasses_flagged() {
     let out = stand.audit(&[dir.to_str().unwrap_or(".")]);
     let text = stdout(&out);
     assert_eq!(out.status.code(), Some(1), "{text}{}", stderr(&out));
-    assert!(text.contains("FAIL cargo:mygit@0.1.0 git-unlisted"), "{text}");
+    assert!(
+        text.contains("FAIL cargo:mygit@0.1.0 git-unlisted"),
+        "{text}"
+    );
     assert!(
         text.contains("debian:stable: not pinned by digest"),
         "{text}"

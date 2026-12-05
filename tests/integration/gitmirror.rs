@@ -28,7 +28,13 @@ fn git(dir: &Path, args: &[&str]) -> Output {
 fn origin(root: &Path, owner: &str, repo: &str) {
     let dir = root.join("github.com").join(owner).join(repo);
     ok(fs::create_dir_all(&dir));
-    assert!(git(&dir, &["init", "--quiet", "--bare"]).status.success());
+    // HEAD must name `main`, the branch pushed below: the default branch
+    // depends on the machine's git config (CI's is `master`).
+    assert!(
+        git(&dir, &["init", "--quiet", "--bare", "-b", "main"])
+            .status
+            .success()
+    );
     let work = root.join(format!("work-{owner}-{repo}"));
     ok(fs::create_dir_all(&work));
     // A crate, so cargo can depend on it.
