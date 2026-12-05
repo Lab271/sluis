@@ -17,3 +17,8 @@ the ADR, not in the help line.
 Work happens in worktrees, so never commit or push straight to `main`, not
 even for a one-line tweak. Branch (`docs/xxx`, `fix/xxx`, ...), then `/pr` and
 `/merge`.
+
+## Python
+
+Use `uv` for Python, never bare `pip` or an ad-hoc venv: `uv run python ...`
+for scripts, `uv run --with <pkg> python ...` for a one-off dependency.

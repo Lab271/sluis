@@ -20,6 +20,11 @@ on:
   pull_request:
     paths: *docs_paths
 
+# A newer push to a PR cancels its superseded run; pushes to main never cancel.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
