@@ -24,8 +24,21 @@ on:
       - "**/Cargo.lock"
       - "rust-toolchain.toml"
       - ".github/workflows/image.yml"
+  # A PR rebuilds the image only when something the build reads changes. Rust
+  # source alone can't break it (ci.yml compiles that); main still builds on
+  # every Rust change, via the push paths above.
   pull_request:
-    paths: *image_paths
+    paths:
+      - "deploy/podman/Containerfile"
+      - "scripts/build-smoke.sh"
+      - "**/Cargo.lock"
+      - "rust-toolchain.toml"
+      - ".github/workflows/image.yml"
+
+# A newer push to a PR cancels its superseded run; pushes to main never cancel.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
