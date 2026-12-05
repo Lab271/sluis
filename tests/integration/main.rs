@@ -25,6 +25,7 @@ mod init_tls;
 mod internal_upstream;
 mod killswitch;
 mod listeners;
+mod mcp;
 mod mtls;
 mod mtls_tools;
 mod no_cache;

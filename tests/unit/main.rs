@@ -33,6 +33,7 @@ mod lockfile;
 mod lockfiles_more;
 mod logs;
 mod mcdc;
+mod mcp;
 mod metadata_ttl;
 mod metrics;
 mod oplog;

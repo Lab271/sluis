@@ -722,3 +722,52 @@ fn mcdc__gate_cached_users_c81ef268__v3_no_entry_is_loaded() {
     });
     assert_eq!((loads.get(), first.len()), (1, 1));
 }
+
+/// A graph whose component `i` depends on `edges[i]`.
+fn weighed(edges: &[&[usize]]) -> sluis_core::mcp::graph::Graph {
+    use sluis_core::mcp::graph::{Component, Graph};
+    Graph {
+        components: edges
+            .iter()
+            .enumerate()
+            .map(|(i, deps)| Component {
+                registry: sluis_core::registry::Registry::Cargo,
+                name: format!("c{i}"),
+                version: "1.0.0".to_string(),
+                non_registry: false,
+                direct: false,
+                deps: deps.to_vec(),
+            })
+            .collect(),
+        complete: true,
+    }
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__mcp_graph_transitive_fecf2f5a__v1_a_cycle_back_to_itself() {
+    // 0 -> 1 -> 0: the way back to 0 is not counted.
+    assert_eq!(weighed(&[&[1], &[0]]).transitive(0), 1);
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__mcp_graph_transitive_fecf2f5a__v2_a_component_reached_twice() {
+    // 0 -> 1, 2 and both -> 3: 3 is counted once.
+    assert_eq!(weighed(&[&[1, 2], &[3], &[3], &[]]).transitive(0), 3);
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__mcp_graph_transitive_fecf2f5a__v3_a_new_component() {
+    assert_eq!(weighed(&[&[1], &[2], &[]]).transitive(0), 2);
+}
