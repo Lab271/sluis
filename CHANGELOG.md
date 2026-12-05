@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.59.0] - 2026-12-05
+
+### Added
+- `sluis preflight` lists what the server withholds from a project's lockfiles or named packages, in one read-only run; exits 1 when something is withheld.
+- The admin web can fetch and vet a cargo or npm version the server has no record of, with a reason; a recorded fetch goes through the normal checks.
+
 ## [0.58.3] - 2026-12-05
 
 ### Changed

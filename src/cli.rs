@@ -11,6 +11,7 @@ mod login;
 mod logout;
 mod mcp;
 mod prefetch;
+mod preflight;
 mod proxy;
 mod records;
 mod sbom;
@@ -47,6 +48,8 @@ commands:
              [--versions RANGE] [--reason TEXT], exclusions (--policy FILE)
   audit      check locked dependencies against a policy, OSV and the registries
              (--standalone, --policy FILE, --offline, --format json, -q; update-db)
+  preflight  ask the server what would block an install: reads lockfiles, changes nothing
+             (DIR, --server https://HOST:PORT, --purl PURL, --server-ca/--client-cert/--client-key)
   sbom       review an SBOM against the sluis server: check FILE (CycloneDX or SPDX JSON;
              --control URL, --format json, -q)
   logout     forget this machine's enrollment: delete its credentials (--port 7271)
@@ -99,6 +102,7 @@ fn dispatch(name: &str, rest: &[String]) -> Option<i32> {
         "server" => server::command(rest),
         "mcp" => mcp::command(rest),
         "prefetch" => prefetch::command(rest),
+        "preflight" => preflight::command(rest),
         "sbom" => sbom::command(rest),
         "setup" => setup::command(rest),
         "status" => status::command(rest),

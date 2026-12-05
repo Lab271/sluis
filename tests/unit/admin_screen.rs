@@ -68,6 +68,7 @@ fn fixture(policy: Policy) -> (TempDir, Admin) {
         enrollment: None,
         secure: false,
         scanner: None,
+        fetcher: None,
     };
     (dir, admin)
 }
@@ -729,6 +730,162 @@ fn a_state_change_for_a_version_without_a_record_is_refused() {
         token()
     );
     assert_eq!(post(&admin, "/admin/state", &form).status, 404);
+}
+
+// == fetch and vet (#387) ====================================================
+
+fn fetch_form_for(eco: &str, package: &str, version: &str) -> String {
+    format!(
+        "form={}&eco={eco}&package={package}&version={version}&reason=needed+for+build",
+        token()
+    )
+}
+
+/// An admin whose gate has nothing behind it: a fetch reaches the gate and
+/// finds no upstream, so it leaves no record (the full path, with a record,
+/// is tested against a real server in `sso.rs`).
+fn fetching() -> (TempDir, Admin) {
+    let (dir, mut admin) = fixture(Policy::default());
+    let gone = {
+        let listener = ok(std::net::TcpListener::bind(("127.0.0.1", 0)));
+        ok(listener.local_addr()).port()
+    };
+    let gate = sluis_core::gate::Gate::in_front_of(
+        sluis_core::protocol::LayerAddr {
+            host: "127.0.0.1".to_string(),
+            port: gone,
+        },
+        sluis_core::http::Limits::standard(),
+        Arc::clone(&admin.book),
+    );
+    admin.fetcher = Some(web::Fetcher::new(Arc::new(gate)));
+    (dir, admin)
+}
+
+#[test]
+fn the_fetch_paths_are_the_ones_a_package_manager_asks_for() {
+    use sluis_core::web::admin_fetch_path as path;
+    assert_eq!(
+        path(Registry::Cargo, "cfg-if", "1.0.0").as_deref(),
+        Some("/cargo/dl/cfg-if/1.0.0/download")
+    );
+    assert_eq!(
+        path(Registry::Npm, "left-pad", "1.3.0").as_deref(),
+        Some("/npm/left-pad/-/left-pad-1.3.0.tgz")
+    );
+    assert_eq!(
+        path(Registry::Npm, "@scope/pkg", "2.0.0-rc.1+b5").as_deref(),
+        Some("/npm/@scope/pkg/-/pkg-2.0.0-rc.1+b5.tgz")
+    );
+    for bad in [
+        (Registry::Npm, "../x", "1.0.0"),
+        (Registry::Npm, "a/b", "1.0.0"),
+        (Registry::Npm, "@s/../x", "1.0.0"),
+        (Registry::Cargo, "a/b", "1.0.0"),
+        (Registry::Cargo, "ok", "1.0/../x"),
+        (Registry::Cargo, "", "1.0.0"),
+        (Registry::Cargo, "ok", ""),
+        (Registry::Pypi, "requests", "2.0.0"),
+        (Registry::Go, "golang.org/x/text", "v0.1.0"),
+    ] {
+        assert_eq!(path(bad.0, bad.1, bad.2), None, "{bad:?}");
+    }
+}
+
+#[test]
+fn a_version_without_a_record_offers_fetch_and_vet_only_to_a_session_that_can() {
+    let (_dir, admin) = fetching();
+    let page = body(&with_session(
+        &admin,
+        "/admin/explain?eco=npm&package=ghost&version=1.0.0",
+    ));
+    assert!(page.contains("Fetch and vet"), "{page}");
+    let (_dir, plain) = fixture(Policy::default());
+    let page = body(&with_session(
+        &plain,
+        "/admin/explain?eco=npm&package=ghost&version=1.0.0",
+    ));
+    assert!(!page.contains("Fetch and vet"), "{page}");
+}
+
+#[test]
+fn a_fetch_is_recorded_first_with_who_and_a_fetch_that_leaves_no_record_is_failed() {
+    let (_dir, admin) = fetching();
+    let r = post(
+        &admin,
+        "/admin/fetch",
+        &fetch_form_for("npm", "ghost", "1.0.0"),
+    );
+    assert_eq!(r.status, 502, "{}", body(&r));
+    let events = ok(admin.decisions.recent(10));
+    let actions: Vec<(String, String)> = events
+        .iter()
+        .map(|e| {
+            let f = |k: &str| e.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
+            (f("action"), f("who"))
+        })
+        .collect();
+    assert!(
+        actions.contains(&("fetch".to_string(), "okta|sub-1".to_string())),
+        "{actions:?}"
+    );
+    assert!(actions.iter().any(|(a, _)| a == "failed"), "{actions:?}");
+    let text = format!("{events:?}");
+    assert!(text.contains("needed for build"), "{text}");
+    assert!(text.contains("pkg:npm/ghost@1.0.0"), "{text}");
+}
+
+#[test]
+fn a_fetch_is_refused_for_a_stale_page_a_plain_registry_or_a_server_that_cannot() {
+    let (_dir, admin) = fetching();
+    // The page is stale: the version has a record now.
+    let r = post(
+        &admin,
+        "/admin/fetch",
+        &fetch_form_for("npm", "left-pad", "2.0.0"),
+    );
+    assert_eq!(r.status, 409, "{}", body(&r));
+    // PyPI and Go are not fetched from here.
+    let r = post(
+        &admin,
+        "/admin/fetch",
+        &fetch_form_for("pypi", "requests", "2.0.0"),
+    );
+    assert_eq!(r.status, 400, "{}", body(&r));
+    let r = post(
+        &admin,
+        "/admin/fetch",
+        &fetch_form_for("npm", "..%2Fx", "1.0.0"),
+    );
+    assert_eq!(r.status, 400, "{}", body(&r));
+    assert!(
+        ok(admin.decisions.recent(10)).is_empty(),
+        "nothing was recorded or fetched"
+    );
+    // No gate to ask.
+    let (_dir, plain) = fixture(Policy::default());
+    let r = post(
+        &plain,
+        "/admin/fetch",
+        &fetch_form_for("npm", "ghost", "1.0.0"),
+    );
+    assert_eq!(r.status, 404, "{}", body(&r));
+    // The form token and the reason are required, as for every write.
+    let r = post(
+        &admin,
+        "/admin/fetch",
+        "form=nope&eco=npm&package=ghost&version=1.0.0&reason=x",
+    );
+    assert_eq!(r.status, 403, "{}", body(&r));
+    let r = post(
+        &admin,
+        "/admin/fetch",
+        &format!(
+            "form={}&eco=npm&package=ghost&version=1.0.0&reason=",
+            token()
+        ),
+    );
+    assert_eq!(r.status, 400, "{}", body(&r));
 }
 
 // == MC/DC vectors (ADR-0011) for the admin decisions ========================

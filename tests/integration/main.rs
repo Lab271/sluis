@@ -31,6 +31,7 @@ mod mtls_tools;
 mod no_cache;
 mod npm;
 mod offline;
+mod preflight;
 mod protocol;
 mod pypi;
 mod quarantine;

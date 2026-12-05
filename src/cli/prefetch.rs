@@ -150,7 +150,7 @@ fn run(options: &Options) -> Result<Vec<String>, String> {
 /// them (E2-S5, E5-S9): `Cargo.lock`, `package-lock.json`, `pnpm-lock.yaml`,
 /// `yarn.lock`, `uv.lock`, `pylock.toml`, a hash-pinned `requirements.txt` and
 /// `go.sum`.
-const LOCKFILES: [&str; 8] = [
+pub(super) const LOCKFILES: [&str; 8] = [
     "Cargo.lock",
     "package-lock.json",
     "pnpm-lock.yaml",

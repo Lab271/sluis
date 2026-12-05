@@ -198,6 +198,16 @@ fn server_with_sso(
     person: Arc<Mutex<Person>>,
     calls: Arc<Mutex<Vec<String>>>,
 ) -> (crate::dev::Spawned, u16, XdgSandbox) {
+    server_with_sso_args(tag, person, calls, &[])
+}
+
+/// [`server_with_sso`] with more arguments to the server (an upstream).
+fn server_with_sso_args(
+    tag: &str,
+    person: Arc<Mutex<Person>>,
+    calls: Arc<Mutex<Vec<String>>>,
+    args: &[String],
+) -> (crate::dev::Spawned, u16, XdgSandbox) {
     let issuer = identity_provider(person, calls);
     let xdg = XdgSandbox::new(tag);
     let config = xdg.root.join("xdg-config/sluis");
@@ -215,7 +225,7 @@ fn server_with_sso(
         "sso-issuer = \"{issuer}\"\nsso-client-id = \"{CLIENT}\"\nsso-client-secret-file = \"sso-client-secret\"\nsso-redirect-url = \"http://127.0.0.1/sso/callback\"\n"
     ));
     ok(std::fs::write(&toml, text));
-    let server = spawn_server(&xdg, &[]);
+    let server = spawn_server(&xdg, args);
     let port = web_port(&server);
     (server, port, xdg)
 }
@@ -426,4 +436,67 @@ fn port_of(url: &str) -> u16 {
         .next()
         .and_then(|p| p.parse().ok())
         .unwrap_or_default()
+}
+
+/// A form `POST` as the browser sends it from the admin's own page.
+fn post_form(port: u16, path: &str, cookie: &str, form: &str) -> Response {
+    let mut stream = ok(TcpStream::connect(("127.0.0.1", port)));
+    ok(stream.write_all(
+        format!(
+            "POST {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nCookie: {cookie}\r\nOrigin: null\r\nSec-Fetch-Site: same-origin\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{form}",
+            form.len()
+        )
+        .as_bytes(),
+    ));
+    ok(read_response(
+        &mut BufReader::new(stream),
+        &Limits::standard(),
+        false,
+    ))
+}
+
+#[test]
+fn an_admin_fetches_and_vets_a_version_the_server_has_not_seen() {
+    let upstream = crate::upstream_server::UpstreamServer::start();
+    let person = Arc::new(Mutex::new(Person {
+        groups: "[\"sluis-admins\"]",
+        nonce: String::new(),
+    }));
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let (_server, port, _xdg) = server_with_sso_args(
+        "sso-fetch",
+        Arc::clone(&person),
+        calls,
+        &crate::split::upstream_args(&upstream),
+    );
+    let back = sign_in(port, &person);
+    let session = set_cookie(&back, "sluis_session").unwrap_or_default();
+    let token = sluis_core::web::admin_form_token(session.split_once('=').map_or("", |s| s.1));
+    let page = "/admin/explain?eco=npm&package=ms&version=2.1.3";
+    let before = get(port, page, Some(&session));
+    let said = String::from_utf8_lossy(&before.body).into_owned();
+    assert!(said.contains("not been asked for yet"), "{said}");
+    assert!(said.contains("Fetch and vet"), "{said}");
+
+    let form = format!("form={token}&eco=npm&package=ms&version=2.1.3&reason=needed+for+a+build");
+    let done = post_form(port, "/admin/fetch", &session, &form);
+    assert_eq!(done.status, 303, "{}", String::from_utf8_lossy(&done.body));
+    let after = get(port, page, Some(&session));
+    let said = String::from_utf8_lossy(&after.body).into_owned();
+    assert!(!said.contains("not been asked for yet"), "{said}");
+    assert!(
+        said.contains("quarantined") || said.contains("released"),
+        "{said}"
+    );
+    // A second press finds a record: the page was stale.
+    let again = post_form(port, "/admin/fetch", &session, &form);
+    assert_eq!(again.status, 409);
+    // Without the form token nothing is fetched.
+    let bare = post_form(
+        port,
+        "/admin/fetch",
+        &session,
+        "form=x&eco=npm&package=ms&version=9.9.9&reason=r",
+    );
+    assert_eq!(bare.status, 403);
 }

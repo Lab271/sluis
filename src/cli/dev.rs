@@ -228,7 +228,7 @@ fn online_downstream(
     );
     let logs = ServerLogs::open(&config)?;
     let upstream_log = upstream.log().cloned();
-    let book = spawn_layers_1_and_2(
+    let (book, fetcher) = spawn_layers_1_and_2(
         upstream,
         wiring.token.clone(),
         wiring.limits,
@@ -253,6 +253,7 @@ fn online_downstream(
             upstream: upstream_log,
             packages: true,
             scanner: config.clamd.clone(),
+            fetcher: Some(fetcher),
         },
         None,
         false,

@@ -192,6 +192,26 @@ sluis's own CI runs the real-`go` suite (`tests/integration/go.rs`) in the
 The same job in Forgejo Actions differs only in `runs-on` and the checkout
 action's mirror, pinned by SHA, as above.
 
+## Seeing the blockers before an install
+
+`sluis preflight` reads a project's lockfiles (the ones `sluis prefetch`
+reads) and asks the server about every locked registry package, so a
+recalled, blocked or held version shows up before the install stops on it:
+
+```sh
+sluis preflight . --server https://sluis.example:7272 \
+  --server-ca server-ca.pem --client-cert client.pem --client-key client.key
+```
+
+It prints one line per package the server withholds (`FAIL cargo:NAME@VER
+recalled: REASON`) and per package it has no record of (`new`: held when it
+is first fetched), then a summary. Exit 1 when something is withheld, 0
+otherwise, 2 when it couldn't run. `--purl PURL` (repeatable) asks about named
+versions instead of a lockfile. It changes nothing on the server: it only
+`GET`s the review route, over mTLS, like `sluis sbom check` below. A version
+that is `new` can be fetched and vetted from `/admin` (see
+[admin-actions](admin-actions.md)).
+
 ## Reviewing an SBOM
 
 `sluis audit` judges lockfiles; `sluis sbom check` judges what a build
