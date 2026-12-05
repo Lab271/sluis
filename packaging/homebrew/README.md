@@ -61,5 +61,5 @@ sluis-bar uninstall          # stop the service, remove the icon, `sluis setup -
 brew uninstall sluis
 ```
 
-Full documentation: <https://github.com/Lab271/sluis>, in particular
-[Getting started](https://github.com/Lab271/sluis/blob/main/docs/onboarding.md#run-it-as-a-service-on-macos-with-a-menu-bar-icon).
+Full documentation: <https://lab271.github.io/sluis/>, in particular
+[Homebrew](https://lab271.github.io/sluis/docs/homebrew.html).

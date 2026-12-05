@@ -1,0 +1,13 @@
+[book]
+title = "sluis"
+description = "The sovereign software supply chain proxy"
+src = "target/site-src"
+
+[build]
+build-dir = "target/site"
+create-missing = false
+
+[output.html]
+git-repository-url = "https://github.com/Lab271/sluis"
+site-url = "/sluis/"
+default-theme = "light"

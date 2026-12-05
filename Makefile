@@ -6,7 +6,7 @@
 
 .DEFAULT_GOAL := help
 
-.PHONY: help build bar-build bar-test serve check test test-unit test-integration test-split test-slow lint fmt version stop clean deny vet mvl-check tools mcdc-obligations check-mcdc-fresh test-mcdc e2e-container coverage popular-names check-docs check-state-model assurance check-assurance quality quality-baseline image image-build build-smoke up down trust untrust stack-smoke stack-test stack-proxy stack-reset sbom
+.PHONY: help build bar-build bar-test serve check test test-unit test-integration test-split test-slow lint fmt version stop clean deny vet mvl-check tools mcdc-obligations check-mcdc-fresh test-mcdc e2e-container coverage popular-names check-docs site check-state-model assurance check-assurance quality quality-baseline image image-build build-smoke up down trust untrust stack-smoke stack-test stack-proxy stack-reset sbom
 
 # The listener flood test holds more than 256 sockets, in the test process and
 # in the server it spawns; macOS allows 256 open files per process by default.
@@ -127,6 +127,9 @@ check-mcdc-fresh: ## Obligations snapshot matches a fresh scan
 
 check-docs: ## Docs checks, no build
 	./scripts/check-docs.sh
+# Needs mdbook (`cargo install --locked mdbook@0.5.4`); the pages workflow publishes the same.
+site: ## Build the docs site
+	python3 scripts/build_site.py && mdbook build
 
 # The artifact state model (.openspec/state-model.md, #261): Z3 proves the
 # invariants for the target design, shows the pre-#260 behaviour failing three
