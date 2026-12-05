@@ -37,6 +37,9 @@ pub struct Admin {
     /// Whether sign-in runs over https, which names the session cookie
     /// (`__Host-sluis_session`, else `sluis_session`).
     pub secure: bool,
+    /// The `clamd` address every fetched artifact is scanned by (#373);
+    /// `None` is no scan. Set in `server.toml`, so read-only here.
+    pub scanner: Option<String>,
 }
 
 /// The facts the gate would judge `record` on today: what the record keeps
@@ -195,6 +198,8 @@ pub(super) const KEYS_HELP: &str = "The scalar settings of the policy file (<cod
 <code>sdists</code> and <code>pth_files</code>: permit or refuse PyPI source distributions and wheels with \
 <code>.pth</code> files, which run code at install or interpreter start. \
 <code>security_fixes</code>: a fix to a known advisory waits hours, not days. \
+<code>av scanning</code>: whether every artifact the server fetches is scanned by ClamAV (<code>clamd</code> in <code>server.toml</code>); \
+a detection blocks it for good, and a scan that gives no answer holds it back. \
 This table is read-only: edit the file in git, then run <code>sluis server reload</code>.";
 pub(super) const EXCLUSIONS_HELP: &str = "Packages that must not be used: a version of an excluded package \
 (or every version, when none is listed) fails the gate and the audit, with the reason shown in the failure. \
@@ -225,7 +230,12 @@ which takes effect at the next request. Commit the file to git afterwards so the
 
 /// The rules page: every key and table of the policy in force.
 #[mvl::total]
-pub fn rules_html(policy: &Policy, controls: Option<&Controls>, notice: Option<&str>) -> String {
+pub fn rules_html(
+    policy: &Policy,
+    controls: Option<&Controls>,
+    notice: Option<&str>,
+    scanner: Option<&str>,
+) -> String {
     let yes_no = |p: Permit| {
         if p == Permit::Allow {
             "allow"
@@ -262,6 +272,12 @@ pub fn rules_html(policy: &Policy, controls: Option<&Controls>, notice: Option<&
             "security_fixes".into(),
             policy.security_fixes.map_or("absent".to_string(), |f| {
                 format!("{} hours, from {:?} up", f.delay_hours, f.min_severity).to_lowercase()
+            }),
+        ],
+        vec![
+            "av scanning (server.toml)".into(),
+            scanner.map_or("no".to_string(), |address| {
+                format!("yes: clamd at {}", escape(address))
             }),
         ],
     ];
@@ -474,7 +490,7 @@ pub fn rules_response(
     html(
         status,
         "sluis: admin",
-        &rules_html(&policy, controls.as_ref(), notice),
+        &rules_html(&policy, controls.as_ref(), notice, a.scanner.as_deref()),
     )
 }
 
@@ -552,7 +568,7 @@ mod tests {
     #[test]
     #[mvl::partial]
     fn every_section_has_a_hint_and_an_info_panel() {
-        let html = rules_html(&Policy::default(), None, None);
+        let html = rules_html(&Policy::default(), None, None, None);
         for id in [
             "keys",
             "exclusions",
@@ -575,7 +591,7 @@ mod tests {
     #[test]
     #[mvl::partial]
     fn the_kill_switch_panel_says_how_to_activate() {
-        let html = rules_html(&Policy::default(), None, None);
+        let html = rules_html(&Policy::default(), None, None, None);
         for needle in [
             "[[cut]]",
             "sluis server reload",

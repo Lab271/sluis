@@ -10,6 +10,7 @@ mod audit_server;
 mod baseline;
 mod cache;
 mod cargo;
+mod clamav;
 mod cli;
 mod config_reload;
 mod dev;

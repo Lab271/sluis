@@ -797,6 +797,7 @@ fn start(options: &Options, config: ServerConfig) -> Result<(), String> {
     );
     announce_metrics(metrics.as_ref().map(|(_, addr)| addr));
     announce_sso(&sso);
+    announce_scan(config.clamd.as_deref());
     let warn_open = sso.is_none();
     if warn_open {
         warn_signin_off();
@@ -822,6 +823,7 @@ fn start(options: &Options, config: ServerConfig) -> Result<(), String> {
         &logs,
         config.blob_store.as_deref(),
         config.released_blob_store.as_deref(),
+        config.clamd.as_deref().map(sluis_core::clamd::Clamd::at),
     )?;
     spawn_server_metrics(
         metrics.map(|(listener, _)| listener),
@@ -838,6 +840,7 @@ fn start(options: &Options, config: ServerConfig) -> Result<(), String> {
             served: Some(std::sync::Arc::clone(&logs.downloads)),
             upstream: upstream_log,
             packages: true,
+            scanner: config.clamd.clone(),
         },
         sso,
         warn_open,
@@ -1001,6 +1004,18 @@ fn warn_signin_off() {
             "no sso-* keys: the web screens are open to whoever reaches the port".to_string(),
         )],
     );
+}
+
+/// The banner line for the malware scan: on at a `clamd`, or off.
+#[mvl::partial]
+#[mvl::effect(Console)]
+fn announce_scan(clamd: Option<&str>) {
+    match clamd {
+        Some(address) => println!(
+            "  av scan:  clamd at {address} (every fetched artifact; no answer fails closed)"
+        ),
+        None => println!("  av scan:  off (set clamd in server.toml to scan fetched artifacts)"),
+    }
 }
 
 /// The banner line for Okta sign-in, when it is on.

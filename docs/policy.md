@@ -116,6 +116,18 @@ The server fetches the data itself at start and every `osv-refresh-secs`
 the data copied in). Without current data an artifact is held, not
 released, and the refusal says why.
 
+## Malware scan
+
+With `clamd = "127.0.0.1:3310"` in `server.toml`, the server sends every
+artifact it fetches from a registry to ClamAV's `clamd`, after the hash check
+and before the delay rule counts. A detection blocks the artifact for good
+(`malware: ClamAV found <signature>`); only an administrator's release lifts
+it. If `clamd` gives no answer, the artifact is refused and scanned again on
+the next request. Without the key nothing is scanned. The admin rules page
+shows `av scanning` yes or no. `clamd` limits a stream to 25 MB by default
+(`StreamMaxLength`); raise it in `clamd.conf` if you serve larger artifacts.
+Run it as a service of its own, not the host's nightly scan. See ADR-0031.
+
 ## `[security_fixes]`: a fix waits hours, not days
 
 When an advisory is published, the version that fixes it is usually as new

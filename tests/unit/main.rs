@@ -8,6 +8,7 @@ mod audit_metadata;
 mod audit_ranges;
 mod baseline;
 mod book;
+mod clamd;
 mod control;
 mod crash;
 mod dirs;

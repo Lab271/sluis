@@ -73,7 +73,7 @@ This is the design; M1 builds the skeleton of all three layers and M2 fills in t
 - **Never anonymous** ([ADR-0007](.openspec/adr/0007-public-server-identity-ci.md)):
   - A public server only talks to sluis clients: developers over mTLS, CI jobs through an OIDC exchange.
   - CI is protected first by `sluis audit` against its lockfiles; the CI proxy comes on top of that.
-- **An advisor for coding agents.** `sluis mcp` is a local, read-only MCP server. It tells a coding agent which dependencies are candidates to regenerate rather than keep ([ADR-0009](.openspec/adr/0009-mcp-regeneration-advisor.md)).
+- **An advisor for coding agents (planned).** `sluis mcp` will be a local, read-only MCP server, started by your own MCP client over stdio, with no login of its own: it reads what your enrolled proxy already holds ([ADR-0030](.openspec/adr/0030-mcp-is-local-stdio-read-only.md)). It will tell a coding agent which dependencies are candidates to regenerate rather than keep ([ADR-0009](.openspec/adr/0009-mcp-regeneration-advisor.md)).
 
 ## Quick start
 
@@ -263,10 +263,12 @@ sluis is built **from working to working**: every MVP works end to end against t
 | Milestone | MVPs |
 |---|---|
 | **M1 Local, Rust + JS** | **MVP 1** cargo and npm through sluis ✓ (v0.1.0) · **MVP 2** cached, verified, offline ✓ (v0.2.0) |
-| **M2 The gate** | **MVP 3** the gate verifies and keeps · **MVP 4** compromised versions stay out, on laptops and in CI |
+| **M2 The gate** | **MVP 3** the gate verifies and keeps ✓ (v0.4.0) · **MVP 4** compromised versions stay out, on laptops and in CI ✓ |
 | **M3 More languages** | **MVP 5** Rust, JavaScript, Python and Go protected ✓ (v0.15.0) |
-| **M4 Shared** | **MVP 6** one server for the organization · **MVP 7** public, with SSO |
-| **M5 Added value** | **MVP 8** every team and CI job behind sluis, with SBOMs · **MVP 9** sluis advises what to regenerate · **MVP 10** containers through sluis |
+| **M4 Shared** | **MVP 6** one server for the organization ✓ (live) · **MVP 7** public, with SSO: the web screens sign in through Okta ✓, enrolling through Okta is still to do ([#237](https://github.com/Lab271/sluis/issues/237)); machines enroll by invitation |
+| **M5 Added value** | **MVP 8** every team and CI job behind sluis, with SBOMs: the SBOM check and the `sluis-build` image are in, `sluis ci` is not ([#383](https://github.com/Lab271/sluis/issues/383)) · **MVP 9** sluis advises what to regenerate, planned ([#384](https://github.com/Lab271/sluis/issues/384)) · **MVP 10** containers through sluis, planned ([#385](https://github.com/Lab271/sluis/issues/385)) |
+
+**Where it stands:** the core, a gate that quarantines, verifies and recalls for cargo, npm, Python and Go, on laptops, in CI and on a shared server with mTLS and SSO, is released and runs as a public instance. M5 is added value on top and is not done.
 
 **Later:** OS packages (apt, dnf, apk), a Nix binary cache and toolchains. These would be the first stopgap when a provider pulls the plug.
 
