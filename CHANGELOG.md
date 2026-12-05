@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.59.1] - 2026-12-05
+
+### Fixed
+- `sluis sbom check` takes `--lockfile` to leave out the repository's own packages, and `--policy` to honour `[[allow_source]]` (reported as allowed by policy).
+
 ## [0.59.0] - 2026-12-05
 
 ### Added
