@@ -230,7 +230,7 @@ was first fetched and those that apply now, and how many users were served
 it. It fails (exit 1) on a component that is recalled, blocked, never came
 through sluis, or has a malware advisory now; a held version, a CVE (marked
 when it is new since the first fetch) and a package type sluis doesn't serve
-(Maven, Debian, …) are warnings. `--format json` gives the server's answer
+(Maven, Debian, …) are warnings. A package from outside the registry that the policy's `[[allow_source]]` lists is reported as `allowed by policy` and not asked about (`--policy FILE`, else `./sluis-policy.toml`; the match is by name, as a package URL has no source). The repository's own packages, such as a cargo workspace member, are no dependencies and are left out when you pass the lockfile: `--lockfile Cargo.lock` (repeatable; `Cargo.lock` or `package-lock.json`). Without it they fail as "never came through sluis". `--format json` gives the server's answer
 whole. It reads the SBOM on your machine and asks the server's gate about its components with `GET`s (the data plane, so any client the gate accepts can do it). It always uses mTLS: the certificate is the credential, and the flags default to the files `sluis audit --server` uses. The gate answers at most 4 reviews at once and 25 components per request; the command asks in batches and says so if the server is busy. It needs `sluis server`, not `sluis dev`.
 
 ## What a failure means

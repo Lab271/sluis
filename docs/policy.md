@@ -231,6 +231,18 @@ A locked package fetched from outside the registry (a cargo `git+` source, an
 npm git URL or `file:` path) bypasses every registry, and therefore sluis.
 The audit flags it unless it is listed here.
 
+Which checks read it:
+
+| Check | Reads `[[allow_source]]` | Leaves out the repository's own packages |
+|---|---|---|
+| `sluis audit` (with or without `--server`) | yes, by name and source | yes, from the lockfile |
+| `sluis sbom check` | yes, by name only: a package URL carries no source | only with `--lockfile`, which names a `Cargo.lock` or `package-lock.json` |
+| the gate (proxy and server) | no: it sees registry requests only | not applicable |
+
+`sluis sbom check` reports a listed package as `allowed by policy` and does
+not ask the server about it. It reads `--policy FILE`, else
+`./sluis-policy.toml`.
+
 | Key | Value |
 |---|---|
 | `name` | Required. The package name. |

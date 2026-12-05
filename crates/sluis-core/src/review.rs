@@ -30,6 +30,9 @@ pub enum Target {
     Other(String),
     /// Not a package URL this reads.
     Unreadable,
+    /// A package from outside the registry that the policy's
+    /// `[[allow_source]]` lists, so the server is not asked.
+    Allowed { reason: String },
 }
 
 /// The package URLs an SBOM lists: CycloneDX `components[].purl` (nested
@@ -205,6 +208,13 @@ pub fn findings(assessment: &Assessment) -> Vec<Finding> {
         fails,
         detail,
     };
+    if let Target::Allowed { reason } = &assessment.target {
+        return vec![finding(
+            "allowed",
+            false,
+            format!("a non-registry source, allowed by policy: {reason}"),
+        )];
+    }
     let Target::Package { registry, .. } = &assessment.target else {
         let detail = match &assessment.target {
             Target::Other(kind) => format!("a {kind} package: not a registry sluis serves"),
