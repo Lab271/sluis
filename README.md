@@ -31,6 +31,10 @@ Pinning and lockfiles don't protect you from something that was already bad when
 
 ## How it works
 
+![sluis overview: registries and your own GitHub projects feed the sluis server, which quarantines and releases packages into two stores; the proxy on your machine, with the sluis-bar menu bar icon, pulls over mTLS into a local cache and serves cargo. Below: the Homebrew install and the one-time invitation that becomes a 7-day mTLS certificate.](docs/overview.svg)
+
+*Where things live: the server's quarantine and released stores (S3 buckets, or the `sluis-state` volume), and each machine's local cache in `$XDG_CACHE_HOME/sluis`. Enrolling is covered in [Enrolling a machine](docs/enrollment.md), the install in [Homebrew](docs/homebrew.md).*
+
 This is the design; M1 builds the skeleton of all three layers and M2 fills in the gate. sluis has three layers (see [ADR-0003](.openspec/adr/0003-three-layers-quarantine.md)):
 
 ```
