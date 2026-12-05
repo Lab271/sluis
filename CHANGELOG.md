@@ -7,9 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.57.0] - 2026-12-05
+
 ### Added
 
-- `clamd = "host:port"` in `server.toml` scans every artifact the gate fetches with ClamAV's `clamd` (INSTREAM), after the hash check and before the delay rule counts. A detection blocks the artifact for good (reason `malware: ClamAV found <signature>`, in the `decisions` table and the web screens); a scan that gets no answer fails closed and is recorded as an incident. Without the key nothing is scanned. The admin rules page shows `av scanning` as yes or no, and the server banner has an `av scan:` line (ADR-0031).
+- `clamd = "host:port"` in `server.toml` scans every artifact the gate fetches with ClamAV's `clamd`, after the hash check and before the delay rule counts. A detection blocks the artifact for good (`malware: ClamAV found <signature>`); a scan that gets no answer fails closed and is recorded as an incident. Without the key nothing is scanned. The admin rules page shows `av scanning` as yes or no (ADR-0031).
 - The release workflow scans the release tarballs with ClamAV before attaching them.
 
 ## [0.56.0] - 2026-12-04
