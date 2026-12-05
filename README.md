@@ -91,7 +91,7 @@ No invitation yet? `sluis-bar install` still works, and the proxy stays off unti
 
 The service runs `sluis proxy` with no arguments, so it uses the server you enrolled with: the host from `sluis status` on the gate port 7272. That assumes the server's gate listens on 7272, the default. If yours doesn't, change the server in the Log in… dialog.
 
-The logs are the text log in `~/Library/Logs/sluis/proxy.log` and the log tables under `$XDG_STATE_HOME/sluis/log`; see [Getting started](docs/onboarding.md#run-it-as-a-service-on-macos-with-a-menu-bar-icon).
+The logs are the text log in `~/Library/Logs/sluis/proxy.log` and the log tables under `$XDG_STATE_HOME/sluis/log`; see [Homebrew](docs/homebrew.md).
 
 **From source.** You build it yourself. You need a Rust toolchain; the version is pinned in `rust-toolchain.toml`.
 
@@ -272,6 +272,19 @@ sluis is built **from working to working**: every MVP works end to end against t
 
 ## Documentation
 
+Also published as a site: <https://lab271.github.io/sluis/>.
+
+**Guides**
+
+- [Getting started](docs/onboarding.md): install, setup, and what every refusal means
+- [Homebrew](docs/homebrew.md): the tap, the macOS service and menu bar icon, upgrade and removal
+- [Enrolling a machine, and cleaning up](docs/enrollment.md), also served at `/help` on the server's web page; [mTLS and the CA](docs/mtls.md)
+- [The policy file](docs/policy.md), [the audit in CI](docs/ci.md), [the audit's JSON](docs/audit-json.md)
+- [The statistics page and its Caddy setup](docs/web.md) (`--web`), [logging](docs/logging.md), [the log tables](docs/logs.md)
+- [The local stack](docs/local-stack.md) (`make up`), [container builds](docs/build-image.md) (`sluis-build`, `sluis proxy --no-cache`)
+
+**Design** ([OpenSpec](.openspec/README.md))
+
 - [Vision](.openspec/vision.md): the problem, the promises, what sluis is and isn't
 - [Plan](.openspec/plan.md): milestones, epics, MVPs
 - [ADRs](.openspec/adr/index.md): the decisions and their reasons
@@ -282,9 +295,6 @@ sluis is built **from working to working**: every MVP works end to end against t
   - [004 policy](.openspec/specs/004-policy/spec.md)
   - [005 operations](.openspec/specs/005-operations/spec.md)
   - [006 observability and storage](.openspec/specs/006-observability-and-storage/spec.md)
-- [Getting started](docs/onboarding.md): install, setup, and what every refusal means
-- [Enrolling a machine, and cleaning up](docs/enrollment.md), also served at `/help` on the server's web page
-- [The audit in CI](docs/ci.md), [the policy file](docs/policy.md), [the audit's JSON](docs/audit-json.md), [the statistics page and its Caddy setup](docs/web.md) (`--web`), [the local stack](docs/local-stack.md) (`make up`), [container builds](docs/build-image.md) (`sluis-build`, `sluis proxy --no-cache`)
 
 ## Licence
 

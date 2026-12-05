@@ -290,15 +290,10 @@ redirect URI above, assigned to the admin group; the authorization server's
 
 The menu has Clients (after Served) and Admin (last). Where the server has
 enrollment off the screens say so and name the `server.toml` lines to add
-(`docs/mtls.md`); where it is on, `/admin/clients` is where enrollment is run:
-a form to mint an invitation (name, control URL, 1 to 24 hours, re-enroll,
-reason; the control URL starts as the sign-in host on the control port, and
-is empty when sign-in is off), then one table with a row per unused token (`invited`, its expiry, an
-Expire button) and a row per enrolled client (when it last renewed, when its
-certificate expires, Revoke). `/admin/invitations`, linked from there, is the
-full history (used, expired, withdrawn; never secrets). A minted invitation is
-shown once, in the answer to the form, with a link to download it as
-`NAME.invite` (use it with `sluis login --code - < NAME.invite`); it cannot be
-shown again. The local stack (`make up`) has enrollment on; it has no sign-in,
-so use `sluis admin enroll` there. Every change needs a reason and
-is recorded in the `decisions` log with the signed-in person.
+([mtls.md](mtls.md)); where it is on, `/admin/clients` is where enrollment is run: a form to
+mint an invitation, then one table with a row per unused token (with an Expire
+button) and a row per enrolled client (Revoke). `/admin/invitations` is the full
+history, never secrets. A minted invitation is shown once, with a link to download it as
+`NAME.invite`. The steps are in [enrollment.md](enrollment.md). The local stack (`make up`) has
+enrollment on but no sign-in, so use `sluis admin enroll` there. Every change
+needs a reason and is recorded in the `decisions` log with the signed-in person.
