@@ -7,6 +7,7 @@
 #![forbid(unsafe_code)]
 
 pub mod audit;
+pub mod clamd;
 pub mod clock;
 pub mod dirs;
 pub mod enroll;
@@ -75,4 +76,4 @@ pub mod web;
 /// The version of sluis. Kept equal to `version` in Cargo.toml: both change in
 /// one release commit, and `tests/unit/version.rs` fails if they drift.
 /// (A literal, because `env!` is outside rust-limit's macro allowlist.)
-pub const VERSION: &str = "0.56.0";
+pub const VERSION: &str = "0.57.0";

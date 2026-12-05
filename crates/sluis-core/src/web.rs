@@ -97,6 +97,9 @@ pub struct Sources {
     /// Show package names on the served screen (`sluis dev`; the server
     /// waits for sign-in, ADR-0022).
     pub packages: bool,
+    /// The `clamd` address artifacts are scanned by, if any (#373); shown on
+    /// the admin rules page.
+    pub scanner: Option<String>,
 }
 
 /// The first second of the window ending `now`.

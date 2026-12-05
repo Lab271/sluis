@@ -67,6 +67,7 @@ fn fixture(policy: Policy) -> (TempDir, Admin) {
         ))),
         enrollment: None,
         secure: false,
+        scanner: None,
     };
     (dir, admin)
 }

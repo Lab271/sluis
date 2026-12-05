@@ -240,6 +240,7 @@ fn online_downstream(
         &logs,
         config.blob_store.as_deref(),
         config.released_blob_store.as_deref(),
+        config.clamd.as_deref().map(sluis_core::clamd::Clamd::at),
     )?;
     spawn_web(
         web,
@@ -251,6 +252,7 @@ fn online_downstream(
             served: Some(std::sync::Arc::clone(&wiring.served_log)),
             upstream: upstream_log,
             packages: true,
+            scanner: config.clamd.clone(),
         },
         None,
         false,

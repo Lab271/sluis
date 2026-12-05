@@ -107,6 +107,16 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+      # A malware scan of what is about to be published (#373): a detection
+      # or a scanner that cannot run fails the job, so nothing is attached.
+      - name: scan the release artifacts with ClamAV
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clamav
+          sudo systemctl stop clamav-freshclam || true
+          sudo freshclam --quiet
+          clamscan --recursive --infected --stdout dist
       - name: attach to the release
         env:
           GH_TOKEN: ${{ github.token }}
