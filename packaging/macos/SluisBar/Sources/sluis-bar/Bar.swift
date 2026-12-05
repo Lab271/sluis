@@ -45,8 +45,9 @@ final class Bar: NSObject, NSApplicationDelegate, NSMenuDelegate {
             proxy.running ? "● sluis proxy: running" : "● sluis proxy: not running",
             bold: true, color: proxy.running ? .systemGreen : .systemRed)
         if let enrollment {
-            for line in enrollment.lines { text(line, mono: true) }
-            text("server " + (service.server() ?? "unknown"), mono: true)
+            for line in menuLines(enrollment, server: service.serverOverride()) {
+                text(line, mono: true)
+            }
         } else {
             text("not enrolled", mono: true)
         }

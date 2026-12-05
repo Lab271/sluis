@@ -50,6 +50,20 @@ final class ParseTests: XCTestCase {
         XCTAssertEqual(enrollment?.lines.count, 3)
     }
 
+    func testMenuHasTwoLines() {
+        let enrollment = parseStatus("""
+            enrolled as laptop with https://sluis.example.com:7273
+            certificate expires 2026-12-10T10:00:00Z (in 120h)
+            last renewal: none yet
+            """)!
+        XCTAssertEqual(menuLines(enrollment, server: nil), [
+            "enrolled as laptop with https://sluis.example.com:7272",
+            "certificate expires 2026-12-10T10:00:00Z (in 120h) · last renewal: none yet",
+        ])
+        XCTAssertEqual(menuLines(enrollment, server: "https://other:7272")[0],
+            "enrolled as laptop with https://sluis.example.com:7272 · server https://other:7272")
+    }
+
     func testNotEnrolled() {
         XCTAssertNil(parseStatus("not enrolled (run `sluis login`)\n"))
         XCTAssertNil(parseStatus(""))
