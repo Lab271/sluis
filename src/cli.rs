@@ -53,7 +53,7 @@ commands:
   sbom       review an SBOM against the sluis server: check FILE (CycloneDX or SPDX JSON;
              --control URL, --format json, -q)
   logout     forget this machine's enrollment: delete its credentials (--port 7271)
-  setup      point cargo, npm, uv, pip and go at sluis dev or sluis proxy (--undo, --port 7271)
+  setup      point cargo, npm, uv, pip and go at sluis dev or sluis proxy (--undo, --port 7271, --lockfile Cargo.lock)
   mcp        serve the regeneration advisor to a coding agent over stdio (read-only,
              local; reads lockfiles and advisory data, opens no port)
   status     show this machine's certificate expiry and last renewal

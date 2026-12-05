@@ -1220,3 +1220,50 @@ fn the_help_page_says_whether_enrollment_is_on() {
     assert!(page.contains("This server enrolls machines"));
     assert!(!page.contains("enrollment off"));
 }
+
+#[test]
+fn git_owners_are_allowed_denied_and_taken_off_from_the_page() {
+    let (_dir, admin, path) = with_file("");
+    let form = |action: &str, fields: &str| {
+        format!(
+            "form={}&hash={}&do={action}&reason=ok&{fields}",
+            token(),
+            hash_of(&path)
+        )
+    };
+    let go = |action: &str, fields: &str| post(&admin, "/admin/policy", &form(action, fields));
+    assert_eq!(go("allow-git", "owner=MVL-Lang").status, 303);
+    assert_eq!(go("deny-git", "owner=mvl-lang&repo=Bad").status, 303);
+    let text = ok(std::fs::read_to_string(&path));
+    assert!(
+        text.contains("[[allow_git]]") && text.contains("[[deny_git]]"),
+        "{text}"
+    );
+    // Written lower case, the host defaulted.
+    assert!(
+        text.contains("owner = \"mvl-lang\"") && text.contains("host = \"github.com\""),
+        "{text}"
+    );
+    // The page lists both, each with a remove button.
+    let page = body(&with_session(&admin, "/admin"));
+    assert!(
+        page.contains("Allowed git owners") && page.contains("Denied git owners"),
+        "{page}"
+    );
+    assert!(page.contains("mvl-lang") && page.contains("bad"), "{page}");
+    assert!(
+        page.contains("value=\"unallow-git\"") && page.contains("value=\"undeny-git\""),
+        "{page}"
+    );
+    // The same owner twice is refused, and nothing changes.
+    let before = ok(std::fs::read_to_string(&path));
+    let again = go("allow-git", "owner=mvl-lang");
+    assert_eq!(again.status, 400);
+    assert!(body(&again).contains("already allowed"), "{}", body(&again));
+    assert_eq!(ok(std::fs::read_to_string(&path)), before);
+    // An owner with a slash is no owner.
+    assert_eq!(go("allow-git", "owner=a%2Fb").status, 400);
+    assert_eq!(go("unallow-git", "owner=mvl-lang").status, 303);
+    assert_eq!(go("undeny-git", "owner=mvl-lang&repo=bad").status, 303);
+    assert!(!ok(std::fs::read_to_string(&path)).contains("[["));
+}

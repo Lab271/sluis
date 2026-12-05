@@ -1,10 +1,11 @@
 //! Edits to the policy file that `sluis admin` makes (E4-S3, #309): adding and
-//! removing an `[[exclude]]`, `[[allow_name]]`, `[[allow_source]]` or `[[cut]]` table as
+//! removing an `[[exclude]]`, `[[allow_name]]`, `[[allow_source]]`, `[[allow_git]]`, `[[deny_git]]` or `[[cut]]` table as
 //! text, so everything else in the file
 //! (comments, order, other tables) stays as the humans who keep it in git
 //! wrote it. Every result is parsed again before it is returned: an edit
 //! never produces a file the server would refuse.
 
+use crate::policy::git::{AllowedGit, DeniedGit};
 use crate::policy::{AllowedName, AllowedSource, Cut, CutOff, Exclusion, Policy, parse};
 use crate::registry::Registry;
 use crate::toml;
@@ -150,6 +151,113 @@ fn source_position(policy: &Policy, name: &str, source: &str) -> Option<usize> {
         .allowed_sources
         .iter()
         .position(|a| a.name == name && a.source == source)
+}
+
+/// `text` with `allowed` appended as an `[[allow_git]]` table. Refused if
+/// that owner on that host is already allowed. The owner and host are
+/// compared and written lower case, as the policy reads them.
+#[mvl::total]
+pub fn add_allowed_git(text: &str, allowed: &AllowedGit) -> Result<String, String> {
+    let policy = parse(text).map_err(|e| format!("line {}: {}", e.line, e.what))?;
+    if git_allow_position(&policy, &allowed.host, &allowed.owner).is_some() {
+        return Err(format!(
+            "{}/{} is already allowed",
+            allowed.host, allowed.owner
+        ));
+    }
+    let fields = [
+        ("host", quote(&allowed.host)),
+        ("owner", quote(&allowed.owner)),
+        ("reason", quote(&allowed.reason)),
+    ];
+    let out = append_table(text, "allow_git", &fields);
+    let check = parse(&out).map_err(|e| format!("line {}: {}", e.line, e.what))?;
+    if !check.allowed_git.contains(allowed) {
+        return Err("the allowed git owner didn't read back as written".to_string());
+    }
+    Ok(out)
+}
+
+/// `text` without the `[[allow_git]]` table for `owner` on `host`. Refused
+/// if there is no such table.
+#[mvl::total]
+pub fn remove_allowed_git(text: &str, host: &str, owner: &str) -> Result<String, String> {
+    let policy = parse(text).map_err(|e| format!("line {}: {}", e.line, e.what))?;
+    let index = git_allow_position(&policy, host, owner)
+        .ok_or_else(|| format!("{host}/{owner} is not an allowed git owner"))?;
+    remove_table(text, "allow_git", index)
+}
+
+#[mvl::total]
+fn git_allow_position(policy: &Policy, host: &str, owner: &str) -> Option<usize> {
+    policy
+        .allowed_git
+        .iter()
+        .position(|a| a.host == host && a.owner == owner)
+}
+
+/// `text` with `denied` appended as a `[[deny_git]]` table. Refused if that
+/// owner (or repository) is already denied.
+#[mvl::total]
+pub fn add_denied_git(text: &str, denied: &DeniedGit) -> Result<String, String> {
+    let policy = parse(text).map_err(|e| format!("line {}: {}", e.line, e.what))?;
+    if git_deny_position(&policy, &denied.host, &denied.owner, denied.repo.as_deref()).is_some() {
+        return Err(format!(
+            "{} is already denied",
+            git_words(&denied.host, &denied.owner, denied.repo.as_deref())
+        ));
+    }
+    let mut fields = vec![
+        ("host", quote(&denied.host)),
+        ("owner", quote(&denied.owner)),
+    ];
+    if let Some(repo) = &denied.repo {
+        fields.push(("repo", quote(repo)));
+    }
+    fields.push(("reason", quote(&denied.reason)));
+    let out = append_table(text, "deny_git", &fields);
+    let check = parse(&out).map_err(|e| format!("line {}: {}", e.line, e.what))?;
+    if !check.denied_git.contains(denied) {
+        return Err("the denied git source didn't read back as written".to_string());
+    }
+    Ok(out)
+}
+
+/// `text` without the `[[deny_git]]` table for that owner (or repository).
+/// Refused if there is no such table.
+#[mvl::total]
+pub fn remove_denied_git(
+    text: &str,
+    host: &str,
+    owner: &str,
+    repo: Option<&str>,
+) -> Result<String, String> {
+    let policy = parse(text).map_err(|e| format!("line {}: {}", e.line, e.what))?;
+    let index = git_deny_position(&policy, host, owner, repo)
+        .ok_or_else(|| format!("{} is not denied", git_words(host, owner, repo)))?;
+    remove_table(text, "deny_git", index)
+}
+
+#[mvl::total]
+fn git_deny_position(
+    policy: &Policy,
+    host: &str,
+    owner: &str,
+    repo: Option<&str>,
+) -> Option<usize> {
+    policy
+        .denied_git
+        .iter()
+        .position(|d| d.host == host && d.owner == owner && d.repo.as_deref() == repo)
+}
+
+/// `host/owner` or `host/owner/repo`, for messages.
+#[mvl::total]
+pub fn git_words(host: &str, owner: &str, repo: Option<&str>) -> String {
+    match repo {
+        Some(repo) => format!("{host}/{owner}/{repo}"),
+        None => format!("{host}/{owner}"),
+    }
 }
 
 /// `text` with `cut` appended as a `[[cut]]` table. Refused if that

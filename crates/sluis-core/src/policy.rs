@@ -10,9 +10,11 @@
 
 use crate::registry::Registry;
 use crate::toml::{self, Table, Value};
+use git::{AllowedGit, DeniedGit, GitVerdict};
 
 pub mod baseline;
 pub mod edit;
+pub mod git;
 pub mod watch;
 
 /// The lowest advisory severity that fails an audit.
@@ -201,9 +203,19 @@ pub struct Policy {
     pub allowed_names: Vec<AllowedName>,
     /// `None`: a fix waits the full delay, like any version.
     pub security_fixes: Option<SecurityFixes>,
+    /// Owners whose git repositories are served without a prompt.
+    pub allowed_git: Vec<AllowedGit>,
+    /// Owners or repositories that are refused.
+    pub denied_git: Vec<DeniedGit>,
 }
 
 impl Policy {
+    /// What the policy says of the git repository at `url` (ADR-0032).
+    #[mvl::total]
+    pub fn git_verdict(&self, url: &str) -> GitVerdict {
+        git::verdict(&self.allowed_git, &self.denied_git, url)
+    }
+
     /// The internal registry whose namespace `name` is in, if any.
     #[mvl::total]
     pub fn internal_for(&self, registry: Registry, name: &str) -> Option<&Internal> {
@@ -260,6 +272,8 @@ impl Default for Policy {
             pth_files: Permit::Allow,
             allowed_names: Vec::new(),
             security_fixes: None,
+            allowed_git: Vec::new(),
+            denied_git: Vec::new(),
         }
     }
 }
@@ -271,6 +285,17 @@ pub struct PolicyError {
     pub what: String,
 }
 
+/// The tables written `[[name]]`, once per entry.
+const LISTS: [&str; 7] = [
+    "exclude",
+    "allow_source",
+    "allow_git",
+    "deny_git",
+    "internal",
+    "cut",
+    "allow_name",
+];
+
 /// Read a policy file. The first problem is the error.
 #[mvl::total]
 pub fn parse(text: &str) -> Result<Policy, PolicyError> {
@@ -279,13 +304,9 @@ pub fn parse(text: &str) -> Result<Policy, PolicyError> {
     for table in &tables {
         match (table.name.as_str(), table.array) {
             ("", _) => top(table, &mut policy)?,
-            ("exclude", true) => policy.exclusions.push(exclusion(table)?),
-            ("allow_source", true) => policy.allowed_sources.push(allowed_source(table)?),
-            ("internal", true) => policy.internal.push(internal(table)?),
-            ("cut", true) => policy.cuts.push(cut(table)?),
-            ("allow_name", true) => policy.allowed_names.push(allowed_name(table)?),
+            (name, true) if LISTS.contains(&name) => entry(name, table, &mut policy)?,
             ("security_fixes", false) => policy.security_fixes = Some(security_fixes(table)?),
-            ("exclude" | "allow_source" | "internal" | "cut" | "allow_name", false) => {
+            (name, false) if LISTS.contains(&name) => {
                 return Err(err(
                     table.line,
                     format!("`{}` is a list: write [[{}]]", table.name, table.name),
@@ -301,6 +322,21 @@ pub fn parse(text: &str) -> Result<Policy, PolicyError> {
         }
     }
     Ok(policy)
+}
+
+/// Add the `[[name]]` entry `table` to its list in `policy`.
+#[mvl::total]
+fn entry(name: &str, table: &toml::Table, policy: &mut Policy) -> Result<(), PolicyError> {
+    match name {
+        "exclude" => policy.exclusions.push(exclusion(table)?),
+        "allow_source" => policy.allowed_sources.push(allowed_source(table)?),
+        "allow_git" => policy.allowed_git.push(allowed_git(table)?),
+        "deny_git" => policy.denied_git.push(denied_git(table)?),
+        "internal" => policy.internal.push(internal(table)?),
+        "cut" => policy.cuts.push(cut(table)?),
+        _ => policy.allowed_names.push(allowed_name(table)?),
+    }
+    Ok(())
 }
 
 #[mvl::total]
@@ -444,6 +480,60 @@ fn allowed_source(table: &Table) -> Result<AllowedSource, PolicyError> {
     Ok(AllowedSource {
         name: string(table, "name")?,
         source: string(table, "source")?,
+        reason: string(table, "reason")?,
+    })
+}
+
+/// `host` as written (default github.com), lower case; a host is a bare name.
+#[mvl::total]
+fn git_host(table: &Table) -> Result<String, PolicyError> {
+    let host = optional_string(table, "host")?
+        .unwrap_or_else(|| "github.com".to_string())
+        .to_ascii_lowercase();
+    if host.contains(['/', '@', ':', ' ']) {
+        return Err(err(table.line, "host is a bare name such as github.com"));
+    }
+    Ok(host)
+}
+
+/// A repository owner or name: one path segment, kept lower case.
+#[mvl::total]
+fn git_name(table: &Table, key: &str) -> Result<String, PolicyError> {
+    let name = string(table, key)?.to_ascii_lowercase();
+    if name.contains(['/', '@', ':', ' ']) || name.starts_with('.') {
+        return Err(err(
+            table.line,
+            format!("`{key}` is a single name, no slash"),
+        ));
+    }
+    Ok(name)
+}
+
+#[mvl::total]
+fn allowed_git(table: &Table) -> Result<AllowedGit, PolicyError> {
+    check_keys(table, &["host", "owner", "reason"])?;
+    Ok(AllowedGit {
+        host: git_host(table)?,
+        owner: git_name(table, "owner")?,
+        reason: string(table, "reason")?,
+    })
+}
+
+#[mvl::total]
+fn denied_git(table: &Table) -> Result<DeniedGit, PolicyError> {
+    check_keys(table, &["host", "owner", "repo", "reason"])?;
+    let repo = match optional_string(table, "repo")? {
+        Some(_) => Some(
+            git_name(table, "repo")?
+                .trim_end_matches(".git")
+                .to_string(),
+        ),
+        None => None,
+    };
+    Ok(DeniedGit {
+        host: git_host(table)?,
+        owner: git_name(table, "owner")?,
+        repo,
         reason: string(table, "reason")?,
     })
 }

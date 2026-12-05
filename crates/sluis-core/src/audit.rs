@@ -14,6 +14,7 @@ use std::path::PathBuf;
 use crate::model::{LockSource, LockfileEntry};
 use crate::osv::{self, Endpoint, Verdict};
 use crate::policy::Policy;
+use crate::policy::git::GitVerdict;
 use crate::registry::Registry;
 
 pub mod images;
@@ -193,7 +194,8 @@ fn report(
 }
 
 /// A package fetched from outside the registry fails unless the policy
-/// allowlists that name and source.
+/// allowlists that name and source, or (a git source) its repository's owner
+/// is on the git allow-list and the lockfile pins a commit (ADR-0032).
 #[mvl::total]
 fn sources(locked: &[(Registry, LockfileEntry)], policy: &Policy) -> Vec<Finding> {
     let mut out = Vec::new();
@@ -205,19 +207,67 @@ fn sources(locked: &[(Registry, LockfileEntry)], policy: &Policy) -> Vec<Finding
             .allowed_sources
             .iter()
             .any(|a| registry.same_package(&a.name, &entry.name) && a.source == *source);
-        if !allowed {
-            out.push(Finding {
-                rule: "source",
-                registry: *registry,
-                name: entry.name.clone(),
-                version: entry.version.clone(),
-                fails: true,
-                detail: format!("comes from `{source}`, not the registry, so no registry check applies"),
-                advice: "depend on the registry release, or add an [[allow_source]] entry with a reason to the policy".to_string(),
-            });
+        if allowed {
+            continue;
         }
+        let (rule, detail, advice) = non_registry(source, policy);
+        if rule.is_empty() {
+            continue;
+        }
+        out.push(Finding {
+            rule,
+            registry: *registry,
+            name: entry.name.clone(),
+            version: entry.version.clone(),
+            fails: true,
+            detail,
+            advice,
+        });
     }
     out
+}
+
+/// The rule, detail and advice for a non-registry `source`; an empty rule
+/// means nothing to report.
+#[mvl::total]
+pub fn non_registry(source: &str, policy: &Policy) -> (&'static str, String, String) {
+    if !source.starts_with("git+") {
+        return (
+            "source",
+            format!("comes from `{source}`, not the registry, so no registry check applies"),
+            "depend on the registry release, or add an [[allow_source]] entry with a reason to the policy".to_string(),
+        );
+    }
+    let (repo, commit) = source.split_once('#').unwrap_or((source, ""));
+    let repo = repo.split('?').next().unwrap_or("");
+    let named = match commit.is_empty() {
+        true => repo.to_string(),
+        false => format!("{repo} at commit {commit}"),
+    };
+    match policy.git_verdict(source) {
+        GitVerdict::Deny { reason } => (
+            "git-denied",
+            format!("comes from git `{named}`, which the policy refuses: {reason}"),
+            "depend on a registry release, or remove the [[deny_git]] entry if it no longer applies".to_string(),
+        ),
+        GitVerdict::Quarantine => (
+            "git-unlisted",
+            format!("comes from git `{named}`, whose owner is not on the git allow-list, so sluis does not serve it"),
+            "ask an administrator to run `sluis admin allow-git <owner>`, or add an [[allow_source]] entry with a reason".to_string(),
+        ),
+        GitVerdict::Allow { .. } if !is_commit(commit) => (
+            "git-unpinned",
+            format!("comes from git `{repo}` without a commit pin, so what it builds can change"),
+            "pin the dependency to a commit (`rev = \"...\"`) and regenerate the lockfile".to_string(),
+        ),
+        GitVerdict::Allow { .. } => ("", String::new(), String::new()),
+    }
+}
+
+/// Whether `text` is a full commit hash: 40 (sha-1) or 64 (sha-256) hex digits.
+#[mvl::total]
+pub fn is_commit(text: &str) -> bool {
+    matches!(text.len(), 40 | 64) && text.chars().all(|c| c.is_ascii_hexdigit())
 }
 
 /// Audit `locked` against a sluis server (E4-S10): what the server decided

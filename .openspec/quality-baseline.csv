@@ -17,7 +17,6 @@ src/cli/dev.rs,parse_options,20
 src/cli/setup.rs,parse_log,20
 crates/sluis-core/src/audit/metadata.rs,check,19
 crates/sluis-core/src/http/response.rs,read_response_reusable,19
-crates/sluis-core/src/policy.rs,parse,19
 crates/sluis-core/src/snapshot.rs,from_signed_json,19
 crates/sluis-core/src/upstream.rs,handle,19
 src/cli/audit.rs,run,19

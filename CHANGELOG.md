@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.60.0] - 2026-12-05
+
+### Added
+- Cargo git dependencies are fetched through sluis from a mirror, pinned by commit; `sluis setup` points cargo at it.
+- Git sources are governed by owner (`[[allow_git]]`, `[[deny_git]]`), managed with `sluis admin` and the web admin page.
+- `sluis audit` and `sluis sbom check` judge git packages by repository and commit and flag unpinned or unlisted sources.
+
 ## [0.59.1] - 2026-12-05
 
 ### Fixed

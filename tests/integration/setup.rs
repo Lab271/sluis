@@ -482,3 +482,41 @@ fn goenv_off_is_warned_about_and_nothing_is_written_for_go() {
     assert!(String::from_utf8_lossy(&output.stdout).contains("GOENV=off"));
     assert!(!default_go_env(&home).exists());
 }
+
+#[test]
+fn setup_routes_the_git_dependencies_of_a_lockfile_and_undo_restores_the_file() {
+    let home = Home::new();
+    ok(std::fs::create_dir_all(home.path().join(".cargo")));
+    let config = home.path().join(".cargo/config.toml");
+    let original = "[registries.mine]\nindex = \"sparse+https://example.com\"\n";
+    ok(std::fs::write(&config, original));
+    let lock = home.path().join("Cargo.lock");
+    ok(std::fs::write(
+        &lock,
+        "[[package]]\nname = \"a\"\nversion = \"1.0.0\"\nsource = \"git+https://GitHub.com/Mvl-Lang/Mvl-Rust.git?rev=abc#0123\"\n\n[[package]]\nname = \"b\"\nversion = \"1.0.0\"\nsource = \"git+https://github.com/mvl-lang/mvl-rust#0123\"\n\n[[package]]\nname = \"c\"\nversion = \"1.0.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n",
+    ));
+    let lock = lock.to_string_lossy().to_string();
+
+    let setup = home.sluis(&["setup", "--lockfile", &lock]);
+    assert!(setup.status.success(), "{setup:?}");
+    let text = read(&config).unwrap_or_default();
+    // Both spellings are one repository: one block, and no registry in it.
+    assert_eq!(
+        text.matches("replace-with = \"sluis-git-").count(),
+        1,
+        "{text}"
+    );
+    assert!(
+        text.contains("git = \"https://github.com/mvl-lang/mvl-rust\""),
+        "{text}"
+    );
+    assert!(
+        text.contains("/git/") && text.contains("/github.com/mvl-lang/mvl-rust\""),
+        "{text}"
+    );
+    assert_eq!(mode(&config), 0o600);
+
+    let undo = home.sluis(&["setup", "--undo"]);
+    assert!(undo.status.success(), "{undo:?}");
+    assert_eq!(read(&config).as_deref(), Some(original));
+}

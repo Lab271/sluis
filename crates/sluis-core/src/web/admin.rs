@@ -216,6 +216,11 @@ pub(super) const SOURCES_HELP: &str = "A locked package fetched from outside the
 an npm git URL or <code>file:</code> path) bypasses every registry, and therefore sluis, so the audit flags it unless it is listed here. \
 An entry names the package and the source as the lockfile records it, with a reason. \
 <b>Add</b> writes an <code>[[allow_source]]</code> table; <b>remove</b> deletes it.";
+pub(super) const GIT_HELP: &str = "A cargo <code>git+</code> dependency is judged by its repository's owner (ADR-0032). \
+An owner on the allow-list is served without a prompt; one on neither list is held until an administrator releases it; \
+a deny, of an owner or of one repository, wins over the allow-list. The URL is normalised first (case, <code>.git</code>, a trailing slash, <code>?rev=</code>), \
+so spelling cannot get round the list, and only <code>https://HOST/OWNER/REPO</code> counts as a repository. \
+<b>Add</b> writes an <code>[[allow_git]]</code> or <code>[[deny_git]]</code> table; <b>remove</b> deletes it.";
 pub(super) const INTERNAL_HELP: &str = "The namespaces your own registries own, against dependency confusion: \
 a name in such a namespace resolves from its internal registry only, never from the public one (not even when the internal one is down), \
 and is refused from any other origin. Set in the policy file (<code>[[internal]]</code>: registry, namespace, origin); read-only here.";
@@ -394,7 +399,7 @@ pub fn rules_html(
             vec![what, c.reason.clone()]
         })
         .collect();
-    format!(
+    let rules = format!(
         "<h1>admin</h1><p class=\"asof\">the policy in force · \
 <a href=\"/admin/explain\">explain a version</a> · <a href=\"/admin/help\">help</a> · which checks exist: ADR-0026</p>{status}\
 {}{}\
@@ -449,6 +454,70 @@ pub fn rules_html(
             KILL_HELP
         ),
         table_with(&["what", "reason"], &cuts, &cut_actions),
+    );
+    rules + &git_sections(policy, controls)
+}
+
+/// The git source rules (ADR-0032): the owners allowed and the owners or
+/// repositories denied, each with its add form and remove buttons.
+#[mvl::total]
+fn git_sections(policy: &Policy, controls: Option<&Controls>) -> String {
+    let removal = |action: &str, fields: &[(&str, &str)]| {
+        controls.map_or(String::new(), |c| w::remove_form(c, action, fields))
+    };
+    let (add_allow, add_deny) = controls.map_or((String::new(), String::new()), w::git_forms);
+    let allowed: Vec<Vec<String>> = policy
+        .allowed_git
+        .iter()
+        .map(|a| vec![a.host.clone(), a.owner.clone(), a.reason.clone()])
+        .collect();
+    let allow_actions: Vec<String> = policy
+        .allowed_git
+        .iter()
+        .map(|a| removal("unallow-git", &[("host", &a.host), ("owner", &a.owner)]))
+        .collect();
+    let denied: Vec<Vec<String>> = policy
+        .denied_git
+        .iter()
+        .map(|d| {
+            vec![
+                d.host.clone(),
+                d.owner.clone(),
+                d.repo.clone().unwrap_or_else(|| "every repository".into()),
+                d.reason.clone(),
+            ]
+        })
+        .collect();
+    let deny_actions: Vec<String> = policy
+        .denied_git
+        .iter()
+        .map(|d| {
+            removal(
+                "undeny-git",
+                &[
+                    ("host", &d.host),
+                    ("owner", &d.owner),
+                    ("repo", d.repo.as_deref().unwrap_or("")),
+                ],
+            )
+        })
+        .collect();
+    format!(
+        "{}{}{add_allow}{}{}{add_deny}",
+        section(
+            "allowed-git",
+            "Allowed git owners",
+            "Owners whose cargo git repositories are served without a prompt.",
+            GIT_HELP
+        ),
+        table_with(&["host", "owner", "reason"], &allowed, &allow_actions),
+        section(
+            "denied-git",
+            "Denied git owners and repositories",
+            "Refused whatever the allow-list says.",
+            GIT_HELP
+        ),
+        table_with(&["host", "owner", "repo", "reason"], &denied, &deny_actions),
     )
 }
 

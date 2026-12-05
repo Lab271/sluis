@@ -130,30 +130,34 @@ impl Guard {
         Err(refusal.into_response_for(registry))
     }
 
-    /// Go cannot send credentials to a plain-HTTP URL, so its token is the
-    /// first path segment under `/go` (ADR-0015): `/go/<token>/…`. When the
-    /// segment is the token, the request comes back as `/go/…` carrying the
-    /// token as `Authorization`, so no later step (log, record, refusal)
-    /// sees it in a path. Any other request comes back unchanged.
+    /// Go and git cannot send credentials to a plain-HTTP URL, so their
+    /// token is the first path segment under `/go` (ADR-0015) or `/git`
+    /// (ADR-0032): `/go/<token>/…`. When the segment is the token, the
+    /// request comes back without it, carrying the token as `Authorization`,
+    /// so no later step (log, record, refusal) sees it in a path. Any other
+    /// request comes back unchanged.
     #[mvl::total]
     pub fn admit_path_token(&self, request: RequestHead) -> RequestHead {
-        let Some((segment, rest)) = request
-            .path
-            .strip_prefix("/go/")
-            .and_then(|tail| tail.split_once('/'))
-        else {
-            return request;
-        };
-        if !constant_time_eq(segment.as_bytes(), self.token.as_bytes()) {
-            return request;
+        for prefix in ["/go/", "/git/"] {
+            let Some((segment, rest)) = request
+                .path
+                .strip_prefix(prefix)
+                .and_then(|tail| tail.split_once('/'))
+            else {
+                continue;
+            };
+            if !constant_time_eq(segment.as_bytes(), self.token.as_bytes()) {
+                continue;
+            }
+            let mut headers = request.headers.clone();
+            headers.push(("Authorization".to_string(), self.token.clone()));
+            return RequestHead {
+                method: request.method.clone(),
+                path: format!("{prefix}{rest}"),
+                headers,
+            };
         }
-        let mut headers = request.headers.clone();
-        headers.push(("Authorization".to_string(), self.token.clone()));
-        RequestHead {
-            method: request.method.clone(),
-            path: format!("/go/{rest}"),
-            headers,
-        }
+        request
     }
 
     /// The token, for a layer that presents it to the layer above.

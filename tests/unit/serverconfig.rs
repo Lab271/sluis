@@ -23,6 +23,7 @@ fn no_file_means_the_defaults_and_keys_override_them() {
             blob_store: None,
             released_blob_store: None,
             clamd: None,
+            git_origin: None,
             metadata_ttl_secs: 0,
             osv_refresh_secs: 0,
             tls: None,
@@ -172,4 +173,14 @@ fn clamd_takes_a_host_and_port() {
         };
         assert!(why.contains("clamd takes a \"host:port\""), "{why}");
     }
+}
+
+#[test]
+fn git_origin_takes_a_location_and_nothing_else() {
+    let config = ServerConfig::parse("git-origin = \"/srv/mirror\"\n");
+    assert_eq!(
+        config.map(|c| c.git_origin),
+        Ok(Some("/srv/mirror".to_string()))
+    );
+    assert!(ServerConfig::parse("git-origin = 5\n").is_err());
 }

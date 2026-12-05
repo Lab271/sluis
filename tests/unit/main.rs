@@ -4,6 +4,7 @@
 
 mod admin_screen;
 mod artifacts;
+mod audit_git;
 mod audit_metadata;
 mod audit_ranges;
 mod baseline;
@@ -17,6 +18,7 @@ mod enrolled;
 mod enroller;
 mod filter;
 mod gate_views;
+mod gitmirror;
 mod go;
 mod goindex;
 mod golock;
@@ -41,6 +43,7 @@ mod osv;
 mod osv_version;
 mod policy;
 mod policy_edit;
+mod policy_git;
 mod pool;
 mod protocol_version;
 mod pypi;

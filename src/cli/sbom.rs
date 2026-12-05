@@ -7,13 +7,15 @@
 //! 2 when it couldn't run.
 
 use super::layers::{client_files, fail};
+use sluis_core::audit::is_commit;
 use sluis_core::audit::lockfiles::{Found, read_own};
 use sluis_core::audit::server::{Server, ServerError};
 use sluis_core::http::tls::TlsClient;
 use sluis_core::json::{self, Value};
+use sluis_core::policy::git::GitVerdict;
 use sluis_core::policy::{self, Policy};
 use sluis_core::registry::Registry;
-use sluis_core::review::{self, REVIEW_PATH, Target};
+use sluis_core::review::{self, GitJudged, REVIEW_PATH, Target};
 use sluis_core::upstream::Origin;
 use std::path::PathBuf;
 
@@ -207,6 +209,7 @@ fn run(options: &Options) -> Result<i32, String> {
                 a.target = Target::Allowed { reason };
                 a.known = None;
             }
+            judge_git(&mut a.target, &policy);
             if !matches!(a.target, Target::Package { .. }) {
                 a.now = None;
             }
@@ -282,6 +285,26 @@ fn is_own(purl: &str, own: &[(Registry, String, String)]) -> bool {
     };
     own.iter()
         .any(|(r, n, v)| *r == registry && registry.same_package(n, &name) && *v == version)
+}
+
+/// Fill in what the git policy says of a git component: its owner's verdict,
+/// and whether the commit is pinned in full.
+#[mvl::partial]
+fn judge_git(target: &mut Target, policy: &Policy) {
+    let Target::Git {
+        repo,
+        commit,
+        judged,
+    } = target
+    else {
+        return;
+    };
+    *judged = Some(match policy.git_verdict(repo) {
+        GitVerdict::Deny { reason } => GitJudged::Denied(reason),
+        GitVerdict::Quarantine => GitJudged::Unlisted,
+        GitVerdict::Allow { .. } if !is_commit(commit) => GitJudged::Unpinned,
+        GitVerdict::Allow { reason } => GitJudged::Allowed(reason),
+    });
 }
 
 /// The reason of the `[[allow_source]]` entry that names this package, if

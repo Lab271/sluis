@@ -143,6 +143,9 @@ pub struct Gate {
     /// The `clamd` every fetched artifact is scanned by before it is judged
     /// (#373); `None` is no scan.
     scanner: Option<crate::clamd::Clamd>,
+    /// The git mirror behind `/git/…` and where it fetches from (ADR-0032);
+    /// `None` serves no git.
+    git: Option<(crate::gitmirror::GitMirror, String)>,
 }
 
 /// The views, by registry and package.
@@ -229,7 +232,40 @@ impl Gate {
             issuer,
             views: Arc::default(),
             scanner: None,
+            git: None,
         }
+    }
+
+    /// The same gate, serving git repositories from `mirror` (ADR-0032),
+    /// fetched from `origin` followed by `host/owner/repo` (`https://`).
+    #[mvl::total]
+    pub fn with_git(self, mirror: crate::gitmirror::GitMirror, origin: &str) -> Gate {
+        Gate {
+            git: Some((mirror, origin.to_string())),
+            ..self
+        }
+    }
+
+    /// [`Gate::handle`] for a request with its body: git's fetch is a
+    /// `POST` (ADR-0008's one exception on the data plane), everything else
+    /// is as `handle` answers it.
+    #[mvl::partial]
+    pub fn handle_request(&self, request: crate::http::server::Request) -> Response {
+        let git = self
+            .git
+            .as_ref()
+            .filter(|_| request.head.path.starts_with(crate::gitmirror::GIT_PREFIX));
+        let Some((mirror, origin)) = git else {
+            return self.handle(request.head);
+        };
+        if let Err(refusal) = check_version_as(&request.head, self.protocol) {
+            return harden_data_plane(refusal);
+        }
+        let policy = self.policy();
+        let answer = mirror.answer(origin, &policy, &request.head, &request.body);
+        harden_data_plane(answer.unwrap_or_else(|| {
+            Refusal::not_found("sluis: not a git path this serves\n".to_string()).into_response()
+        }))
     }
 
     /// The same gate, scanning every fetched artifact with `clamd` before it

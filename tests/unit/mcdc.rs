@@ -771,3 +771,86 @@ fn mcdc__mcp_graph_transitive_fecf2f5a__v2_a_component_reached_twice() {
 fn mcdc__mcp_graph_transitive_fecf2f5a__v3_a_new_component() {
     assert_eq!(weighed(&[&[1], &[2], &[]]).transitive(0), 2);
 }
+
+// == policy git: normalize and git_name ==
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__policy_git_normalize_e95c56a4__v1_empty_host() {
+    assert!(sluis_core::policy::git::normalize("https:///o/r").is_none());
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__policy_git_normalize_e95c56a4__v2_host_with_a_port() {
+    assert!(sluis_core::policy::git::normalize("https://github.com:8443/o/r").is_none());
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__policy_git_normalize_e95c56a4__v3_a_plain_host() {
+    assert!(sluis_core::policy::git::normalize("https://github.com/o/r").is_some());
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__policy_git_normalize_14316e00__v1_dotted_owner() {
+    assert!(sluis_core::policy::git::normalize("https://github.com/.o/r").is_none());
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__policy_git_normalize_14316e00__v2_dotted_repo() {
+    assert!(sluis_core::policy::git::normalize("https://github.com/o/.r").is_none());
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__policy_git_normalize_14316e00__v3_plain_names() {
+    assert!(sluis_core::policy::git::normalize("https://github.com/o/r").is_some());
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__policy_git_name_0bb205bc__v1_a_slash_in_the_name() {
+    assert!(sluis_core::policy::parse("[[allow_git]]\nowner = \"a/b\"\nreason = \"r\"\n").is_err());
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__policy_git_name_0bb205bc__v2_a_leading_dot() {
+    assert!(sluis_core::policy::parse("[[allow_git]]\nowner = \".a\"\nreason = \"r\"\n").is_err());
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__policy_git_name_0bb205bc__v3_a_plain_name() {
+    assert!(sluis_core::policy::parse("[[allow_git]]\nowner = \"a\"\nreason = \"r\"\n").is_ok());
+}

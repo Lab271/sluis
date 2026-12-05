@@ -255,3 +255,42 @@ fn lifting_a_cut_that_is_not_there_is_refused() {
     let why = err(remove_cut("", &CutOff::Registry(Registry::Go)));
     assert!(why.contains("is not cut"), "{why}");
 }
+
+#[test]
+fn git_owners_are_added_and_removed_keeping_the_rest() {
+    use sluis_core::policy::edit::{
+        add_allowed_git, add_denied_git, remove_allowed_git, remove_denied_git,
+    };
+    use sluis_core::policy::git::{AllowedGit, DeniedGit};
+    let allowed = AllowedGit {
+        host: "github.com".to_string(),
+        owner: "mvl-lang".to_string(),
+        reason: "ours".to_string(),
+    };
+    let text = ok(add_allowed_git("# kept\ndelay_days = 5\n", &allowed));
+    assert!(text.starts_with("# kept\ndelay_days = 5\n"), "{text}");
+    assert_eq!(ok(policy::parse(&text)).allowed_git, vec![allowed.clone()]);
+    assert!(err(add_allowed_git(&text, &allowed)).contains("already allowed"));
+    assert!(err(remove_allowed_git(&text, "github.com", "other")).contains("not an allowed"));
+
+    let whole = DeniedGit {
+        host: "github.com".to_string(),
+        owner: "evil".to_string(),
+        repo: None,
+        reason: "bad".to_string(),
+    };
+    let one = DeniedGit {
+        repo: Some("repo".to_string()),
+        ..whole.clone()
+    };
+    let text = ok(add_denied_git(&text, &whole));
+    let text = ok(add_denied_git(&text, &one));
+    assert_eq!(ok(policy::parse(&text)).denied_git.len(), 2);
+    assert!(err(add_denied_git(&text, &one)).contains("already denied"));
+    // The owner-wide deny and the repository deny are separate entries.
+    let text = ok(remove_denied_git(&text, "github.com", "evil", Some("repo")));
+    assert_eq!(ok(policy::parse(&text)).denied_git, vec![whole]);
+    let text = ok(remove_denied_git(&text, "github.com", "evil", None));
+    let text = ok(remove_allowed_git(&text, "github.com", "mvl-lang"));
+    assert_eq!(text, "# kept\ndelay_days = 5\n");
+}

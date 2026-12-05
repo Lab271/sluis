@@ -246,6 +246,7 @@ pub fn spawn_layers_1_and_2(
     blob_store: Option<&str>,
     released_blob_store: Option<&str>,
     scanner: Option<sluis_core::clamd::Clamd>,
+    git_origin: Option<&str>,
 ) -> Result<
     (
         std::sync::Arc<sluis_core::book::Book>,
@@ -313,7 +314,11 @@ pub fn spawn_layers_1_and_2(
         .with_token(token)
         .with_watched_policy(policy)
         .with_advisories(advisories)
-        .with_downloads(std::sync::Arc::clone(&downloads));
+        .with_downloads(std::sync::Arc::clone(&downloads))
+        .with_git(
+            sluis_core::gitmirror::GitMirror::new(book.root().join("git")),
+            git_origin.unwrap_or("https://"),
+        );
     let gate = match scanner {
         Some(scanner) => gate.with_scanner(scanner),
         None => gate,
@@ -321,14 +326,15 @@ pub fn spawn_layers_1_and_2(
     let gate = std::sync::Arc::new(gate);
     let fetcher = sluis_core::web::Fetcher::new(std::sync::Arc::clone(&gate));
     std::thread::spawn(move || {
-        serve_server_listener(layer2, limits, false, tls, guard, move |req| {
+        serve_server_listener(layer2, limits, true, tls, guard, move |req| {
             let id = oplog::id_of(&req.head);
             oplog::scoped(&id, || {
                 let path = req.head.path.clone();
                 let is_head = req.head.method == "HEAD";
-                let response = gate.handle(req.head);
+                let peer = req.peer.clone();
+                let response = gate.handle_request(req);
                 if !is_head {
-                    record_download(&downloads, &req.peer, &path, &response);
+                    record_download(&downloads, &peer, &path, &response);
                 }
                 oplog::emit(
                     Level::Info,

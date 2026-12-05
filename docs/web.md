@@ -128,7 +128,7 @@ when sign-in is configured and `packages` is on; otherwise `/admin` is 404.
 
 - `/admin` lists the rules in force: the baseline rules in order (ADR-0026)
   and what `sluis-policy.toml` adds (exclusions, allowed names, allowed
-  sources). Each section has a one-line hint and an (i) panel that explains it,
+  sources, git owners). Each section has a one-line hint and an (i) panel that explains it,
   including how the kill switch is activated, and a link to the full guide.
 - `/admin/help` is that guide: how a change reaches the server (policy file,
   `sluis server check`, `sluis server reload`, rollback with `git revert`),

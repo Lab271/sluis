@@ -16,6 +16,7 @@ use crate::http::response::Response;
 use crate::http::server::{Request, text};
 use crate::json::Value;
 use crate::policy::edit;
+use crate::policy::git::{AllowedGit, DeniedGit};
 use crate::policy::{AllowedName, AllowedSource, Cut, CutOff, Exclusion};
 use crate::record::State;
 use crate::registry::Registry;
@@ -147,6 +148,34 @@ pub fn add_forms(c: &Controls) -> (String, String, String) {
             "<input name=\"name\" placeholder=\"package\" required> \
 <input name=\"source\" placeholder=\"source\" required>"
                 .to_string(),
+        ),
+    )
+}
+
+/// The two "add" forms of the git sources: an allowed owner, a denied owner
+/// or repository.
+#[mvl::total]
+pub fn git_forms(c: &Controls) -> (String, String) {
+    let reason = "<input name=\"reason\" placeholder=\"reason (required)\" required>";
+    let host = "<input name=\"host\" placeholder=\"host (blank: github.com)\">";
+    let post = |action: &str, fields: &str| {
+        format!(
+            "<form method=\"post\" action=\"/admin/policy\"><p>{}{fields} {reason} \
+<button>Add</button></p></form>",
+            hidden(c, action)
+        )
+    };
+    (
+        post(
+            "allow-git",
+            &format!("{host} <input name=\"owner\" placeholder=\"owner\" required>"),
+        ),
+        post(
+            "deny-git",
+            &format!(
+                "{host} <input name=\"owner\" placeholder=\"owner\" required> \
+<input name=\"repo\" placeholder=\"repo (blank: all)\">"
+            ),
         ),
     )
 }
@@ -386,6 +415,12 @@ fn edited(
     if matches!(action, "cut" | "uncut") {
         return cut_edit(action, body, text, reason);
     }
+    if matches!(
+        action,
+        "allow-git" | "unallow-git" | "deny-git" | "undeny-git"
+    ) {
+        return git_edit(action, body, text, reason);
+    }
     let name = arg("name");
     if name.is_empty() {
         return Err("a package name is required".to_string());
@@ -457,6 +492,55 @@ fn edited(
         "unallow-source" => edit::remove_allowed_source(text, &name, &source)
             .map(|t| (t, format!("unallow-source {name} {source}"))),
         _ => Err("unknown action".to_string()),
+    }
+}
+
+/// The git source actions: an owner allowed, or an owner or repository
+/// denied, and the same taken off again.
+#[mvl::partial]
+fn git_edit(
+    action: &str,
+    body: &str,
+    text: &str,
+    reason: &str,
+) -> Result<(String, String), String> {
+    let arg = |k: &str| {
+        param(body, k)
+            .unwrap_or_default()
+            .trim()
+            .to_ascii_lowercase()
+    };
+    let owner = arg("owner");
+    if owner.is_empty() {
+        return Err("an owner is required".to_string());
+    }
+    let host = Some(arg("host"))
+        .filter(|h| !h.is_empty())
+        .unwrap_or_else(|| "github.com".to_string());
+    let repo = Some(arg("repo")).filter(|r| !r.is_empty());
+    let words = edit::git_words(&host, &owner, repo.as_deref());
+    match action {
+        "allow-git" => {
+            let allowed = AllowedGit {
+                host,
+                owner,
+                reason: reason.to_string(),
+            };
+            edit::add_allowed_git(text, &allowed).map(|t| (t, format!("allow-git {words}")))
+        }
+        "unallow-git" => edit::remove_allowed_git(text, &host, &owner)
+            .map(|t| (t, format!("unallow-git {words}"))),
+        "deny-git" => {
+            let denied = DeniedGit {
+                host,
+                owner,
+                repo,
+                reason: reason.to_string(),
+            };
+            edit::add_denied_git(text, &denied).map(|t| (t, format!("deny-git {words}")))
+        }
+        _ => edit::remove_denied_git(text, &host, &owner, repo.as_deref())
+            .map(|t| (t, format!("undeny-git {words}"))),
     }
 }
 
