@@ -15,6 +15,7 @@ pub mod enrolled;
 pub mod facts;
 pub mod filter;
 pub mod fsutil;
+pub mod gitmirror;
 pub mod guard;
 pub mod hash;
 pub mod http;

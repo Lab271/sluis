@@ -17,6 +17,7 @@ mod enrolled;
 mod enroller;
 mod filter;
 mod gate_views;
+mod gitmirror;
 mod go;
 mod goindex;
 mod golock;
