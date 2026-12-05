@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.61.0] - 2026-12-05
+
+### Added
+- `GET /ready` on the web listener (#358): `200` when the server can do its job, `503` naming each failing check (`advisories`, `snapshot`, `store`, `go_index`). Public like `/health`, answered before sign-in, coarse names only.
+
 ## [0.60.0] - 2026-12-05
 
 ### Added
