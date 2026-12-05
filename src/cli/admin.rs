@@ -110,31 +110,46 @@ pub fn command(args: &[String]) -> i32 {
         Ok(parsed) => parsed,
         Err(e) => return fail(&mut stderr, &name, &e, 2),
     };
-    let result = match action {
-        "exclude" => exclude(&parsed),
-        "unexclude" => unexclude(&parsed),
-        "exclusions" => exclusions(&parsed),
-        "allow-name" => allow_name(&parsed),
-        "unallow-name" => unallow_name(&parsed),
-        "allowed-names" => allowed_names(&parsed),
-        "allow-source" => allow_source(&parsed),
-        "unallow-source" => unallow_source(&parsed),
-        "allowed-sources" => allowed_sources(&parsed),
-        "allow-git" => allow_git(&parsed),
-        "unallow-git" => unallow_git(&parsed),
-        "allowed-git" => allowed_git(&parsed),
-        "deny-git" => deny_git(&parsed),
-        "undeny-git" => undeny_git(&parsed),
-        "denied-git" => denied_git(&parsed),
-        "help" | "--help" | "-h" => {
-            print!("{USAGE}");
-            return 0;
-        }
-        other => Err((format!("unknown command `{other}`\n\n{USAGE}"), 2)),
-    };
-    match result {
+    match run_action(action, &parsed) {
         Ok(()) => 0,
         Err((message, code)) => fail(&mut stderr, &name, &message, code),
+    }
+}
+
+/// The command `action` names, on the parsed arguments.
+#[mvl::partial]
+#[mvl::effect(Console, Fs, Clock)]
+fn run_action(action: &str, parsed: &Args) -> Result<(), (String, i32)> {
+    match action {
+        "exclude" => exclude(parsed),
+        "unexclude" => unexclude(parsed),
+        "exclusions" => exclusions(parsed),
+        "allow-name" => allow_name(parsed),
+        "unallow-name" => unallow_name(parsed),
+        "allowed-names" => allowed_names(parsed),
+        "allow-source" => allow_source(parsed),
+        "unallow-source" => unallow_source(parsed),
+        "allowed-sources" => allowed_sources(parsed),
+        "help" | "--help" | "-h" => {
+            print!("{USAGE}");
+            Ok(())
+        }
+        other => run_git_action(other, parsed),
+    }
+}
+
+/// The git owner commands, and the unknown ones.
+#[mvl::partial]
+#[mvl::effect(Console, Fs, Clock)]
+fn run_git_action(action: &str, parsed: &Args) -> Result<(), (String, i32)> {
+    match action {
+        "allow-git" => allow_git(parsed),
+        "unallow-git" => unallow_git(parsed),
+        "allowed-git" => allowed_git(parsed),
+        "deny-git" => deny_git(parsed),
+        "undeny-git" => undeny_git(parsed),
+        "denied-git" => denied_git(parsed),
+        other => Err((format!("unknown command `{other}`\n\n{USAGE}"), 2)),
     }
 }
 

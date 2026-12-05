@@ -18,6 +18,7 @@ mod enrolling;
 mod facts;
 mod gate;
 mod gates;
+mod gitmirror;
 mod go;
 mod guard;
 mod harness;

@@ -241,6 +241,7 @@ fn online_downstream(
         config.blob_store.as_deref(),
         config.released_blob_store.as_deref(),
         config.clamd.as_deref().map(sluis_core::clamd::Clamd::at),
+        None,
     )?;
     spawn_web(
         web,

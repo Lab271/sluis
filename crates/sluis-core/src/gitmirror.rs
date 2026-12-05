@@ -6,10 +6,51 @@
 //! a directory, so no request text ever becomes a path.
 
 use crate::fsutil::create_private_dir;
-use crate::policy::git::GitRepo;
+use crate::http::request::RequestHead;
+use crate::http::response::Response;
+use crate::http::server::text;
+use crate::oplog::{self, Layer, Level};
+use crate::policy::Policy;
+use crate::policy::git::{GitRepo, GitVerdict};
+use crate::refusal::{Reason, Refusal};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+
+/// The data plane's prefix for git: `/git/<host>/<owner>/<repo>/…`.
+pub const GIT_PREFIX: &str = "/git/";
+
+/// The two requests of git's smart HTTP fetch (ADR-0008's one `POST`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GitCall {
+    /// `GET …/info/refs?service=git-upload-pack`
+    Advertise,
+    /// `POST …/git-upload-pack`
+    UploadPack,
+}
+
+/// The repository and call a `/git/…` path names, if it names one. The
+/// names are normalised like a source URL; anything else (`git-receive-pack`,
+/// another service, a deeper path) is not a route.
+#[mvl::total]
+pub fn route(path: &str) -> Option<(GitRepo, GitCall)> {
+    let rest = path.strip_prefix(GIT_PREFIX)?;
+    let (rest, query) = match rest.split_once('?') {
+        Some((rest, query)) => (rest, Some(query)),
+        None => (rest, None),
+    };
+    let names: Vec<&str> = rest.split('/').collect();
+    let [host, owner, repo, tail @ ..] = names.as_slice() else {
+        return None;
+    };
+    let call = match (tail, query) {
+        (["info", "refs"], Some("service=git-upload-pack")) => GitCall::Advertise,
+        (["git-upload-pack"], None) => GitCall::UploadPack,
+        _ => return None,
+    };
+    let repo = crate::policy::git::normalize(&format!("https://{host}/{owner}/{repo}"))?;
+    Some((repo, call))
+}
 
 /// Why a mirror step failed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -82,6 +123,121 @@ impl GitMirror {
         body.extend_from_slice(b"0000");
         body.extend_from_slice(&refs);
         Ok(body)
+    }
+
+    /// The data plane's answer to a `/git/…` request, or `None` if `head`
+    /// names no git route. The policy's verdict comes first: a repository
+    /// that is denied or not yet allowed is refused with a `403` and never
+    /// fetched from its host. `origin` is where mirrors come from (`https://`
+    /// in production); the repository's names are appended to it.
+    #[mvl::partial]
+    #[mvl::effect(Fs, Console, Clock)]
+    pub fn answer(
+        &self,
+        origin: &str,
+        policy: &Policy,
+        head: &RequestHead,
+        body: &[u8],
+    ) -> Option<Response> {
+        let (repo, call) = route(&head.path)?;
+        let named = format!("{}/{}/{}", repo.host, repo.owner, repo.repo);
+        let right_method = matches!(
+            (call, head.method.as_str()),
+            (GitCall::Advertise, "GET" | "HEAD") | (GitCall::UploadPack, "POST")
+        );
+        if !right_method {
+            return Some(
+                Refusal::method_not_allowed(format!(
+                    "sluis: {} is not served for {named}; git fetches with GET info/refs and POST git-upload-pack\n",
+                    head.method
+                ))
+                .into_response(),
+            );
+        }
+        let (event, message) = match policy.git_verdict(&format!("https://{named}")) {
+            GitVerdict::Allow { .. } => return Some(self.serve(&repo, call, origin, &named, body)),
+            GitVerdict::Deny { reason } => (
+                "git-denied",
+                format!("sluis: {named} is denied: {reason}\n"),
+            ),
+            GitVerdict::Quarantine => (
+                "git-quarantined",
+                format!(
+                    "sluis: {named} is not on the git allow-list, so it is not fetched; an administrator can allow its owner with `sluis admin allow-git {}`\n",
+                    repo.owner
+                ),
+            ),
+        };
+        oplog::emit_security(
+            Level::Warn,
+            Layer::Two,
+            event,
+            &[("repo", named.clone()), ("method", head.method.clone())],
+        );
+        Some(Refusal::new(Reason::Withheld, message).into_response())
+    }
+
+    /// Serve an allowed repository: bring the mirror up to date on the ref
+    /// advertisement, and answer a fetch from it.
+    #[mvl::partial]
+    #[mvl::effect(Fs, Console, Clock)]
+    fn serve(
+        &self,
+        repo: &GitRepo,
+        call: GitCall,
+        origin: &str,
+        named: &str,
+        body: &[u8],
+    ) -> Response {
+        let (result, kind) = match call {
+            GitCall::Advertise => (
+                self.sync(repo, &format!("{origin}{named}"))
+                    .and_then(|()| self.advertise(repo)),
+                "advertisement",
+            ),
+            GitCall::UploadPack if !self.has(repo) => {
+                return Refusal::not_found(format!(
+                    "sluis: {named} is not mirrored yet; fetch its refs first\n"
+                ))
+                .into_response();
+            }
+            GitCall::UploadPack => (self.upload_pack(repo, body), "result"),
+        };
+        match result {
+            Ok(bytes) => {
+                oplog::emit(
+                    Level::Info,
+                    Layer::Two,
+                    "git",
+                    &[("repo", named.to_string()), ("call", kind.to_string())],
+                );
+                Response {
+                    status: 200,
+                    reason: "OK".to_string(),
+                    headers: vec![
+                        (
+                            "Content-Type".to_string(),
+                            format!("application/x-git-upload-pack-{kind}"),
+                        ),
+                        ("Cache-Control".to_string(), "no-cache".to_string()),
+                    ],
+                    body: bytes,
+                }
+            }
+            Err(e) => {
+                oplog::emit(
+                    Level::Error,
+                    Layer::Two,
+                    "git-error",
+                    &[("repo", named.to_string()), ("detail", format!("{e:?}"))],
+                );
+                text(
+                    502,
+                    "Bad Gateway",
+                    &format!("sluis: cannot serve {named} from its mirror\n"),
+                )
+            }
+        }
     }
 
     /// The answer to a fetch: `request` is the body of

@@ -824,6 +824,7 @@ fn start(options: &Options, config: ServerConfig) -> Result<(), String> {
         config.blob_store.as_deref(),
         config.released_blob_store.as_deref(),
         config.clamd.as_deref().map(sluis_core::clamd::Clamd::at),
+        config.git_origin.as_deref(),
     )?;
     spawn_server_metrics(
         metrics.map(|(listener, _)| listener),

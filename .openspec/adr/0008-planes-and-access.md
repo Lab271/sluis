@@ -1,6 +1,6 @@
 # 0008: A one-way data plane, a control plane, and a cascade of human access
 
-**Status:** Accepted · **Date:** 2026-09-26 · **Amended:** 2026-09-30 (layer 3 answers `npm audit`, #92); 2026-10-03 (reload by `sluis server reload`, not `SIGHUP`, #138); 2026-10-04 (client certificates by hand until enrollment exists, #141); 2026-12-01 (enrollment by invitation, ADR-0028, #139); 2026-12-05 (the admin web fetches through the gate in process, ADR-0027, #387)
+**Status:** Accepted · **Date:** 2026-09-26 · **Amended:** 2026-09-30 (layer 3 answers `npm audit`, #92); 2026-10-03 (reload by `sluis server reload`, not `SIGHUP`, #138); 2026-10-04 (client certificates by hand until enrollment exists, #141); 2026-12-01 (enrollment by invitation, ADR-0028, #139); 2026-12-05 (the admin web fetches through the gate in process, ADR-0027, #387); 2026-12-05 (a git fetch is a read that needs a `POST`, ADR-0032, #401)
 
 ## Context
 
@@ -34,6 +34,20 @@ Layer 3 (`sluis proxy`, or `sluis dev` on a laptop) holds the data plane's rule 
 So layer 3 takes that one `POST` itself, on loopback, behind the per-user token (spec 001, Req 5). It asks the gate about each package with a `GET` (`/-/sluis/advisories/npm/<name>?versions=…`, answered from the gate's own advisory data), and answers npm in its format. What crosses to the gate is still a read. Nothing is stored, no state changes, and without advisory data the gate answers `503` and `npm audit` fails rather than report nothing.
 
 The server's data plane is unchanged: it takes no `POST` of any kind.
+
+### A git fetch is a read that needs a `POST` (amendment, #401)
+
+Git's smart HTTP protocol fetches with `POST …/git-upload-pack`: the client sends the commits it wants and has, and the server answers with a pack. It changes nothing on the server, so it is a read, but it is a `POST` and the rule above refuses every `POST`. Refusing it would leave git dependencies (ADR-0032) outside sluis.
+
+So the data plane takes exactly one more `POST`, and layer 3 passes it on: `POST /git/<host>/<owner>/<repo>/git-upload-pack`. Nothing else changes:
+
+- It is only that path. Every other `POST`, and a `POST` to any other `/git/` path, is refused as before; so is `git-receive-pack` (a push has no route at all).
+- The body is bounded by the data plane's body limit and must carry a `Content-Length`; chunked bodies are refused.
+- The gate judges the repository (owner allow-list, deny-list, ADR-0032) before it reads the body, and a refused repository is never fetched from its host.
+- The path is read only as three names that are normalised first, and never becomes a file path or a `git` argument as sent; `git upload-pack` runs on the server's own bare mirror, with no network access of its own.
+- Layer 3 forwards the body unchanged to the gate, over the same mTLS or loopback token as any other request, and caches nothing.
+
+The `GET …/info/refs?service=git-upload-pack` that opens a fetch is an ordinary read.
 
 ### A cascade of human access
 

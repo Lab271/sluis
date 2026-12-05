@@ -12,6 +12,8 @@ A cargo `git+` dependency (db-core, the mvl crates) never touches a registry, so
 - **Trust model.** A short owner allow-list (for example `mvl-lang`, `t-rust-db`, `Lab271`) is served without a prompt. An unknown repository goes to quarantine and needs a release. A deny-list covers exceptions. It is not default-allow.
 - **Commit pins only.** Only a commit hash is accepted. A branch or tag is resolved once, the commit recorded, and the ref never trusted afterwards.
 - **URL normalisation.** Case, a trailing `.git`, a trailing slash and redirects are normalised before the allow-list is consulted, so a variant spelling cannot bypass it.
+- **Unknown and denied owners are not cloned.** The gate answers `403` before it contacts the host, so a repository that is not allowed is never fetched into the mirror; releasing a quarantined repository is a later step.
+- **The one `POST`.** A fetch needs `POST …/git-upload-pack`, which ADR-0008 now allows on that one path.
 - **Logging.** A denied or pending attempt is logged as `class=security`.
 - **Known gaps, stated.** A git commit has no upload time, so the delay (cooldown) cannot apply. OSV covers few git sources, so advisory checks will mostly find nothing.
 - **Scope of v1.** Public repositories and cargo only. Private repositories (token, scope, rotation, who may download) are a separate feature; npm and pip git URLs come later.

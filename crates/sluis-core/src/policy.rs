@@ -285,6 +285,17 @@ pub struct PolicyError {
     pub what: String,
 }
 
+/// The tables written `[[name]]`, once per entry.
+const LISTS: [&str; 7] = [
+    "exclude",
+    "allow_source",
+    "allow_git",
+    "deny_git",
+    "internal",
+    "cut",
+    "allow_name",
+];
+
 /// Read a policy file. The first problem is the error.
 #[mvl::total]
 pub fn parse(text: &str) -> Result<Policy, PolicyError> {
@@ -293,19 +304,9 @@ pub fn parse(text: &str) -> Result<Policy, PolicyError> {
     for table in &tables {
         match (table.name.as_str(), table.array) {
             ("", _) => top(table, &mut policy)?,
-            ("exclude", true) => policy.exclusions.push(exclusion(table)?),
-            ("allow_source", true) => policy.allowed_sources.push(allowed_source(table)?),
-            ("allow_git", true) => policy.allowed_git.push(allowed_git(table)?),
-            ("deny_git", true) => policy.denied_git.push(denied_git(table)?),
-            ("internal", true) => policy.internal.push(internal(table)?),
-            ("cut", true) => policy.cuts.push(cut(table)?),
-            ("allow_name", true) => policy.allowed_names.push(allowed_name(table)?),
+            (name, true) if LISTS.contains(&name) => entry(name, table, &mut policy)?,
             ("security_fixes", false) => policy.security_fixes = Some(security_fixes(table)?),
-            (
-                "exclude" | "allow_source" | "allow_git" | "deny_git" | "internal" | "cut"
-                | "allow_name",
-                false,
-            ) => {
+            (name, false) if LISTS.contains(&name) => {
                 return Err(err(
                     table.line,
                     format!("`{}` is a list: write [[{}]]", table.name, table.name),
@@ -321,6 +322,21 @@ pub fn parse(text: &str) -> Result<Policy, PolicyError> {
         }
     }
     Ok(policy)
+}
+
+/// Add the `[[name]]` entry `table` to its list in `policy`.
+#[mvl::total]
+fn entry(name: &str, table: &toml::Table, policy: &mut Policy) -> Result<(), PolicyError> {
+    match name {
+        "exclude" => policy.exclusions.push(exclusion(table)?),
+        "allow_source" => policy.allowed_sources.push(allowed_source(table)?),
+        "allow_git" => policy.allowed_git.push(allowed_git(table)?),
+        "deny_git" => policy.denied_git.push(denied_git(table)?),
+        "internal" => policy.internal.push(internal(table)?),
+        "cut" => policy.cuts.push(cut(table)?),
+        _ => policy.allowed_names.push(allowed_name(table)?),
+    }
+    Ok(())
 }
 
 #[mvl::total]
