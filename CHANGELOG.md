@@ -7,11 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-### Fixed
+## [0.58.0] - 2026-12-05
 
-- `sluis server release|recall|block` names the book it acted on, includes it in
-  the "no record" error, and refuses on a client machine, where it would act
-  on an empty local book (#386). New `docs/admin-actions.md`.
+### Added
+
+- `sluis mcp`: a local, read-only MCP server over stdio that lets a coding agent name the dependencies worth replacing with generated code. Its tools are `dependency_graph` (each locked component with its transitive weight, dependents, advisory history and risk score), `regeneration_candidates` (direct dependencies ranked by risk and the tree they pull in, with reasons) and `regeneration_ticket` (a ticket with an evidence requirement, for the agent to create). It listens on no port, makes no network call and writes nothing; upstream free text is dropped. A project sets how much it shows in `sluis-mcp.toml` (`classification`, `internal` by default). Dependency edges come from `Cargo.lock` and `package-lock.json`; Scorecard, install-time code, size, release frequency and usage count wait for the E10 facts (ADR-0030, #384).
 
 ## [0.57.0] - 2026-12-05
 
