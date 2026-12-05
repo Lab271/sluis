@@ -1,0 +1,162 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 650" role="img" aria-labelledby="t d">
+  <title id="t">How sluis fits together</title>
+  <desc id="d">Registries such as crates.io and private GitHub repositories feed the sluis server, which quarantines and releases packages into two stores. A sluis proxy with the sluis-bar menu bar icon pulls released packages over mTLS into a local cache and serves cargo. Below: the Homebrew install, and the one-time invitation that becomes a seven-day mTLS certificate.</desc>
+  <defs>
+    <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto">
+      <path d="M0 0L10 5L0 10z" fill="#1EE8ED"/>
+    </marker>
+    <marker id="ao" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto">
+      <path d="M0 0L10 5L0 10z" fill="#FF7000"/>
+    </marker>
+    <style>
+      text { font-family: 'Avenir Next', 'Poppins', 'Inter', system-ui, sans-serif; fill: #FFFFFF; }
+      .m { font-family: 'Courier New', ui-monospace, monospace; font-size: 10px; fill: #8AA0B8; }
+      .h { font-size: 15px; font-weight: 600; }
+      .s { font-size: 11px; fill: #8AA0B8; }
+      .k { font-family: 'Courier New', ui-monospace, monospace; font-size: 10.5px; fill: #7FF3F6; }
+      .lane { font-family: 'Courier New', ui-monospace, monospace; font-size: 11px; letter-spacing: 2px; fill: #1EE8ED; }
+      .box { fill: #061323; stroke: #12263F; stroke-width: 1.5; }
+      .dim { fill: none; stroke: #12263F; stroke-width: 1.5; stroke-dasharray: 4 4; }
+      .acc { fill: #061323; stroke: #1EE8ED; stroke-width: 1.5; }
+      .org { fill: #061323; stroke: #FF7000; stroke-width: 1.5; }
+      .store { fill: #082646; stroke: #1EE8ED; stroke-width: 1.5; }
+      .flow { stroke: #1EE8ED; stroke-width: 2; fill: none; marker-end: url(#ah); }
+      .oflow { stroke: #FF7000; stroke-width: 2; fill: none; marker-end: url(#ao); }
+      .link { stroke: #1EE8ED; stroke-width: 1.2; stroke-dasharray: 3 3; fill: none; }
+    </style>
+  </defs>
+
+  <rect width="1100" height="650" fill="#020C17"/>
+
+  <!-- ====== lane 1: packages ====== -->
+  <text class="lane" x="20" y="34">PACKAGES</text>
+  <path d="M20 42H1080" stroke="#12263F"/>
+
+  <!-- upstream -->
+  <rect class="box" x="20" y="96" width="210" height="62"/>
+  <text class="h" x="36" y="122">crates.io</text>
+  <text class="s" x="36" y="142">cargo registry, index + crates</text>
+  <rect class="box" x="20" y="176" width="210" height="62"/>
+  <text class="h" x="36" y="202">git / GitHub</text>
+  <text class="s" x="36" y="222">your own projects (private repos)</text>
+  <rect class="dim" x="20" y="256" width="210" height="40"/>
+  <text class="s" x="36" y="281">also npm · PyPI · Go modules</text>
+  <text class="m" x="20" y="84">UPSTREAM</text>
+
+  <path class="flow" d="M230 127H290"/>
+  <path class="flow" d="M230 207H290"/>
+  <path class="flow" d="M230 276H290" style="opacity:.45"/>
+
+  <!-- server -->
+  <text class="m" x="290" y="84">SHARED SERVER</text>
+  <rect class="acc" x="290" y="96" width="240" height="200"/>
+  <text class="h" x="306" y="122">sluis server</text>
+  <text class="s" x="306" y="140">layers 1 + 2 · the only one that</text>
+  <text class="s" x="306" y="154">talks to registries</text>
+  <rect class="box" x="306" y="170" width="208" height="30"/>
+  <text class="k" x="318" y="189">fetched → quarantined</text>
+  <rect class="box" x="306" y="210" width="208" height="30"/>
+  <text class="k" x="318" y="229">hash + delay + policy ✓</text>
+  <rect class="box" x="306" y="250" width="208" height="30"/>
+  <text class="k" x="318" y="269">released ⇄ recalled / blocked</text>
+
+  <!-- server stores -->
+  <path class="link" d="M350 296V328M470 296V328"/>
+  <g>
+    <path class="store" d="M300 340a50 8 0 0 1 100 0V386a50 8 0 0 1 -100 0z"/>
+    <ellipse class="store" cx="350" cy="340" rx="50" ry="8"/>
+    <text class="s" x="350" y="366" text-anchor="middle" style="fill:#FFFFFF">quarantine</text>
+    <path class="store" d="M420 340a50 8 0 0 1 100 0V386a50 8 0 0 1 -100 0z"/>
+    <ellipse class="store" cx="470" cy="340" rx="50" ry="8"/>
+    <text class="s" x="470" y="366" text-anchor="middle" style="fill:#FFFFFF">released</text>
+  </g>
+  <text class="m" x="410" y="404" text-anchor="middle">S3 buckets, or the sluis-state volume</text>
+
+  <!-- server -> proxy -->
+  <path class="flow" d="M530 196H630"/>
+  <text class="m" x="580" y="180" text-anchor="middle">pull</text>
+  <text class="m" x="580" y="190" text-anchor="middle" style="fill:#FF7000">mTLS</text>
+  <text class="m" x="580" y="216" text-anchor="middle">signed</text>
+  <text class="m" x="580" y="226" text-anchor="middle">snapshots</text>
+
+  <!-- proxy -->
+  <text class="m" x="630" y="84">YOUR MACHINE</text>
+  <rect class="acc" x="630" y="96" width="240" height="200"/>
+  <text class="h" x="646" y="122">sluis proxy</text>
+  <text class="s" x="646" y="140">layer 3 · 127.0.0.1:7271</text>
+  <text class="s" x="646" y="154">verifies · offline · lockfile audit</text>
+  <rect class="box" x="646" y="170" width="208" height="30"/>
+  <text class="k" x="658" y="189">recalled? deleted from cache</text>
+  <rect class="org" x="646" y="226" width="208" height="54"/>
+  <text class="h" x="660" y="248" style="font-size:13px">sluis-bar</text>
+  <text class="s" x="660" y="266">menu bar icon · launchd service</text>
+
+  <!-- proxy cache -->
+  <path class="link" d="M750 296V328"/>
+  <path class="store" d="M670 340a80 8 0 0 1 160 0V386a80 8 0 0 1 -160 0z"/>
+  <ellipse class="store" cx="750" cy="340" rx="80" ry="8"/>
+  <text class="s" x="750" y="366" text-anchor="middle" style="fill:#FFFFFF">local cache</text>
+  <text class="m" x="750" y="404" text-anchor="middle">$XDG_CACHE_HOME/sluis · content-addressed</text>
+
+  <!-- proxy -> clients -->
+  <path class="flow" d="M870 196H930"/>
+  <text class="m" x="900" y="180" text-anchor="middle">token</text>
+  <text class="m" x="900" y="216" text-anchor="middle">:7271</text>
+  <text class="m" x="930" y="84">BUILD</text>
+  <rect class="box" x="930" y="96" width="150" height="200"/>
+  <text class="h" x="946" y="122">cargo</text>
+  <text class="s" x="946" y="140">native protocol,</text>
+  <text class="s" x="946" y="154">no rewritten</text>
+  <text class="s" x="946" y="168">lockfile</text>
+  <text class="s" x="946" y="206">also npm, uv,</text>
+  <text class="s" x="946" y="220">pip and go</text>
+  <text class="s" x="946" y="258">built from the</text>
+  <text class="s" x="946" y="272">cache, offline ok</text>
+
+  <!-- ====== lane 2: install ====== -->
+  <text class="lane" x="20" y="446">INSTALL · HOMEBREW (MACOS)</text>
+  <path d="M20 454H1080" stroke="#12263F"/>
+  <rect class="box" x="20" y="466" width="188" height="48"/>
+  <text class="k" x="34" y="486">brew install</text>
+  <text class="k" x="34" y="502">lab271/sluis/sluis</text>
+  <path class="flow" d="M208 490H236"/>
+  <rect class="box" x="236" y="466" width="188" height="48"/>
+  <text class="k" x="250" y="486">sluis-bar install</text>
+  <text class="s" x="250" y="502">proxy + icon as launchd agents</text>
+  <path class="flow" d="M424 490H452"/>
+  <rect class="box" x="452" y="466" width="188" height="48"/>
+  <text class="k" x="466" y="486">sluis setup</text>
+  <text class="s" x="466" y="502">cargo, npm, uv, pip, go → proxy</text>
+  <path class="oflow" d="M640 490H668"/>
+  <rect class="org" x="668" y="466" width="188" height="48"/>
+  <text class="k" x="682" y="486" style="fill:#FF7000">Log in…</text>
+  <text class="s" x="682" y="502">needs an invitation, see below</text>
+
+  <!-- ====== lane 3: enrol ====== -->
+  <text class="lane" x="20" y="552">ENROL ONCE · ONE-TIME INVITATION → mTLS CERTIFICATE</text>
+  <path d="M20 560H1080" stroke="#12263F"/>
+  <rect class="box" x="20" y="572" width="188" height="64"/>
+  <text class="h" x="34" y="592" style="font-size:12px">1 · Admin mints it</text>
+  <text class="k" x="34" y="609">sluis admin enroll</text>
+  <text class="s" x="34" y="625">single-use · 6 h · hashed</text>
+  <path class="oflow" d="M208 604H236"/>
+  <rect class="box" x="236" y="572" width="188" height="64"/>
+  <text class="h" x="250" y="592" style="font-size:12px">2 · Machine logs in</text>
+  <text class="k" x="250" y="609">sluis login --code …</text>
+  <text class="s" x="250" y="625">CA fingerprint checked first</text>
+  <path class="oflow" d="M424 604H452"/>
+  <rect class="box" x="452" y="572" width="188" height="64"/>
+  <text class="h" x="466" y="592" style="font-size:12px">3 · Key stays here</text>
+  <text class="k" x="466" y="609">private key made locally</text>
+  <text class="s" x="466" y="625">only the request is sent</text>
+  <path class="oflow" d="M640 604H668"/>
+  <rect class="box" x="668" y="572" width="188" height="64"/>
+  <text class="h" x="682" y="592" style="font-size:12px">4 · 7-day certificate</text>
+  <text class="k" x="682" y="609">from sluis's own CA</text>
+  <text class="s" x="682" y="625">proxy renews at half-way</text>
+  <path class="flow" d="M856 604H884"/>
+  <rect class="acc" x="884" y="572" width="196" height="64"/>
+  <text class="h" x="898" y="592" style="font-size:12px">5 · mTLS to the server</text>
+  <text class="k" x="898" y="609">no cert, no handshake</text>
+  <text class="s" x="898" y="625">revoke ends a machine's access</text>
+</svg>

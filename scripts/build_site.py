@@ -83,7 +83,7 @@ def main():
 
     docs = [
         ("Getting started", "onboarding"), ("Homebrew", "homebrew"),
-        ("Enrolling a machine", "enrollment"), ("mTLS", "mtls"),
+        ("Enrolling a machine", "enrollment"), ("mTLS", "mtls"), ("Admin actions", "admin-actions"),
         ("The policy file", "policy"), ("The audit in CI", "ci"),
         ("The audit's JSON", "audit-json"), ("The statistics page", "web"),
         ("Logging", "logging"), ("Logs", "logs"),
