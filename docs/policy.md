@@ -283,7 +283,26 @@ userinfo, a port, another scheme or a different path depth is denied.
 
 A deny wins over an allow. An owner on neither list is quarantined until an
 administrator releases it. No policy means every git source is quarantined.
-This is the policy only: the mirror that enforces it comes with the rest of #393.
+
+### How the gate enforces it
+
+The data plane serves a repository at `/git/HOST/OWNER/REPO/`: `GET
+info/refs?service=git-upload-pack` and the one `POST git-upload-pack` (ADR-0008,
+amended). An allowed repository is mirrored on first use into
+`<data>/git/HOST/OWNER/REPO.git` and refreshed on every ref advertisement; a
+fetch is answered from the mirror by `git upload-pack`. A denied or unlisted
+owner gets a `403` and is never cloned; the refusal is logged as a security
+event (`git-denied`, `git-quarantined`). The `git` binary must be on the
+server's `PATH`.
+
+`git-origin` in `server.toml` sets where mirrors come from. The default is
+`https://`, so `github.com/owner/repo` is cloned from
+`https://github.com/owner/repo`. Point it at a directory to serve from local
+repositories, as the tests do:
+
+```toml
+git-origin = "/srv/git-origins/"
+```
 
 ## Example
 
