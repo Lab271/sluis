@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.58.2] - 2026-12-05
+
+### Added
+- `make sbom-source` writes a CycloneDX SBOM of the Cargo workspace to `target/sbom/`
+
 ## [0.58.1] - 2026-12-05
 
 ### Fixed

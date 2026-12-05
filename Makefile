@@ -6,7 +6,7 @@
 
 .DEFAULT_GOAL := help
 
-.PHONY: help build bar-build bar-test serve check test test-unit test-integration test-split test-slow lint fmt version stop clean deny vet mvl-check tools mcdc-obligations check-mcdc-fresh test-mcdc e2e-container coverage popular-names check-docs site check-state-model assurance check-assurance quality quality-baseline image image-build build-smoke up down trust untrust stack-smoke stack-test stack-proxy stack-reset sbom
+.PHONY: help build bar-build bar-test serve check test test-unit test-integration test-split test-slow lint fmt version stop clean deny vet mvl-check tools mcdc-obligations check-mcdc-fresh test-mcdc e2e-container coverage popular-names check-docs site check-state-model assurance check-assurance quality quality-baseline image image-build build-smoke up down trust untrust stack-smoke stack-test stack-proxy stack-reset sbom sbom-source
 
 # The listener flood test holds more than 256 sockets, in the test process and
 # in the server it spawns; macOS allows 256 open files per process by default.
@@ -265,6 +265,16 @@ sbom: ## SBOM of the server image (syft)
 	syft docker-archive:deploy/podman/state/sluis-image.tar -o cyclonedx-json=deploy/podman/state/sluis.cdx.json
 	@rm -f deploy/podman/state/sluis-image.tar
 	python3 tools/sbom_validate.py deploy/podman/state/sluis.cdx.json
+
+# The source side of `sbom`: the Rust dependency graph from Cargo.lock, no image
+# needed. cargo-cyclonedx writes next to each Cargo.toml, so the files are moved
+# into target/sbom/. Not checked by sbom_validate.py, which compares against the
+# image.
+sbom-source: ## SBOM of the Cargo workspace
+	@mkdir -p target/sbom
+	cargo cyclonedx --format json --spec-version 1.5
+	@find . -path ./target -prune -o -name '*.cdx.json' -print | while read -r f; do mv "$$f" target/sbom/; done
+	@ls target/sbom
 
 ##@ Support
 
