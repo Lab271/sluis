@@ -31,9 +31,20 @@ fn origin(root: &Path, owner: &str, repo: &str) {
     assert!(git(&dir, &["init", "--quiet", "--bare"]).status.success());
     let work = root.join(format!("work-{owner}-{repo}"));
     ok(fs::create_dir_all(&work));
-    let steps: [&[&str]; 4] = [
+    // A crate, so cargo can depend on it.
+    ok(fs::write(
+        work.join("Cargo.toml"),
+        format!("[package]\nname = \"{repo}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"),
+    ));
+    ok(fs::create_dir_all(work.join("src")));
+    ok(fs::write(
+        work.join("src/lib.rs"),
+        "pub fn one() -> u8 { 1 }\n",
+    ));
+    let steps: [&[&str]; 5] = [
         &["init", "--quiet", "-b", "main"],
-        &["commit", "--quiet", "--allow-empty", "-m", "first"],
+        &["add", "."],
+        &["commit", "--quiet", "-m", "first"],
         &["push", "--quiet", dir.to_str().unwrap_or(""), "main"],
         &["log", "-1"],
     ];
@@ -117,4 +128,78 @@ fn an_unknown_owner_is_refused_and_never_cloned() {
     assert!(said.contains("403") || said.contains("allow-git"), "{said}");
     assert!(!data(&stack.xdg).join("git/github.com/stranger").exists());
     assert!(!into.exists());
+}
+
+/// A project that depends on `owner/tool` by git; cargo is pointed at the
+/// proxy the way `sluis setup --lockfile` does it.
+fn project(root: &Path, port: u16, owner: &str) -> (PathBuf, PathBuf) {
+    let dir = root.join(format!("project-{owner}"));
+    ok(fs::create_dir_all(dir.join("src")));
+    ok(fs::write(dir.join("src/lib.rs"), ""));
+    ok(fs::write(
+        dir.join("Cargo.toml"),
+        format!(
+            "[package]\nname = \"p\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\ntool = {{ git = \"https://github.com/{owner}/tool\" }}\n"
+        ),
+    ));
+    // Cargo wants the lock file first for a replaced source (the one setup
+    // reads); the commit is the origin's.
+    let bare = root.join("github.com").join(owner).join("tool");
+    let sha = String::from_utf8_lossy(&git(&bare, &["rev-parse", "main"]).stdout)
+        .trim()
+        .to_string();
+    ok(fs::write(
+        dir.join("Cargo.lock"),
+        format!(
+            "version = 3\n\n[[package]]\nname = \"p\"\nversion = \"0.1.0\"\ndependencies = [\"tool\"]\n\n[[package]]\nname = \"tool\"\nversion = \"0.1.0\"\nsource = \"git+https://github.com/{owner}/tool#{sha}\"\n"
+        ),
+    ));
+    let home = root.join(format!("cargo-home-{owner}"));
+    ok(fs::create_dir_all(&home));
+    ok(fs::write(
+        home.join("config.toml"),
+        format!(
+            "[source.git-x]\ngit = \"https://github.com/{owner}/tool\"\nreplace-with = \"sluis-git-x\"\n\n[source.sluis-git-x]\ngit = \"http://127.0.0.1:{port}/git/{TEST_TOKEN}/github.com/{owner}/tool\"\n"
+        ),
+    ));
+    (dir, home)
+}
+
+fn cargo_fetch(dir: &Path, home: &Path) -> Output {
+    ok(Command::new("cargo")
+        .args(["fetch"])
+        .current_dir(dir)
+        .env("CARGO_HOME", home)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .output())
+}
+
+#[test]
+fn cargo_fetches_an_allowed_git_dependency_through_the_proxy() {
+    let (stack, root) = start("git-cargo");
+    let proxy = stack.proxy(0);
+    let (dir, home) = project(&root, proxy.port, "acme");
+    let out = cargo_fetch(&dir, &home);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        data(&stack.xdg)
+            .join("git/github.com/acme/tool.git")
+            .is_dir()
+    );
+}
+
+#[test]
+fn cargo_cannot_fetch_a_git_dependency_of_an_unknown_owner() {
+    let (stack, root) = start("git-cargo-unknown");
+    let proxy = stack.proxy(0);
+    let (dir, home) = project(&root, proxy.port, "stranger");
+    let out = cargo_fetch(&dir, &home);
+    assert!(!out.status.success());
+    let said = String::from_utf8_lossy(&out.stderr).to_string();
+    assert!(said.contains("403") || said.contains("allow-git"), "{said}");
+    assert!(!data(&stack.xdg).join("git/github.com/stranger").exists());
 }
