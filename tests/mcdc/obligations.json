@@ -19100,29 +19100,29 @@
     "wildcard_risk": false
   },
   {
-    "id": "cli_sbom_load_policy_57353f8c",
+    "id": "cli_sbom_load_policy_043857d8",
     "file": "src/cli/sbom.rs",
     "line": 234,
-    "decision": "match std::fs::read_to_string(&path) {\n        Ok(text) => policy::parse(&text)\n            .map_err(|e| format!(\"{}: line {}: {}\", path.display(), e.line, e.what)),\n        Err(e) if !required && e.kind() == std::io::ErrorKind::NotFound => Ok(Policy::default()),\n        Err(e) => Err(format!(\"cannot read the policy {}: {e}\", path.display())),\n    }",
+    "decision": "match std::fs::read_to_string(&path) {\n        Ok(text) => policy::parse(&text)\n            .map_err(|e| format!(\"{}: line {}: {}\", path.display(), e.line, e.what)),\n        Err(e) => match (required, e.kind()) {\n            (false, std::io::ErrorKind::NotFound) => Ok(Policy::default()),\n            _ => Err(format!(\"cannot read the policy {}: {e}\", path.display())),\n        },\n    }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
     "wildcard_risk": false
   },
   {
-    "id": "cli_sbom_load_policy_93b36f18",
+    "id": "cli_sbom_load_policy_3373a724",
     "file": "src/cli/sbom.rs",
     "line": 237,
-    "decision": "!required && e.kind() == std::io::ErrorKind::NotFound",
-    "conditions": 2,
-    "vectors_required": 3,
-    "compiler_void": false,
-    "wildcard_risk": false
+    "decision": "match (required, e.kind()) {\n            (false, std::io::ErrorKind::NotFound) => Ok(Policy::default()),\n            _ => Err(format!(\"cannot read the policy {}: {e}\", path.display())),\n        }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": true
   },
   {
     "id": "cli_sbom_own_packages_fa86cada",
     "file": "src/cli/sbom.rs",
-    "line": 249,
+    "line": 251,
     "decision": "match name {\n            \"Cargo.lock\" => Registry::Cargo,\n            \"package-lock.json\" => Registry::Npm,\n            _ => {\n                return Err(format!(\n                    \"--lockfile: {} is not a Cargo.lock or package-lock.json\",\n                    path.display()\n                ));\n            }\n        }",
     "conditions": 0,
     "vectors_required": 0,

@@ -234,8 +234,10 @@ fn load_policy(path: Option<&std::path::Path>) -> Result<Policy, String> {
     match std::fs::read_to_string(&path) {
         Ok(text) => policy::parse(&text)
             .map_err(|e| format!("{}: line {}: {}", path.display(), e.line, e.what)),
-        Err(e) if !required && e.kind() == std::io::ErrorKind::NotFound => Ok(Policy::default()),
-        Err(e) => Err(format!("cannot read the policy {}: {e}", path.display())),
+        Err(e) => match (required, e.kind()) {
+            (false, std::io::ErrorKind::NotFound) => Ok(Policy::default()),
+            _ => Err(format!("cannot read the policy {}: {e}", path.display())),
+        },
     }
 }
 
