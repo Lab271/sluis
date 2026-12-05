@@ -27,7 +27,8 @@ commands:
              --web 127.0.0.1:7274, --upstream REGISTRY=URL, --policy FILE,
              --config FILE; mTLS on any address when server.toml has tls-cert,
              tls-key, client-ca, client-crl); or change the records:
-             recall|block|release PACKAGE_URL [--reason TEXT],
+             recall|block|release PACKAGE_URL [--reason TEXT] (on the server
+             host or in dev; elsewhere use /admin, see docs/admin-actions.md),
              verify|rescan [--config FILE]; or reload the policy file now
              (reload [--control HOST:PORT | https://HOST:PORT]); or check the
              configuration (check)

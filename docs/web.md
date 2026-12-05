@@ -120,6 +120,9 @@ the network unless [Okta sign-in](#okta-sign-in) is on, and until a column polic
 
 ## The admin pages
 
+Where each admin action runs (dashboard, server host, `sluis dev`) is in
+[admin-actions.md](admin-actions.md).
+
 Signed-in admins get an **Admin** item in the menu (ADR-0027). It exists only
 when sign-in is configured and `packages` is on; otherwise `/admin` is 404.
 

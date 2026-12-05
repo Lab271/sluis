@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- `sluis server release|recall|block` names the book it acted on, includes it in
+  the "no record" error, and refuses on a client machine, where it would act
+  on an empty local book (#386). New `docs/admin-actions.md`.
+
 ## [0.57.0] - 2026-12-05
 
 ### Added
