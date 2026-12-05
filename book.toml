@@ -11,3 +11,5 @@ create-missing = false
 git-repository-url = "https://github.com/Lab271/sluis"
 site-url = "/sluis/"
 default-theme = "light"
+preferred-dark-theme = "navy"
+additional-css = ["site/lab271.css"]
