@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.58.3] - 2026-12-05
+
+### Changed
+- CI cancels a PR's superseded runs when a newer push arrives
+- The image build runs on a PR only when the Containerfile, build script, `Cargo.lock` or toolchain change; `main` still builds on every Rust change
+
 ## [0.58.2] - 2026-12-05
 
 ### Added
