@@ -17,7 +17,8 @@ sluis setup                              # point cargo, npm, uv, pip and go at t
 <code>sluis login</code> checks the server's CA against the fingerprint in the invitation before it sends the secret. \
 The certificate lasts 7 days and <code>sluis proxy</code> renews it half way through.</p>\
 <p>A proxy can enroll itself in one step: <code>sluis proxy --server URL --enroll-token -</code> (or <code>env</code>). \
-With <code>--no-cache</code> nothing is written to disk, so there is nothing to clean up.</p>";
+This stores the same credentials as <code>sluis login</code>, so <code>sluis logout</code> cleans them up. \
+With <code>--no-cache</code> the credentials stay in memory and nothing is written to disk, so there is nothing to clean up.</p>";
 
 const MINT: &str = "<h2 id=\"invite\">Hand out an invitation (administrators)</h2>\
 <pre>sluis admin enroll --for build-agent-7 --url https://sluis.example.org:7273\n\
