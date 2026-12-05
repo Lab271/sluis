@@ -811,7 +811,7 @@ fn start(options: &Options, config: ServerConfig) -> Result<(), String> {
         layer2_addr.host, layer2_addr.port
     );
     let upstream_log = upstream.log().cloned();
-    let book = spawn_layers_1_and_2(
+    let (book, fetcher) = spawn_layers_1_and_2(
         upstream,
         token.clone(),
         limits,
@@ -841,6 +841,7 @@ fn start(options: &Options, config: ServerConfig) -> Result<(), String> {
             upstream: upstream_log,
             packages: true,
             scanner: config.clamd.clone(),
+            fetcher: Some(fetcher),
         },
         sso,
         warn_open,

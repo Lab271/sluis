@@ -41,7 +41,8 @@ pub mod query;
 pub mod signin;
 pub use admin::Admin;
 pub use admin_write::{
-    file_hash as admin_file_hash, form_token as admin_form_token, write as admin_write,
+    fetch_path as admin_fetch_path, file_hash as admin_file_hash, form_token as admin_form_token,
+    write as admin_write,
 };
 pub use detail::Details;
 pub use enrolling::{EnrollAdmin, default_control_url};
@@ -80,6 +81,33 @@ pub struct Stats {
     pub packages: bool,
 }
 
+/// The gate, asked in process for one data-plane path as a package manager
+/// would. The admin's fetch-and-vet action (#387) goes through it, so a fetch
+/// takes the same verify, scan and record path as any other.
+#[derive(Clone)]
+pub struct Fetcher {
+    gate: Arc<crate::gate::Gate>,
+}
+
+impl Fetcher {
+    #[mvl::total]
+    pub fn new(gate: Arc<crate::gate::Gate>) -> Fetcher {
+        Fetcher { gate }
+    }
+
+    /// `GET path` as a layer speaking the gate's protocol; the status it
+    /// answered.
+    #[mvl::partial]
+    pub fn get(&self, path: &str) -> u16 {
+        let mut request = crate::http::request::RequestHead::get(path);
+        request.headers.push((
+            crate::protocol::PROTOCOL_HEADER.to_string(),
+            crate::protocol::PROTOCOL_VERSION.to_string(),
+        ));
+        self.gate.handle(request).status
+    }
+}
+
 /// Where the numbers come from.
 #[derive(Clone)]
 pub struct Sources {
@@ -100,6 +128,9 @@ pub struct Sources {
     /// The `clamd` address artifacts are scanned by, if any (#373); shown on
     /// the admin rules page.
     pub scanner: Option<String>,
+    /// The gate, for the admin's fetch-and-vet action; `None` where there is
+    /// no admin.
+    pub fetcher: Option<Fetcher>,
 }
 
 /// The first second of the window ending `now`.

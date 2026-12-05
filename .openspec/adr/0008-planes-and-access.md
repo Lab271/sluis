@@ -1,6 +1,6 @@
 # 0008: A one-way data plane, a control plane, and a cascade of human access
 
-**Status:** Accepted · **Date:** 2026-09-26 · **Amended:** 2026-09-30 (layer 3 answers `npm audit`, #92); 2026-10-03 (reload by `sluis server reload`, not `SIGHUP`, #138); 2026-10-04 (client certificates by hand until enrollment exists, #141); 2026-12-01 (enrollment by invitation, ADR-0028, #139)
+**Status:** Accepted · **Date:** 2026-09-26 · **Amended:** 2026-09-30 (layer 3 answers `npm audit`, #92); 2026-10-03 (reload by `sluis server reload`, not `SIGHUP`, #138); 2026-10-04 (client certificates by hand until enrollment exists, #141); 2026-12-01 (enrollment by invitation, ADR-0028, #139); 2026-12-05 (the admin web fetches through the gate in process, ADR-0027, #387)
 
 ## Context
 

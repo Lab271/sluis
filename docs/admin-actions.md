@@ -10,6 +10,7 @@ directory, or the bucket when `blob-store` is set), and on a client machine
 |---|---|---|---|
 | Release, recall, block a version | Yes: the normal path (ADR-0027) | `podman exec … sluis server release\|recall\|block PURL`: break-glass, logged to the decisions spool (ADR-0023) | `sluis server release\|recall\|block PURL` |
 | Change policy rules | Yes | Edit `sluis-policy.toml`, `sluis server check`, `sluis server reload` | Same |
+| Fetch and vet a version the server has not seen | Yes, on its explain page: cargo and npm (ADR-0027) | Not applicable; `sluis preflight` shows what would block, read-only | Not applicable |
 | Verify or rescan records | No | `sluis server verify\|rescan` | Same |
 | From a client laptop | Yes | Not applicable | Not applicable |
 

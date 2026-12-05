@@ -246,7 +246,13 @@ pub fn spawn_layers_1_and_2(
     blob_store: Option<&str>,
     released_blob_store: Option<&str>,
     scanner: Option<sluis_core::clamd::Clamd>,
-) -> Result<std::sync::Arc<sluis_core::book::Book>, String> {
+) -> Result<
+    (
+        std::sync::Arc<sluis_core::book::Book>,
+        sluis_core::web::Fetcher,
+    ),
+    String,
+> {
     use sluis_core::gate::{Gate, INCIDENT_HEADER};
     use sluis_core::guard::Guard;
     use sluis_core::upstream::{REMOVED_HEADER, REMOVED_NEW_HEADER};
@@ -312,6 +318,8 @@ pub fn spawn_layers_1_and_2(
         Some(scanner) => gate.with_scanner(scanner),
         None => gate,
     };
+    let gate = std::sync::Arc::new(gate);
+    let fetcher = sluis_core::web::Fetcher::new(std::sync::Arc::clone(&gate));
     std::thread::spawn(move || {
         serve_server_listener(layer2, limits, false, tls, guard, move |req| {
             let id = oplog::id_of(&req.head);
@@ -340,7 +348,7 @@ pub fn spawn_layers_1_and_2(
             })
         })
     });
-    Ok(book)
+    Ok((book, fetcher))
 }
 
 /// Serve one of the server's own listeners (the gate, the control plane).
@@ -536,6 +544,7 @@ pub fn spawn_web(
         enrollment,
         secure: sso.as_ref().is_some_and(|s| s.config().secure()),
         scanner: sources.scanner.clone(),
+        fetcher: sources.fetcher.clone(),
     });
     let writer = admin.clone();
     let cache = sluis_core::web::cache_over(sources);

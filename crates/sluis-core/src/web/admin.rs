@@ -40,6 +40,8 @@ pub struct Admin {
     /// The `clamd` address every fetched artifact is scanned by (#373);
     /// `None` is no scan. Set in `server.toml`, so read-only here.
     pub scanner: Option<String>,
+    /// Fetches a version through the gate (#387); `None` where it can't.
+    pub fetcher: Option<super::Fetcher>,
 }
 
 /// The facts the gate would judge `record` on today: what the record keeps
@@ -550,9 +552,14 @@ pub fn answer(
                             enc(&version)
                         ));
                     }
-                    None => body.push_str(
-                        "<p>This server has no record of that version: it has not been asked for yet.</p>",
-                    ),
+                    None => {
+                        body.push_str(
+                            "<p>This server has no record of that version: it has not been asked for yet.</p>",
+                        );
+                        if let (Some(session), Some(_)) = (session, &a.fetcher) {
+                            body.push_str(&w::fetch_form(session, &eco, &package, &version));
+                        }
+                    }
                 }
             }
             Some(html(200, "sluis: explain", &body))
