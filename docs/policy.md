@@ -183,6 +183,13 @@ sluis admin allowed-names
 sluis admin allow-source tool "git+https://example.com/tool#abc" --reason "pinned and reviewed"
 sluis admin unallow-source tool "git+https://example.com/tool#abc"
 sluis admin allowed-sources
+
+sluis admin allow-git Lab271 --reason "our own repositories"
+sluis admin deny-git evil --repo tool --reason "known bad"
+sluis admin unallow-git Lab271
+sluis admin undeny-git evil --repo tool
+sluis admin allowed-git
+sluis admin denied-git                                          # git owners (ADR-0032)
 ```
 
 `--reason` is required: it is what every refusal shows. The date is today's.

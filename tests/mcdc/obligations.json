@@ -4060,6 +4060,46 @@
     "wildcard_risk": false
   },
   {
+    "id": "gitmirror_sync_d5609c1d",
+    "file": "crates/sluis-core/src/gitmirror.rs",
+    "line": 59,
+    "decision": "self.has(repo)",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "gitmirror_sync_e27ff5bd",
+    "file": "crates/sluis-core/src/gitmirror.rs",
+    "line": 62,
+    "decision": "let Some(parent) = dir.parent()",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "gitmirror_pipe_db6de8ce",
+    "file": "crates/sluis-core/src/gitmirror.rs",
+    "line": 140,
+    "decision": "let Some(mut stdin) = child.stdin.take()",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "gitmirror_pipe_2f91c6ce",
+    "file": "crates/sluis-core/src/gitmirror.rs",
+    "line": 147,
+    "decision": "out.status.success()",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
     "id": "guard_load_or_create_44a72c80",
     "file": "crates/sluis-core/src/guard.rs",
     "line": 34,
@@ -7822,7 +7862,7 @@
   {
     "id": "policy_public_jurisdiction_a98c85c0",
     "file": "crates/sluis-core/src/policy.rs",
-    "line": 110,
+    "line": 112,
     "decision": "match host {\n        \"index.crates.io\" | \"static.crates.io\" | \"crates.io\" | \"registry.npmjs.org\" => Some(\"US\"),\n        _ => None,\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -7832,7 +7872,7 @@
   {
     "id": "policy_origin_key_04033656",
     "file": "crates/sluis-core/src/policy.rs",
-    "line": 128,
+    "line": 130,
     "decision": "let Some(rest) = url.strip_prefix(\"https://\")",
     "conditions": 1,
     "vectors_required": 2,
@@ -7842,7 +7882,7 @@
   {
     "id": "policy_origin_key_43511a54",
     "file": "crates/sluis-core/src/policy.rs",
-    "line": 135,
+    "line": 137,
     "decision": "match authority.strip_prefix('[') {\n        Some(inner) => {\n            let (host, after) = inner.split_once(']')?;\n            (format!(\"[{host}]\"), after.to_string())\n        }\n        None => match authority.split_once(':') {\n            Some((host, p)) => (host.to_string(), format!(\":{p}\")),\n            None => (authority.to_string(), String::new()),\n        },\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -7852,7 +7892,7 @@
   {
     "id": "policy_origin_key_565adec2",
     "file": "crates/sluis-core/src/policy.rs",
-    "line": 140,
+    "line": 142,
     "decision": "match authority.split_once(':') {\n            Some((host, p)) => (host.to_string(), format!(\":{p}\")),\n            None => (authority.to_string(), String::new()),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -7862,7 +7902,7 @@
   {
     "id": "policy_origin_key_36bd84eb",
     "file": "crates/sluis-core/src/policy.rs",
-    "line": 145,
+    "line": 147,
     "decision": "match after.strip_prefix(':') {\n        Some(p) => p.parse::<u16>().ok()?,\n        None if after.is_empty() => port,\n        None => return None,\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -7872,7 +7912,7 @@
   {
     "id": "policy_origin_key_c5c183cd",
     "file": "crates/sluis-core/src/policy.rs",
-    "line": 147,
+    "line": 149,
     "decision": "after.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -7882,7 +7922,7 @@
   {
     "id": "policy_cut_for_03f93b08",
     "file": "crates/sluis-core/src/policy.rs",
-    "line": 237,
+    "line": 249,
     "decision": "match &cut.what {\n            CutOff::Registry(r) => public && *r == registry,\n            CutOff::Host(h) => h.eq_ignore_ascii_case(&host),\n            CutOff::Jurisdiction(j) => jurisdiction\n                .as_deref()\n                .is_some_and(|mine| mine.eq_ignore_ascii_case(j)),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -7890,10 +7930,10 @@
     "wildcard_risk": false
   },
   {
-    "id": "policy_parse_5e741dbe",
+    "id": "policy_parse_e3e11d41",
     "file": "crates/sluis-core/src/policy.rs",
-    "line": 280,
-    "decision": "match (table.name.as_str(), table.array) {\n            (\"\", _) => top(table, &mut policy)?,\n            (\"exclude\", true) => policy.exclusions.push(exclusion(table)?),\n            (\"allow_source\", true) => policy.allowed_sources.push(allowed_source(table)?),\n            (\"internal\", true) => policy.internal.push(internal(table)?),\n            (\"cut\", true) => policy.cuts.push(cut(table)?),\n            (\"allow_name\", true) => policy.allowed_names.push(allowed_name(table)?),\n            (\"security_fixes\", false) => policy.security_fixes = Some(security_fixes(table)?),\n            (\"exclude\" | \"allow_source\" | \"internal\" | \"cut\" | \"allow_name\", false) => {\n                return Err(err(\n                    table.line,\n                    format!(\"`{}` is a list: write [[{}]]\", table.name, table.name),\n                ));\n            }\n            (\"security_fixes\", true) => {\n                return Err(err(\n                    table.line,\n                    \"`security_fixes` is one table: write [security_fixes]\",\n                ));\n            }\n            (other, _) => return Err(err(table.line, format!(\"unknown table `{other}`\"))),\n        }",
+    "line": 294,
+    "decision": "match (table.name.as_str(), table.array) {\n            (\"\", _) => top(table, &mut policy)?,\n            (\"exclude\", true) => policy.exclusions.push(exclusion(table)?),\n            (\"allow_source\", true) => policy.allowed_sources.push(allowed_source(table)?),\n            (\"allow_git\", true) => policy.allowed_git.push(allowed_git(table)?),\n            (\"deny_git\", true) => policy.denied_git.push(denied_git(table)?),\n            (\"internal\", true) => policy.internal.push(internal(table)?),\n            (\"cut\", true) => policy.cuts.push(cut(table)?),\n            (\"allow_name\", true) => policy.allowed_names.push(allowed_name(table)?),\n            (\"security_fixes\", false) => policy.security_fixes = Some(security_fixes(table)?),\n            (\n                \"exclude\" | \"allow_source\" | \"allow_git\" | \"deny_git\" | \"internal\" | \"cut\"\n                | \"allow_name\",\n                false,\n            ) => {\n                return Err(err(\n                    table.line,\n                    format!(\"`{}` is a list: write [[{}]]\", table.name, table.name),\n                ));\n            }\n            (\"security_fixes\", true) => {\n                return Err(err(\n                    table.line,\n                    \"`security_fixes` is one table: write [security_fixes]\",\n                ));\n            }\n            (other, _) => return Err(err(table.line, format!(\"unknown table `{other}`\"))),\n        }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
@@ -7902,7 +7942,7 @@
   {
     "id": "policy_permit_d4714d91",
     "file": "crates/sluis-core/src/policy.rs",
-    "line": 317,
+    "line": 337,
     "decision": "match value {\n        \"allow\" => Ok(Permit::Allow),\n        \"refuse\" => Ok(Permit::Refuse),\n        _ => Err(err(line, format!(\"{key} must be allow or refuse\"))),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -7912,7 +7952,7 @@
   {
     "id": "policy_severity_ebdfeb71",
     "file": "crates/sluis-core/src/policy.rs",
-    "line": 327,
+    "line": 347,
     "decision": "match value {\n        \"low\" => Ok(Severity::Low),\n        \"medium\" => Ok(Severity::Medium),\n        \"high\" => Ok(Severity::High),\n        \"critical\" => Ok(Severity::Critical),\n        _ => Err(err(\n            line,\n            format!(\"{key} must be low, medium, high or critical\"),\n        )),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -7922,7 +7962,7 @@
   {
     "id": "policy_security_fixes_0804f42a",
     "file": "crates/sluis-core/src/policy.rs",
-    "line": 349,
+    "line": 369,
     "decision": "match (field.key.as_str(), &field.value) {\n            (\"delay_hours\", Value::Int(hours)) => {\n                fixes.delay_hours = u32::try_from(*hours)\n                    .ok()\n                    .filter(|h| *h <= 8760)\n                    .ok_or_else(|| err(field.line, \"delay_hours must be 0 to 8760\"))?;\n            }\n            (\"min_severity\", Value::Str(s)) => {\n                fixes.min_severity = severity(field.line, \"min_severity\", s)?;\n            }\n            (key, _) => return Err(err(field.line, format!(\"wrong type for `{key}`\"))),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -7932,7 +7972,7 @@
   {
     "id": "policy_top_0192f81f",
     "file": "crates/sluis-core/src/policy.rs",
-    "line": 368,
+    "line": 388,
     "decision": "match (field.key.as_str(), &field.value) {\n            (\"delay_days\", Value::Int(days)) => {\n                policy.delay_days = u32::try_from(*days)\n                    .ok()\n                    .filter(|d| *d <= 3650)\n                    .ok_or_else(|| err(field.line, \"delay_days must be 0 to 3650\"))?;\n            }\n            (\"cve_threshold\", Value::Str(s)) => {\n                policy.cve_threshold = Some(severity(field.line, \"cve_threshold\", s)?);\n            }\n            (\"typosquat_distance\", Value::Int(d)) => {\n                policy.typosquat_distance = u32::try_from(*d)\n                    .ok()\n                    .filter(|d| *d <= crate::typosquat::MAX_DISTANCE)\n                    .ok_or_else(|| err(field.line, \"typosquat_distance must be 0, 1 or 2\"))?;\n            }\n            (\"sdists\", Value::Str(s)) => policy.sdists = permit(field.line, \"sdists\", s)?,\n            (\"pth_files\", Value::Str(s)) => {\n                policy.pth_files = permit(field.line, \"pth_files\", s)?;\n            }\n            (\"on_yanked\", Value::Str(s)) => {\n                policy.on_yanked = match s.as_str() {\n                    \"warn\" => OnYanked::Warn,\n                    \"fail\" => OnYanked::Fail,\n                    _ => return Err(err(field.line, \"on_yanked must be warn or fail\")),\n                };\n            }\n            (\n                \"delay_days\" | \"cve_threshold\" | \"on_yanked\" | \"typosquat_distance\" | \"sdists\"\n                | \"pth_files\",\n                _,\n            ) => {\n                return Err(err(field.line, format!(\"wrong type for `{}`\", field.key)));\n            }\n            (key, _) => return Err(err(field.line, format!(\"unknown key `{key}`\"))),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -7942,7 +7982,7 @@
   {
     "id": "policy_top_ad6a6799",
     "file": "crates/sluis-core/src/policy.rs",
-    "line": 389,
+    "line": 409,
     "decision": "match s.as_str() {\n                    \"warn\" => OnYanked::Warn,\n                    \"fail\" => OnYanked::Fail,\n                    _ => return Err(err(field.line, \"on_yanked must be warn or fail\")),\n                }",
     "conditions": 0,
     "vectors_required": 0,
@@ -7952,7 +7992,7 @@
   {
     "id": "policy_exclusion_b098332a",
     "file": "crates/sluis-core/src/policy.rs",
-    "line": 419,
+    "line": 439,
     "decision": "let Some(range) = versions.as_ref().filter(|r| !valid_range(registry, r))",
     "conditions": 1,
     "vectors_required": 2,
@@ -7962,7 +8002,7 @@
   {
     "id": "policy_exclusion_660d2551",
     "file": "crates/sluis-core/src/policy.rs",
-    "line": 425,
+    "line": 445,
     "decision": "match table.fields.iter().find(|f| f.key == \"date\") {\n        Some(f) => match &f.value {\n            Value::Date(d) => d.clone(),\n            _ => return Err(err(f.line, \"date must be a date, YYYY-MM-DD\")),\n        },\n        None => return Err(err(table.line, \"missing `date`\")),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -7972,7 +8012,7 @@
   {
     "id": "policy_exclusion_aabecbf8",
     "file": "crates/sluis-core/src/policy.rs",
-    "line": 426,
+    "line": 446,
     "decision": "match &f.value {\n            Value::Date(d) => d.clone(),\n            _ => return Err(err(f.line, \"date must be a date, YYYY-MM-DD\")),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -7980,9 +8020,39 @@
     "wildcard_risk": true
   },
   {
+    "id": "policy_git_host_41094116",
+    "file": "crates/sluis-core/src/policy.rs",
+    "line": 477,
+    "decision": "host.contains(['/', '@', ':', ' '])",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "policy_git_name_0bb205bc",
+    "file": "crates/sluis-core/src/policy.rs",
+    "line": 487,
+    "decision": "name.contains(['/', '@', ':', ' ']) || name.starts_with('.')",
+    "conditions": 2,
+    "vectors_required": 3,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "policy_denied_git_753f91ef",
+    "file": "crates/sluis-core/src/policy.rs",
+    "line": 509,
+    "decision": "match optional_string(table, \"repo\")? {\n        Some(_) => Some(\n            git_name(table, \"repo\")?\n                .trim_end_matches(\".git\")\n                .to_string(),\n        ),\n        None => None,\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
     "id": "policy_internal_810e1a43",
     "file": "crates/sluis-core/src/policy.rs",
-    "line": 462,
+    "line": 536,
     "decision": "!registry.namespace_is_valid(&namespace)",
     "conditions": 1,
     "vectors_required": 2,
@@ -7992,7 +8062,7 @@
   {
     "id": "policy_internal_ddae78b5",
     "file": "crates/sluis-core/src/policy.rs",
-    "line": 472,
+    "line": 546,
     "decision": "![origin_key(&origin).is_some(), bare].contains(&false)",
     "conditions": 1,
     "vectors_required": 2,
@@ -8002,7 +8072,7 @@
   {
     "id": "policy_cut_dadee82f",
     "file": "crates/sluis-core/src/policy.rs",
-    "line": 509,
+    "line": 583,
     "decision": "match (registry, host, jurisdiction) {\n        (Some(name), None, None) => {\n            CutOff::Registry(Registry::from_name(&name).ok_or_else(|| {\n                err(\n                    table.line,\n                    format!(\"registry must be {}\", Registry::names()),\n                )\n            })?)\n        }\n        (None, Some(host), None) => CutOff::Host(host),\n        (None, None, Some(j)) => CutOff::Jurisdiction(j),\n        _ => {\n            return Err(err(\n                table.line,\n                \"a cut names one of `registry`, `host` or `jurisdiction`\",\n            ));\n        }\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -8012,7 +8082,7 @@
   {
     "id": "policy_check_keys_08a39d74",
     "file": "crates/sluis-core/src/policy.rs",
-    "line": 536,
+    "line": 610,
     "decision": "match table\n        .fields\n        .iter()\n        .find(|f| !known.contains(&f.key.as_str()))\n    {\n        Some(f) => Err(err(f.line, format!(\"unknown key `{}`\", f.key))),\n        None => Ok(()),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -8022,7 +8092,7 @@
   {
     "id": "policy_optional_string_666f81c1",
     "file": "crates/sluis-core/src/policy.rs",
-    "line": 549,
+    "line": 623,
     "decision": "match table.fields.iter().find(|f| f.key == key) {\n        Some(f) => match &f.value {\n            Value::Str(s) if !s.is_empty() => Ok(Some(s.clone())),\n            _ => Err(err(f.line, format!(\"`{key}` must be a non-empty string\"))),\n        },\n        None => Ok(None),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -8032,7 +8102,7 @@
   {
     "id": "policy_optional_string_93873e78",
     "file": "crates/sluis-core/src/policy.rs",
-    "line": 550,
+    "line": 624,
     "decision": "match &f.value {\n            Value::Str(s) if !s.is_empty() => Ok(Some(s.clone())),\n            _ => Err(err(f.line, format!(\"`{key}` must be a non-empty string\"))),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -8042,7 +8112,7 @@
   {
     "id": "policy_optional_string_fcc364f8",
     "file": "crates/sluis-core/src/policy.rs",
-    "line": 551,
+    "line": 625,
     "decision": "!s.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -8182,7 +8252,7 @@
   {
     "id": "policy_edit_add_exclusion_7362a5cd",
     "file": "crates/sluis-core/src/policy/edit.rs",
-    "line": 17,
+    "line": 18,
     "decision": "policy.exclusions.iter().any(|e| {\n        same_exclusion(\n            e,\n            exclusion.registry,\n            &exclusion.name,\n            exclusion.versions.as_deref(),\n        )\n    })",
     "conditions": 1,
     "vectors_required": 2,
@@ -8192,7 +8262,7 @@
   {
     "id": "policy_edit_add_exclusion_1d742827",
     "file": "crates/sluis-core/src/policy/edit.rs",
-    "line": 36,
+    "line": 37,
     "decision": "let Some(range) = &exclusion.versions",
     "conditions": 1,
     "vectors_required": 2,
@@ -8202,7 +8272,7 @@
   {
     "id": "policy_edit_add_exclusion_27a859f1",
     "file": "crates/sluis-core/src/policy/edit.rs",
-    "line": 43,
+    "line": 44,
     "decision": "!check.exclusions.contains(exclusion)",
     "conditions": 1,
     "vectors_required": 2,
@@ -8212,7 +8282,7 @@
   {
     "id": "policy_edit_add_allowed_name_5097f608",
     "file": "crates/sluis-core/src/policy/edit.rs",
-    "line": 80,
+    "line": 81,
     "decision": "policy.name_allowed(allowed.registry, &allowed.name)",
     "conditions": 1,
     "vectors_required": 2,
@@ -8222,7 +8292,7 @@
   {
     "id": "policy_edit_add_allowed_name_726e7f1c",
     "file": "crates/sluis-core/src/policy/edit.rs",
-    "line": 94,
+    "line": 95,
     "decision": "!check.allowed_names.contains(allowed)",
     "conditions": 1,
     "vectors_required": 2,
@@ -8232,7 +8302,7 @@
   {
     "id": "policy_edit_add_allowed_source_ee15e8c6",
     "file": "crates/sluis-core/src/policy/edit.rs",
-    "line": 118,
+    "line": 119,
     "decision": "source_position(&policy, &allowed.name, &allowed.source).is_some()",
     "conditions": 1,
     "vectors_required": 2,
@@ -8242,7 +8312,7 @@
   {
     "id": "policy_edit_add_allowed_source_84f0ecbc",
     "file": "crates/sluis-core/src/policy/edit.rs",
-    "line": 131,
+    "line": 132,
     "decision": "!check.allowed_sources.contains(allowed)",
     "conditions": 1,
     "vectors_required": 2,
@@ -8250,9 +8320,69 @@
     "wildcard_risk": false
   },
   {
+    "id": "policy_edit_add_allowed_git_3777b20c",
+    "file": "crates/sluis-core/src/policy/edit.rs",
+    "line": 162,
+    "decision": "git_allow_position(&policy, &allowed.host, &allowed.owner).is_some()",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "policy_edit_add_allowed_git_7657a19b",
+    "file": "crates/sluis-core/src/policy/edit.rs",
+    "line": 175,
+    "decision": "!check.allowed_git.contains(allowed)",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "policy_edit_add_denied_git_6d9220e9",
+    "file": "crates/sluis-core/src/policy/edit.rs",
+    "line": 204,
+    "decision": "git_deny_position(&policy, &denied.host, &denied.owner, denied.repo.as_deref()).is_some()",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "policy_edit_add_denied_git_40b23ebc",
+    "file": "crates/sluis-core/src/policy/edit.rs",
+    "line": 214,
+    "decision": "let Some(repo) = &denied.repo",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "policy_edit_add_denied_git_d5162961",
+    "file": "crates/sluis-core/src/policy/edit.rs",
+    "line": 220,
+    "decision": "!check.denied_git.contains(denied)",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "policy_edit_git_words_4cda60dc",
+    "file": "crates/sluis-core/src/policy/edit.rs",
+    "line": 257,
+    "decision": "match repo {\n        Some(repo) => format!(\"{host}/{owner}/{repo}\"),\n        None => format!(\"{host}/{owner}\"),\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
     "id": "policy_edit_add_cut_c6c6d538",
     "file": "crates/sluis-core/src/policy/edit.rs",
-    "line": 160,
+    "line": 268,
     "decision": "policy.cuts.iter().any(|c| same_cut(&c.what, &cut.what))",
     "conditions": 1,
     "vectors_required": 2,
@@ -8262,7 +8392,7 @@
   {
     "id": "policy_edit_add_cut_0238ed45",
     "file": "crates/sluis-core/src/policy/edit.rs",
-    "line": 163,
+    "line": 271,
     "decision": "match &cut.what {\n        CutOff::Registry(r) => (\"registry\", r.name().to_string()),\n        CutOff::Host(h) => (\"host\", h.clone()),\n        CutOff::Jurisdiction(j) => (\"jurisdiction\", j.clone()),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -8272,7 +8402,7 @@
   {
     "id": "policy_edit_add_cut_b2c20b3f",
     "file": "crates/sluis-core/src/policy/edit.rs",
-    "line": 171,
+    "line": 279,
     "decision": "!check.cuts.contains(cut)",
     "conditions": 1,
     "vectors_required": 2,
@@ -8282,7 +8412,7 @@
   {
     "id": "policy_edit_cut_words_662a1316",
     "file": "crates/sluis-core/src/policy/edit.rs",
-    "line": 193,
+    "line": 301,
     "decision": "match what {\n        CutOff::Registry(r) => format!(\"registry {}\", r.name()),\n        CutOff::Host(h) => format!(\"host {h}\"),\n        CutOff::Jurisdiction(j) => format!(\"jurisdiction {j}\"),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -8292,7 +8422,7 @@
   {
     "id": "policy_edit_same_cut_29838c75",
     "file": "crates/sluis-core/src/policy/edit.rs",
-    "line": 204,
+    "line": 312,
     "decision": "match (a, b) {\n        (CutOff::Registry(x), CutOff::Registry(y)) => x == y,\n        (CutOff::Host(x), CutOff::Host(y)) => x.eq_ignore_ascii_case(y),\n        (CutOff::Jurisdiction(x), CutOff::Jurisdiction(y)) => x.eq_ignore_ascii_case(y),\n        _ => false,\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -8302,7 +8432,7 @@
   {
     "id": "policy_edit_append_table_87ab1bae",
     "file": "crates/sluis-core/src/policy/edit.rs",
-    "line": 217,
+    "line": 325,
     "decision": "!out.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -8312,7 +8442,7 @@
   {
     "id": "policy_edit_append_table_c95dc031",
     "file": "crates/sluis-core/src/policy/edit.rs",
-    "line": 218,
+    "line": 326,
     "decision": "!out.ends_with('\\n')",
     "conditions": 1,
     "vectors_required": 2,
@@ -8322,7 +8452,7 @@
   {
     "id": "policy_edit_remove_table_856ef3df",
     "file": "crates/sluis-core/src/policy/edit.rs",
-    "line": 251,
+    "line": 359,
     "decision": "let (true, true, true) = (\n        blank(first.saturating_sub(1)),\n        blank(last.saturating_add(1)),\n        last < lines.len(),\n    )",
     "conditions": 1,
     "vectors_required": 2,
@@ -8332,11 +8462,81 @@
   {
     "id": "policy_edit_remove_table_db744ab3",
     "file": "crates/sluis-core/src/policy/edit.rs",
-    "line": 265,
+    "line": 373,
     "decision": "!out.trim().is_empty()",
     "conditions": 1,
     "vectors_required": 2,
     "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "policy_git_normalize_e95c56a4",
+    "file": "crates/sluis-core/src/policy/git.rs",
+    "line": 55,
+    "decision": "host.is_empty() || host.contains(['@', ':', ' '])",
+    "conditions": 2,
+    "vectors_required": 3,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "policy_git_normalize_14316e00",
+    "file": "crates/sluis-core/src/policy/git.rs",
+    "line": 64,
+    "decision": "dotted(owner) || dotted(repo)",
+    "conditions": 2,
+    "vectors_required": 3,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "policy_git_verdict_f3b15e45",
+    "file": "crates/sluis-core/src/policy/git.rs",
+    "line": 83,
+    "decision": "let Some(d) = denied.iter().find(|d| denies(d, &repo))",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "policy_git_verdict_6da07f83",
+    "file": "crates/sluis-core/src/policy/git.rs",
+    "line": 88,
+    "decision": "match allowed\n        .iter()\n        .find(|a| a.host == repo.host && a.owner == repo.owner)\n    {\n        Some(a) => GitVerdict::Allow {\n            reason: a.reason.clone(),\n        },\n        None => GitVerdict::Quarantine,\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "policy_git_denies_ba28dd73",
+    "file": "crates/sluis-core/src/policy/git.rs",
+    "line": 101,
+    "decision": "d.host != repo.host",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "policy_git_denies_5ada022d",
+    "file": "crates/sluis-core/src/policy/git.rs",
+    "line": 104,
+    "decision": "d.owner != repo.owner",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "policy_git_denies_c966c8f5",
+    "file": "crates/sluis-core/src/policy/git.rs",
+    "line": 107,
+    "decision": "match &d.repo {\n        Some(name) => *name == repo.repo,\n        None => true,\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
     "wildcard_risk": false
   },
   {
@@ -14902,7 +15102,7 @@
   {
     "id": "web_admin_rules_html_6ed876cf",
     "file": "crates/sluis-core/src/web/admin.rs",
-    "line": 242,
+    "line": 247,
     "decision": "p == Permit::Allow",
     "conditions": 1,
     "vectors_required": 2,
@@ -14912,7 +15112,7 @@
   {
     "id": "web_admin_rules_html_4db11eeb",
     "file": "crates/sluis-core/src/web/admin.rs",
-    "line": 343,
+    "line": 348,
     "decision": "match &c.what {\n                CutOff::Registry(r) => (\"registry\", r.name().to_string()),\n                CutOff::Host(h) => (\"host\", h.clone()),\n                CutOff::Jurisdiction(j) => (\"jurisdiction\", j.clone()),\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -14922,7 +15122,7 @@
   {
     "id": "web_admin_rules_html_bbf66d6e",
     "file": "crates/sluis-core/src/web/admin.rs",
-    "line": 353,
+    "line": 358,
     "decision": "match (controls, notice) {\n        (_, Some(n)) => format!(\"<p><b>{}</b></p>\", escape(n)),\n        (None, None) => \"<p>Read-only: this page cannot change the policy file (no file, or the server cannot write it). Use <code>sluis admin</code>.</p>\".to_string(),\n        _ => String::new(),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -14932,7 +15132,7 @@
   {
     "id": "web_admin_rules_html_b7eee8fe",
     "file": "crates/sluis-core/src/web/admin.rs",
-    "line": 389,
+    "line": 394,
     "decision": "match &c.what {\n                CutOff::Registry(r) => format!(\"registry {}\", r.name()),\n                CutOff::Host(h) => format!(\"host {h}\"),\n                CutOff::Jurisdiction(j) => format!(\"jurisdiction {j}\"),\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -14942,7 +15142,7 @@
   {
     "id": "web_admin_html_a1ecca1f",
     "file": "crates/sluis-core/src/web/admin.rs",
-    "line": 458,
+    "line": 527,
     "decision": "status == 200",
     "conditions": 1,
     "vectors_required": 2,
@@ -14952,7 +15152,7 @@
   {
     "id": "web_admin_done_note_71990082",
     "file": "crates/sluis-core/src/web/admin.rs",
-    "line": 472,
+    "line": 541,
     "decision": "ahead_of_git",
     "conditions": 1,
     "vectors_required": 2,
@@ -14962,7 +15162,7 @@
   {
     "id": "web_admin_answer_e125a746",
     "file": "crates/sluis-core/src/web/admin.rs",
-    "line": 511,
+    "line": 580,
     "decision": "match path {\n        \"/admin\" => {\n            let note = done_note(&arg(\"done\"), true);\n            Some(rules_response(a, session, note.as_deref(), 200))\n        }\n        \"/admin/help\" => Some(super::admin_help::help_response()),\n        \"/admin/explain\" => {\n            let (eco, package, version) = (arg(\"eco\"), arg(\"package\"), arg(\"version\"));\n            let mut body = format!(\n                \"<h1>explain</h1><p class=\\\"asof\\\"><a href=\\\"/admin\\\">admin</a></p>{}\",\n                explain_form(&eco, &package, &version)\n            );\n            if let Some(note) = done_note(&arg(\"done\"), false) {\n                body.push_str(&format!(\"<p><b>{}</b></p>\", escape(&note)));\n            }\n            if !package.is_empty() && !version.is_empty() {\n                let found = a.book.records().into_iter().find(|r| {\n                    r.registry.name() == eco && r.package == package && r.version == version\n                });\n                match found {\n                    Some(record) => {\n                        let policy = a.policy.in_force();\n                        let candidate = candidate_of(&record, &a.advisories);\n                        let verdict = baseline::judge(&policy, &candidate, now);\n                        let facts = baseline::VersionFacts::from(&candidate);\n                        let rulings = baseline::rulings(&policy, &facts, None, now);\n                        body.push_str(&explain_html(&record, &verdict, &rulings));\n                        if let Some(session) = session {\n                            body.push_str(&w::state_form(\n                                session,\n                                &eco,\n                                &package,\n                                &version,\n                                record.state.name(),\n                            ));\n                        }\n                        body.push_str(&format!(\n                            \"<p class=\\\"asof\\\">as of {} · <a href=\\\"/artifact?eco={}&amp;package={}&amp;version={}\\\">the record</a></p>\",\n                            format_rfc3339(now),\n                            enc(&eco),\n                            enc(&package),\n                            enc(&version)\n                        ));\n                    }\n                    None => {\n                        body.push_str(\n                            \"<p>This server has no record of that version: it has not been asked for yet.</p>\",\n                        );\n                        if let (Some(session), Some(_)) = (session, &a.fetcher) {\n                            body.push_str(&w::fetch_form(session, &eco, &package, &version));\n                        }\n                    }\n                }\n            }\n            Some(html(200, \"sluis: explain\", &body))\n        }\n        _ => super::enrolling::answer(a, path, query, now, session),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -14972,7 +15172,7 @@
   {
     "id": "web_admin_answer_c0bba3b8",
     "file": "crates/sluis-core/src/web/admin.rs",
-    "line": 523,
+    "line": 592,
     "decision": "let Some(note) = done_note(&arg(\"done\"), false)",
     "conditions": 1,
     "vectors_required": 2,
@@ -14982,7 +15182,7 @@
   {
     "id": "web_admin_answer_c04e1c2d",
     "file": "crates/sluis-core/src/web/admin.rs",
-    "line": 526,
+    "line": 595,
     "decision": "!package.is_empty() && !version.is_empty()",
     "conditions": 2,
     "vectors_required": 3,
@@ -14992,7 +15192,7 @@
   {
     "id": "web_admin_answer_d3e3d415",
     "file": "crates/sluis-core/src/web/admin.rs",
-    "line": 530,
+    "line": 599,
     "decision": "match found {\n                    Some(record) => {\n                        let policy = a.policy.in_force();\n                        let candidate = candidate_of(&record, &a.advisories);\n                        let verdict = baseline::judge(&policy, &candidate, now);\n                        let facts = baseline::VersionFacts::from(&candidate);\n                        let rulings = baseline::rulings(&policy, &facts, None, now);\n                        body.push_str(&explain_html(&record, &verdict, &rulings));\n                        if let Some(session) = session {\n                            body.push_str(&w::state_form(\n                                session,\n                                &eco,\n                                &package,\n                                &version,\n                                record.state.name(),\n                            ));\n                        }\n                        body.push_str(&format!(\n                            \"<p class=\\\"asof\\\">as of {} · <a href=\\\"/artifact?eco={}&amp;package={}&amp;version={}\\\">the record</a></p>\",\n                            format_rfc3339(now),\n                            enc(&eco),\n                            enc(&package),\n                            enc(&version)\n                        ));\n                    }\n                    None => {\n                        body.push_str(\n                            \"<p>This server has no record of that version: it has not been asked for yet.</p>\",\n                        );\n                        if let (Some(session), Some(_)) = (session, &a.fetcher) {\n                            body.push_str(&w::fetch_form(session, &eco, &package, &version));\n                        }\n                    }\n                }",
     "conditions": 0,
     "vectors_required": 0,
@@ -15002,7 +15202,7 @@
   {
     "id": "web_admin_answer_8aaae8e6",
     "file": "crates/sluis-core/src/web/admin.rs",
-    "line": 538,
+    "line": 607,
     "decision": "let Some(session) = session",
     "conditions": 1,
     "vectors_required": 2,
@@ -15012,7 +15212,7 @@
   {
     "id": "web_admin_answer_89e86908",
     "file": "crates/sluis-core/src/web/admin.rs",
-    "line": 559,
+    "line": 628,
     "decision": "let (Some(session), Some(_)) = (session, &a.fetcher)",
     "conditions": 1,
     "vectors_required": 2,
@@ -15022,7 +15222,7 @@
   {
     "id": "web_admin_write_read_text_fab2f7ee",
     "file": "crates/sluis-core/src/web/admin_write.rs",
-    "line": 56,
+    "line": 57,
     "decision": "match std::fs::read_to_string(path) {\n        Ok(text) => Ok(text),\n        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),\n        Err(e) => Err(format!(\"cannot read {}: {e}\", path.display())),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -15032,7 +15232,7 @@
   {
     "id": "web_admin_write_read_text_c89b1440",
     "file": "crates/sluis-core/src/web/admin_write.rs",
-    "line": 58,
+    "line": 59,
     "decision": "e.kind() == std::io::ErrorKind::NotFound",
     "conditions": 1,
     "vectors_required": 2,
@@ -15042,7 +15242,7 @@
   {
     "id": "web_admin_write_writable_f03d7cb0",
     "file": "crates/sluis-core/src/web/admin_write.rs",
-    "line": 69,
+    "line": 70,
     "decision": "match open(path) {\n        Ok(ok) => ok,\n        Err(_) => path\n            .parent()\n            .filter(|d| !d.as_os_str().is_empty())\n            .is_none_or(|d| open(d).unwrap_or(false)),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -15052,7 +15252,7 @@
   {
     "id": "web_admin_write_controls_0229a92d",
     "file": "crates/sluis-core/src/web/admin_write.rs",
-    "line": 85,
+    "line": 86,
     "decision": "!writable(path)",
     "conditions": 1,
     "vectors_required": 2,
@@ -15062,7 +15262,7 @@
   {
     "id": "web_admin_write_registries_f88c6c3d",
     "file": "crates/sluis-core/src/web/admin_write.rs",
-    "line": 110,
+    "line": 111,
     "decision": "r.name() == eco",
     "conditions": 1,
     "vectors_required": 2,
@@ -15072,7 +15272,7 @@
   {
     "id": "web_admin_write_fetch_path_1e6e2919",
     "file": "crates/sluis-core/src/web/admin_write.rs",
-    "line": 270,
+    "line": 299,
     "decision": "match package.split_once('/') {\n        Some((scope, name)) if registry == Registry::Npm => (Some(scope), name),\n        _ => (None, package),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -15082,7 +15282,7 @@
   {
     "id": "web_admin_write_fetch_path_998fe391",
     "file": "crates/sluis-core/src/web/admin_write.rs",
-    "line": 271,
+    "line": 300,
     "decision": "registry == Registry::Npm",
     "conditions": 1,
     "vectors_required": 2,
@@ -15092,7 +15292,7 @@
   {
     "id": "web_admin_write_fetch_path_148915cd",
     "file": "crates/sluis-core/src/web/admin_write.rs",
-    "line": 275,
+    "line": 304,
     "decision": "![plain(name, &[]), plain(version, &['+']), scoped]\n        .iter()\n        .all(|ok| *ok)",
     "conditions": 1,
     "vectors_required": 2,
@@ -15102,7 +15302,7 @@
   {
     "id": "web_admin_write_fetch_path_9a1fe0e2",
     "file": "crates/sluis-core/src/web/admin_write.rs",
-    "line": 281,
+    "line": 310,
     "decision": "match registry {\n        Registry::Cargo => Some(format!(\"/cargo/dl/{package}/{version}/download\")),\n        Registry::Npm => Some(format!(\"/npm/{package}/-/{name}-{version}.tgz\")),\n        Registry::Pypi | Registry::Go => None,\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -15112,7 +15312,7 @@
   {
     "id": "web_admin_write_refuse_4b97f14d",
     "file": "crates/sluis-core/src/web/admin_write.rs",
-    "line": 290,
+    "line": 319,
     "decision": "match status {\n        400 => \"Bad Request\",\n        403 => \"Forbidden\",\n        404 => \"Not Found\",\n        409 => \"Conflict\",\n        413 => \"Payload Too Large\",\n        _ => \"Internal Server Error\",\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -15122,7 +15322,7 @@
   {
     "id": "web_admin_write_write_e2d05202",
     "file": "crates/sluis-core/src/web/admin_write.rs",
-    "line": 318,
+    "line": 347,
     "decision": "request.body.len() > MAX_BODY",
     "conditions": 1,
     "vectors_required": 2,
@@ -15132,7 +15332,7 @@
   {
     "id": "web_admin_write_write_16ade2cc",
     "file": "crates/sluis-core/src/web/admin_write.rs",
-    "line": 327,
+    "line": 356,
     "decision": "param(body, \"form\").as_deref() != Some(form_token(&session).as_str())",
     "conditions": 1,
     "vectors_required": 2,
@@ -15142,7 +15342,7 @@
   {
     "id": "web_admin_write_write_486f2882",
     "file": "crates/sluis-core/src/web/admin_write.rs",
-    "line": 334,
+    "line": 363,
     "decision": "reason.is_empty() || reason.chars().count() > MAX_REASON",
     "conditions": 2,
     "vectors_required": 3,
@@ -15152,7 +15352,7 @@
   {
     "id": "web_admin_write_write_18bf41d4",
     "file": "crates/sluis-core/src/web/admin_write.rs",
-    "line": 337,
+    "line": 366,
     "decision": "match path {\n        \"/admin/policy\" => policy_change(a, body, &session, &reason, who, now),\n        \"/admin/state\" => state_change(a, body, &reason, who, now),\n        \"/admin/fetch\" => fetch_change(a, body, &reason, who, now),\n        _ => super::enrolling::write(a, path, body, (who, now), &|action, subject, extra| {\n            audit(a, now, who, action, subject, &reason, extra)\n        })\n        .unwrap_or_else(|| refuse(404, \"not found\")),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -15162,8 +15362,18 @@
   {
     "id": "web_admin_write_edited_cd77f522",
     "file": "crates/sluis-core/src/web/admin_write.rs",
-    "line": 386,
+    "line": 415,
     "decision": "matches!(action, \"cut\" | \"uncut\")",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "web_admin_write_edited_4262b7ea",
+    "file": "crates/sluis-core/src/web/admin_write.rs",
+    "line": 418,
+    "decision": "matches!(\n        action,\n        \"allow-git\" | \"unallow-git\" | \"deny-git\" | \"undeny-git\"\n    )",
     "conditions": 1,
     "vectors_required": 2,
     "compiler_void": false,
@@ -15172,7 +15382,7 @@
   {
     "id": "web_admin_write_edited_429d4829",
     "file": "crates/sluis-core/src/web/admin_write.rs",
-    "line": 390,
+    "line": 425,
     "decision": "name.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -15182,7 +15392,7 @@
   {
     "id": "web_admin_write_edited_0e0bb3cb",
     "file": "crates/sluis-core/src/web/admin_write.rs",
-    "line": 396,
+    "line": 431,
     "decision": "match action {\n        \"exclude\" => {\n            let registry = registry()?;\n            let exclusion = Exclusion {\n                registry,\n                name: name.clone(),\n                versions: versions.clone(),\n                reason: reason.to_string(),\n                date,\n            };\n            edit::add_exclusion(text, &exclusion).map(|t| {\n                (\n                    t,\n                    format!(\n                        \"exclude {} {name} {}\",\n                        registry.name(),\n                        versions.unwrap_or_default()\n                    ),\n                )\n            })\n        }\n        \"unexclude\" => {\n            let registry = registry()?;\n            edit::remove_exclusion(text, registry, &name, versions.as_deref()).map(|t| {\n                (\n                    t,\n                    format!(\n                        \"unexclude {} {name} {}\",\n                        registry.name(),\n                        versions.unwrap_or_default()\n                    ),\n                )\n            })\n        }\n        \"allow-name\" => {\n            let registry = registry()?;\n            let allowed = AllowedName {\n                registry,\n                name: name.clone(),\n                reason: reason.to_string(),\n            };\n            edit::add_allowed_name(text, &allowed)\n                .map(|t| (t, format!(\"allow-name {} {name}\", registry.name())))\n        }\n        \"unallow-name\" => {\n            let registry = registry()?;\n            edit::remove_allowed_name(text, registry, &name)\n                .map(|t| (t, format!(\"unallow-name {} {name}\", registry.name())))\n        }\n        \"allow-source\" => {\n            if source.is_empty() {\n                return Err(\"a source is required\".to_string());\n            }\n            let allowed = AllowedSource {\n                name: name.clone(),\n                source: source.clone(),\n                reason: reason.to_string(),\n            };\n            edit::add_allowed_source(text, &allowed)\n                .map(|t| (t, format!(\"allow-source {name} {source}\")))\n        }\n        \"unallow-source\" => edit::remove_allowed_source(text, &name, &source)\n            .map(|t| (t, format!(\"unallow-source {name} {source}\"))),\n        _ => Err(\"unknown action\".to_string()),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -15192,7 +15402,7 @@
   {
     "id": "web_admin_write_edited_25399407",
     "file": "crates/sluis-core/src/web/admin_write.rs",
-    "line": 446,
+    "line": 481,
     "decision": "source.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -15200,9 +15410,29 @@
     "wildcard_risk": false
   },
   {
+    "id": "web_admin_write_git_edit_fcb086d6",
+    "file": "crates/sluis-core/src/web/admin_write.rs",
+    "line": 514,
+    "decision": "owner.is_empty()",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "web_admin_write_git_edit_7e8cb007",
+    "file": "crates/sluis-core/src/web/admin_write.rs",
+    "line": 522,
+    "decision": "match action {\n        \"allow-git\" => {\n            let allowed = AllowedGit {\n                host,\n                owner,\n                reason: reason.to_string(),\n            };\n            edit::add_allowed_git(text, &allowed).map(|t| (t, format!(\"allow-git {words}\")))\n        }\n        \"unallow-git\" => edit::remove_allowed_git(text, &host, &owner)\n            .map(|t| (t, format!(\"unallow-git {words}\"))),\n        \"deny-git\" => {\n            let denied = DeniedGit {\n                host,\n                owner,\n                repo,\n                reason: reason.to_string(),\n            };\n            edit::add_denied_git(text, &denied).map(|t| (t, format!(\"deny-git {words}\")))\n        }\n        _ => edit::remove_denied_git(text, &host, &owner, repo.as_deref())\n            .map(|t| (t, format!(\"undeny-git {words}\"))),\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": true
+  },
+  {
     "id": "web_admin_write_cut_edit_2d95e2ed",
     "file": "crates/sluis-core/src/web/admin_write.rs",
-    "line": 472,
+    "line": 556,
     "decision": "param(body, \"confirm\").as_deref() != Some(\"yes\")",
     "conditions": 1,
     "vectors_required": 2,
@@ -15212,7 +15442,7 @@
   {
     "id": "web_admin_write_cut_edit_3663ea94",
     "file": "crates/sluis-core/src/web/admin_write.rs",
-    "line": 480,
+    "line": 564,
     "decision": "action == \"uncut\"",
     "conditions": 1,
     "vectors_required": 2,
@@ -15222,7 +15452,7 @@
   {
     "id": "web_admin_write_cut_target_45337a27",
     "file": "crates/sluis-core/src/web/admin_write.rs",
-    "line": 494,
+    "line": 578,
     "decision": "value.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -15232,7 +15462,7 @@
   {
     "id": "web_admin_write_cut_target_ea91d2a7",
     "file": "crates/sluis-core/src/web/admin_write.rs",
-    "line": 502,
+    "line": 586,
     "decision": "match kind {\n        \"registry\" => Registry::from_name(value)\n            .map(CutOff::Registry)\n            .ok_or_else(|| format!(\"unknown registry; one of {}\", Registry::names())),\n        \"host\" if word(&['.', '-']) => Ok(CutOff::Host(value.to_ascii_lowercase())),\n        \"host\" => Err(\"a host is a plain name such as registry.example.com\".to_string()),\n        \"jurisdiction\" if word(&['-', '_']) && value.chars().count() <= 16 => {\n            Ok(CutOff::Jurisdiction(value.to_ascii_uppercase()))\n        }\n        \"jurisdiction\" => Err(\"a jurisdiction is a short code such as US or EU\".to_string()),\n        _ => Err(\"cut a registry, a host or a jurisdiction\".to_string()),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -15242,7 +15472,7 @@
   {
     "id": "web_admin_write_cut_target_ed61a6be",
     "file": "crates/sluis-core/src/web/admin_write.rs",
-    "line": 506,
+    "line": 590,
     "decision": "word(&['.', '-'])",
     "conditions": 1,
     "vectors_required": 2,
@@ -15252,7 +15482,7 @@
   {
     "id": "web_admin_write_cut_target_e21d2987",
     "file": "crates/sluis-core/src/web/admin_write.rs",
-    "line": 508,
+    "line": 592,
     "decision": "word(&['-', '_']) && value.chars().count() <= 16",
     "conditions": 2,
     "vectors_required": 3,
@@ -15262,7 +15492,7 @@
   {
     "id": "web_admin_write_policy_change_14e53a66",
     "file": "crates/sluis-core/src/web/admin_write.rs",
-    "line": 529,
+    "line": 613,
     "decision": "!writable(file)",
     "conditions": 1,
     "vectors_required": 2,
@@ -15272,7 +15502,7 @@
   {
     "id": "web_admin_write_policy_change_cb19c082",
     "file": "crates/sluis-core/src/web/admin_write.rs",
-    "line": 535,
+    "line": 619,
     "decision": "match read_text(file) {\n        Ok(t) => t,\n        Err(e) => return refuse(500, &e),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -15282,7 +15512,7 @@
   {
     "id": "web_admin_write_policy_change_413050ba",
     "file": "crates/sluis-core/src/web/admin_write.rs",
-    "line": 540,
+    "line": 624,
     "decision": "param(body, \"hash\").as_deref() != Some(before.as_str())",
     "conditions": 1,
     "vectors_required": 2,
@@ -15292,7 +15522,7 @@
   {
     "id": "web_admin_write_policy_change_d400eb14",
     "file": "crates/sluis-core/src/web/admin_write.rs",
-    "line": 551,
+    "line": 635,
     "decision": "match edited(&action, body, &text, reason, now) {\n        Ok(done) => done,\n        Err(why) => {\n            return rules_response(\n                a,\n                Some(session),\n                Some(&format!(\"Nothing was changed: {why}\")),\n                400,\n            );\n        }\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -15302,7 +15532,7 @@
   {
     "id": "web_admin_write_policy_change_690d4476",
     "file": "crates/sluis-core/src/web/admin_write.rs",
-    "line": 572,
+    "line": 656,
     "decision": "let Err(e) = recorded",
     "conditions": 1,
     "vectors_required": 2,
@@ -15312,7 +15542,7 @@
   {
     "id": "web_admin_write_policy_change_04dc1421",
     "file": "crates/sluis-core/src/web/admin_write.rs",
-    "line": 578,
+    "line": 662,
     "decision": "let Err(e) = crate::fsutil::write_atomic(file, new_text.as_bytes())",
     "conditions": 1,
     "vectors_required": 2,
@@ -15322,7 +15552,7 @@
   {
     "id": "web_admin_write_fetch_change_0025d5e0",
     "file": "crates/sluis-core/src/web/admin_write.rs",
-    "line": 618,
+    "line": 702,
     "decision": "!a.book.artifacts_of(&id).is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -15332,7 +15562,7 @@
   {
     "id": "web_admin_write_fetch_change_79d0c9b7",
     "file": "crates/sluis-core/src/web/admin_write.rs",
-    "line": 625,
+    "line": 709,
     "decision": "let Err(e) = audit(a, now, who, \"fetch\", &subject, reason, Vec::new())",
     "conditions": 1,
     "vectors_required": 2,
@@ -15342,7 +15572,7 @@
   {
     "id": "web_admin_write_fetch_change_d52b7305",
     "file": "crates/sluis-core/src/web/admin_write.rs",
-    "line": 632,
+    "line": 716,
     "decision": "a.book.artifacts_of(&id).is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -15352,7 +15582,7 @@
   {
     "id": "web_admin_write_state_change_58acd2ab",
     "file": "crates/sluis-core/src/web/admin_write.rs",
-    "line": 654,
+    "line": 738,
     "decision": "match action.as_str() {\n        \"release\" => State::Released,\n        \"recall\" => State::Recalled,\n        \"block\" => State::Blocked,\n        _ => return refuse(400, \"unknown action\"),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -15362,7 +15592,7 @@
   {
     "id": "web_admin_write_state_change_80d728ab",
     "file": "crates/sluis-core/src/web/admin_write.rs",
-    "line": 666,
+    "line": 750,
     "decision": "first.state.name() != arg(\"was\")",
     "conditions": 1,
     "vectors_required": 2,
@@ -15372,7 +15602,7 @@
   {
     "id": "web_admin_write_state_change_a3e09013",
     "file": "crates/sluis-core/src/web/admin_write.rs",
-    "line": 676,
+    "line": 760,
     "decision": "let Err(e) = audit(\n        a,\n        now,\n        who,\n        &action,\n        &purl,\n        reason,\n        vec![\n            (\"before\", first.state.name().to_string()),\n            (\"after\", target.name().to_string()),\n        ],\n    )",
     "conditions": 1,
     "vectors_required": 2,
@@ -15382,7 +15612,7 @@
   {
     "id": "web_admin_write_state_change_8086a1e8",
     "file": "crates/sluis-core/src/web/admin_write.rs",
-    "line": 696,
+    "line": 780,
     "decision": "target == State::Released && blocked",
     "conditions": 2,
     "vectors_required": 3,
@@ -15392,7 +15622,7 @@
   {
     "id": "web_admin_write_state_change_ad016763",
     "file": "crates/sluis-core/src/web/admin_write.rs",
-    "line": 701,
+    "line": 785,
     "decision": "let Err(e) = changed",
     "conditions": 1,
     "vectors_required": 2,
@@ -15402,7 +15632,7 @@
   {
     "id": "web_admin_write_state_change_ee4e937b",
     "file": "crates/sluis-core/src/web/admin_write.rs",
-    "line": 702,
+    "line": 786,
     "decision": "match e {\n                crate::book::ChangeError::Unknown => \"no record\".to_string(),\n                crate::book::ChangeError::NoBytes => {\n                    \"no bytes were kept; it is released by being fetched again\".to_string()\n                }\n                crate::book::ChangeError::Permanent => {\n                    \"a block is lifted only by releasing it with a reason\".to_string()\n                }\n                crate::book::ChangeError::Io(e) => e.to_string(),\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -16390,20 +16620,20 @@
     "wildcard_risk": true
   },
   {
-    "id": "cli_admin_parse_args_195aa72c",
+    "id": "cli_admin_parse_args_c9db02c8",
     "file": "src/cli/admin.rs",
-    "line": 63,
-    "decision": "match awaiting.take() {\n            Some(\"--versions\") => out.versions = Some(arg.clone()),\n            Some(\"--reason\") => out.reason = Some(arg.clone()),\n            Some(_) => out.policy = Some(PathBuf::from(arg)),\n            None => match arg.as_str() {\n                flag @ (\"--versions\" | \"--reason\" | \"--policy\") => awaiting = Some(flag),\n                other if other.starts_with('-') => return Err(format!(\"unknown flag {other}\")),\n                other => out.positional.push(other.to_string()),\n            },\n        }",
+    "line": 75,
+    "decision": "match awaiting.take() {\n            Some(\"--versions\") => out.versions = Some(arg.clone()),\n            Some(\"--reason\") => out.reason = Some(arg.clone()),\n            Some(\"--host\") => out.host = Some(arg.to_ascii_lowercase()),\n            Some(\"--repo\") => out.repo = Some(arg.to_ascii_lowercase()),\n            Some(_) => out.policy = Some(PathBuf::from(arg)),\n            None => match arg.as_str() {\n                flag @ (\"--versions\" | \"--reason\" | \"--policy\" | \"--host\" | \"--repo\") => {\n                    awaiting = Some(flag)\n                }\n                other if other.starts_with('-') => return Err(format!(\"unknown flag {other}\")),\n                other => out.positional.push(other.to_string()),\n            },\n        }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
     "wildcard_risk": false
   },
   {
-    "id": "cli_admin_parse_args_24a6ae9d",
+    "id": "cli_admin_parse_args_91e06679",
     "file": "src/cli/admin.rs",
-    "line": 67,
-    "decision": "match arg.as_str() {\n                flag @ (\"--versions\" | \"--reason\" | \"--policy\") => awaiting = Some(flag),\n                other if other.starts_with('-') => return Err(format!(\"unknown flag {other}\")),\n                other => out.positional.push(other.to_string()),\n            }",
+    "line": 81,
+    "decision": "match arg.as_str() {\n                flag @ (\"--versions\" | \"--reason\" | \"--policy\" | \"--host\" | \"--repo\") => {\n                    awaiting = Some(flag)\n                }\n                other if other.starts_with('-') => return Err(format!(\"unknown flag {other}\")),\n                other => out.positional.push(other.to_string()),\n            }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
@@ -16412,7 +16642,7 @@
   {
     "id": "cli_admin_parse_args_f52c0239",
     "file": "src/cli/admin.rs",
-    "line": 69,
+    "line": 85,
     "decision": "other.starts_with('-')",
     "conditions": 1,
     "vectors_required": 2,
@@ -16422,7 +16652,7 @@
   {
     "id": "cli_admin_parse_args_cc81c90e",
     "file": "src/cli/admin.rs",
-    "line": 74,
+    "line": 90,
     "decision": "match awaiting {\n        Some(flag) => Err(format!(\"{flag} needs a value\")),\n        None => Ok(out),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -16432,7 +16662,7 @@
   {
     "id": "cli_admin_command_c786ab0e",
     "file": "src/cli/admin.rs",
-    "line": 90,
+    "line": 106,
     "decision": "let \"enroll\" | \"revoke\" | \"clients\" = action",
     "conditions": 1,
     "vectors_required": 2,
@@ -16442,7 +16672,7 @@
   {
     "id": "cli_admin_command_a9e6766c",
     "file": "src/cli/admin.rs",
-    "line": 93,
+    "line": 109,
     "decision": "match parse_args(args.get(1..).unwrap_or(&[])) {\n        Ok(parsed) => parsed,\n        Err(e) => return fail(&mut stderr, &name, &e, 2),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -16450,10 +16680,10 @@
     "wildcard_risk": false
   },
   {
-    "id": "cli_admin_command_e4a00970",
+    "id": "cli_admin_command_5366d99a",
     "file": "src/cli/admin.rs",
-    "line": 97,
-    "decision": "match action {\n        \"exclude\" => exclude(&parsed),\n        \"unexclude\" => unexclude(&parsed),\n        \"exclusions\" => exclusions(&parsed),\n        \"allow-name\" => allow_name(&parsed),\n        \"unallow-name\" => unallow_name(&parsed),\n        \"allowed-names\" => allowed_names(&parsed),\n        \"allow-source\" => allow_source(&parsed),\n        \"unallow-source\" => unallow_source(&parsed),\n        \"allowed-sources\" => allowed_sources(&parsed),\n        \"help\" | \"--help\" | \"-h\" => {\n            print!(\"{USAGE}\");\n            return 0;\n        }\n        other => Err((format!(\"unknown command `{other}`\\n\\n{USAGE}\"), 2)),\n    }",
+    "line": 113,
+    "decision": "match action {\n        \"exclude\" => exclude(&parsed),\n        \"unexclude\" => unexclude(&parsed),\n        \"exclusions\" => exclusions(&parsed),\n        \"allow-name\" => allow_name(&parsed),\n        \"unallow-name\" => unallow_name(&parsed),\n        \"allowed-names\" => allowed_names(&parsed),\n        \"allow-source\" => allow_source(&parsed),\n        \"unallow-source\" => unallow_source(&parsed),\n        \"allowed-sources\" => allowed_sources(&parsed),\n        \"allow-git\" => allow_git(&parsed),\n        \"unallow-git\" => unallow_git(&parsed),\n        \"allowed-git\" => allowed_git(&parsed),\n        \"deny-git\" => deny_git(&parsed),\n        \"undeny-git\" => undeny_git(&parsed),\n        \"denied-git\" => denied_git(&parsed),\n        \"help\" | \"--help\" | \"-h\" => {\n            print!(\"{USAGE}\");\n            return 0;\n        }\n        other => Err((format!(\"unknown command `{other}`\\n\\n{USAGE}\"), 2)),\n    }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
@@ -16462,7 +16692,7 @@
   {
     "id": "cli_admin_command_506b9abd",
     "file": "src/cli/admin.rs",
-    "line": 113,
+    "line": 135,
     "decision": "match result {\n        Ok(()) => 0,\n        Err((message, code)) => fail(&mut stderr, &name, &message, code),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -16472,7 +16702,7 @@
   {
     "id": "cli_admin_read_policy_c6ee592c",
     "file": "src/cli/admin.rs",
-    "line": 138,
+    "line": 160,
     "decision": "match &args.policy {\n        Some(path) => path.clone(),\n        None => policy_path().map_err(|e| (e, 1))?,\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -16482,7 +16712,7 @@
   {
     "id": "cli_admin_read_policy_545a45d1",
     "file": "src/cli/admin.rs",
-    "line": 142,
+    "line": 164,
     "decision": "match std::fs::read_to_string(&path) {\n        Ok(text) => Ok((path, text)),\n        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok((path, String::new())),\n        Err(e) => Err((format!(\"cannot read {}: {e}\", path.display()), 1)),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -16492,7 +16722,7 @@
   {
     "id": "cli_admin_read_policy_20fc5e15",
     "file": "src/cli/admin.rs",
-    "line": 144,
+    "line": 166,
     "decision": "e.kind() == io::ErrorKind::NotFound",
     "conditions": 1,
     "vectors_required": 2,
@@ -16502,7 +16732,7 @@
   {
     "id": "cli_admin_write_policy_586eba50",
     "file": "src/cli/admin.rs",
-    "line": 152,
+    "line": 174,
     "decision": "let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty())",
     "conditions": 1,
     "vectors_required": 2,
@@ -16512,7 +16742,7 @@
   {
     "id": "cli_admin_exclusions_cfbdc8b8",
     "file": "src/cli/admin.rs",
-    "line": 215,
+    "line": 237,
     "decision": "let Some(extra) = args.positional.first()",
     "conditions": 1,
     "vectors_required": 2,
@@ -16522,7 +16752,7 @@
   {
     "id": "cli_admin_exclusions_2db8c70f",
     "file": "src/cli/admin.rs",
-    "line": 221,
+    "line": 243,
     "decision": "policy.exclusions.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -16532,7 +16762,7 @@
   {
     "id": "cli_admin_allowed_names_4e8cdf1f",
     "file": "src/cli/admin.rs",
-    "line": 301,
+    "line": 323,
     "decision": "policy.allowed_names.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -16542,8 +16772,28 @@
   {
     "id": "cli_admin_allowed_sources_331a95f5",
     "file": "src/cli/admin.rs",
-    "line": 350,
+    "line": 372,
     "decision": "policy.allowed_sources.is_empty()",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_admin_allowed_git_cd47c804",
+    "file": "src/cli/admin.rs",
+    "line": 434,
+    "decision": "policy.allowed_git.is_empty()",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_admin_denied_git_e5f563ee",
+    "file": "src/cli/admin.rs",
+    "line": 488,
+    "decision": "policy.denied_git.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
     "compiler_void": false,
@@ -16552,7 +16802,7 @@
   {
     "id": "cli_admin_read_parsed_cfbdc8b8",
     "file": "src/cli/admin.rs",
-    "line": 363,
+    "line": 505,
     "decision": "let Some(extra) = args.positional.first()",
     "conditions": 1,
     "vectors_required": 2,
