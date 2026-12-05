@@ -14992,7 +14992,7 @@
   {
     "id": "web_help_state_75b324aa",
     "file": "crates/sluis-core/src/web/help.rs",
-    "line": 63,
+    "line": 64,
     "decision": "match enrolls {\n        Some(true) => \"<p><b>This server enrolls machines.</b></p>\",\n        Some(false) => {\n            \"<p><b>This server has enrollment off</b>: it has no enrollment CA and cannot hand out invitations. \\\nAn administrator turns it on with <code>sluis server init-enroll</code> (see <code>docs/mtls.md</code>).</p>\"\n        }\n        None => \"\",\n    }",
     "conditions": 0,
     "vectors_required": 0,
