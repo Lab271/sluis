@@ -871,7 +871,6 @@ quarantine, advisories, exclusions and the lockfile audit in force.
     `cargo fetch --locked`. `docs/onboarding.md` covers install, setup and
     every refusal sluis gives, with what to do about it (#99).
 
-||||||| parent of 7a55379 (docs: changelog for the advisory install fix (#67))
 ## [0.5.0] - 2026-09-30
 
 ### Added
