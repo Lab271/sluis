@@ -257,6 +257,27 @@ them out. A path or link that leaves the lockfile's directory
 (`path = "../elsewhere"`) is a non-registry source like any other: list it
 here with source `"path"` for cargo, or the `resolved` path for npm.
 
+## `[[allow_git]]` and `[[deny_git]]`: which git repositories a cargo dependency may come from
+
+ADR-0032. A cargo `git+` dependency is judged by its repository's owner, not
+by package name. The URL is normalised first (case, a trailing `.git` or
+slash, a `?rev=` or `#commit` suffix, a doubled slash), so spelling cannot get
+round the list. Only `https://HOST/OWNER/REPO` is a repository: a URL with a
+userinfo, a port, another scheme or a different path depth is denied.
+
+| Table | Key | Value |
+|---|---|---|
+| `[[allow_git]]` | `owner` | Required. A repository owner, served without a prompt. |
+| | `host` | Optional. A bare host name, default `github.com`. |
+| | `reason` | Required. Why the owner is trusted. |
+| `[[deny_git]]` | `owner` | Required. The owner to refuse. |
+| | `repo` | Optional. One repository of the owner; without it, all of them. |
+| | `host`, `reason` | As above. |
+
+A deny wins over an allow. An owner on neither list is quarantined until an
+administrator releases it. No policy means every git source is quarantined.
+This is the policy only: the mirror that enforces it comes with the rest of #393.
+
 ## Example
 
 See `tests/fixtures/policy/sluis-policy.toml`.

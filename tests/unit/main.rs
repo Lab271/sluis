@@ -41,6 +41,7 @@ mod osv;
 mod osv_version;
 mod policy;
 mod policy_edit;
+mod policy_git;
 mod pool;
 mod protocol_version;
 mod pypi;

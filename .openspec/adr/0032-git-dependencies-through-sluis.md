@@ -1,6 +1,6 @@
 # 0032: Git dependencies go through sluis: a bare mirror served over git smart-HTTP, an owner allow-list, commit pins only
 
-**Status:** Proposed · **Date:** 2026-12-05 · **Amends:** 0009
+**Status:** Accepted · **Date:** 2026-12-05 · **Amends:** 0009
 
 ## Context
 
