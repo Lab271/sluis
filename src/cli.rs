@@ -61,35 +61,46 @@ commands:
 /// Run the CLI with the given arguments (without the program name) and return
 /// the process exit code.
 #[mvl::total]
-#[mvl::effect(Console)]
+#[mvl::effect(Console, Env, Fs, Net, Clock)]
 pub fn run(args: &[String]) -> i32 {
     match args.first().map(String::as_str) {
         None | Some("help" | "--help" | "-h") => {
             print!("{USAGE}");
             0
         }
-        Some("admin") => admin::command(args.get(1..).unwrap_or(&[])),
-        Some("audit") => audit::command(args.get(1..).unwrap_or(&[])),
-        Some("dev") => dev::command(args.get(1..).unwrap_or(&[])),
-        Some("login") => login::command(args.get(1..).unwrap_or(&[])),
-        Some("logout") => logout::command(args.get(1..).unwrap_or(&[])),
-        Some("renew") => login::renew_command(args.get(1..).unwrap_or(&[])),
-        Some("proxy") => proxy::command(args.get(1..).unwrap_or(&[])),
-        Some("server") => server::command(args.get(1..).unwrap_or(&[])),
-        Some("mcp") => mcp::command(args.get(1..).unwrap_or(&[])),
-        Some("prefetch") => prefetch::command(args.get(1..).unwrap_or(&[])),
-        Some("sbom") => sbom::command(args.get(1..).unwrap_or(&[])),
-        Some("setup") => setup::command(args.get(1..).unwrap_or(&[])),
-        Some("status") => status::command(args.get(1..).unwrap_or(&[])),
         Some("version" | "--version" | "-V") => {
             println!("sluis {}", sluis_core::VERSION);
             0
         }
-        Some(other) => layers::fail(
-            &mut std::io::stderr(),
-            "sluis",
-            &format!("unknown command `{other}`\n\n{USAGE}"),
-            2,
-        ),
+        Some(other) => dispatch(other, args.get(1..).unwrap_or(&[])).unwrap_or_else(|| {
+            layers::fail(
+                &mut std::io::stderr(),
+                "sluis",
+                &format!("unknown command `{other}`\n\n{USAGE}"),
+                2,
+            )
+        }),
     }
+}
+
+/// The command `name` run with `rest`, or `None` when sluis has no such command.
+#[mvl::partial]
+#[mvl::effect(Console, Env, Fs, Net, Clock)]
+fn dispatch(name: &str, rest: &[String]) -> Option<i32> {
+    Some(match name {
+        "admin" => admin::command(rest),
+        "audit" => audit::command(rest),
+        "dev" => dev::command(rest),
+        "login" => login::command(rest),
+        "logout" => logout::command(rest),
+        "renew" => login::renew_command(rest),
+        "proxy" => proxy::command(rest),
+        "server" => server::command(rest),
+        "mcp" => mcp::command(rest),
+        "prefetch" => prefetch::command(rest),
+        "sbom" => sbom::command(rest),
+        "setup" => setup::command(rest),
+        "status" => status::command(rest),
+        _ => return None,
+    })
 }

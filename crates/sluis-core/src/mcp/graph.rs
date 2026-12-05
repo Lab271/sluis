@@ -131,6 +131,12 @@ struct CargoPackage {
 /// the project, not components; what they depend on is direct.
 #[mvl::partial]
 fn cargo(text: &str) -> Vec<Component> {
+    link(&cargo_packages(text))
+}
+
+/// The `[[package]]` tables of a Cargo.lock.
+#[mvl::partial]
+fn cargo_packages(text: &str) -> Vec<CargoPackage> {
     let mut packages: Vec<CargoPackage> = Vec::new();
     let mut in_deps = false;
     for raw in text.lines() {
@@ -143,53 +149,77 @@ fn cargo(text: &str) -> Vec<Component> {
         let Some(package) = packages.last_mut() else {
             continue;
         };
-        if in_deps {
-            if line.starts_with(']') {
-                in_deps = false;
-            } else if let Some(dep) = quoted(line.trim_end_matches(',')) {
-                package.deps.push(dep);
-            }
-            continue;
-        }
-        let Some((key, value)) = line.split_once('=') else {
-            continue;
+        in_deps = if in_deps {
+            dependency_line(package, line)
+        } else {
+            package_field(package, line)
         };
-        match (key.trim(), value.trim()) {
-            ("name", v) => package.name = quoted(v).unwrap_or_default(),
-            ("version", v) => package.version = quoted(v).unwrap_or_default(),
-            ("source", _) => package.source = true,
-            ("dependencies", v) if v.starts_with('[') => {
-                in_deps = !v.ends_with(']');
-                if let Some(inline) = v.strip_prefix('[').and_then(|r| r.strip_suffix(']')) {
-                    package
-                        .deps
-                        .extend(inline.split(',').filter_map(|d| quoted(d.trim())));
-                }
-            }
-            _ => {}
-        }
     }
+    packages
+}
+
+/// One line inside `dependencies = [`: whether the list goes on.
+#[mvl::partial]
+fn dependency_line(package: &mut CargoPackage, line: &str) -> bool {
+    if line.starts_with(']') {
+        return false;
+    }
+    if let Some(dep) = quoted(line.trim_end_matches(',')) {
+        package.deps.push(dep);
+    }
+    true
+}
+
+/// One `key = value` line of a package: whether a `dependencies` list opens.
+#[mvl::partial]
+fn package_field(package: &mut CargoPackage, line: &str) -> bool {
+    let Some((key, value)) = line.split_once('=') else {
+        return false;
+    };
+    let value = value.trim();
+    match key.trim() {
+        "name" => package.name = quoted(value).unwrap_or_default(),
+        "version" => package.version = quoted(value).unwrap_or_default(),
+        "source" => package.source = true,
+        "dependencies" if value.starts_with('[') => {
+            if let Some(inline) = value.strip_prefix('[').and_then(|r| r.strip_suffix(']')) {
+                package
+                    .deps
+                    .extend(inline.split(',').filter_map(|d| quoted(d.trim())));
+                return false;
+            }
+            return true;
+        }
+        _ => {}
+    }
+    false
+}
+
+/// The components among `packages`, with their edges; what the workspace's
+/// own packages depend on is marked direct.
+#[mvl::partial]
+fn link(packages: &[CargoPackage]) -> Vec<Component> {
     let mut index: HashMap<(String, String), usize> = HashMap::new();
     let mut by_name: HashMap<String, Vec<usize>> = HashMap::new();
     let mut components: Vec<Component> = Vec::new();
     let mut slot: Vec<Option<usize>> = Vec::new();
-    for package in &packages {
-        if package.source {
-            let at = components.len();
-            index.insert((package.name.clone(), package.version.clone()), at);
-            by_name.entry(package.name.clone()).or_default().push(at);
-            components.push(Component {
-                registry: Registry::Cargo,
-                name: package.name.clone(),
-                version: package.version.clone(),
-                non_registry: false,
-                direct: false,
-                deps: Vec::new(),
-            });
-            slot.push(Some(at));
-        } else {
+    for package in packages.iter() {
+        if !package.source {
             slot.push(None);
+            continue;
         }
+        let at = components.len();
+        index.insert((package.name.clone(), package.version.clone()), at);
+        by_name.entry(package.name.clone()).or_default().push(at);
+        components.push(Component {
+            registry: Registry::Cargo,
+            name: package.name.clone(),
+            version: package.version.clone(),
+            non_registry: false,
+            direct: false,
+            deps: Vec::new(),
+        });
+        slot.push(Some(at));
     }
     let resolve = |dep: &str| -> Option<usize> {
         let mut parts = dep.split(' ');
@@ -243,75 +273,87 @@ fn npm(text: &str) -> Result<Vec<Component>, String> {
         .filter(|p| !p.is_empty())
         .collect();
     let at: HashMap<&str, usize> = paths.iter().enumerate().map(|(i, p)| (*p, i)).collect();
-    let deps_of = |entry: &Value| -> Vec<String> {
-        let mut names = Vec::new();
-        for field in ["dependencies", "optionalDependencies"] {
-            if let Some(Value::Object(map)) = entry.get(field) {
-                names.extend(map.iter().map(|(n, _)| n.clone()));
-            }
-        }
-        names
-    };
-    let resolve = |from: &str, name: &str| -> Option<usize> {
-        let mut base = from.to_string();
-        for _ in 0..64 {
-            let candidate = if base.is_empty() {
-                format!("node_modules/{name}")
-            } else {
-                format!("{base}/node_modules/{name}")
-            };
-            if let Some(i) = at.get(candidate.as_str()) {
-                return Some(*i);
-            }
-            if base.is_empty() {
-                return None;
-            }
-            base = match base.rfind("/node_modules/") {
-                Some(cut) => base.get(..cut).unwrap_or("").to_string(),
-                None => String::new(),
-            };
-        }
-        None
-    };
     let mut components = Vec::new();
     for path in &paths {
         let entry = packages.iter().find(|(p, _)| p == path).map(|(_, v)| v);
         let Some(entry) = entry else { continue };
-        let name = entry
-            .get("name")
-            .and_then(Value::as_str)
-            .map(str::to_string)
-            .or_else(|| path.rsplit("node_modules/").next().map(str::to_string))
-            .unwrap_or_default();
-        let linked = entry.get("link").is_some() || entry.get("resolved").is_none();
-        components.push(Component {
-            registry: Registry::Npm,
-            name,
-            version: entry
-                .get("version")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string(),
-            non_registry: linked,
-            direct: false,
-            deps: deps_of(entry)
-                .iter()
-                .filter_map(|d| resolve(path, d))
-                .collect(),
-        });
+        let mut component = npm_component(path, entry);
+        component.deps = npm_deps(entry)
+            .iter()
+            .filter_map(|d| npm_resolve(&at, path, d))
+            .collect();
+        components.push(component);
     }
     if let Some((_, root)) = packages.iter().find(|(p, _)| p.is_empty()) {
-        let mut names = deps_of(root);
+        let mut names = npm_deps(root);
         if let Some(Value::Object(dev)) = root.get("devDependencies") {
             names.extend(dev.iter().map(|(n, _)| n.clone()));
         }
-        for name in names {
-            if let Some(i) = resolve("", &name) {
-                if let Some(c) = components.get_mut(i) {
-                    c.direct = true;
-                }
+        for i in names.iter().filter_map(|n| npm_resolve(&at, "", n)) {
+            if let Some(c) = components.get_mut(i) {
+                c.direct = true;
             }
         }
     }
     Ok(components)
+}
+
+/// The component `entry` of `packages`, installed at `path`, without edges.
+#[mvl::partial]
+fn npm_component(path: &str, entry: &Value) -> Component {
+    let name = entry
+        .get("name")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .or_else(|| path.rsplit("node_modules/").next().map(str::to_string))
+        .unwrap_or_default();
+    Component {
+        registry: Registry::Npm,
+        name,
+        version: entry
+            .get("version")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
+        non_registry: entry.get("link").is_some() || entry.get("resolved").is_none(),
+        direct: false,
+        deps: Vec::new(),
+    }
+}
+
+/// The names `entry` depends on at install time.
+#[mvl::partial]
+fn npm_deps(entry: &Value) -> Vec<String> {
+    let mut names = Vec::new();
+    for field in ["dependencies", "optionalDependencies"] {
+        if let Some(Value::Object(map)) = entry.get(field) {
+            names.extend(map.iter().map(|(n, _)| n.clone()));
+        }
+    }
+    names
+}
+
+/// The package `name` as seen from install path `from`: the nearest
+/// `node_modules/NAME` going up.
+#[mvl::partial]
+fn npm_resolve(at: &HashMap<&str, usize>, from: &str, name: &str) -> Option<usize> {
+    let mut base = from.to_string();
+    for _ in 0..64 {
+        let candidate = if base.is_empty() {
+            format!("node_modules/{name}")
+        } else {
+            format!("{base}/node_modules/{name}")
+        };
+        if let Some(i) = at.get(candidate.as_str()) {
+            return Some(*i);
+        }
+        if base.is_empty() {
+            return None;
+        }
+        base = match base.rfind("/node_modules/") {
+            Some(cut) => base.get(..cut).unwrap_or("").to_string(),
+            None => String::new(),
+        };
+    }
+    None
 }
