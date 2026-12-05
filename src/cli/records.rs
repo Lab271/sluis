@@ -12,7 +12,7 @@ use sluis_core::reverify;
 
 /// Run one of the record commands; `args` follow the command's name.
 #[mvl::partial]
-#[mvl::effect(Console, Fs, Clock, Net)]
+#[mvl::effect(Console, Fs, Clock, Net, Env)]
 pub fn command(action: &str, args: &[String]) -> i32 {
     let name = format!("sluis server {action}");
     let mut stderr = std::io::stderr();
@@ -44,7 +44,7 @@ fn target(action: &str) -> Option<(State, &'static str)> {
 }
 
 #[mvl::partial]
-#[mvl::effect(Console, Fs, Clock, Net)]
+#[mvl::effect(Console, Fs, Clock, Net, Env)]
 fn change(action: &str, args: &[String]) -> Result<(), (String, i32)> {
     let (state, default_reason) =
         target(action).ok_or_else(|| (format!("unknown action {action}"), 2))?;
@@ -101,10 +101,7 @@ fn change(action: &str, args: &[String]) -> Result<(), (String, i32)> {
             2,
         )
     })?;
-    refuse_in_client_mode(action)?;
-    let config = load_config(None).map_err(|e| (e, 1))?;
-    let place = book_place(&config);
-    let (book, _) = admin_book(None).map_err(|e| (e, 1))?;
+    let (book, place) = change_book(action)?;
     // A purl without a file name names its version: every artifact of it.
     let ids = book.artifacts_of(&id);
     if ids.is_empty() {
@@ -239,6 +236,20 @@ fn take_config(
         true => Err(("--config needs a value".to_string(), 2)),
         false => Ok((config, rest)),
     }
+}
+
+/// The book a change acts on, and where it is for the output. A client
+/// machine refuses before the book is opened (see `refuse_in_client_mode`).
+#[mvl::partial]
+#[mvl::effect(Console, Fs, Clock, Net, Env)]
+fn change_book(
+    action: &str,
+) -> Result<(std::sync::Arc<sluis_core::book::Book>, String), (String, i32)> {
+    refuse_in_client_mode(action)?;
+    let config = load_config(None).map_err(|e| (e, 1))?;
+    let place = book_place(&config);
+    let (book, _) = admin_book(None).map_err(|e| (e, 1))?;
+    Ok((book, place))
 }
 
 /// The book a change acts on, for the output: the bucket when `blob-store`
