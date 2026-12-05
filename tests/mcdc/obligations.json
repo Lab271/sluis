@@ -1860,20 +1860,10 @@
     "wildcard_risk": false
   },
   {
-    "id": "clamd_scan_6f8b480c",
+    "id": "clamd_scan_1af5b2da",
     "file": "crates/sluis-core/src/clamd.rs",
-    "line": 111,
-    "decision": "stream.write_all(&length.to_be_bytes()).is_err() || stream.write_all(chunk).is_err()",
-    "conditions": 2,
-    "vectors_required": 3,
-    "compiler_void": false,
-    "wildcard_risk": false
-  },
-  {
-    "id": "clamd_scan_ce826bff",
-    "file": "crates/sluis-core/src/clamd.rs",
-    "line": 117,
-    "decision": "match stream.write_all(&0u32.to_be_bytes()) {\n            Ok(()) | Err(_) => {}\n        }",
+    "line": 108,
+    "decision": "match send_chunks(&mut stream, bytes) {\n            Ok(()) | Err(_) => {}\n        }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
@@ -1882,7 +1872,7 @@
   {
     "id": "clamd_parse_db26cd8a",
     "file": "crates/sluis-core/src/clamd.rs",
-    "line": 137,
+    "line": 141,
     "decision": "rest == \"OK\"",
     "conditions": 1,
     "vectors_required": 2,
@@ -1892,7 +1882,7 @@
   {
     "id": "clamd_parse_bfcd586b",
     "file": "crates/sluis-core/src/clamd.rs",
-    "line": 140,
+    "line": 144,
     "decision": "let Some(signature) = rest.strip_suffix(\" FOUND\")",
     "conditions": 1,
     "vectors_required": 2,
@@ -1902,7 +1892,7 @@
   {
     "id": "clamd_parse_b69cb559",
     "file": "crates/sluis-core/src/clamd.rs",
-    "line": 143,
+    "line": 147,
     "decision": "let Some(why) = rest.strip_suffix(\" ERROR\")",
     "conditions": 1,
     "vectors_required": 2,

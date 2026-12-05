@@ -103,18 +103,9 @@ impl Clamd {
             .set_write_timeout(Some(self.io_timeout))
             .map_err(net)?;
         stream.write_all(b"zINSTREAM\0").map_err(net)?;
-        for chunk in bytes.chunks(CHUNK) {
-            let length = u32::try_from(chunk.len())
-                .map_err(|_| ScanError::Malformed("chunk too long".to_string()))?;
-            // clamd may answer early (its size limit) and close; the answer
-            // is read below either way, so a failed write isn't final yet.
-            if stream.write_all(&length.to_be_bytes()).is_err() || stream.write_all(chunk).is_err()
-            {
-                break;
-            }
-        }
-        // Ignored for the same reason: the answer decides.
-        match stream.write_all(&0u32.to_be_bytes()) {
+        // clamd may answer early (its size limit) and close, so a failed
+        // write isn't final: the answer read below decides.
+        match send_chunks(&mut stream, bytes) {
             Ok(()) | Err(_) => {}
         }
         let mut answer = Vec::new();
@@ -124,6 +115,19 @@ impl Clamd {
             .map_err(net)?;
         parse(&answer)
     }
+}
+
+/// Send `bytes` as `INSTREAM` chunks, then the zero length that ends them.
+#[mvl::partial]
+#[mvl::effect(Net)]
+fn send_chunks(stream: &mut TcpStream, bytes: &[u8]) -> std::io::Result<()> {
+    for chunk in bytes.chunks(CHUNK) {
+        let length =
+            u32::try_from(chunk.len()).map_err(|_| std::io::Error::other("chunk too long"))?;
+        stream.write_all(&length.to_be_bytes())?;
+        stream.write_all(chunk)?;
+    }
+    stream.write_all(&0u32.to_be_bytes())
 }
 
 /// Read `clamd`'s answer line.

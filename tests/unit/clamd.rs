@@ -104,3 +104,16 @@ fn a_silent_clamd_times_out() {
         Clamd::at(&address).with_timeouts(Duration::from_secs(1), Duration::from_millis(200));
     assert!(matches!(client.scan(b"x"), Err(ScanError::Network(_))));
 }
+
+/// The standard antivirus test file: harmless, and every scanner flags it.
+const EICAR: &[u8] = b"X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*";
+
+#[test]
+fn the_eicar_string_reaches_clamd_whole_and_its_detection_is_reported() {
+    let (address, server) = fake(b"stream: Eicar-Test-Signature FOUND\0");
+    assert_eq!(
+        Clamd::at(&address).scan(EICAR),
+        Ok(Scan::Found("Eicar-Test-Signature".to_string()))
+    );
+    assert_eq!(ok(server.join()), EICAR);
+}
