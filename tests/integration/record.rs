@@ -650,3 +650,62 @@ fn verify_and_rescan_read_the_config_they_are_given() {
     assert_eq!(extra.status.code(), Some(2));
     assert!(text(&extra).contains("unexpected argument: now"));
 }
+
+#[test]
+fn a_state_change_names_the_book_it_acted_on() {
+    let stack = Stack::start("record-names-book");
+    let proxy = stack.proxy(0);
+    assert_eq!(get(proxy.port, CRATE).status, 200);
+    let out = sluis(&stack.xdg, &["server", "recall", CRATE_PURL]);
+    assert!(out.status.success(), "{}", text(&out));
+    assert!(text(&out).contains("[book: "), "{}", text(&out));
+}
+
+#[test]
+fn no_record_names_the_book_it_looked_in() {
+    let stack = Stack::start("record-no-record-book");
+    let out = sluis(&stack.xdg, &["server", "release", CRATE_PURL]);
+    assert!(!out.status.success());
+    let said = text(&out);
+    assert!(said.contains("the server has no record of"), "{said}");
+    assert!(
+        said.contains("no record of pkg:cargo/cfg-if@1.0.0 in "),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_client_machine_refuses_instead_of_reporting_no_record() {
+    let xdg = XdgSandbox::without_advisories("record-client-mode");
+    // A client machine has no server configuration.
+    ok(fs::remove_file(
+        xdg.root.join("xdg-config/sluis/server.toml"),
+    ));
+    let dir = xdg.root.join("xdg-data").join("sluis");
+    ok(fs::create_dir_all(&dir));
+    ok(fs::write(dir.join("client.pem"), "enrolled"));
+    let out = sluis(&xdg, &["server", "release", CRATE_PURL]);
+    assert!(!out.status.success());
+    let said = text(&out);
+    assert!(said.contains("not reachable from this CLI"), "{said}");
+    assert!(said.contains("/admin"), "{said}");
+    assert!(!said.contains("no record"), "{said}");
+}
+
+#[test]
+fn a_dev_machine_without_a_server_config_names_its_own_book() {
+    // No server.toml and no enrolled client: the local book of `sluis dev`.
+    let xdg = XdgSandbox::without_advisories("record-dev-book");
+    ok(fs::remove_file(
+        xdg.root.join("xdg-config/sluis/server.toml"),
+    ));
+    let out = sluis(&xdg, &["server", "release", CRATE_PURL]);
+    assert!(!out.status.success());
+    let said = text(&out);
+    assert!(
+        said.contains("no record of pkg:cargo/cfg-if@1.0.0 in "),
+        "{said}"
+    );
+    assert!(said.contains("xdg-data/sluis"), "{said}");
+    assert!(!said.contains("not reachable"), "{said}");
+}

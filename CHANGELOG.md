@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.58.1] - 2026-12-05
+
+### Fixed
+
+- `sluis server release|recall|block` names the book it acts on and refuses on a client machine, where it would act on an empty local book (#386).
+
 ## [0.58.0] - 2026-12-05
 
 ### Added

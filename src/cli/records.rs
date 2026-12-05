@@ -6,12 +6,13 @@
 
 use super::layers::{fail, load_config, open_book, open_log};
 use sluis_core::book::ChangeError;
+use sluis_core::dirs;
 use sluis_core::record::{State, parse_package_url};
 use sluis_core::reverify;
 
 /// Run one of the record commands; `args` follow the command's name.
 #[mvl::partial]
-#[mvl::effect(Console, Fs, Clock, Net)]
+#[mvl::effect(Console, Fs, Clock, Net, Env)]
 pub fn command(action: &str, args: &[String]) -> i32 {
     let name = format!("sluis server {action}");
     let mut stderr = std::io::stderr();
@@ -43,7 +44,7 @@ fn target(action: &str) -> Option<(State, &'static str)> {
 }
 
 #[mvl::partial]
-#[mvl::effect(Console, Fs, Clock, Net)]
+#[mvl::effect(Console, Fs, Clock, Net, Env)]
 fn change(action: &str, args: &[String]) -> Result<(), (String, i32)> {
     let (state, default_reason) =
         target(action).ok_or_else(|| (format!("unknown action {action}"), 2))?;
@@ -100,13 +101,13 @@ fn change(action: &str, args: &[String]) -> Result<(), (String, i32)> {
             2,
         )
     })?;
-    let (book, _) = admin_book(None).map_err(|e| (e, 1))?;
+    let (book, place) = change_book(action)?;
     // A purl without a file name names its version: every artifact of it.
     let ids = book.artifacts_of(&id);
     if ids.is_empty() {
         return Err((
             format!(
-                "the server has no record of {purl}; an artifact is recorded when it is first fetched"
+                "the server has no record of {purl} in {place}; an artifact is recorded when it is first fetched"
             ),
             1,
         ));
@@ -120,7 +121,7 @@ fn change(action: &str, args: &[String]) -> Result<(), (String, i32)> {
         };
         match changed {
             Ok(record) => println!(
-                "{} is now {} (revision {}): {}",
+                "{} is now {} (revision {}): {} [book: {place}]",
                 record.purl(),
                 record.state.name(),
                 record.revision,
@@ -129,7 +130,7 @@ fn change(action: &str, args: &[String]) -> Result<(), (String, i32)> {
             Err(ChangeError::Unknown) => {
                 return Err((
                     format!(
-                        "the server has no record of {purl}; an artifact is recorded when it is first fetched"
+                        "the server has no record of {purl} in {place}; an artifact is recorded when it is first fetched"
                     ),
                     1,
                 ));
@@ -234,6 +235,52 @@ fn take_config(
     match awaiting {
         true => Err(("--config needs a value".to_string(), 2)),
         false => Ok((config, rest)),
+    }
+}
+
+/// The book a change acts on, and where it is for the output. A client
+/// machine refuses before the book is opened (see `refuse_in_client_mode`).
+#[mvl::partial]
+#[mvl::effect(Console, Fs, Clock, Net, Env)]
+fn change_book(
+    action: &str,
+) -> Result<(std::sync::Arc<sluis_core::book::Book>, String), (String, i32)> {
+    refuse_in_client_mode(action)?;
+    let config = load_config(None).map_err(|e| (e, 1))?;
+    let place = book_place(&config);
+    let (book, _) = admin_book(None).map_err(|e| (e, 1))?;
+    Ok((book, place))
+}
+
+/// The book a change acts on, for the output: the bucket when `blob-store`
+/// is set, else the state directory this machine keeps records in.
+#[mvl::partial]
+#[mvl::effect(Env)]
+fn book_place(config: &sluis_core::serverconfig::ServerConfig) -> String {
+    match config.blob_store.as_deref() {
+        Some(bucket) => format!("bucket {bucket}"),
+        None => {
+            dirs::data_dir().map_or_else(|| "(no $HOME)".to_string(), |d| d.display().to_string())
+        }
+    }
+}
+
+/// A machine enrolled as a client (`sluis login` left a client certificate)
+/// and with no server configuration holds no records of the deployed server;
+/// its local book is empty. Say so instead of reporting "no record".
+#[mvl::partial]
+#[mvl::effect(Fs, Env)]
+fn refuse_in_client_mode(action: &str) -> Result<(), (String, i32)> {
+    let no_server_config = super::layers::config_path(None).is_ok_and(|p| !p.exists());
+    let enrolled = super::layers::client_files(None, None, None).is_ok_and(|f| f.cert.exists());
+    match no_server_config && enrolled {
+        false => Ok(()),
+        true => Err((
+            format!(
+                "this machine is a client of a server, not the server: its records are not reachable from this CLI, so `{action}` would act on an empty local book. Use the dashboard (/admin, ADR-0027), or run it on the server host (see docs/admin-actions.md)"
+            ),
+            1,
+        )),
     }
 }
 
