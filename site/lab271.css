@@ -1,0 +1,134 @@
+/* The docs site in the Lab271 look, the same tokens and rules as the statistics
+   page (crates/sluis-core/src/web.rs): flat canvas, hairline borders, no shadows,
+   mono for small type, the one straight corner, the backslash as the bullet,
+   and one device, the refracted slash pair. System fonts only: TT Interphases
+   is licensed and is not served. Loaded after mdBook's own themes. */
+
+:root {
+  --lab-sans: 'Avenir Next', 'Poppins', 'Inter', system-ui, sans-serif;
+  --lab-mono: 'Courier New', ui-monospace, monospace;
+  --lab-tq: #1EE8ED;
+  --lab-or: #FF7000;
+  --mono-font: var(--lab-mono);
+  --content-max-width: 780px;
+}
+
+/* Light: white and cream canvases, midnight ink. */
+.light, html:not(.js) {
+  --bg: #FAF9F5; --fg: #020C17;
+  --sidebar-bg: #F7F5EF; --sidebar-fg: #020C17; --sidebar-non-existant: #6B7280;
+  --sidebar-active: #128B8E; --sidebar-spacer: #ECE9DF; --scrollbar: #6B7280;
+  --icons: #6B7280; --icons-hover: #020C17;
+  --links: #0B6E71; --inline-code-color: #020C17;
+  --theme-popup-bg: #F7F5EF; --theme-popup-border: #ECE9DF; --theme-hover: #ECE9DF;
+  --quote-bg: #F7F5EF; --quote-border: #ECE9DF; --warning-border: #128B8E;
+  --table-border-color: #ECE9DF; --table-header-bg: #F7F5EF; --table-alternate-bg: #F7F5EF;
+  --searchbar-border-color: #ECE9DF; --searchbar-bg: #FFFFFF; --searchbar-fg: #020C17;
+  --searchbar-shadow-color: #1EE8ED; --searchresults-header-fg: #6B7280;
+  --searchresults-border-color: #ECE9DF; --searchresults-li-bg: #F7F5EF;
+  --search-mark-bg: #1EE8ED; --color-scheme: light;
+  --slash-or: #FF7000;
+}
+
+/* Dark: midnight canvases. Every dark mdBook theme gets the same palette. */
+.navy, .coal, .ayu, .rust {
+  --bg: #020C17; --fg: #FFFFFF;
+  --sidebar-bg: #061323; --sidebar-fg: #FFFFFF; --sidebar-non-existant: #8AA0B8;
+  --sidebar-active: #1EE8ED; --sidebar-spacer: #12263F; --scrollbar: #8AA0B8;
+  --icons: #8AA0B8; --icons-hover: #FFFFFF;
+  --links: #7FF3F6; --inline-code-color: #FFFFFF;
+  --theme-popup-bg: #082646; --theme-popup-border: #12263F; --theme-hover: #12263F;
+  --quote-bg: #061323; --quote-border: #12263F; --warning-border: #1EE8ED;
+  --table-border-color: #12263F; --table-header-bg: #082646; --table-alternate-bg: #061323;
+  --searchbar-border-color: #12263F; --searchbar-bg: #082646; --searchbar-fg: #FFFFFF;
+  --searchbar-shadow-color: #1EE8ED; --searchresults-header-fg: #8AA0B8;
+  --searchresults-border-color: #12263F; --searchresults-li-bg: #082646;
+  --search-mark-bg: #1EE8ED; --color-scheme: dark;
+  --slash-or: #FF8D33;
+}
+
+html { background: var(--bg); }
+body { background: transparent; font-family: var(--lab-sans); -webkit-font-smoothing: antialiased; }
+.content { font-size: 16px; line-height: 1.5; }
+
+/* Titles are statements: Black, tight, sentence case. */
+.content h1 { font-size: clamp(36px, 4.4vw, 56px); line-height: 1.09; font-weight: 900; letter-spacing: -.04em; margin-block-end: .4em; }
+.content h2 { font-size: clamp(24px, 2.6vw, 32px); line-height: 1.15; font-weight: 900; letter-spacing: -.04em; }
+/* Small headings are mono, lowercase, turquoise, led by a backslash. */
+.content h3, .content h4, .content h5, .content h6 {
+  font: 400 13px/1.4 var(--lab-mono); letter-spacing: .04em; text-transform: lowercase;
+  color: var(--sidebar-active);
+}
+.content h3::before, .content h4::before { content: '\\ '; }
+.content h3 a, .content h4 a, .content h5 a, .content h6 a { color: inherit; }
+.content h1 a.header, .content h2 a.header { color: inherit; }
+
+/* Links */
+.content a { color: var(--links); text-underline-offset: 3px; }
+.content a:hover { color: var(--fg); }
+
+/* The backslash is the bullet. */
+.content main > ul, .content main li > ul, .content main li > ol, .content main > ol { margin-block: 6px; }
+.content main ul { list-style: none; padding-inline-start: 0; }
+.content main ul > li { position: relative; padding-inline-start: 22px; margin: 7px 0; }
+.content main ul > li::before {
+  content: '\\'; position: absolute; inset-inline-start: 0;
+  font-family: var(--lab-mono); color: var(--sidebar-active);
+}
+.content main ol { padding-inline-start: 22px; }
+.content main ol > li::marker { font-family: var(--lab-mono); color: var(--sidebar-active); }
+
+/* Code: midnight on both themes, the straight corner bottom left. */
+:not(pre) > code, :not(pre) > code.hljs {
+  font-family: var(--lab-mono); font-size: .875em; padding: .1em .4em; color: var(--fg);
+  background: var(--table-header-bg); border: 1px solid var(--table-border-color); border-radius: 4px;
+}
+pre { border-radius: 12px 12px 12px 0; overflow: hidden; }
+pre > code.hljs, pre .hljs {
+  background: #020C17; color: #FFFFFF;
+  font-family: var(--lab-mono); font-size: 13px; line-height: 1.7; padding: 18px 22px;
+}
+pre .hljs-comment, pre .hljs-quote { color: #8AA0B8; }
+pre .hljs-keyword, pre .hljs-selector-tag, pre .hljs-built_in, pre .hljs-section, pre .hljs-title, pre .hljs-attr, pre .hljs-name { color: #1EE8ED; }
+pre .hljs-string, pre .hljs-number, pre .hljs-literal, pre .hljs-variable, pre .hljs-template-variable { color: #7FF3F6; }
+pre > .buttons button { color: #8AA0B8; }
+pre > .buttons button:hover { color: #FFFFFF; }
+
+/* Tables: a panel with a hairline, mono column heads. */
+.table-wrapper table, .content table {
+  border-collapse: separate; border-spacing: 0; width: 100%;
+  background: var(--table-alternate-bg); border: 1px solid var(--table-border-color);
+  border-radius: 12px 12px 12px 0; overflow: hidden; margin: 1em 0;
+}
+.content table td, .content table th { border: 0; border-top: 1px solid var(--table-border-color); padding: 8px 14px; font-size: 14px; }
+.content table thead tr { border: 0; }
+.content table thead th { font: 400 11px/1.4 var(--lab-mono); letter-spacing: .08em; text-transform: lowercase; color: var(--icons); background: transparent; border-top: 0; border-bottom: 1px solid var(--fg); }
+.content table tbody tr:nth-child(2n) { background: transparent; }
+
+/* Quotes and callouts: flat panel, a turquoise rule. */
+.content blockquote { background: var(--quote-bg); border: 1px solid var(--quote-border); border-inline-start: 6px solid var(--sidebar-active); border-radius: 0 12px 12px 0; margin: 1em 0; padding: 4px 18px; }
+
+/* Chrome: nav in mono, the active page earns the backslash. */
+.menu-bar, .menu-bar h1 { background: color-mix(in srgb, var(--bg) 82%, transparent); }
+.menu-title { font: 400 13px/1.4 var(--lab-mono) !important; letter-spacing: .06em; text-transform: lowercase; color: var(--icons) !important; }
+.sidebar { font-family: var(--lab-mono); font-size: 12.5px; letter-spacing: .02em; }
+.sidebar .part-title { font-size: 11px; letter-spacing: .08em; text-transform: lowercase; color: var(--icons); }
+.chapter li.chapter-item a.active { color: var(--sidebar-active); font-weight: 700; }
+.chapter li.chapter-item a.active::before { content: '\\ '; }
+.nav-chapters { color: var(--icons); }
+.nav-chapters:hover { color: var(--sidebar-active); }
+#mdbook-searchbar { border-radius: 10px 10px 10px 0; font-family: var(--lab-sans); }
+
+/* Interaction: focus is a 2px turquoise ring at a 2px offset. */
+a:focus-visible, button:focus-visible, input:focus-visible { outline: 2px solid var(--lab-tq); outline-offset: 2px; }
+
+/* The one device: the refracted slash pair, turquoise and orange in 7:3,
+   skewed at the slash angle, bleeding off the top right, clear of the text column. */
+body::before, body::after {
+  content: ''; position: fixed; top: -40px; height: 260px; z-index: 0;
+  transform: skewX(14deg); pointer-events: none; display: none;
+}
+body::before { right: 93px; width: 40px; border-radius: 7px; background: var(--lab-tq); }
+body::after { right: 48px; width: 17px; border-radius: 6px; background: var(--slash-or); }
+@media (min-width: 1400px) { body::before, body::after { display: block; } }
+@media print { body::before, body::after { display: none; } }

@@ -10,6 +10,7 @@ on:
     paths:
       - "**/*.md"
       - "book.toml"
+      - "site/**"
       - "scripts/build_site.py"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
