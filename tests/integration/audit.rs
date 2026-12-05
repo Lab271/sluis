@@ -1031,7 +1031,7 @@ fn malware_and_hash_and_source_failures() {
     assert!(text.contains("FAIL cargo:evil-crate@0.1.0 malware: MAL-2026-0001 (severity unknown): Malicious code in evil-crate (crates.io); remove it"), "{text}");
     assert!(
         text.contains(
-            "FAIL cargo:mvl@0.11.1 source: comes from `git+https://github.com/mvl-lang/mvl-rust`"
+            "FAIL cargo:mvl@0.11.1 git-unlisted: comes from git `git+https://github.com/mvl-lang/mvl-rust`"
         ),
         "{text}"
     );
@@ -1365,7 +1365,7 @@ fn bypasses_flagged() {
     let out = stand.audit(&[dir.to_str().unwrap_or(".")]);
     let text = stdout(&out);
     assert_eq!(out.status.code(), Some(1), "{text}{}", stderr(&out));
-    assert!(text.contains("FAIL cargo:mygit@0.1.0 source"), "{text}");
+    assert!(text.contains("FAIL cargo:mygit@0.1.0 git-unlisted"), "{text}");
     assert!(
         text.contains("debian:stable: not pinned by digest"),
         "{text}"

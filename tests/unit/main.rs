@@ -4,6 +4,7 @@
 
 mod admin_screen;
 mod artifacts;
+mod audit_git;
 mod audit_metadata;
 mod audit_ranges;
 mod baseline;

@@ -33,6 +33,22 @@ pub enum Target {
     /// A package from outside the registry that the policy's
     /// `[[allow_source]]` lists, so the server is not asked.
     Allowed { reason: String },
+    /// A package fetched from a git repository (a `vcs_url` qualifier, or the
+    /// `github` type), judged by its owner's git policy (ADR-0032).
+    Git {
+        repo: String,
+        commit: String,
+        judged: Option<GitJudged>,
+    },
+}
+
+/// What the git policy says of a repository and its commit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GitJudged {
+    Allowed(String),
+    Denied(String),
+    Unlisted,
+    Unpinned,
 }
 
 /// The package URLs an SBOM lists: CycloneDX `components[].purl` (nested
@@ -111,7 +127,10 @@ pub fn target(purl: &str) -> Target {
         return Target::Unreadable;
     };
     let rest = rest.split('#').next().unwrap_or("");
-    let rest = rest.split('?').next().unwrap_or("");
+    let (rest, qualifiers) = rest.split_once('?').unwrap_or((rest, ""));
+    if let Some(git) = git_target(rest, qualifiers) {
+        return git;
+    }
     let Some((kind, path)) = rest.split_once('/') else {
         return Target::Unreadable;
     };
@@ -139,6 +158,34 @@ pub fn target(purl: &str) -> Target {
         },
         None => Target::Unreadable,
     }
+}
+
+/// The git repository and commit a package URL names: a `vcs_url=git+URL@COMMIT`
+/// qualifier, or `pkg:github/OWNER/REPO@COMMIT`.
+#[mvl::partial]
+fn git_target(path: &str, qualifiers: &str) -> Option<Target> {
+    let vcs = qualifiers
+        .split('&')
+        .find_map(|q| q.strip_prefix("vcs_url="))
+        .and_then(decode);
+    let (repo, commit) = match vcs {
+        Some(url) if url.starts_with("git+") => {
+            let (repo, commit) = url.rsplit_once('@')?;
+            (repo.to_string(), commit.to_string())
+        }
+        _ => {
+            let (owner_repo, commit) = path.strip_prefix("github/")?.rsplit_once('@')?;
+            (
+                format!("git+https://github.com/{owner_repo}"),
+                commit.to_string(),
+            )
+        }
+    };
+    Some(Target::Git {
+        repo,
+        commit,
+        judged: None,
+    })
 }
 
 /// What the server's records say of a version.
@@ -215,6 +262,14 @@ pub fn findings(assessment: &Assessment) -> Vec<Finding> {
             format!("a non-registry source, allowed by policy: {reason}"),
         )];
     }
+    if let Target::Git {
+        repo,
+        commit,
+        judged: Some(judged),
+    } = &assessment.target
+    {
+        return vec![git_finding(repo, commit, judged)];
+    }
     let Target::Package { registry, .. } = &assessment.target else {
         let detail = match &assessment.target {
             Target::Other(kind) => format!("a {kind} package: not a registry sluis serves"),
@@ -270,6 +325,39 @@ pub fn findings(assessment: &Assessment) -> Vec<Finding> {
         None => {}
     }
     out
+}
+
+/// What to report about a git component, from the git policy's verdict.
+#[mvl::total]
+fn git_finding(repo: &str, commit: &str, judged: &GitJudged) -> Finding {
+    let at = format!("git `{repo}` at commit {commit}");
+    let (rule, fails, detail) = match judged {
+        GitJudged::Allowed(reason) => (
+            "allowed",
+            false,
+            format!("{at}: owner allowed by policy: {reason}"),
+        ),
+        GitJudged::Denied(reason) => (
+            "git-denied",
+            true,
+            format!("{at}: refused by policy: {reason}"),
+        ),
+        GitJudged::Unlisted => (
+            "git-unlisted",
+            true,
+            format!("{at}: owner not on the git allow-list (sluis admin allow-git <owner>)"),
+        ),
+        GitJudged::Unpinned => (
+            "git-unpinned",
+            true,
+            format!("{at}: not a full commit hash"),
+        ),
+    };
+    Finding {
+        rule,
+        fails,
+        detail,
+    }
 }
 
 /// The answer for a reviewed SBOM: each component with its facts and

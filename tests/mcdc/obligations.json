@@ -2,7 +2,7 @@
   {
     "id": "audit_run_7bb11863",
     "file": "crates/sluis-core/src/audit.rs",
-    "line": 129,
+    "line": 130,
     "decision": "match &options.osv {\n        OsvMode::Online(endpoint) => {\n            osv::audit_online(endpoint, &public, policy.cve_threshold).map_err(AuditError::Osv)?\n        }\n        OsvMode::Offline(root) => {\n            osv::db::audit(root, &public, policy.cve_threshold).map_err(AuditError::Osv)?\n        }\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12,7 +12,7 @@
   {
     "id": "audit_run_705046c3",
     "file": "crates/sluis-core/src/audit.rs",
-    "line": 141,
+    "line": 142,
     "decision": "match (&options.osv, policy.security_fixes) {\n        (OsvMode::Offline(root), Some(_)) => {\n            osv::db::fixes(root, &public).map_err(AuditError::Osv)?\n        }\n        _ => metadata::Fixes::new(),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -20,10 +20,60 @@
     "wildcard_risk": true
   },
   {
-    "id": "audit_sources_062007c4",
+    "id": "audit_sources_fd0b4558",
     "file": "crates/sluis-core/src/audit.rs",
-    "line": 208,
-    "decision": "!allowed",
+    "line": 210,
+    "decision": "allowed",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "audit_sources_a9431bc6",
+    "file": "crates/sluis-core/src/audit.rs",
+    "line": 214,
+    "decision": "rule.is_empty()",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "audit_non_registry_36a14a29",
+    "file": "crates/sluis-core/src/audit.rs",
+    "line": 234,
+    "decision": "!source.starts_with(\"git+\")",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "audit_non_registry_41db5bcf",
+    "file": "crates/sluis-core/src/audit.rs",
+    "line": 243,
+    "decision": "match commit.is_empty() {\n        true => repo.to_string(),\n        false => format!(\"{repo} at commit {commit}\"),\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "audit_non_registry_4ec2d6a4",
+    "file": "crates/sluis-core/src/audit.rs",
+    "line": 247,
+    "decision": "match policy.git_verdict(source) {\n        GitVerdict::Deny { reason } => (\n            \"git-denied\",\n            format!(\"comes from git `{named}`, which the policy refuses: {reason}\"),\n            \"depend on a registry release, or remove the [[deny_git]] entry if it no longer applies\".to_string(),\n        ),\n        GitVerdict::Quarantine => (\n            \"git-unlisted\",\n            format!(\"comes from git `{named}`, whose owner is not on the git allow-list, so sluis does not serve it\"),\n            \"ask an administrator to run `sluis admin allow-git <owner>`, or add an [[allow_source]] entry with a reason\".to_string(),\n        ),\n        GitVerdict::Allow { .. } if !is_commit(commit) => (\n            \"git-unpinned\",\n            format!(\"comes from git `{repo}` without a commit pin, so what it builds can change\"),\n            \"pin the dependency to a commit (`rev = \\\"...\\\"`) and regenerate the lockfile\".to_string(),\n        ),\n        GitVerdict::Allow { .. } => (\"\", String::new(), String::new()),\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "audit_non_registry_7d5a7549",
+    "file": "crates/sluis-core/src/audit.rs",
+    "line": 258,
+    "decision": "!is_commit(commit)",
     "conditions": 1,
     "vectors_required": 2,
     "compiler_void": false,
@@ -32,7 +82,7 @@
   {
     "id": "audit_confusion_c7d361a9",
     "file": "crates/sluis-core/src/audit.rs",
-    "line": 252,
+    "line": 302,
     "decision": "*registry == Registry::Go",
     "conditions": 1,
     "vectors_required": 2,
@@ -42,7 +92,7 @@
   {
     "id": "audit_confusion_ecbba646",
     "file": "crates/sluis-core/src/audit.rs",
-    "line": 260,
+    "line": 310,
     "decision": "crate::policy::origin_key(bare) != crate::policy::origin_key(&internal.origin)",
     "conditions": 1,
     "vectors_required": 2,
@@ -52,7 +102,7 @@
   {
     "id": "audit_lookalikes_ff63a4be",
     "file": "crates/sluis-core/src/audit.rs",
-    "line": 284,
+    "line": 334,
     "decision": "policy.typosquat_distance == 0",
     "conditions": 1,
     "vectors_required": 2,
@@ -62,7 +112,7 @@
   {
     "id": "audit_lookalikes_c452e881",
     "file": "crates/sluis-core/src/audit.rs",
-    "line": 288,
+    "line": 338,
     "decision": "!matches!(entry.source, LockSource::Registry { .. })",
     "conditions": 1,
     "vectors_required": 2,
@@ -72,7 +122,7 @@
   {
     "id": "audit_lookalikes_ddeaa85a",
     "file": "crates/sluis-core/src/audit.rs",
-    "line": 298,
+    "line": 348,
     "decision": "!counts.contains(&false)",
     "conditions": 1,
     "vectors_required": 2,
@@ -82,7 +132,7 @@
   {
     "id": "audit_exclusions_603a7ea6",
     "file": "crates/sluis-core/src/audit.rs",
-    "line": 327,
+    "line": 377,
     "decision": "excluded.covers(*registry, &entry.name, &entry.version)",
     "conditions": 1,
     "vectors_required": 2,
@@ -92,7 +142,7 @@
   {
     "id": "audit_advisory_0d2a5411",
     "file": "crates/sluis-core/src/audit.rs",
-    "line": 351,
+    "line": 401,
     "decision": "match a.severity {\n        Some(s) => format!(\"{s:?}\").to_lowercase(),\n        None => \"severity unknown\".to_string(),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -102,7 +152,7 @@
   {
     "id": "audit_advisory_34943148",
     "file": "crates/sluis-core/src/audit.rs",
-    "line": 356,
+    "line": 406,
     "decision": "malware",
     "conditions": 1,
     "vectors_required": 2,
@@ -112,7 +162,7 @@
   {
     "id": "audit_advisory_e22d460a",
     "file": "crates/sluis-core/src/audit.rs",
-    "line": 361,
+    "line": 411,
     "decision": "a.summary.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -122,7 +172,7 @@
   {
     "id": "audit_advisory_34943148_2",
     "file": "crates/sluis-core/src/audit.rs",
-    "line": 366,
+    "line": 416,
     "decision": "malware",
     "conditions": 1,
     "vectors_required": 2,
@@ -132,7 +182,7 @@
   {
     "id": "audit_fact_d7b87001",
     "file": "crates/sluis-core/src/audit.rs",
-    "line": 377,
+    "line": 427,
     "decision": "match &found.issue {\n        Issue::TooYoung {\n            age_seconds,\n            delay_days,\n            fix: None,\n            ..\n        } => (\n            \"delay\",\n            format!(\n                \"published {}; the policy delay is {delay_days}d\",\n                age(*age_seconds)\n            ),\n            \"pin the previous version, or wait until the delay has passed\".to_string(),\n        ),\n        Issue::TooYoung {\n            age_seconds,\n            fix: Some((advisory, hours)),\n            ..\n        } => (\n            \"delay\",\n            format!(\n                \"published {}; it fixes {advisory}, so it waits {hours}h ([security_fixes])\",\n                age(*age_seconds)\n            ),\n            \"wait until it has waited its hours, or pin the previous version\".to_string(),\n        ),\n        Issue::ReleasedEarly { advisory, hours } => (\n            \"security-fix\",\n            format!(\n                \"younger than the delay, released after {hours}h: it fixes {advisory} ([security_fixes])\"\n            ),\n            \"nothing to do; it is a fix taken early by policy\".to_string(),\n        ),\n        Issue::HashMismatch { locked, registry } => (\n            \"hash\",\n            format!(\"the lockfile has {locked} but the registry has {registry}\"),\n            \"regenerate the lockfile from a trusted source: the lockfile was altered or the registry diverged\".to_string(),\n        ),\n        Issue::GoneUpstream { yanked } => (\n            \"yanked\",\n            if *yanked {\n                \"yanked by its publisher\".to_string()\n            } else {\n                \"no longer in the registry\".to_string()\n            },\n            \"move to a version the registry still lists\".to_string(),\n        ),\n        Issue::PackageMissing => (\n            \"missing\",\n            \"the registry has no package by this name\".to_string(),\n            \"check the name: a package the registry never heard of may be a substituted or private one\".to_string(),\n        ),\n        Issue::UnhashedFormat(note) => (\n            \"no-lock-hash\",\n            format!(\"{note}; checked by name and version only\"),\n            \"use a lockfile that records the registry's hash to have it cross-checked\".to_string(),\n        ),\n        Issue::NoLockHash => (\n            \"no-lock-hash\",\n            \"the lockfile records no hash for it, so nothing can be cross-checked\".to_string(),\n            \"regenerate the lockfile from a trusted source\".to_string(),\n        ),\n        Issue::NoPublishTime => (\n            \"no-publish-time\",\n            \"the registry gives no publish time, so the delay can't be applied\".to_string(),\n            \"none needed unless the delay matters for this package\".to_string(),\n        ),\n        Issue::NoRegistryHash => (\n            \"no-registry-hash\",\n            \"the registry gives no hash to compare the lockfile's with\".to_string(),\n            \"none needed\".to_string(),\n        ),\n        Issue::NotChecked { source } => (\n            \"not-checked\",\n            format!(\"from `{source}`, a registry this audit doesn't ask\"),\n            \"audit it through the sluis that fronts that registry\".to_string(),\n        ),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -142,7 +192,7 @@
   {
     "id": "audit_fact_0feb56d9",
     "file": "crates/sluis-core/src/audit.rs",
-    "line": 417,
+    "line": 467,
     "decision": "*yanked",
     "conditions": 1,
     "vectors_required": 2,
@@ -152,7 +202,7 @@
   {
     "id": "audit_age_9ca83c8e",
     "file": "crates/sluis-core/src/audit.rs",
-    "line": 470,
+    "line": 520,
     "decision": "match seconds {\n        s if s < 0 => \"in the future\".to_string(),\n        s if s < 3600 => format!(\"{}m ago\", s.div_euclid(60)),\n        s if s < 86_400 => format!(\"{}h ago\", s.div_euclid(3600)),\n        s => format!(\"{}d ago\", s.div_euclid(86_400)),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -162,7 +212,7 @@
   {
     "id": "audit_age_f5ea457e",
     "file": "crates/sluis-core/src/audit.rs",
-    "line": 471,
+    "line": 521,
     "decision": "s < 0",
     "conditions": 1,
     "vectors_required": 2,
@@ -172,7 +222,7 @@
   {
     "id": "audit_age_a611d817",
     "file": "crates/sluis-core/src/audit.rs",
-    "line": 472,
+    "line": 522,
     "decision": "s < 3600",
     "conditions": 1,
     "vectors_required": 2,
@@ -182,7 +232,7 @@
   {
     "id": "audit_age_22d6d909",
     "file": "crates/sluis-core/src/audit.rs",
-    "line": 473,
+    "line": 523,
     "decision": "s < 86_400",
     "conditions": 1,
     "vectors_required": 2,
@@ -12002,7 +12052,7 @@
   {
     "id": "review_purls_642b872d",
     "file": "crates/sluis-core/src/review.rs",
-    "line": 45,
+    "line": 61,
     "decision": "doc.get(\"bomFormat\").and_then(Value::as_str) == Some(\"CycloneDX\")",
     "conditions": 1,
     "vectors_required": 2,
@@ -12012,7 +12062,7 @@
   {
     "id": "review_purls_c1c24314",
     "file": "crates/sluis-core/src/review.rs",
-    "line": 47,
+    "line": 63,
     "decision": "doc.get(\"spdxVersion\").is_some()",
     "conditions": 1,
     "vectors_required": 2,
@@ -12022,7 +12072,7 @@
   {
     "id": "review_purls_953ffeb2",
     "file": "crates/sluis-core/src/review.rs",
-    "line": 48,
+    "line": 64,
     "decision": "let Some(Value::Array(packages)) = doc.get(\"packages\")",
     "conditions": 1,
     "vectors_required": 2,
@@ -12032,7 +12082,7 @@
   {
     "id": "review_purls_76262330",
     "file": "crates/sluis-core/src/review.rs",
-    "line": 57,
+    "line": 73,
     "decision": "let (true, Some(purl)) = (is_purl, locator)",
     "conditions": 1,
     "vectors_required": 2,
@@ -12042,7 +12092,7 @@
   {
     "id": "review_cyclonedx_b5c687b2",
     "file": "crates/sluis-core/src/review.rs",
-    "line": 80,
+    "line": 96,
     "decision": "let Some(purl) = component.get(\"purl\").and_then(Value::as_str)",
     "conditions": 1,
     "vectors_required": 2,
@@ -12052,7 +12102,7 @@
   {
     "id": "review_decode_26317958",
     "file": "crates/sluis-core/src/review.rs",
-    "line": 92,
+    "line": 108,
     "decision": "let Some((first, tail)) = rest.split_first()",
     "conditions": 1,
     "vectors_required": 2,
@@ -12062,8 +12112,18 @@
   {
     "id": "review_decode_e9dc3a20",
     "file": "crates/sluis-core/src/review.rs",
-    "line": 93,
+    "line": 109,
     "decision": "*first == b'%'",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "review_target_ab529334",
+    "file": "crates/sluis-core/src/review.rs",
+    "line": 131,
+    "decision": "let Some(git) = git_target(rest, qualifiers)",
     "conditions": 1,
     "vectors_required": 2,
     "compiler_void": false,
@@ -12072,7 +12132,7 @@
   {
     "id": "review_target_f48c9ad4",
     "file": "crates/sluis-core/src/review.rs",
-    "line": 124,
+    "line": 143,
     "decision": "[name.is_empty(), version.is_empty()].contains(&true)",
     "conditions": 1,
     "vectors_required": 2,
@@ -12082,7 +12142,7 @@
   {
     "id": "review_target_74ed9886",
     "file": "crates/sluis-core/src/review.rs",
-    "line": 127,
+    "line": 146,
     "decision": "match kind.to_ascii_lowercase().as_str() {\n        \"cargo\" => (Registry::Cargo, Some(name.to_ascii_lowercase())),\n        \"npm\" => (Registry::Npm, Some(name)),\n        \"pypi\" => (Registry::Pypi, pypi::normalize(&name)),\n        \"golang\" => (Registry::Go, Some(name)),\n        other => return Target::Other(other.to_string()),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12092,7 +12152,7 @@
   {
     "id": "review_target_4eec5639",
     "file": "crates/sluis-core/src/review.rs",
-    "line": 134,
+    "line": 153,
     "decision": "match name {\n        Some(name) => Target::Package {\n            registry,\n            name,\n            version: version.to_string(),\n        },\n        None => Target::Unreadable,\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12100,9 +12160,29 @@
     "wildcard_risk": false
   },
   {
+    "id": "review_git_target_559c1384",
+    "file": "crates/sluis-core/src/review.rs",
+    "line": 171,
+    "decision": "match vcs {\n        Some(url) if url.starts_with(\"git+\") => {\n            let (repo, commit) = url.rsplit_once('@')?;\n            (repo.to_string(), commit.to_string())\n        }\n        _ => {\n            let (owner_repo, commit) = path.strip_prefix(\"github/\")?.rsplit_once('@')?;\n            (\n                format!(\"git+https://github.com/{owner_repo}\"),\n                commit.to_string(),\n            )\n        }\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": true
+  },
+  {
+    "id": "review_git_target_51a20ba6",
+    "file": "crates/sluis-core/src/review.rs",
+    "line": 172,
+    "decision": "url.starts_with(\"git+\")",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
     "id": "review_rank_d9b70595",
     "file": "crates/sluis-core/src/review.rs",
-    "line": 192,
+    "line": 239,
     "decision": "match state {\n        State::Blocked => 4,\n        State::Recalled => 3,\n        State::Quarantined => 2,\n        State::Released => 1,\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12112,8 +12192,18 @@
   {
     "id": "review_findings_343dd466",
     "file": "crates/sluis-core/src/review.rs",
-    "line": 211,
+    "line": 258,
     "decision": "let Target::Allowed { reason } = &assessment.target",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "review_findings_2c30f4a6",
+    "file": "crates/sluis-core/src/review.rs",
+    "line": 265,
+    "decision": "let Target::Git {\n        repo,\n        commit,\n        judged: Some(judged),\n    } = &assessment.target",
     "conditions": 1,
     "vectors_required": 2,
     "compiler_void": false,
@@ -12122,7 +12212,7 @@
   {
     "id": "review_findings_0da063c1",
     "file": "crates/sluis-core/src/review.rs",
-    "line": 219,
+    "line": 274,
     "decision": "match &assessment.target {\n            Target::Other(kind) => format!(\"a {kind} package: not a registry sluis serves\"),\n            _ => \"not a package URL sluis reads\".to_string(),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12132,7 +12222,7 @@
   {
     "id": "review_findings_21736809",
     "file": "crates/sluis-core/src/review.rs",
-    "line": 236,
+    "line": 291,
     "decision": "match known.state {\n        State::Blocked => out.push(finding(\"blocked\", true, known.reason.clone())),\n        State::Recalled => out.push(finding(\"recalled\", true, known.reason.clone())),\n        State::Quarantined => out.push(finding(\"held\", false, known.reason.clone())),\n        State::Released => {}\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12142,7 +12232,7 @@
   {
     "id": "review_findings_2a01879e",
     "file": "crates/sluis-core/src/review.rs",
-    "line": 242,
+    "line": 297,
     "decision": "match &assessment.now {\n        Some(Now::Checked(advisories)) => {\n            for advisory in advisories {\n                let malware = advisory.id.starts_with(\"MAL-\");\n                let severity = advisory\n                    .severity\n                    .map_or(\"severity unknown\".to_string(), |s| {\n                        format!(\"{s:?}\").to_lowercase()\n                    });\n                let new = if known.advisories_then.contains(&advisory.id) {\n                    \"\"\n                } else {\n                    \", new since it was first fetched\"\n                };\n                out.push(finding(\n                    if malware { \"malware\" } else { \"advisory\" },\n                    malware,\n                    format!(\"{} ({severity}{new}): {}\", advisory.id, advisory.summary),\n                ));\n            }\n        }\n        Some(Now::Unavailable(why)) => {\n            out.push(finding(\n                \"not-checked\",\n                false,\n                format!(\"advisories now: {why}\"),\n            ));\n        }\n        None => {}\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12152,7 +12242,7 @@
   {
     "id": "review_findings_b31e6887",
     "file": "crates/sluis-core/src/review.rs",
-    "line": 251,
+    "line": 306,
     "decision": "known.advisories_then.contains(&advisory.id)",
     "conditions": 1,
     "vectors_required": 2,
@@ -12162,7 +12252,7 @@
   {
     "id": "review_findings_34943148",
     "file": "crates/sluis-core/src/review.rs",
-    "line": 257,
+    "line": 312,
     "decision": "malware",
     "conditions": 1,
     "vectors_required": 2,
@@ -12170,9 +12260,19 @@
     "wildcard_risk": false
   },
   {
+    "id": "review_git_finding_ced56100",
+    "file": "crates/sluis-core/src/review.rs",
+    "line": 334,
+    "decision": "match judged {\n        GitJudged::Allowed(reason) => (\n            \"allowed\",\n            false,\n            format!(\"{at}: owner allowed by policy: {reason}\"),\n        ),\n        GitJudged::Denied(reason) => (\n            \"git-denied\",\n            true,\n            format!(\"{at}: refused by policy: {reason}\"),\n        ),\n        GitJudged::Unlisted => (\n            \"git-unlisted\",\n            true,\n            format!(\"{at}: owner not on the git allow-list (sluis admin allow-git <owner>)\"),\n        ),\n        GitJudged::Unpinned => (\n            \"git-unpinned\",\n            true,\n            format!(\"{at}: not a full commit hash\"),\n        ),\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
     "id": "review_answer_09a06b6a",
     "file": "crates/sluis-core/src/review.rs",
-    "line": 290,
+    "line": 378,
     "decision": "let Target::Package {\n            registry,\n            name,\n            version,\n        } = &a.target",
     "conditions": 1,
     "vectors_required": 2,
@@ -12182,7 +12282,7 @@
   {
     "id": "review_answer_896d800d",
     "file": "crates/sluis-core/src/review.rs",
-    "line": 301,
+    "line": 389,
     "decision": "let Some(known) = &a.known",
     "conditions": 1,
     "vectors_required": 2,
@@ -12192,7 +12292,7 @@
   {
     "id": "review_answer_413626fc",
     "file": "crates/sluis-core/src/review.rs",
-    "line": 315,
+    "line": 403,
     "decision": "match &a.now {\n            Some(Now::Checked(advisories)) => fields.push((\n                \"advisories_now\".to_string(),\n                Value::Array(advisories.iter().map(|adv| text(&adv.id)).collect()),\n            )),\n            Some(Now::Unavailable(why)) => {\n                fields.push((\"advisories_now_unavailable\".to_string(), text(why)));\n            }\n            None => {}\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12202,7 +12302,7 @@
   {
     "id": "review_text_57f56d6b",
     "file": "crates/sluis-core/src/review.rs",
-    "line": 380,
+    "line": 468,
     "decision": "match n {\n                Value::Number(n) => Some(*n as u64),\n                _ => None,\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12212,7 +12312,7 @@
   {
     "id": "review_text_b2cdf68d",
     "file": "crates/sluis-core/src/review.rs",
-    "line": 387,
+    "line": 475,
     "decision": "let Some(Value::Array(components)) = answer.get(\"components\")",
     "conditions": 1,
     "vectors_required": 2,
@@ -12222,7 +12322,7 @@
   {
     "id": "review_text_830518de",
     "file": "crates/sluis-core/src/review.rs",
-    "line": 389,
+    "line": 477,
     "decision": "match field(component, \"registry\") {\n                r if r.is_empty() => field(component, \"purl\"),\n                r => format!(\n                    \"{r}:{}@{}\",\n                    field(component, \"name\"),\n                    field(component, \"version\")\n                ),\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12232,7 +12332,7 @@
   {
     "id": "review_text_62ca1ea1",
     "file": "crates/sluis-core/src/review.rs",
-    "line": 390,
+    "line": 478,
     "decision": "r.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -12242,7 +12342,7 @@
   {
     "id": "review_text_a818c77b",
     "file": "crates/sluis-core/src/review.rs",
-    "line": 402,
+    "line": 490,
     "decision": "fails",
     "conditions": 1,
     "vectors_required": 2,
@@ -12252,7 +12352,7 @@
   {
     "id": "review_text_f259a5f6",
     "file": "crates/sluis-core/src/review.rs",
-    "line": 408,
+    "line": 496,
     "decision": "!quiet",
     "conditions": 1,
     "vectors_required": 2,
@@ -12262,7 +12362,7 @@
   {
     "id": "review_text_ff640772",
     "file": "crates/sluis-core/src/review.rs",
-    "line": 423,
+    "line": 511,
     "decision": "match (count(\"failures\"), count(\"warnings\")) {\n        (0, _) if quiet => {}\n        (0, 0) => out.push_str(&format!(\"{head}ok\\n\")),\n        (0, w) => out.push_str(&format!(\"{head}ok ({w} warnings)\\n\")),\n        (f, _) => out.push_str(&format!(\"{head}FAILED ({f} findings)\\n\")),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12272,7 +12372,7 @@
   {
     "id": "review_text_783888c3",
     "file": "crates/sluis-core/src/review.rs",
-    "line": 424,
+    "line": 512,
     "decision": "quiet",
     "conditions": 1,
     "vectors_required": 2,
@@ -12282,7 +12382,7 @@
   {
     "id": "review_encode_b8135214",
     "file": "crates/sluis-core/src/review.rs",
-    "line": 453,
+    "line": 541,
     "decision": "byte.is_ascii_alphanumeric() || b\"-._~\".contains(&byte)",
     "conditions": 2,
     "vectors_required": 3,
@@ -12292,7 +12392,7 @@
   {
     "id": "review_served_users_8b3f7d30",
     "file": "crates/sluis-core/src/review.rs",
-    "line": 499,
+    "line": 587,
     "decision": "let (Some(purl), Some(who)) = (field(\"purl\"), field(\"who\"))",
     "conditions": 1,
     "vectors_required": 2,
@@ -12302,7 +12402,7 @@
   {
     "id": "review_facts_json_1d4e27ee",
     "file": "crates/sluis-core/src/review.rs",
-    "line": 512,
+    "line": 600,
     "decision": "let Some(known) = &assessment.known",
     "conditions": 1,
     "vectors_required": 2,
@@ -12312,7 +12412,7 @@
   {
     "id": "review_facts_json_5a63cb44",
     "file": "crates/sluis-core/src/review.rs",
-    "line": 530,
+    "line": 618,
     "decision": "match &assessment.now {\n        Some(Now::Checked(advisories)) => fields.push((\n            \"advisories_now\".to_string(),\n            Value::Array(\n                advisories\n                    .iter()\n                    .map(|a| {\n                        Value::Object(vec![\n                            (\"id\".to_string(), text(&a.id)),\n                            (\n                                \"severity\".to_string(),\n                                a.severity.map_or(Value::Null, |s| {\n                                    text(&format!(\"{s:?}\").to_lowercase())\n                                }),\n                            ),\n                            (\"summary\".to_string(), text(&a.summary)),\n                        ])\n                    })\n                    .collect(),\n            ),\n        )),\n        Some(Now::Unavailable(why)) => {\n            fields.push((\"advisories_now_unavailable\".to_string(), text(why)));\n        }\n        None => {}\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12322,7 +12422,7 @@
   {
     "id": "review_assessment_324c16aa",
     "file": "crates/sluis-core/src/review.rs",
-    "line": 564,
+    "line": 652,
     "decision": "match v.get(name) {\n        Some(Value::Number(n)) => *n,\n        _ => 0.0,\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12332,7 +12432,7 @@
   {
     "id": "review_assessment_2a93d947",
     "file": "crates/sluis-core/src/review.rs",
-    "line": 573,
+    "line": 661,
     "decision": "match k.get(\"advisories_then\") {\n                Some(Value::Array(ids)) => ids\n                    .iter()\n                    .filter_map(|id| id.as_str().map(str::to_string))\n                    .collect(),\n                _ => Vec::new(),\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12342,7 +12442,7 @@
   {
     "id": "review_assessment_ee8e8de3",
     "file": "crates/sluis-core/src/review.rs",
-    "line": 583,
+    "line": 671,
     "decision": "match (\n        facts.get(\"advisories_now\"),\n        text(facts, \"advisories_now_unavailable\"),\n    ) {\n        (Some(Value::Array(list)), _) => Some(Now::Checked(\n            list.iter()\n                .filter_map(|a| {\n                    Some(Advisory {\n                        id: text(a, \"id\")?,\n                        severity: match text(a, \"severity\").as_deref() {\n                            Some(\"low\") => Some(Severity::Low),\n                            Some(\"medium\") => Some(Severity::Medium),\n                            Some(\"high\") => Some(Severity::High),\n                            Some(\"critical\") => Some(Severity::Critical),\n                            _ => None,\n                        },\n                        withdrawn: false,\n                        summary: text(a, \"summary\").unwrap_or_default(),\n                    })\n                })\n                .collect(),\n        )),\n        (_, Some(why)) => Some(Now::Unavailable(why)),\n        _ => None,\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12352,7 +12452,7 @@
   {
     "id": "review_assessment_ffb04693",
     "file": "crates/sluis-core/src/review.rs",
-    "line": 592,
+    "line": 680,
     "decision": "match text(a, \"severity\").as_deref() {\n                            Some(\"low\") => Some(Severity::Low),\n                            Some(\"medium\") => Some(Severity::Medium),\n                            Some(\"high\") => Some(Severity::High),\n                            Some(\"critical\") => Some(Severity::Critical),\n                            _ => None,\n                        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -19412,7 +19512,7 @@
   {
     "id": "cli_sbom_parse_server_75393ffd",
     "file": "src/cli/sbom.rs",
-    "line": 46,
+    "line": 48,
     "decision": "!origin.tls",
     "conditions": 1,
     "vectors_required": 2,
@@ -19422,7 +19522,7 @@
   {
     "id": "cli_sbom_parse_format_aba421c8",
     "file": "src/cli/sbom.rs",
-    "line": 55,
+    "line": 57,
     "decision": "match value {\n        \"json\" => Ok(true),\n        \"text\" => Ok(false),\n        other => Err(format!(\"unknown format `{other}`; expected text or json\")),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -19432,7 +19532,7 @@
   {
     "id": "cli_sbom_parse_args_1452ac5a",
     "file": "src/cli/sbom.rs",
-    "line": 68,
+    "line": 70,
     "decision": "command != \"check\"",
     "conditions": 1,
     "vectors_required": 2,
@@ -19442,7 +19542,7 @@
   {
     "id": "cli_sbom_parse_args_a4793054",
     "file": "src/cli/sbom.rs",
-    "line": 82,
+    "line": 84,
     "decision": "match (awaiting.take(), arg.as_str()) {\n            (Some(\"--server\"), value) => server = Some(parse_server(value)?),\n            (Some(\"--server-ca\"), value) => server_ca = Some(PathBuf::from(value)),\n            (Some(\"--client-cert\"), value) => client_cert = Some(PathBuf::from(value)),\n            (Some(\"--client-key\"), value) => client_key = Some(PathBuf::from(value)),\n            (Some(\"--lockfile\"), value) => lockfiles.push(PathBuf::from(value)),\n            (Some(\"--policy\"), value) => policy = Some(PathBuf::from(value)),\n            (Some(_), value) => json = parse_format(value)?,\n            (\n                None,\n                flag @ (\"--server\" | \"--server-ca\" | \"--client-cert\" | \"--client-key\" | \"--format\"\n                | \"--lockfile\" | \"--policy\"),\n            ) => awaiting = Some(flag),\n            (None, \"-q\" | \"--quiet\") => quiet = true,\n            (None, flag) if flag.starts_with('-') => {\n                return Err(format!(\"unknown argument: {flag}\"));\n            }\n            (None, path) => match file {\n                None => file = Some(PathBuf::from(path)),\n                Some(_) => return Err(USAGE.to_string()),\n            },\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -19452,7 +19552,7 @@
   {
     "id": "cli_sbom_parse_args_b59caa69",
     "file": "src/cli/sbom.rs",
-    "line": 96,
+    "line": 98,
     "decision": "flag.starts_with('-')",
     "conditions": 1,
     "vectors_required": 2,
@@ -19462,7 +19562,7 @@
   {
     "id": "cli_sbom_parse_args_c718c664",
     "file": "src/cli/sbom.rs",
-    "line": 99,
+    "line": 101,
     "decision": "match file {\n                None => file = Some(PathBuf::from(path)),\n                Some(_) => return Err(USAGE.to_string()),\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -19472,7 +19572,7 @@
   {
     "id": "cli_sbom_parse_args_f2470780",
     "file": "src/cli/sbom.rs",
-    "line": 105,
+    "line": 107,
     "decision": "let Some(flag) = awaiting",
     "conditions": 1,
     "vectors_required": 2,
@@ -19482,7 +19582,7 @@
   {
     "id": "cli_sbom_command_101ed5ea",
     "file": "src/cli/sbom.rs",
-    "line": 126,
+    "line": 128,
     "decision": "match parse_args(args) {\n        Ok(options) => options,\n        Err(e) => return fail(&mut stderr, \"sluis sbom\", &e, 2),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -19492,7 +19592,7 @@
   {
     "id": "cli_sbom_command_1ef77fcf",
     "file": "src/cli/sbom.rs",
-    "line": 130,
+    "line": 132,
     "decision": "match run(&options) {\n        Ok(code) => code,\n        Err(e) => fail(&mut stderr, \"sluis sbom\", &e, 2),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -19502,7 +19602,7 @@
   {
     "id": "cli_sbom_ask_ec12ce66",
     "file": "src/cli/sbom.rs",
-    "line": 148,
+    "line": 150,
     "decision": "match e {\n            ServerError::Status { status: 404, .. } => {\n                \"the server has no review route: upgrade the sluis server\".to_string()\n            }\n            ServerError::Status { status: 503, .. } => {\n                \"the server is busy with other reviews or has no advisory data; retry shortly\"\n                    .to_string()\n            }\n            e => format!(\n                \"cannot ask the sluis server on {}:{} (is sluis server running?): {e:?}\",\n                origin.host, origin.port\n            ),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -19512,7 +19612,7 @@
   {
     "id": "cli_sbom_ask_f717b248",
     "file": "src/cli/sbom.rs",
-    "line": 162,
+    "line": 164,
     "decision": "let Some(Value::Object(found)) = doc.get(\"purls\")",
     "conditions": 1,
     "vectors_required": 2,
@@ -19522,7 +19622,7 @@
   {
     "id": "cli_sbom_run_25084b02",
     "file": "src/cli/sbom.rs",
-    "line": 194,
+    "line": 196,
     "decision": "match review::target(p) {\n            Target::Package { .. } => allowed_reason(&review::target(p), &policy).is_none(),\n            _ => false,\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -19532,7 +19632,7 @@
   {
     "id": "cli_sbom_run_b5f71bca",
     "file": "src/cli/sbom.rs",
-    "line": 206,
+    "line": 208,
     "decision": "let Some(reason) = allowed_reason(&a.target, &policy)",
     "conditions": 1,
     "vectors_required": 2,
@@ -19542,7 +19642,7 @@
   {
     "id": "cli_sbom_run_841d778f",
     "file": "src/cli/sbom.rs",
-    "line": 210,
+    "line": 213,
     "decision": "!matches!(a.target, Target::Package { .. })",
     "conditions": 1,
     "vectors_required": 2,
@@ -19552,7 +19652,7 @@
   {
     "id": "cli_sbom_run_c40737d1",
     "file": "src/cli/sbom.rs",
-    "line": 217,
+    "line": 220,
     "decision": "options.json",
     "conditions": 1,
     "vectors_required": 2,
@@ -19562,7 +19662,7 @@
   {
     "id": "cli_sbom_load_policy_271f6c81",
     "file": "src/cli/sbom.rs",
-    "line": 230,
+    "line": 233,
     "decision": "match path {\n        Some(p) => (p.to_path_buf(), true),\n        None => (PathBuf::from(\"sluis-policy.toml\"), false),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -19572,7 +19672,7 @@
   {
     "id": "cli_sbom_load_policy_043857d8",
     "file": "src/cli/sbom.rs",
-    "line": 234,
+    "line": 237,
     "decision": "match std::fs::read_to_string(&path) {\n        Ok(text) => policy::parse(&text)\n            .map_err(|e| format!(\"{}: line {}: {}\", path.display(), e.line, e.what)),\n        Err(e) => match (required, e.kind()) {\n            (false, std::io::ErrorKind::NotFound) => Ok(Policy::default()),\n            _ => Err(format!(\"cannot read the policy {}: {e}\", path.display())),\n        },\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -19582,7 +19682,7 @@
   {
     "id": "cli_sbom_load_policy_3373a724",
     "file": "src/cli/sbom.rs",
-    "line": 237,
+    "line": 240,
     "decision": "match (required, e.kind()) {\n            (false, std::io::ErrorKind::NotFound) => Ok(Policy::default()),\n            _ => Err(format!(\"cannot read the policy {}: {e}\", path.display())),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -19592,12 +19692,32 @@
   {
     "id": "cli_sbom_own_packages_fa86cada",
     "file": "src/cli/sbom.rs",
-    "line": 251,
+    "line": 254,
     "decision": "match name {\n            \"Cargo.lock\" => Registry::Cargo,\n            \"package-lock.json\" => Registry::Npm,\n            _ => {\n                return Err(format!(\n                    \"--lockfile: {} is not a Cargo.lock or package-lock.json\",\n                    path.display()\n                ));\n            }\n        }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
     "wildcard_risk": true
+  },
+  {
+    "id": "cli_sbom_judge_git_42f34bbe",
+    "file": "src/cli/sbom.rs",
+    "line": 302,
+    "decision": "match policy.git_verdict(repo) {\n        GitVerdict::Deny { reason } => GitJudged::Denied(reason),\n        GitVerdict::Quarantine => GitJudged::Unlisted,\n        GitVerdict::Allow { .. } if !is_commit(commit) => GitJudged::Unpinned,\n        GitVerdict::Allow { reason } => GitJudged::Allowed(reason),\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_sbom_judge_git_7d5a7549",
+    "file": "src/cli/sbom.rs",
+    "line": 305,
+    "decision": "!is_commit(commit)",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
   },
   {
     "id": "cli_server_parse_control_0ea133e9",

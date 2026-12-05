@@ -273,3 +273,48 @@ fn a_package_url_survives_the_query() {
     );
     assert!(!sluis_core::review::encode(purl).contains(','));
 }
+
+#[test]
+fn git_components_are_read_from_vcs_url_and_the_github_type() {
+    use sluis_core::review::{Target, target};
+    let sha = "0123456789abcdef0123456789abcdef01234567";
+    let vcs =
+        format!("pkg:cargo/lib@0.1.0?vcs_url=git%2Bhttps%3A%2F%2Fgithub.com%2Fgood%2Flib%40{sha}");
+    let want = Target::Git {
+        repo: "git+https://github.com/good/lib".to_string(),
+        commit: sha.to_string(),
+        judged: None,
+    };
+    assert_eq!(target(&vcs), want);
+    assert_eq!(target(&format!("pkg:github/good/lib@{sha}")), want);
+    // Without the qualifier a purl reads as before.
+    assert!(matches!(
+        target("pkg:cargo/lib@0.1.0"),
+        Target::Package { .. }
+    ));
+}
+
+#[test]
+fn git_findings_follow_the_owner_verdict() {
+    use sluis_core::review::{Assessment, GitJudged, Target, findings};
+    let find = |judged| {
+        let a = Assessment {
+            purl: "p".to_string(),
+            target: Target::Git {
+                repo: "git+https://github.com/o/r".to_string(),
+                commit: "abc".to_string(),
+                judged: Some(judged),
+            },
+            known: None,
+            now: None,
+            users: 0,
+        };
+        findings(&a).remove(0)
+    };
+    let ok = find(GitJudged::Allowed("ours".to_string()));
+    assert_eq!((ok.rule, ok.fails), ("allowed", false));
+    assert!(ok.detail.contains("github.com/o/r") && ok.detail.contains("abc"));
+    assert_eq!(find(GitJudged::Denied("x".to_string())).rule, "git-denied");
+    assert_eq!(find(GitJudged::Unlisted).rule, "git-unlisted");
+    assert!(find(GitJudged::Unpinned).fails);
+}
