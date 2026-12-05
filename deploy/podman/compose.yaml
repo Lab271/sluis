@@ -22,6 +22,8 @@ services:
       - 0.0.0.0:7273
       - --web
       - 127.0.0.1:7274
+      - --policy
+      - /policy/sluis-policy.toml
     # With S3, sluis starts before Garage is up and exits; it comes back until
     # Garage answers (the first `make up`), and stays up on a healthy start.
     restart: on-failure
@@ -30,8 +32,11 @@ services:
     volumes:
       # Keys, mirror, store and logs: survive `make down`.
       - sluis-state:/state
-      # server.toml, the policy and the certificates, read-only.
+      # server.toml and the certificates, read-only.
       - ./state/config/sluis:/config/sluis:ro
+      # The policy, writable: the web admin edits it (write-then-rename needs
+      # the directory, which is why it is not in the read-only mount).
+      - ./state/policy:/policy
     ports:
       # mTLS data plane and control plane (sluis proxy --server https://localhost:7272).
       - "127.0.0.1:7272:7272"

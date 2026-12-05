@@ -61,7 +61,8 @@ container's user isn't the file's owner on the host; it is a laptop-only CA.
 | What | Where |
 |---|---|
 | mirror, records, signing keys, token, logs | the `sluis-state` volume (`/state` in the container) |
-| `server.toml`, policy, certificates | `deploy/podman/state/config/sluis`, mounted read-only. Edit `server.toml` or add `sluis-policy.toml` there, then `make down up` |
+| `server.toml`, certificates | `deploy/podman/state/config/sluis`, mounted read-only. Edit `server.toml` there, then `make down up` |
+| policy | `deploy/podman/state/policy/sluis-policy.toml`, mounted writable so the web admin can save it. Edit it by hand or from `/admin`; no restart needed |
 | Caddy's local CA | the `caddy-data` volume |
 
 By default the artifacts are in Garage, an S3 store in the stack, in the two
