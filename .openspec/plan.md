@@ -235,15 +235,19 @@ The audit already protects CI (E4). This epic adds what only a proxy in the job 
 
 sluis knows the risk side of every dependency; an LLM coding agent knows the code side. Together they decide what's worth replacing with generated, owned code, as sqlite-rs did when 180 vendored lines replaced a 50,000-line dependency (ADR-0009).
 
+*Two steps.* **v1** needs no part of E10: it answers from what a laptop already holds. **v2** adds E10's facts. Epic #384.
+
 *Stories:*
 
-1. **`sluis mcp`.** An MCP server in layer 3, local and read-only over stdio, answering from the fact snapshots, the lockfiles and the audit log, with no extra server call.
-2. **What sluis provides per project:** the dependency graph with transitive weight; per component its advisory and malware history, Scorecard, install-time code, size, release frequency, risk score, and how many projects and builds use it.
-3. **Regeneration candidates.** A ratio the agent completes with what it sees in the code: a small used surface, high risk and a large transitive tree make a candidate.
+1. **`sluis mcp`** (ADR-0030). An MCP server in layer 3, started by the user's own MCP client over stdio, read-only, with no login and no port of its own. Access is the OS user's access to sluis's local state; a machine that is not enrolled is told to run `sluis login`. No call to the server's control plane.
+2. **What v1 provides per project:** the dependency graph with transitive weight, from the lockfiles; per component its publish age, licence, yanked state, whether the snapshot withdrew it, and how often it is used (from the `served` log).
+3. **Regeneration candidates.** A ratio the agent completes with what it sees in the code: a small used surface, a large transitive tree and little maintenance make a candidate.
 4. **Regeneration tickets** with an AAE evidence requirement: tests that show the generated code behaves like the part of the dependency it replaces.
-5. **Data classification** of what `sluis mcp` exposes, per ADR-0009: a dependency list reveals a technology stack.
+5. **Output sanitising.** Structured fields only; upstream free text (descriptions, advisory summaries) is quoted or left out, so a package cannot instruct the agent.
+6. **Data classification** of what `sluis mcp` exposes, per ADR-0009: a dependency list reveals a technology stack; a project can switch it off.
+7. **v2, after E10 (#185):** per component its advisory and malware history, Scorecard, install-time code, size, release frequency and risk score, read from the signed fact snapshot (E10 story 2), still with no server call; candidates are ranked with the risk score.
 
-> **MVP 9: sluis advises what to regenerate.** A coding agent, asked about a project, names its regeneration candidates with the reasons from sluis's facts and opens tickets with an evidence requirement.
+> **MVP 9: sluis advises what to regenerate.** A coding agent, asked about a project, names its regeneration candidates with the reasons from sluis's facts and opens tickets with an evidence requirement. v1 reasons from local data only; v2 adds advisory history and the risk score.
 > *Value signal:* dependencies replaced by generated code; transitive dependencies removed.
 
 ### E13: Containers (OCI)
