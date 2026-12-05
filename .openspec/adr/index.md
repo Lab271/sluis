@@ -31,3 +31,4 @@
 | [0027](0027-web-admin-write-surface.md) | Web admin: the first write path on the web screens; edits the policy file in place through the CLI's code, admin group, POST with Origin and form token, audited; amends 0025 and 0008 | Accepted |
 | [0028](0028-enrollment-by-invitation.md) | Enrollment by invitation: an intermediate CA on the server, the root fetched and checked against the invitation's fingerprint, the snapshot key delivered with it; amends 0008, 0013, 0020 | Accepted |
 | [0029](0029-clients-screen-runs-enrollment.md) | The Clients screen runs enrollment: mint form, open tokens with expiry and Expire, enrolled clients, next to Served; Admin last; the local stack turns enrollment on; amends 0027, 0028 | Accepted |
+| [0030](0030-mcp-is-local-stdio-read-only.md) | `sluis mcp` is local, stdio and read-only: started by the user's MCP client, no login of its own, reads the enrolled machine's local data, no control-plane call; amends 0009 | Accepted |
