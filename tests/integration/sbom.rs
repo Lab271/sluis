@@ -281,3 +281,51 @@ fn it_wants_a_server_and_mtls() {
         assert!(text(&out).contains("must be https://"), "{}", text(&out));
     }
 }
+
+#[test]
+fn a_workspace_member_is_left_out() {
+    let stack = Tls::start("sbom-member");
+    let client = XdgSandbox::new("sbom-member-client");
+    let root = &client.root;
+    ok(fs::create_dir_all(root.join("crates/mine")));
+    ok(fs::write(
+        root.join("crates/mine/Cargo.toml"),
+        "[package]\nname = \"mine\"\nversion = \"0.1.0\"\n",
+    ));
+    let lock = root.join("Cargo.lock");
+    ok(fs::write(
+        &lock,
+        "[[package]]\nname = \"mine\"\nversion = \"0.1.0\"\n",
+    ));
+    let file = root.join("sbom.json");
+    ok(fs::write(&file, sbom(&["pkg:cargo/mine@0.1.0"])));
+    let lock_arg = lock.to_string_lossy().to_string();
+    // Without the lockfile the member is unknown to the server.
+    let out = check(&stack, &client, &file, &[]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    let out = check(&stack, &client, &file, &["--lockfile", &lock_arg]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    assert!(text(&out).contains("0 components"), "{}", text(&out));
+}
+
+#[test]
+fn an_allowed_git_source_is_allowed_by_policy() {
+    let stack = Tls::start("sbom-allowed");
+    let client = XdgSandbox::new("sbom-allowed-client");
+    let policy = client.root.join("sluis-policy.toml");
+    ok(fs::write(
+        &policy,
+        "[[allow_source]]\nname = \"db-core\"\nsource = \"git+https://github.com/t-rust-db/db-core\"\nreason = \"our own engine\"\n",
+    ));
+    let file = client.root.join("sbom.json");
+    ok(fs::write(&file, sbom(&["pkg:cargo/db-core@0.3.0"])));
+    let policy_arg = policy.to_string_lossy().to_string();
+    let out = check(&stack, &client, &file, &["--policy", &policy_arg]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    assert!(
+        text(&out).contains("allowed by policy: our own engine"),
+        "{}",
+        text(&out)
+    );
+    assert!(!text(&out).contains("never came through"), "{}", text(&out));
+}

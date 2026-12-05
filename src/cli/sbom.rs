@@ -7,14 +7,17 @@
 //! 2 when it couldn't run.
 
 use super::layers::{client_files, fail};
+use sluis_core::audit::lockfiles::{Found, read_own};
 use sluis_core::audit::server::{Server, ServerError};
 use sluis_core::http::tls::TlsClient;
 use sluis_core::json::{self, Value};
+use sluis_core::policy::{self, Policy};
+use sluis_core::registry::Registry;
 use sluis_core::review::{self, REVIEW_PATH, Target};
 use sluis_core::upstream::Origin;
 use std::path::PathBuf;
 
-const USAGE: &str = "usage: sluis sbom check FILE --server https://HOST:PORT [--server-ca FILE] [--client-cert FILE] [--client-key FILE] [--format text|json] [-q]";
+const USAGE: &str = "usage: sluis sbom check FILE --server https://HOST:PORT [--server-ca FILE] [--client-cert FILE] [--client-key FILE] [--lockfile FILE] [--policy FILE] [--format text|json] [-q]";
 
 /// How many components one request asks about.
 const BATCH: usize = review::MAX_PURLS;
@@ -27,6 +30,10 @@ struct Options {
     server_ca: Option<PathBuf>,
     client_cert: Option<PathBuf>,
     client_key: Option<PathBuf>,
+    /// Lockfiles that say which packages are the repository's own.
+    lockfiles: Vec<PathBuf>,
+    /// The policy (`--policy`), else `./sluis-policy.toml` if there is one.
+    policy: Option<PathBuf>,
     json: bool,
     quiet: bool,
 }
@@ -45,6 +52,8 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
     let mut server_ca = None;
     let mut client_cert = None;
     let mut client_key = None;
+    let mut lockfiles = Vec::new();
+    let mut policy = None;
     let mut json = false;
     let mut quiet = false;
     let mut awaiting: Option<&str> = None;
@@ -61,6 +70,8 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
             (Some("--server-ca"), value) => server_ca = Some(PathBuf::from(value)),
             (Some("--client-cert"), value) => client_cert = Some(PathBuf::from(value)),
             (Some("--client-key"), value) => client_key = Some(PathBuf::from(value)),
+            (Some("--lockfile"), value) => lockfiles.push(PathBuf::from(value)),
+            (Some("--policy"), value) => policy = Some(PathBuf::from(value)),
             (Some(_), value) => {
                 json = match value {
                     "json" => true,
@@ -72,7 +83,8 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
             }
             (
                 None,
-                flag @ ("--server" | "--server-ca" | "--client-cert" | "--client-key" | "--format"),
+                flag @ ("--server" | "--server-ca" | "--client-cert" | "--client-key" | "--format"
+                | "--lockfile" | "--policy"),
             ) => awaiting = Some(flag),
             (None, "-q" | "--quiet") => quiet = true,
             (None, flag) if flag.starts_with('-') => {
@@ -93,6 +105,8 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
         server_ca,
         client_cert,
         client_key,
+        lockfiles,
+        policy,
         json,
         quiet,
     })
@@ -119,6 +133,9 @@ fn run(options: &Options) -> Result<i32, String> {
     let body = std::fs::read(&options.file)
         .map_err(|e| format!("cannot read {}: {e}", options.file.display()))?;
     let purls = review::purls(&body).map_err(|why| format!("not an SBOM: {why}"))?;
+    let policy = load_policy(options.policy.as_deref())?;
+    let own = own_packages(&options.lockfiles)?;
+    let purls: Vec<String> = purls.into_iter().filter(|p| !is_own(p, &own)).collect();
     // The certificate is the credential.
     let files = client_files(
         options.server_ca.as_deref(),
@@ -135,7 +152,10 @@ fn run(options: &Options) -> Result<i32, String> {
     // Only packages of registries sluis serves are asked about.
     let asked: Vec<&String> = purls
         .iter()
-        .filter(|p| matches!(review::target(p), Target::Package { .. }))
+        .filter(|p| match review::target(p) {
+            Target::Package { .. } => allowed_reason(&review::target(p), &policy).is_none(),
+            _ => false,
+        })
         .collect();
     let mut facts: Vec<(String, Value)> = Vec::new();
     for batch in asked.chunks(BATCH) {
@@ -165,6 +185,10 @@ fn run(options: &Options) -> Result<i32, String> {
             let empty = Value::Object(Vec::new());
             let found = facts.iter().find(|(p, _)| p == purl).map(|(_, v)| v);
             let mut a = review::assessment(purl, found.unwrap_or(&empty));
+            if let Some(reason) = allowed_reason(&a.target, &policy) {
+                a.target = Target::Allowed { reason };
+                a.known = None;
+            }
             if !matches!(a.target, Target::Package { .. }) {
                 a.now = None;
             }
@@ -178,4 +202,78 @@ fn run(options: &Options) -> Result<i32, String> {
         print!("{}", review::text(&answer, options.quiet));
     }
     Ok(i32::from(review::failed(&answer)))
+}
+
+/// The policy from `--policy`, else `./sluis-policy.toml` if there is one,
+/// else the defaults (as `sluis audit` reads it).
+#[mvl::partial]
+#[mvl::effect(Fs)]
+fn load_policy(path: Option<&std::path::Path>) -> Result<Policy, String> {
+    let (path, required) = match path {
+        Some(p) => (p.to_path_buf(), true),
+        None => (PathBuf::from("sluis-policy.toml"), false),
+    };
+    match std::fs::read_to_string(&path) {
+        Ok(text) => policy::parse(&text)
+            .map_err(|e| format!("{}: line {}: {}", path.display(), e.line, e.what)),
+        Err(e) if !required && e.kind() == std::io::ErrorKind::NotFound => Ok(Policy::default()),
+        Err(e) => Err(format!("cannot read the policy {}: {e}", path.display())),
+    }
+}
+
+/// The repository's own packages (workspace members) the lockfiles list.
+#[mvl::partial]
+#[mvl::effect(Fs)]
+fn own_packages(lockfiles: &[PathBuf]) -> Result<Vec<(Registry, String, String)>, String> {
+    let mut found = Vec::new();
+    for path in lockfiles {
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        let registry = match name {
+            "Cargo.lock" => Registry::Cargo,
+            "package-lock.json" => Registry::Npm,
+            _ => {
+                return Err(format!(
+                    "--lockfile: {} is not a Cargo.lock or package-lock.json",
+                    path.display()
+                ));
+            }
+        };
+        found.push(Found {
+            path: path.clone(),
+            registry,
+        });
+    }
+    Ok(read_own(&found)?
+        .into_iter()
+        .map(|(r, e)| (r, e.name, e.version))
+        .collect())
+}
+
+/// Whether `purl` is one of the repository's own packages.
+#[mvl::partial]
+fn is_own(purl: &str, own: &[(Registry, String, String)]) -> bool {
+    let Target::Package {
+        registry,
+        name,
+        version,
+    } = review::target(purl)
+    else {
+        return false;
+    };
+    own.iter()
+        .any(|(r, n, v)| *r == registry && registry.same_package(n, &name) && *v == version)
+}
+
+/// The reason of the `[[allow_source]]` entry that names this package, if
+/// any. A purl carries no source, so the match is on the name.
+#[mvl::partial]
+fn allowed_reason(target: &Target, policy: &Policy) -> Option<String> {
+    let Target::Package { registry, name, .. } = target else {
+        return None;
+    };
+    policy
+        .allowed_sources
+        .iter()
+        .find(|a| registry.same_package(&a.name, name))
+        .map(|a| a.reason.clone())
 }
