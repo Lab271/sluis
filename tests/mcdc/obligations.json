@@ -6200,6 +6200,446 @@
     "wildcard_risk": false
   },
   {
+    "id": "mcp_handle_7b7768c5",
+    "file": "crates/sluis-core/src/mcp.rs",
+    "line": 101,
+    "decision": "match json::parse(line.as_bytes()) {\n        Ok(v) => v,\n        Err(_) => return Some(error(&Value::Null, -32700, \"parse error\")),\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "mcp_handle_4fffb7f3",
+    "file": "crates/sluis-core/src/mcp.rs",
+    "line": 112,
+    "decision": "match method {\n        \"initialize\" => Ok(Value::Object(vec![\n            (\n                \"protocolVersion\".to_string(),\n                Value::String(PROTOCOL.to_string()),\n            ),\n            (\n                \"capabilities\".to_string(),\n                Value::Object(vec![(\"tools\".to_string(), Value::Object(Vec::new()))]),\n            ),\n            (\n                \"serverInfo\".to_string(),\n                Value::Object(vec![\n                    (\"name\".to_string(), Value::String(\"sluis\".to_string())),\n                    (\n                        \"version\".to_string(),\n                        Value::String(crate::VERSION.to_string()),\n                    ),\n                ]),\n            ),\n        ])),\n        \"ping\" => Ok(Value::Object(Vec::new())),\n        \"tools/list\" => Ok(Value::Object(vec![(\"tools\".to_string(), tools())])),\n        \"tools/call\" => Ok(call(ctx, params)),\n        _ => Err(\"method not found\"),\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": true
+  },
+  {
+    "id": "mcp_handle_0b1e68a4",
+    "file": "crates/sluis-core/src/mcp.rs",
+    "line": 138,
+    "decision": "match result {\n        Ok(result) => format!(\n            \"{{\\\"jsonrpc\\\":\\\"2.0\\\",\\\"id\\\":{},\\\"result\\\":{}}}\",\n            id.to_json(),\n            result.to_json()\n        ),\n        Err(message) => error(id, -32601, message),\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "mcp_outcome_52c45f54",
+    "file": "crates/sluis-core/src/mcp.rs",
+    "line": 160,
+    "decision": "match answer {\n        Ok(v) => (v.to_json(), false),\n        Err(e) => (e, true),\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "mcp_run_a8babde3",
+    "file": "crates/sluis-core/src/mcp.rs",
+    "line": 185,
+    "decision": "!ctx.enrolled",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "mcp_run_da5dbfd6",
+    "file": "crates/sluis-core/src/mcp.rs",
+    "line": 202,
+    "decision": "matches!(\n        level,\n        advise::Classification::Off | advise::Classification::Sensitive\n    )",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "mcp_run_ac6097d4",
+    "file": "crates/sluis-core/src/mcp.rs",
+    "line": 212,
+    "decision": "found.is_empty()",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "mcp_run_3891feae",
+    "file": "crates/sluis-core/src/mcp.rs",
+    "line": 218,
+    "decision": "match tool {\n        \"dependency_graph\" => Ok(advise::components(&graph, level, osv)),\n        \"regeneration_candidates\" => Ok(advise::candidates(&graph, level, osv)),\n        \"regeneration_ticket\" => {\n            let surface: String = arg(\"surface\")\n                .unwrap_or(\"(the agent did not say)\")\n                .chars()\n                .take(2000)\n                .collect();\n            advise::ticket(&graph, level, osv, arg(\"name\").unwrap_or(\"\"), &surface)\n        }\n        _ => Err(\"unknown tool\".to_string()),\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": true
+  },
+  {
+    "id": "mcp_advise_classification_17822c6c",
+    "file": "crates/sluis-core/src/mcp/advise.rs",
+    "line": 45,
+    "decision": "match value.map(|f| &f.value) {\n        None => Classification::Internal,\n        Some(crate::toml::Value::Str(s)) => match s.as_str() {\n            \"off\" => Classification::Off,\n            \"public\" => Classification::Public,\n            \"internal\" => Classification::Internal,\n            _ => Classification::Sensitive,\n        },\n        Some(_) => Classification::Sensitive,\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "mcp_advise_classification_ea69cd41",
+    "file": "crates/sluis-core/src/mcp/advise.rs",
+    "line": 47,
+    "decision": "match s.as_str() {\n            \"off\" => Classification::Off,\n            \"public\" => Classification::Public,\n            \"internal\" => Classification::Internal,\n            _ => Classification::Sensitive,\n        }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": true
+  },
+  {
+    "id": "mcp_advise_risk_1a27ae69",
+    "file": "crates/sluis-core/src/mcp/advise.rs",
+    "line": 70,
+    "decision": "a.id.starts_with(\"MAL-\")",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "mcp_advise_risk_54de1062",
+    "file": "crates/sluis-core/src/mcp/advise.rs",
+    "line": 73,
+    "decision": "match a.severity {\n                    Some(Severity::Critical) => 5,\n                    Some(Severity::High) => 3,\n                    Some(Severity::Medium) => 2,\n                    Some(Severity::Low) | None => 1,\n                }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "mcp_advise_facts_e48759ed",
+    "file": "crates/sluis-core/src/mcp/advise.rs",
+    "line": 98,
+    "decision": "c.non_registry",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "mcp_advise_advisory_f02ceac6",
+    "file": "crates/sluis-core/src/mcp/advise.rs",
+    "line": 143,
+    "decision": "match a.severity {\n        Some(Severity::Critical) => \"critical\",\n        Some(Severity::High) => \"high\",\n        Some(Severity::Medium) => \"medium\",\n        Some(Severity::Low) => \"low\",\n        None => \"unknown\",\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "mcp_advise_reasons_3827c6a5",
+    "file": "crates/sluis-core/src/mcp/advise.rs",
+    "line": 295,
+    "decision": "malware > 0",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "mcp_advise_reasons_6662489e",
+    "file": "crates/sluis-core/src/mcp/advise.rs",
+    "line": 303,
+    "decision": "known > 0",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "mcp_advise_reasons_a54de09e",
+    "file": "crates/sluis-core/src/mcp/advise.rs",
+    "line": 306,
+    "decision": "f.transitive >= 5",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "mcp_advise_reasons_ed50039e",
+    "file": "crates/sluis-core/src/mcp/advise.rs",
+    "line": 309,
+    "decision": "f.dependents > 1",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "mcp_advise_reasons_5ecc0981",
+    "file": "crates/sluis-core/src/mcp/advise.rs",
+    "line": 312,
+    "decision": "f.advisories.is_none()",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "mcp_graph_transitive_8f7d5f0b",
+    "file": "crates/sluis-core/src/mcp/graph.rs",
+    "line": 41,
+    "decision": "let Some(next) = todo.pop()",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "mcp_graph_transitive_fecf2f5a",
+    "file": "crates/sluis-core/src/mcp/graph.rs",
+    "line": 46,
+    "decision": "*dep != index && seen.insert(*dep)",
+    "conditions": 2,
+    "vectors_required": 3,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "mcp_graph_build_46ae2e18",
+    "file": "crates/sluis-core/src/mcp/graph.rs",
+    "line": 74,
+    "decision": "match name {\n            \"Cargo.lock\" => Some(cargo(&read(&file.path)?)),\n            \"package-lock.json\" => Some(npm(&read(&file.path)?)?),\n            _ => None,\n        }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": true
+  },
+  {
+    "id": "mcp_graph_build_425f3a2d",
+    "file": "crates/sluis-core/src/mcp/graph.rs",
+    "line": 79,
+    "decision": "let Some(components) = parsed",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "mcp_graph_build_d80a73d9",
+    "file": "crates/sluis-core/src/mcp/graph.rs",
+    "line": 85,
+    "decision": "with_edges.contains(registry)",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "mcp_graph_cargo_packages_90a0ee5f",
+    "file": "crates/sluis-core/src/mcp/graph.rs",
+    "line": 144,
+    "decision": "line == \"[[package]]\"",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "mcp_graph_cargo_packages_531450b3",
+    "file": "crates/sluis-core/src/mcp/graph.rs",
+    "line": 152,
+    "decision": "in_deps",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "mcp_graph_dependency_line_42c94237",
+    "file": "crates/sluis-core/src/mcp/graph.rs",
+    "line": 164,
+    "decision": "line.starts_with(']')",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "mcp_graph_dependency_line_b2a7e3a8",
+    "file": "crates/sluis-core/src/mcp/graph.rs",
+    "line": 167,
+    "decision": "let Some(dep) = quoted(line.trim_end_matches(','))",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "mcp_graph_package_field_c317a99b",
+    "file": "crates/sluis-core/src/mcp/graph.rs",
+    "line": 180,
+    "decision": "match key.trim() {\n        \"name\" => package.name = quoted(value).unwrap_or_default(),\n        \"version\" => package.version = quoted(value).unwrap_or_default(),\n        \"source\" => package.source = true,\n        \"dependencies\" if value.starts_with('[') => {\n            if let Some(inline) = value.strip_prefix('[').and_then(|r| r.strip_suffix(']')) {\n                package\n                    .deps\n                    .extend(inline.split(',').filter_map(|d| quoted(d.trim())));\n                return false;\n            }\n            return true;\n        }\n        _ => {}\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": true
+  },
+  {
+    "id": "mcp_graph_package_field_8e826b80",
+    "file": "crates/sluis-core/src/mcp/graph.rs",
+    "line": 184,
+    "decision": "value.starts_with('[')",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "mcp_graph_package_field_53fd6061",
+    "file": "crates/sluis-core/src/mcp/graph.rs",
+    "line": 185,
+    "decision": "let Some(inline) = value.strip_prefix('[').and_then(|r| r.strip_suffix(']'))",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "mcp_graph_link_312d2a10",
+    "file": "crates/sluis-core/src/mcp/graph.rs",
+    "line": 207,
+    "decision": "!package.source",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "mcp_graph_link_2b20d340",
+    "file": "crates/sluis-core/src/mcp/graph.rs",
+    "line": 227,
+    "decision": "match parts.next() {\n            Some(version) => index.get(&(name.to_string(), version.to_string())).copied(),\n            None => by_name.get(name).and_then(|v| v.first()).copied(),\n        }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "mcp_graph_link_47829d71",
+    "file": "crates/sluis-core/src/mcp/graph.rs",
+    "line": 234,
+    "decision": "match at {\n            Some(at) => {\n                if let Some(component) = components.get_mut(*at) {\n                    component.deps = targets;\n                }\n            }\n            None => {\n                for target in targets {\n                    if let Some(component) = components.get_mut(target) {\n                        component.direct = true;\n                    }\n                }\n            }\n        }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "mcp_graph_link_d85d6bd9",
+    "file": "crates/sluis-core/src/mcp/graph.rs",
+    "line": 236,
+    "decision": "let Some(component) = components.get_mut(*at)",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "mcp_graph_link_6dc3fa64",
+    "file": "crates/sluis-core/src/mcp/graph.rs",
+    "line": 242,
+    "decision": "let Some(component) = components.get_mut(target)",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "mcp_graph_npm_cdcdee42",
+    "file": "crates/sluis-core/src/mcp/graph.rs",
+    "line": 287,
+    "decision": "let Some((_, root)) = packages.iter().find(|(p, _)| p.is_empty())",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "mcp_graph_npm_55753e21",
+    "file": "crates/sluis-core/src/mcp/graph.rs",
+    "line": 289,
+    "decision": "let Some(Value::Object(dev)) = root.get(\"devDependencies\")",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "mcp_graph_npm_7cc417dd",
+    "file": "crates/sluis-core/src/mcp/graph.rs",
+    "line": 293,
+    "decision": "let Some(c) = components.get_mut(i)",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "mcp_graph_npm_deps_8312d9ae",
+    "file": "crates/sluis-core/src/mcp/graph.rs",
+    "line": 329,
+    "decision": "let Some(Value::Object(map)) = entry.get(field)",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "mcp_graph_npm_resolve_f8df51de",
+    "file": "crates/sluis-core/src/mcp/graph.rs",
+    "line": 342,
+    "decision": "base.is_empty()",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "mcp_graph_npm_resolve_569b068f",
+    "file": "crates/sluis-core/src/mcp/graph.rs",
+    "line": 347,
+    "decision": "let Some(i) = at.get(candidate.as_str())",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "mcp_graph_npm_resolve_f8df51de_2",
+    "file": "crates/sluis-core/src/mcp/graph.rs",
+    "line": 350,
+    "decision": "base.is_empty()",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "mcp_graph_npm_resolve_144740e2",
+    "file": "crates/sluis-core/src/mcp/graph.rs",
+    "line": 353,
+    "decision": "match base.rfind(\"/node_modules/\") {\n            Some(cut) => base.get(..cut).unwrap_or(\"\").to_string(),\n            None => String::new(),\n        }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
     "id": "metrics_series_852af31b",
     "file": "crates/sluis-core/src/metrics.rs",
     "line": 60,
@@ -15840,14 +16280,24 @@
     "wildcard_risk": false
   },
   {
-    "id": "cli_run_1167bc3c",
+    "id": "cli_run_32296107",
     "file": "src/cli.rs",
-    "line": 63,
-    "decision": "match args.first().map(String::as_str) {\n        None | Some(\"help\" | \"--help\" | \"-h\") => {\n            print!(\"{USAGE}\");\n            0\n        }\n        Some(\"admin\") => admin::command(args.get(1..).unwrap_or(&[])),\n        Some(\"audit\") => audit::command(args.get(1..).unwrap_or(&[])),\n        Some(\"dev\") => dev::command(args.get(1..).unwrap_or(&[])),\n        Some(\"login\") => login::command(args.get(1..).unwrap_or(&[])),\n        Some(\"logout\") => logout::command(args.get(1..).unwrap_or(&[])),\n        Some(\"renew\") => login::renew_command(args.get(1..).unwrap_or(&[])),\n        Some(\"proxy\") => proxy::command(args.get(1..).unwrap_or(&[])),\n        Some(\"server\") => server::command(args.get(1..).unwrap_or(&[])),\n        Some(\"prefetch\") => prefetch::command(args.get(1..).unwrap_or(&[])),\n        Some(\"sbom\") => sbom::command(args.get(1..).unwrap_or(&[])),\n        Some(\"setup\") => setup::command(args.get(1..).unwrap_or(&[])),\n        Some(\"status\") => status::command(args.get(1..).unwrap_or(&[])),\n        Some(\"version\" | \"--version\" | \"-V\") => {\n            println!(\"sluis {}\", sluis_core::VERSION);\n            0\n        }\n        Some(other) => layers::fail(\n            &mut std::io::stderr(),\n            \"sluis\",\n            &format!(\"unknown command `{other}`\\n\\n{USAGE}\"),\n            2,\n        ),\n    }",
+    "line": 66,
+    "decision": "match args.first().map(String::as_str) {\n        None | Some(\"help\" | \"--help\" | \"-h\") => {\n            print!(\"{USAGE}\");\n            0\n        }\n        Some(\"version\" | \"--version\" | \"-V\") => {\n            println!(\"sluis {}\", sluis_core::VERSION);\n            0\n        }\n        Some(other) => dispatch(other, args.get(1..).unwrap_or(&[])).unwrap_or_else(|| {\n            layers::fail(\n                &mut std::io::stderr(),\n                \"sluis\",\n                &format!(\"unknown command `{other}`\\n\\n{USAGE}\"),\n                2,\n            )\n        }),\n    }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
     "wildcard_risk": false
+  },
+  {
+    "id": "cli_dispatch_530d23d4",
+    "file": "src/cli.rs",
+    "line": 90,
+    "decision": "match name {\n        \"admin\" => admin::command(rest),\n        \"audit\" => audit::command(rest),\n        \"dev\" => dev::command(rest),\n        \"login\" => login::command(rest),\n        \"logout\" => logout::command(rest),\n        \"renew\" => login::renew_command(rest),\n        \"proxy\" => proxy::command(rest),\n        \"server\" => server::command(rest),\n        \"mcp\" => mcp::command(rest),\n        \"prefetch\" => prefetch::command(rest),\n        \"sbom\" => sbom::command(rest),\n        \"setup\" => setup::command(rest),\n        \"status\" => status::command(rest),\n        _ => return None,\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": true
   },
   {
     "id": "cli_admin_parse_args_195aa72c",
@@ -17434,6 +17884,46 @@
     "file": "src/cli/logout.rs",
     "line": 90,
     "decision": "let Some((record, _)) = record",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_mcp_command_c371c7fd",
+    "file": "src/cli/mcp.rs",
+    "line": 14,
+    "decision": "!args.is_empty()",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_mcp_command_f6f6ba3e",
+    "file": "src/cli/mcp.rs",
+    "line": 29,
+    "decision": "line.trim().is_empty()",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_mcp_command_5ea10805",
+    "file": "src/cli/mcp.rs",
+    "line": 32,
+    "decision": "let Some(reply) = handle(&ctx, &line)",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_mcp_command_a5d1ba14",
+    "file": "src/cli/mcp.rs",
+    "line": 33,
+    "decision": "writeln!(out, \"{reply}\").and_then(|()| out.flush()).is_err()",
     "conditions": 1,
     "vectors_required": 2,
     "compiler_void": false,
