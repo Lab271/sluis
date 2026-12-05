@@ -614,3 +614,98 @@ fn reverify_is_rate_limited_and_leaves_the_data_plane_alone() {
     );
     let _ = control_port(&stack.server);
 }
+
+/// #279: `verify` and `rescan` took no `--config` and read the default
+/// `server.toml`, whatever the server was started with. The default file here
+/// is broken, so a command that reads it fails, and one given a good file does
+/// not.
+#[test]
+fn verify_and_rescan_read_the_config_they_are_given() {
+    let xdg = XdgSandbox::new("records-config");
+    let default = xdg.root.join("xdg-config/sluis/server.toml");
+    let mut broken = ok(fs::read_to_string(&default));
+    broken.push_str("not-a-key = 1\n");
+    ok(fs::write(&default, broken));
+    let good = xdg.root.join("good.toml");
+    ok(fs::write(&good, "metadata-ttl-secs = 0\n"));
+    let good = good.to_string_lossy().into_owned();
+
+    for command in ["verify", "rescan"] {
+        let default_only = sluis(&xdg, &["server", command]);
+        assert_eq!(default_only.status.code(), Some(1), "{command}");
+        assert!(text(&default_only).contains("unknown key"), "{command}");
+
+        let given = sluis(&xdg, &["server", command, "--config", &good]);
+        assert_eq!(given.status.code(), Some(0), "{command}: {}", text(&given));
+
+        let missing = sluis(&xdg, &["server", command, "--config", "/nonexistent.toml"]);
+        assert_eq!(missing.status.code(), Some(1), "{command}");
+        assert!(text(&missing).contains("no such file"), "{command}");
+
+        let bare = sluis(&xdg, &["server", command, "--config"]);
+        assert_eq!(bare.status.code(), Some(2), "{command}");
+        assert!(text(&bare).contains("--config needs a value"), "{command}");
+    }
+    let extra = sluis(&xdg, &["server", "verify", "--config", &good, "now"]);
+    assert_eq!(extra.status.code(), Some(2));
+    assert!(text(&extra).contains("unexpected argument: now"));
+}
+
+#[test]
+fn a_state_change_names_the_book_it_acted_on() {
+    let stack = Stack::start("record-names-book");
+    let proxy = stack.proxy(0);
+    assert_eq!(get(proxy.port, CRATE).status, 200);
+    let out = sluis(&stack.xdg, &["server", "recall", CRATE_PURL]);
+    assert!(out.status.success(), "{}", text(&out));
+    assert!(text(&out).contains("[book: "), "{}", text(&out));
+}
+
+#[test]
+fn no_record_names_the_book_it_looked_in() {
+    let stack = Stack::start("record-no-record-book");
+    let out = sluis(&stack.xdg, &["server", "release", CRATE_PURL]);
+    assert!(!out.status.success());
+    let said = text(&out);
+    assert!(said.contains("the server has no record of"), "{said}");
+    assert!(
+        said.contains("no record of pkg:cargo/cfg-if@1.0.0 in "),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_client_machine_refuses_instead_of_reporting_no_record() {
+    let xdg = XdgSandbox::without_advisories("record-client-mode");
+    // A client machine has no server configuration.
+    ok(fs::remove_file(
+        xdg.root.join("xdg-config/sluis/server.toml"),
+    ));
+    let dir = xdg.root.join("xdg-data").join("sluis");
+    ok(fs::create_dir_all(&dir));
+    ok(fs::write(dir.join("client.pem"), "enrolled"));
+    let out = sluis(&xdg, &["server", "release", CRATE_PURL]);
+    assert!(!out.status.success());
+    let said = text(&out);
+    assert!(said.contains("not reachable from this CLI"), "{said}");
+    assert!(said.contains("/admin"), "{said}");
+    assert!(!said.contains("no record"), "{said}");
+}
+
+#[test]
+fn a_dev_machine_without_a_server_config_names_its_own_book() {
+    // No server.toml and no enrolled client: the local book of `sluis dev`.
+    let xdg = XdgSandbox::without_advisories("record-dev-book");
+    ok(fs::remove_file(
+        xdg.root.join("xdg-config/sluis/server.toml"),
+    ));
+    let out = sluis(&xdg, &["server", "release", CRATE_PURL]);
+    assert!(!out.status.success());
+    let said = text(&out);
+    assert!(
+        said.contains("no record of pkg:cargo/cfg-if@1.0.0 in "),
+        "{said}"
+    );
+    assert!(said.contains("xdg-data/sluis"), "{said}");
+    assert!(!said.contains("not reachable"), "{said}");
+}

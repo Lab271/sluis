@@ -8,9 +8,11 @@ use super::layers::{fail, policy_path};
 use sluis_core::clock::now_unix;
 use sluis_core::fsutil::write_atomic;
 use sluis_core::policy::edit::{
-    add_allowed_name, add_allowed_source, add_exclusion, remove_allowed_name,
-    remove_allowed_source, remove_exclusion,
+    add_allowed_git, add_allowed_name, add_allowed_source, add_denied_git, add_exclusion,
+    git_words, remove_allowed_git, remove_allowed_name, remove_allowed_source, remove_denied_git,
+    remove_exclusion,
 };
+use sluis_core::policy::git::{AllowedGit, DeniedGit};
 use sluis_core::policy::{self, AllowedName, AllowedSource, Exclusion};
 use sluis_core::registry::Registry;
 use sluis_core::time::format_rfc3339;
@@ -33,6 +35,14 @@ commands:
              allow a package from outside the registry, SOURCE as the lockfile records it
   unallow-source NAME SOURCE
   allowed-sources list the allowed sources
+  allow-git OWNER [--host HOST] --reason TEXT
+             serve a cargo git owner's repositories without a prompt (host default github.com)
+  unallow-git OWNER [--host HOST]
+  allowed-git list the allowed git owners
+  deny-git OWNER [--repo NAME] [--host HOST] --reason TEXT
+             refuse a git owner, or one repository of it, whatever the allow-list says
+  undeny-git OWNER [--repo NAME] [--host HOST]
+  denied-git list the denied git owners and repositories
   enroll --for NAME --url URL [--ttl 6h] [--reenroll] [--config FILE]
              hand out a one-time invitation for a client proxy (sluis login --code)
   enroll --list
@@ -53,6 +63,8 @@ struct Args {
     versions: Option<String>,
     reason: Option<String>,
     policy: Option<PathBuf>,
+    host: Option<String>,
+    repo: Option<String>,
 }
 
 #[mvl::total]
@@ -63,9 +75,13 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
         match awaiting.take() {
             Some("--versions") => out.versions = Some(arg.clone()),
             Some("--reason") => out.reason = Some(arg.clone()),
+            Some("--host") => out.host = Some(arg.to_ascii_lowercase()),
+            Some("--repo") => out.repo = Some(arg.to_ascii_lowercase()),
             Some(_) => out.policy = Some(PathBuf::from(arg)),
             None => match arg.as_str() {
-                flag @ ("--versions" | "--reason" | "--policy") => awaiting = Some(flag),
+                flag @ ("--versions" | "--reason" | "--policy" | "--host" | "--repo") => {
+                    awaiting = Some(flag)
+                }
                 other if other.starts_with('-') => return Err(format!("unknown flag {other}")),
                 other => out.positional.push(other.to_string()),
             },
@@ -94,25 +110,46 @@ pub fn command(args: &[String]) -> i32 {
         Ok(parsed) => parsed,
         Err(e) => return fail(&mut stderr, &name, &e, 2),
     };
-    let result = match action {
-        "exclude" => exclude(&parsed),
-        "unexclude" => unexclude(&parsed),
-        "exclusions" => exclusions(&parsed),
-        "allow-name" => allow_name(&parsed),
-        "unallow-name" => unallow_name(&parsed),
-        "allowed-names" => allowed_names(&parsed),
-        "allow-source" => allow_source(&parsed),
-        "unallow-source" => unallow_source(&parsed),
-        "allowed-sources" => allowed_sources(&parsed),
-        "help" | "--help" | "-h" => {
-            print!("{USAGE}");
-            return 0;
-        }
-        other => Err((format!("unknown command `{other}`\n\n{USAGE}"), 2)),
-    };
-    match result {
+    match run_action(action, &parsed) {
         Ok(()) => 0,
         Err((message, code)) => fail(&mut stderr, &name, &message, code),
+    }
+}
+
+/// The command `action` names, on the parsed arguments.
+#[mvl::partial]
+#[mvl::effect(Console, Fs, Clock)]
+fn run_action(action: &str, parsed: &Args) -> Result<(), (String, i32)> {
+    match action {
+        "exclude" => exclude(parsed),
+        "unexclude" => unexclude(parsed),
+        "exclusions" => exclusions(parsed),
+        "allow-name" => allow_name(parsed),
+        "unallow-name" => unallow_name(parsed),
+        "allowed-names" => allowed_names(parsed),
+        "allow-source" => allow_source(parsed),
+        "unallow-source" => unallow_source(parsed),
+        "allowed-sources" => allowed_sources(parsed),
+        "help" | "--help" | "-h" => {
+            print!("{USAGE}");
+            Ok(())
+        }
+        other => run_git_action(other, parsed),
+    }
+}
+
+/// The git owner commands, and the unknown ones.
+#[mvl::partial]
+#[mvl::effect(Console, Fs, Clock)]
+fn run_git_action(action: &str, parsed: &Args) -> Result<(), (String, i32)> {
+    match action {
+        "allow-git" => allow_git(parsed),
+        "unallow-git" => unallow_git(parsed),
+        "allowed-git" => allowed_git(parsed),
+        "deny-git" => deny_git(parsed),
+        "undeny-git" => undeny_git(parsed),
+        "denied-git" => denied_git(parsed),
+        other => Err((format!("unknown command `{other}`\n\n{USAGE}"), 2)),
     }
 }
 
@@ -352,6 +389,126 @@ fn allowed_sources(args: &Args) -> Result<(), (String, i32)> {
     }
     for a in &policy.allowed_sources {
         println!("{} from {}: {}", a.name, a.source, a.reason);
+    }
+    Ok(())
+}
+
+/// The one OWNER argument, lower case, and the host (default github.com).
+#[mvl::total]
+fn git_owner(args: &Args, usage: &str) -> Result<(String, String), (String, i32)> {
+    let [owner] = args.positional.as_slice() else {
+        return Err((format!("usage: sluis admin {usage}"), 2));
+    };
+    let host = args
+        .host
+        .clone()
+        .unwrap_or_else(|| "github.com".to_string());
+    Ok((host, owner.to_ascii_lowercase()))
+}
+
+#[mvl::partial]
+#[mvl::effect(Console, Fs)]
+fn allow_git(args: &Args) -> Result<(), (String, i32)> {
+    let (host, owner) = git_owner(args, "allow-git OWNER [--host HOST] --reason TEXT")?;
+    let reason = reason(args)?;
+    let (path, text) = read_policy(args)?;
+    let allowed = AllowedGit {
+        host,
+        owner,
+        reason,
+    };
+    let edited = add_allowed_git(&text, &allowed).map_err(|e| (e, 1))?;
+    write_policy(&path, &edited)?;
+    println!(
+        "allowed {} in {}",
+        git_words(&allowed.host, &allowed.owner, None),
+        path.display()
+    );
+    Ok(())
+}
+
+#[mvl::partial]
+#[mvl::effect(Console, Fs)]
+fn unallow_git(args: &Args) -> Result<(), (String, i32)> {
+    let (host, owner) = git_owner(args, "unallow-git OWNER [--host HOST]")?;
+    let (path, text) = read_policy(args)?;
+    let edited = remove_allowed_git(&text, &host, &owner).map_err(|e| (e, 1))?;
+    write_policy(&path, &edited)?;
+    println!(
+        "{} is no longer allowed in {}",
+        git_words(&host, &owner, None),
+        path.display()
+    );
+    Ok(())
+}
+
+#[mvl::partial]
+#[mvl::effect(Console, Fs)]
+fn allowed_git(args: &Args) -> Result<(), (String, i32)> {
+    let policy = read_parsed(args)?;
+    if policy.allowed_git.is_empty() {
+        println!("no allowed git owners");
+    }
+    for a in &policy.allowed_git {
+        println!("{}: {}", git_words(&a.host, &a.owner, None), a.reason);
+    }
+    Ok(())
+}
+
+#[mvl::partial]
+#[mvl::effect(Console, Fs)]
+fn deny_git(args: &Args) -> Result<(), (String, i32)> {
+    let (host, owner) = git_owner(
+        args,
+        "deny-git OWNER [--repo NAME] [--host HOST] --reason TEXT",
+    )?;
+    let reason = reason(args)?;
+    let (path, text) = read_policy(args)?;
+    let denied = DeniedGit {
+        host,
+        owner,
+        repo: args.repo.clone(),
+        reason,
+    };
+    let edited = add_denied_git(&text, &denied).map_err(|e| (e, 1))?;
+    write_policy(&path, &edited)?;
+    println!(
+        "denied {} in {}",
+        git_words(&denied.host, &denied.owner, denied.repo.as_deref()),
+        path.display()
+    );
+    Ok(())
+}
+
+#[mvl::partial]
+#[mvl::effect(Console, Fs)]
+fn undeny_git(args: &Args) -> Result<(), (String, i32)> {
+    let (host, owner) = git_owner(args, "undeny-git OWNER [--repo NAME] [--host HOST]")?;
+    let (path, text) = read_policy(args)?;
+    let edited =
+        remove_denied_git(&text, &host, &owner, args.repo.as_deref()).map_err(|e| (e, 1))?;
+    write_policy(&path, &edited)?;
+    println!(
+        "{} is no longer denied in {}",
+        git_words(&host, &owner, args.repo.as_deref()),
+        path.display()
+    );
+    Ok(())
+}
+
+#[mvl::partial]
+#[mvl::effect(Console, Fs)]
+fn denied_git(args: &Args) -> Result<(), (String, i32)> {
+    let policy = read_parsed(args)?;
+    if policy.denied_git.is_empty() {
+        println!("no denied git owners");
+    }
+    for d in &policy.denied_git {
+        println!(
+            "{}: {}",
+            git_words(&d.host, &d.owner, d.repo.as_deref()),
+            d.reason
+        );
     }
     Ok(())
 }

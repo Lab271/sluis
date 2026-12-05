@@ -722,3 +722,135 @@ fn mcdc__gate_cached_users_c81ef268__v3_no_entry_is_loaded() {
     });
     assert_eq!((loads.get(), first.len()), (1, 1));
 }
+
+/// A graph whose component `i` depends on `edges[i]`.
+fn weighed(edges: &[&[usize]]) -> sluis_core::mcp::graph::Graph {
+    use sluis_core::mcp::graph::{Component, Graph};
+    Graph {
+        components: edges
+            .iter()
+            .enumerate()
+            .map(|(i, deps)| Component {
+                registry: sluis_core::registry::Registry::Cargo,
+                name: format!("c{i}"),
+                version: "1.0.0".to_string(),
+                non_registry: false,
+                direct: false,
+                deps: deps.to_vec(),
+            })
+            .collect(),
+        complete: true,
+    }
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__mcp_graph_transitive_fecf2f5a__v1_a_cycle_back_to_itself() {
+    // 0 -> 1 -> 0: the way back to 0 is not counted.
+    assert_eq!(weighed(&[&[1], &[0]]).transitive(0), 1);
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__mcp_graph_transitive_fecf2f5a__v2_a_component_reached_twice() {
+    // 0 -> 1, 2 and both -> 3: 3 is counted once.
+    assert_eq!(weighed(&[&[1, 2], &[3], &[3], &[]]).transitive(0), 3);
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__mcp_graph_transitive_fecf2f5a__v3_a_new_component() {
+    assert_eq!(weighed(&[&[1], &[2], &[]]).transitive(0), 2);
+}
+
+// == policy git: normalize and git_name ==
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__policy_git_normalize_e95c56a4__v1_empty_host() {
+    assert!(sluis_core::policy::git::normalize("https:///o/r").is_none());
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__policy_git_normalize_e95c56a4__v2_host_with_a_port() {
+    assert!(sluis_core::policy::git::normalize("https://github.com:8443/o/r").is_none());
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__policy_git_normalize_e95c56a4__v3_a_plain_host() {
+    assert!(sluis_core::policy::git::normalize("https://github.com/o/r").is_some());
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__policy_git_normalize_14316e00__v1_dotted_owner() {
+    assert!(sluis_core::policy::git::normalize("https://github.com/.o/r").is_none());
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__policy_git_normalize_14316e00__v2_dotted_repo() {
+    assert!(sluis_core::policy::git::normalize("https://github.com/o/.r").is_none());
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__policy_git_normalize_14316e00__v3_plain_names() {
+    assert!(sluis_core::policy::git::normalize("https://github.com/o/r").is_some());
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__policy_git_name_0bb205bc__v1_a_slash_in_the_name() {
+    assert!(sluis_core::policy::parse("[[allow_git]]\nowner = \"a/b\"\nreason = \"r\"\n").is_err());
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__policy_git_name_0bb205bc__v2_a_leading_dot() {
+    assert!(sluis_core::policy::parse("[[allow_git]]\nowner = \".a\"\nreason = \"r\"\n").is_err());
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__policy_git_name_0bb205bc__v3_a_plain_name() {
+    assert!(sluis_core::policy::parse("[[allow_git]]\nowner = \"a\"\nreason = \"r\"\n").is_ok());
+}

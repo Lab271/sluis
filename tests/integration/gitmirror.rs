@@ -1,0 +1,211 @@
+//! A git fetch through sluis (ADR-0032, ADR-0008's one `POST`): a real
+//! `git clone` through the proxy and the server, from an origin on disk. An
+//! allowed owner's repository is mirrored and served; any other is refused
+//! before anything is cloned.
+
+use crate::dev::{TEST_TOKEN, ok, unique};
+use crate::record::{Stack, data};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+fn git(dir: &Path, args: &[&str]) -> Output {
+    ok(Command::new("git")
+        .args([
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .args(args)
+        .current_dir(dir)
+        .output())
+}
+
+/// An origin laid out as `<root>/github.com/<owner>/<repo>` with one commit.
+fn origin(root: &Path, owner: &str, repo: &str) {
+    let dir = root.join("github.com").join(owner).join(repo);
+    ok(fs::create_dir_all(&dir));
+    // HEAD must name `main`, the branch pushed below: the default branch
+    // depends on the machine's git config (CI's is `master`).
+    assert!(
+        git(&dir, &["init", "--quiet", "--bare", "-b", "main"])
+            .status
+            .success()
+    );
+    let work = root.join(format!("work-{owner}-{repo}"));
+    ok(fs::create_dir_all(&work));
+    // A crate, so cargo can depend on it.
+    ok(fs::write(
+        work.join("Cargo.toml"),
+        format!("[package]\nname = \"{repo}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"),
+    ));
+    ok(fs::create_dir_all(work.join("src")));
+    ok(fs::write(
+        work.join("src/lib.rs"),
+        "pub fn one() -> u8 { 1 }\n",
+    ));
+    let steps: [&[&str]; 5] = [
+        &["init", "--quiet", "-b", "main"],
+        &["add", "."],
+        &["commit", "--quiet", "-m", "first"],
+        &["push", "--quiet", dir.to_str().unwrap_or(""), "main"],
+        &["log", "-1"],
+    ];
+    for args in steps {
+        let out = git(&work, args);
+        assert!(
+            out.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}
+
+fn start(tag: &str) -> (Stack, PathBuf) {
+    let root = ok(std::env::temp_dir().canonicalize()).join(unique(tag));
+    ok(fs::create_dir_all(&root));
+    origin(&root, "acme", "tool");
+    origin(&root, "stranger", "tool");
+    let policy = root.join("policy.toml");
+    ok(fs::write(
+        &policy,
+        "[[allow_git]]\nowner = \"acme\"\nreason = \"ours\"\n",
+    ));
+    let config = root.join("server.toml");
+    ok(fs::write(
+        &config,
+        format!("git-origin = \"{}/\"\n", root.display()),
+    ));
+    let stack = Stack::start_with(
+        tag,
+        &[
+            "--policy".to_string(),
+            policy.display().to_string(),
+            "--config".to_string(),
+            config.display().to_string(),
+        ],
+    );
+    (stack, root)
+}
+
+fn clone(port: u16, name: &str, into: &Path) -> Output {
+    let url = format!("http://127.0.0.1:{port}/git/{TEST_TOKEN}/github.com/{name}");
+    ok(Command::new("git")
+        .args(["clone", "--quiet", &url])
+        .arg(into)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .output())
+}
+
+#[test]
+fn an_allowed_owners_repository_is_cloned_through_the_proxy() {
+    let (stack, root) = start("git-allowed");
+    let proxy = stack.proxy(0);
+    let into = root.join("clone-acme");
+    let out = clone(proxy.port, "acme/tool", &into);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        git(&into, &["log", "-1", "--format=%s"])
+            .stdout
+            .starts_with(b"first")
+    );
+    assert!(
+        data(&stack.xdg)
+            .join("git/github.com/acme/tool.git")
+            .is_dir()
+    );
+}
+
+#[test]
+fn an_unknown_owner_is_refused_and_never_cloned() {
+    let (stack, root) = start("git-unknown");
+    let proxy = stack.proxy(0);
+    let into = root.join("clone-stranger");
+    let out = clone(proxy.port, "stranger/tool", &into);
+    assert!(!out.status.success());
+    let said = String::from_utf8_lossy(&out.stderr).to_string();
+    assert!(said.contains("403") || said.contains("allow-git"), "{said}");
+    assert!(!data(&stack.xdg).join("git/github.com/stranger").exists());
+    assert!(!into.exists());
+}
+
+/// A project that depends on `owner/tool` by git; cargo is pointed at the
+/// proxy the way `sluis setup --lockfile` does it.
+fn project(root: &Path, port: u16, owner: &str) -> (PathBuf, PathBuf) {
+    let dir = root.join(format!("project-{owner}"));
+    ok(fs::create_dir_all(dir.join("src")));
+    ok(fs::write(dir.join("src/lib.rs"), ""));
+    ok(fs::write(
+        dir.join("Cargo.toml"),
+        format!(
+            "[package]\nname = \"p\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\ntool = {{ git = \"https://github.com/{owner}/tool\" }}\n"
+        ),
+    ));
+    // Cargo wants the lock file first for a replaced source (the one setup
+    // reads); the commit is the origin's.
+    let bare = root.join("github.com").join(owner).join("tool");
+    let sha = String::from_utf8_lossy(&git(&bare, &["rev-parse", "main"]).stdout)
+        .trim()
+        .to_string();
+    ok(fs::write(
+        dir.join("Cargo.lock"),
+        format!(
+            "version = 3\n\n[[package]]\nname = \"p\"\nversion = \"0.1.0\"\ndependencies = [\"tool\"]\n\n[[package]]\nname = \"tool\"\nversion = \"0.1.0\"\nsource = \"git+https://github.com/{owner}/tool#{sha}\"\n"
+        ),
+    ));
+    let home = root.join(format!("cargo-home-{owner}"));
+    ok(fs::create_dir_all(&home));
+    ok(fs::write(
+        home.join("config.toml"),
+        format!(
+            "[source.git-x]\ngit = \"https://github.com/{owner}/tool\"\nreplace-with = \"sluis-git-x\"\n\n[source.sluis-git-x]\ngit = \"http://127.0.0.1:{port}/git/{TEST_TOKEN}/github.com/{owner}/tool\"\n"
+        ),
+    ));
+    (dir, home)
+}
+
+fn cargo_fetch(dir: &Path, home: &Path) -> Output {
+    ok(Command::new("cargo")
+        .args(["fetch"])
+        .current_dir(dir)
+        .env("CARGO_HOME", home)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .output())
+}
+
+#[test]
+fn cargo_fetches_an_allowed_git_dependency_through_the_proxy() {
+    let (stack, root) = start("git-cargo");
+    let proxy = stack.proxy(0);
+    let (dir, home) = project(&root, proxy.port, "acme");
+    let out = cargo_fetch(&dir, &home);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        data(&stack.xdg)
+            .join("git/github.com/acme/tool.git")
+            .is_dir()
+    );
+}
+
+#[test]
+fn cargo_cannot_fetch_a_git_dependency_of_an_unknown_owner() {
+    let (stack, root) = start("git-cargo-unknown");
+    let proxy = stack.proxy(0);
+    let (dir, home) = project(&root, proxy.port, "stranger");
+    let out = cargo_fetch(&dir, &home);
+    assert!(!out.status.success());
+    let said = String::from_utf8_lossy(&out.stderr).to_string();
+    assert!(said.contains("403") || said.contains("allow-git"), "{said}");
+    assert!(!data(&stack.xdg).join("git/github.com/stranger").exists());
+}

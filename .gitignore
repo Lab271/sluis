@@ -35,3 +35,6 @@ AGENTS.md
 # the local stack's CA, certificates and configuration (deploy/podman)
 deploy/podman/state/
 __pycache__/
+
+# the macOS menu bar app (SwiftPM)
+packaging/macos/SluisBar/.build/

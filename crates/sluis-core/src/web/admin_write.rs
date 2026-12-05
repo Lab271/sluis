@@ -16,6 +16,7 @@ use crate::http::response::Response;
 use crate::http::server::{Request, text};
 use crate::json::Value;
 use crate::policy::edit;
+use crate::policy::git::{AllowedGit, DeniedGit};
 use crate::policy::{AllowedName, AllowedSource, Cut, CutOff, Exclusion};
 use crate::record::State;
 use crate::registry::Registry;
@@ -151,6 +152,34 @@ pub fn add_forms(c: &Controls) -> (String, String, String) {
     )
 }
 
+/// The two "add" forms of the git sources: an allowed owner, a denied owner
+/// or repository.
+#[mvl::total]
+pub fn git_forms(c: &Controls) -> (String, String) {
+    let reason = "<input name=\"reason\" placeholder=\"reason (required)\" required>";
+    let host = "<input name=\"host\" placeholder=\"host (blank: github.com)\">";
+    let post = |action: &str, fields: &str| {
+        format!(
+            "<form method=\"post\" action=\"/admin/policy\"><p>{}{fields} {reason} \
+<button>Add</button></p></form>",
+            hidden(c, action)
+        )
+    };
+    (
+        post(
+            "allow-git",
+            &format!("{host} <input name=\"owner\" placeholder=\"owner\" required>"),
+        ),
+        post(
+            "deny-git",
+            &format!(
+                "{host} <input name=\"owner\" placeholder=\"owner\" required> \
+<input name=\"repo\" placeholder=\"repo (blank: all)\">"
+            ),
+        ),
+    )
+}
+
 /// The remove button of one row: its fields are hidden, the reason typed.
 #[mvl::total]
 pub fn remove_form(c: &Controls, action: &str, fields: &[(&str, &str)]) -> String {
@@ -234,6 +263,57 @@ pub fn state_form(session: &str, eco: &str, package: &str, version: &str, was: &
     )
 }
 
+/// The button that fetches a version the server has no record of, and vets
+/// it as any first fetch is (#387).
+#[mvl::total]
+pub fn fetch_form(session: &str, eco: &str, package: &str, version: &str) -> String {
+    let field = |k: &str, v: &str| {
+        format!(
+            "<input type=\"hidden\" name=\"{k}\" value=\"{}\">",
+            escape(v)
+        )
+    };
+    format!(
+        "<form method=\"post\" action=\"/admin/fetch\"><p>{}{}{}{} \
+<input name=\"reason\" placeholder=\"reason (required)\" required> \
+<button>Fetch and vet</button></p></form>",
+        field("form", &form_token(session)),
+        field("eco", eco),
+        field("package", package),
+        field("version", version),
+    )
+}
+
+/// The data-plane path that downloads one version, for the registries whose
+/// artifact path follows from name and version (cargo, npm); `None` for the
+/// others, and for a name or version that isn't plain.
+#[mvl::total]
+pub fn fetch_path(registry: Registry, package: &str, version: &str) -> Option<String> {
+    let plain = |s: &str, extra: &[char]| {
+        !s.is_empty()
+            && s.chars().all(|c| {
+                c.is_ascii_alphanumeric() || ['.', '-', '_'].contains(&c) || extra.contains(&c)
+            })
+            && !s.starts_with('.')
+    };
+    let (scope, name) = match package.split_once('/') {
+        Some((scope, name)) if registry == Registry::Npm => (Some(scope), name),
+        _ => (None, package),
+    };
+    let scoped = scope.is_none_or(|s| s.strip_prefix('@').is_some_and(|s| plain(s, &[])));
+    if ![plain(name, &[]), plain(version, &['+']), scoped]
+        .iter()
+        .all(|ok| *ok)
+    {
+        return None;
+    }
+    match registry {
+        Registry::Cargo => Some(format!("/cargo/dl/{package}/{version}/download")),
+        Registry::Npm => Some(format!("/npm/{package}/-/{name}-{version}.tgz")),
+        Registry::Pypi | Registry::Go => None,
+    }
+}
+
 #[mvl::total]
 pub(super) fn refuse(status: u16, why: &str) -> Response {
     let reason = match status {
@@ -270,7 +350,7 @@ pub fn write(a: &Admin, request: &Request, who: &str, now: i64) -> Response {
     let Ok(body) = std::str::from_utf8(&request.body) else {
         return refuse(400, "the form is not text");
     };
-    let Some(session) = signin::cookie(head, "sluis_session") else {
+    let Some(session) = signin::cookie(head, signin::session_name(a.secure)) else {
         return refuse(403, "no session");
     };
     if param(body, "form").as_deref() != Some(form_token(&session).as_str()) {
@@ -286,6 +366,7 @@ pub fn write(a: &Admin, request: &Request, who: &str, now: i64) -> Response {
     match path {
         "/admin/policy" => policy_change(a, body, &session, &reason, who, now),
         "/admin/state" => state_change(a, body, &reason, who, now),
+        "/admin/fetch" => fetch_change(a, body, &reason, who, now),
         _ => super::enrolling::write(a, path, body, (who, now), &|action, subject, extra| {
             audit(a, now, who, action, subject, &reason, extra)
         })
@@ -333,6 +414,12 @@ fn edited(
     };
     if matches!(action, "cut" | "uncut") {
         return cut_edit(action, body, text, reason);
+    }
+    if matches!(
+        action,
+        "allow-git" | "unallow-git" | "deny-git" | "undeny-git"
+    ) {
+        return git_edit(action, body, text, reason);
     }
     let name = arg("name");
     if name.is_empty() {
@@ -405,6 +492,55 @@ fn edited(
         "unallow-source" => edit::remove_allowed_source(text, &name, &source)
             .map(|t| (t, format!("unallow-source {name} {source}"))),
         _ => Err("unknown action".to_string()),
+    }
+}
+
+/// The git source actions: an owner allowed, or an owner or repository
+/// denied, and the same taken off again.
+#[mvl::partial]
+fn git_edit(
+    action: &str,
+    body: &str,
+    text: &str,
+    reason: &str,
+) -> Result<(String, String), String> {
+    let arg = |k: &str| {
+        param(body, k)
+            .unwrap_or_default()
+            .trim()
+            .to_ascii_lowercase()
+    };
+    let owner = arg("owner");
+    if owner.is_empty() {
+        return Err("an owner is required".to_string());
+    }
+    let host = Some(arg("host"))
+        .filter(|h| !h.is_empty())
+        .unwrap_or_else(|| "github.com".to_string());
+    let repo = Some(arg("repo")).filter(|r| !r.is_empty());
+    let words = edit::git_words(&host, &owner, repo.as_deref());
+    match action {
+        "allow-git" => {
+            let allowed = AllowedGit {
+                host,
+                owner,
+                reason: reason.to_string(),
+            };
+            edit::add_allowed_git(text, &allowed).map(|t| (t, format!("allow-git {words}")))
+        }
+        "unallow-git" => edit::remove_allowed_git(text, &host, &owner)
+            .map(|t| (t, format!("unallow-git {words}"))),
+        "deny-git" => {
+            let denied = DeniedGit {
+                host,
+                owner,
+                repo,
+                reason: reason.to_string(),
+            };
+            edit::add_denied_git(text, &denied).map(|t| (t, format!("deny-git {words}")))
+        }
+        _ => edit::remove_denied_git(text, &host, &owner, repo.as_deref())
+            .map(|t| (t, format!("undeny-git {words}"))),
     }
 }
 
@@ -540,6 +676,54 @@ fn policy_change(
     // new file into force now rather than at the gate's next request.
     let _ = a.policy.current();
     redirect(&format!("/admin?done={}", enc(&action)))
+}
+
+/// Fetch a version the server has no record of, through the gate, so it is
+/// verified, scanned, judged by the policy and recorded like any first
+/// fetch. The change is recorded first (#387, ADR-0027).
+#[mvl::partial]
+#[mvl::effect(Fs)]
+fn fetch_change(a: &Admin, body: &str, reason: &str, who: &str, now: i64) -> Response {
+    let arg = |k: &str| param(body, k).unwrap_or_default();
+    let (eco, package, version) = (arg("eco"), arg("package"), arg("version"));
+    let Some(registry) = Registry::from_name(&eco) else {
+        return refuse(400, "unknown registry");
+    };
+    let Some(fetch) = &a.fetcher else {
+        return refuse(404, "this server cannot fetch from the web");
+    };
+    let Some(path) = fetch_path(registry, &package, &version) else {
+        return refuse(
+            400,
+            "only cargo and npm versions with plain names are fetched here",
+        );
+    };
+    let id = (registry, package.clone(), version.clone(), None);
+    if !a.book.artifacts_of(&id).is_empty() {
+        return refuse(
+            409,
+            "it has a record now, not what the page saw; nothing was fetched",
+        );
+    }
+    let subject = format!("pkg:{}/{package}@{version}", registry.purl_type());
+    if let Err(e) = audit(a, now, who, "fetch", &subject, reason, Vec::new()) {
+        return refuse(
+            500,
+            &format!("the fetch cannot be recorded, so it was not made: {e}"),
+        );
+    }
+    let status = fetch.get(&path);
+    if a.book.artifacts_of(&id).is_empty() {
+        let why = format!("the gate answered {status} and kept no record");
+        audit(a, now, who, "failed", &subject, &why, Vec::new()).ok();
+        return refuse(502, &why);
+    }
+    redirect(&format!(
+        "/admin/explain?eco={}&package={}&version={}&done=fetched",
+        enc(&eco),
+        enc(&package),
+        enc(&version)
+    ))
 }
 
 #[mvl::partial]

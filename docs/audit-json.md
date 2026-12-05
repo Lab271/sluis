@@ -54,7 +54,8 @@ Rules:
 
 | `rule` | Fails when |
 |---|---|
-| `source` | A package comes from outside the registry (cargo `git+` or path, npm git or `file:`, PyPI git, URL, path or the project itself, such as `uv.lock`'s `virtual+.`) and the policy has no `[[allow_source]]` for it. |
+| `source` | A package comes from outside the registry (cargo path, npm git or `file:`, PyPI git, URL, path or the project itself, such as `uv.lock`'s `virtual+.`) and the policy has no `[[allow_source]]` for it. |
+| `git-denied`, `git-unlisted`, `git-unpinned` | A cargo `git+` source: its owner is on `[[deny_git]]`, or on neither git list (so sluis does not serve it), or the lockfile pins no full commit. The finding names the repository and commit. An allowed owner with a pinned commit is clean; an `[[allow_source]]` entry still wins. |
 | `excluded` | The package and version are on the policy's `[[exclude]]` list. |
 | `dependency-confusion` | A name in an internal namespace (`[[internal]]`) is locked against another registry than its internal one. |
 | `typosquat` | The name is within `typosquat_distance` of one of the most downloaded names of its registry, and not allowed by `[[allow_name]]`. |

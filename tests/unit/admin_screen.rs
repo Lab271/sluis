@@ -66,6 +66,9 @@ fn fixture(policy: Policy) -> (TempDir, Admin) {
             SyncPolicy::Every,
         ))),
         enrollment: None,
+        secure: false,
+        scanner: None,
+        fetcher: None,
     };
     (dir, admin)
 }
@@ -231,11 +234,21 @@ fn hash_of(path: &std::path::Path) -> String {
     web::admin_file_hash(&std::fs::read_to_string(path).unwrap_or_default())
 }
 
+/// The session cookie as the browser sends it: `__Host-` over https.
+fn session_cookie(admin: &Admin) -> String {
+    let name = if admin.secure {
+        "__Host-sluis_session"
+    } else {
+        "sluis_session"
+    };
+    format!("{name}={SESSION}")
+}
+
 fn post(admin: &Admin, path: &str, form: &str) -> Response {
     let mut head = RequestHead::get(path);
     head.method = "POST".to_string();
     head.headers
-        .push(("Cookie".to_string(), format!("sluis_session={SESSION}")));
+        .push(("Cookie".to_string(), session_cookie(admin)));
     let request = Request {
         head,
         body: form.as_bytes().to_vec(),
@@ -247,7 +260,7 @@ fn post(admin: &Admin, path: &str, form: &str) -> Response {
 fn with_session(admin: &Admin, path: &str) -> Response {
     let mut head = RequestHead::get(path);
     head.headers
-        .push(("Cookie".to_string(), format!("sluis_session={SESSION}")));
+        .push(("Cookie".to_string(), session_cookie(admin)));
     web::handle_full(head, &cache(), NOW, None, None, None, Some(admin))
 }
 
@@ -280,6 +293,35 @@ fn a_signed_in_admin_adds_an_exclusion_and_it_is_recorded_with_who_and_the_hashe
     assert_eq!(field("reason").as_deref(), Some("bad release"));
     assert_eq!(field("before"), Some(before));
     assert_eq!(field("after"), Some(hash_of(&path)));
+}
+
+#[test]
+fn over_https_the_session_is_the_host_prefixed_cookie() {
+    let (_dir, mut admin, path) = with_file("");
+    admin.secure = true;
+    let page = body(&with_session(&admin, "/admin"));
+    assert!(
+        page.contains(&token()),
+        "the form carries this session's token"
+    );
+    assert_eq!(
+        post(&admin, "/admin/policy", &exclude_form(&path, "")).status,
+        303
+    );
+    // The plain name is not a session there: a sibling site could have set it.
+    let mut head = RequestHead::get("/admin/policy");
+    head.method = "POST".to_string();
+    head.headers
+        .push(("Cookie".to_string(), format!("sluis_session={SESSION}")));
+    let request = Request {
+        head,
+        body: exclude_form(&path, "").into_bytes(),
+        peer: Peer::default(),
+    };
+    assert_eq!(
+        web::admin_write(&admin, &request, "okta|sub-1", NOW).status,
+        403
+    );
 }
 
 #[test]
@@ -690,6 +732,162 @@ fn a_state_change_for_a_version_without_a_record_is_refused() {
     assert_eq!(post(&admin, "/admin/state", &form).status, 404);
 }
 
+// == fetch and vet (#387) ====================================================
+
+fn fetch_form_for(eco: &str, package: &str, version: &str) -> String {
+    format!(
+        "form={}&eco={eco}&package={package}&version={version}&reason=needed+for+build",
+        token()
+    )
+}
+
+/// An admin whose gate has nothing behind it: a fetch reaches the gate and
+/// finds no upstream, so it leaves no record (the full path, with a record,
+/// is tested against a real server in `sso.rs`).
+fn fetching() -> (TempDir, Admin) {
+    let (dir, mut admin) = fixture(Policy::default());
+    let gone = {
+        let listener = ok(std::net::TcpListener::bind(("127.0.0.1", 0)));
+        ok(listener.local_addr()).port()
+    };
+    let gate = sluis_core::gate::Gate::in_front_of(
+        sluis_core::protocol::LayerAddr {
+            host: "127.0.0.1".to_string(),
+            port: gone,
+        },
+        sluis_core::http::Limits::standard(),
+        Arc::clone(&admin.book),
+    );
+    admin.fetcher = Some(web::Fetcher::new(Arc::new(gate)));
+    (dir, admin)
+}
+
+#[test]
+fn the_fetch_paths_are_the_ones_a_package_manager_asks_for() {
+    use sluis_core::web::admin_fetch_path as path;
+    assert_eq!(
+        path(Registry::Cargo, "cfg-if", "1.0.0").as_deref(),
+        Some("/cargo/dl/cfg-if/1.0.0/download")
+    );
+    assert_eq!(
+        path(Registry::Npm, "left-pad", "1.3.0").as_deref(),
+        Some("/npm/left-pad/-/left-pad-1.3.0.tgz")
+    );
+    assert_eq!(
+        path(Registry::Npm, "@scope/pkg", "2.0.0-rc.1+b5").as_deref(),
+        Some("/npm/@scope/pkg/-/pkg-2.0.0-rc.1+b5.tgz")
+    );
+    for bad in [
+        (Registry::Npm, "../x", "1.0.0"),
+        (Registry::Npm, "a/b", "1.0.0"),
+        (Registry::Npm, "@s/../x", "1.0.0"),
+        (Registry::Cargo, "a/b", "1.0.0"),
+        (Registry::Cargo, "ok", "1.0/../x"),
+        (Registry::Cargo, "", "1.0.0"),
+        (Registry::Cargo, "ok", ""),
+        (Registry::Pypi, "requests", "2.0.0"),
+        (Registry::Go, "golang.org/x/text", "v0.1.0"),
+    ] {
+        assert_eq!(path(bad.0, bad.1, bad.2), None, "{bad:?}");
+    }
+}
+
+#[test]
+fn a_version_without_a_record_offers_fetch_and_vet_only_to_a_session_that_can() {
+    let (_dir, admin) = fetching();
+    let page = body(&with_session(
+        &admin,
+        "/admin/explain?eco=npm&package=ghost&version=1.0.0",
+    ));
+    assert!(page.contains("Fetch and vet"), "{page}");
+    let (_dir, plain) = fixture(Policy::default());
+    let page = body(&with_session(
+        &plain,
+        "/admin/explain?eco=npm&package=ghost&version=1.0.0",
+    ));
+    assert!(!page.contains("Fetch and vet"), "{page}");
+}
+
+#[test]
+fn a_fetch_is_recorded_first_with_who_and_a_fetch_that_leaves_no_record_is_failed() {
+    let (_dir, admin) = fetching();
+    let r = post(
+        &admin,
+        "/admin/fetch",
+        &fetch_form_for("npm", "ghost", "1.0.0"),
+    );
+    assert_eq!(r.status, 502, "{}", body(&r));
+    let events = ok(admin.decisions.recent(10));
+    let actions: Vec<(String, String)> = events
+        .iter()
+        .map(|e| {
+            let f = |k: &str| e.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
+            (f("action"), f("who"))
+        })
+        .collect();
+    assert!(
+        actions.contains(&("fetch".to_string(), "okta|sub-1".to_string())),
+        "{actions:?}"
+    );
+    assert!(actions.iter().any(|(a, _)| a == "failed"), "{actions:?}");
+    let text = format!("{events:?}");
+    assert!(text.contains("needed for build"), "{text}");
+    assert!(text.contains("pkg:npm/ghost@1.0.0"), "{text}");
+}
+
+#[test]
+fn a_fetch_is_refused_for_a_stale_page_a_plain_registry_or_a_server_that_cannot() {
+    let (_dir, admin) = fetching();
+    // The page is stale: the version has a record now.
+    let r = post(
+        &admin,
+        "/admin/fetch",
+        &fetch_form_for("npm", "left-pad", "2.0.0"),
+    );
+    assert_eq!(r.status, 409, "{}", body(&r));
+    // PyPI and Go are not fetched from here.
+    let r = post(
+        &admin,
+        "/admin/fetch",
+        &fetch_form_for("pypi", "requests", "2.0.0"),
+    );
+    assert_eq!(r.status, 400, "{}", body(&r));
+    let r = post(
+        &admin,
+        "/admin/fetch",
+        &fetch_form_for("npm", "..%2Fx", "1.0.0"),
+    );
+    assert_eq!(r.status, 400, "{}", body(&r));
+    assert!(
+        ok(admin.decisions.recent(10)).is_empty(),
+        "nothing was recorded or fetched"
+    );
+    // No gate to ask.
+    let (_dir, plain) = fixture(Policy::default());
+    let r = post(
+        &plain,
+        "/admin/fetch",
+        &fetch_form_for("npm", "ghost", "1.0.0"),
+    );
+    assert_eq!(r.status, 404, "{}", body(&r));
+    // The form token and the reason are required, as for every write.
+    let r = post(
+        &admin,
+        "/admin/fetch",
+        "form=nope&eco=npm&package=ghost&version=1.0.0&reason=x",
+    );
+    assert_eq!(r.status, 403, "{}", body(&r));
+    let r = post(
+        &admin,
+        "/admin/fetch",
+        &format!(
+            "form={}&eco=npm&package=ghost&version=1.0.0&reason=",
+            token()
+        ),
+    );
+    assert_eq!(r.status, 400, "{}", body(&r));
+}
+
 // == MC/DC vectors (ADR-0011) for the admin decisions ========================
 
 // web_admin_answer_c04e1c2d: !package.is_empty() && !version.is_empty()
@@ -1008,4 +1206,64 @@ fn mcdc__web_admin_write_cut_target_e21d2987__v2_a_code_that_is_too_long_is_refu
 )]
 fn mcdc__web_admin_write_cut_target_e21d2987__v3_a_short_code_is_accepted() {
     assert_eq!(cut_jurisdiction("eu"), 303);
+}
+
+// #372: `/help` says whether this server enrolls, without a session.
+#[test]
+fn the_help_page_says_whether_enrollment_is_on() {
+    let (_off_dir, off) = fixture(Policy::default());
+    let page = body(&get(Some(&off), "/help"));
+    assert!(page.contains("This server has enrollment off"));
+    assert!(!page.contains("This server enrolls machines"));
+    let (_on_dir, on) = with_enrollment();
+    let page = body(&get(Some(&on), "/help"));
+    assert!(page.contains("This server enrolls machines"));
+    assert!(!page.contains("enrollment off"));
+}
+
+#[test]
+fn git_owners_are_allowed_denied_and_taken_off_from_the_page() {
+    let (_dir, admin, path) = with_file("");
+    let form = |action: &str, fields: &str| {
+        format!(
+            "form={}&hash={}&do={action}&reason=ok&{fields}",
+            token(),
+            hash_of(&path)
+        )
+    };
+    let go = |action: &str, fields: &str| post(&admin, "/admin/policy", &form(action, fields));
+    assert_eq!(go("allow-git", "owner=MVL-Lang").status, 303);
+    assert_eq!(go("deny-git", "owner=mvl-lang&repo=Bad").status, 303);
+    let text = ok(std::fs::read_to_string(&path));
+    assert!(
+        text.contains("[[allow_git]]") && text.contains("[[deny_git]]"),
+        "{text}"
+    );
+    // Written lower case, the host defaulted.
+    assert!(
+        text.contains("owner = \"mvl-lang\"") && text.contains("host = \"github.com\""),
+        "{text}"
+    );
+    // The page lists both, each with a remove button.
+    let page = body(&with_session(&admin, "/admin"));
+    assert!(
+        page.contains("Allowed git owners") && page.contains("Denied git owners"),
+        "{page}"
+    );
+    assert!(page.contains("mvl-lang") && page.contains("bad"), "{page}");
+    assert!(
+        page.contains("value=\"unallow-git\"") && page.contains("value=\"undeny-git\""),
+        "{page}"
+    );
+    // The same owner twice is refused, and nothing changes.
+    let before = ok(std::fs::read_to_string(&path));
+    let again = go("allow-git", "owner=mvl-lang");
+    assert_eq!(again.status, 400);
+    assert!(body(&again).contains("already allowed"), "{}", body(&again));
+    assert_eq!(ok(std::fs::read_to_string(&path)), before);
+    // An owner with a slash is no owner.
+    assert_eq!(go("allow-git", "owner=a%2Fb").status, 400);
+    assert_eq!(go("unallow-git", "owner=mvl-lang").status, 303);
+    assert_eq!(go("undeny-git", "owner=mvl-lang&repo=bad").status, 303);
+    assert!(!ok(std::fs::read_to_string(&path)).contains("[["));
 }

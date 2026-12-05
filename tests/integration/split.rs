@@ -108,6 +108,9 @@ fn the_server_refuses_a_proxy_without_the_token() {
 
 #[test]
 fn server_and_proxy_reject_bad_arguments() {
+    // A sandbox, not this machine's home: an enrolled home gives a bare
+    // `sluis proxy` its server (#364), and it would start.
+    let xdg = XdgSandbox::new("bad-arguments");
     for args in [
         &["server", "--listen"][..],
         &["server", "--listen", "0.0.0.0:7272"],
@@ -135,6 +138,7 @@ fn server_and_proxy_reject_bad_arguments() {
     ] {
         let out = ok(Command::new(env!("CARGO_BIN_EXE_sluis"))
             .args(args)
+            .envs(xdg.env())
             .output());
         assert_eq!(out.status.code(), Some(2), "args {args:?}");
         let stderr = String::from_utf8_lossy(&out.stderr);

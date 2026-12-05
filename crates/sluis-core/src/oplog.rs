@@ -2,8 +2,8 @@
 //! timestamp, level, layer, event name, the request id and fields. Layer 3
 //! mints the request id and passes it down in `Sluis-Request-Id`; each layer
 //! adopts it for the thread serving the request, so every line it prints,
-//! and every entry in the JSON-lines logs, carries it without threading a
-//! parameter through the code.
+//! and every row in the log tables ([`crate::logs`], ADR-0023), carries it
+//! without threading a parameter through the code.
 
 use crate::clock::now_unix;
 use crate::http::request::RequestHead;

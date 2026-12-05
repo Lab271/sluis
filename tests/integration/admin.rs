@@ -295,3 +295,38 @@ fn allowances_are_added_listed_and_removed() {
     }
     assert_eq!(ok(fs::read_to_string(&policy)), "# kept\ndelay_days = 3\n");
 }
+
+#[test]
+fn git_owners_are_allowed_denied_listed_and_removed() {
+    let holder = XdgSandbox::new("admin-git");
+    let policy = holder.root.join("sluis-policy.toml");
+    ok(fs::write(&policy, "# kept\ndelay_days = 3\n"));
+
+    let steps: [&[&str]; 2] = [
+        &["allow-git", "Lab271", "--reason", "ours"],
+        &["deny-git", "evil", "--repo", "tool", "--reason", "bad"],
+    ];
+    for args in steps {
+        let out = admin(&holder, &policy, args);
+        assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    }
+    let allowed = admin(&holder, &policy, &["allowed-git"]);
+    assert!(text(&allowed).contains("lab271"), "{}", text(&allowed));
+    let denied = admin(&holder, &policy, &["denied-git"]);
+    assert!(text(&denied).contains("evil"), "{}", text(&denied));
+
+    // Twice is refused, and a missing reason writes nothing.
+    let again = admin(&holder, &policy, &["allow-git", "lab271", "--reason", "x"]);
+    assert_eq!(again.status.code(), Some(1), "{}", text(&again));
+    let bare = admin(&holder, &policy, &["allow-git", "other"]);
+    assert_eq!(bare.status.code(), Some(2), "{}", text(&bare));
+
+    for args in [
+        &["unallow-git", "lab271"][..],
+        &["undeny-git", "evil", "--repo", "tool"][..],
+    ] {
+        let out = admin(&holder, &policy, args);
+        assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    }
+    assert_eq!(ok(fs::read_to_string(&policy)), "# kept\ndelay_days = 3\n");
+}

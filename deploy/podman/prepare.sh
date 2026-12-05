@@ -50,9 +50,11 @@ enroll-ca-key = "tls/enroll-ca.key"
 TOML
 if [ "$s3" != 0 ]; then
 	cat >>"$conf/server.toml" <<'TOML'
-# Garage in the stack (ADR-0021): the quarantine and the released bucket.
+# Garage in the stack: the quarantine and the released bucket (ADR-0021), and
+# a bucket of their own for the log tables (ADR-0023).
 # Its key is in the environment (state/s3.env), never in this file.
 blob-store = "s3://sluis-quarantine?endpoint=http://127.0.0.1:3900&region=garage"
 released-blob-store = "s3://sluis-released?endpoint=http://127.0.0.1:3900&region=garage"
+log-store = "s3://sluis-logs/logs?endpoint=http://127.0.0.1:3900&region=garage"
 TOML
 fi

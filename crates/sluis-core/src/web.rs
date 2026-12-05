@@ -36,11 +36,13 @@ mod admin_help;
 mod admin_write;
 pub mod detail;
 mod enrolling;
+mod help;
 pub mod query;
 pub mod signin;
 pub use admin::Admin;
 pub use admin_write::{
-    file_hash as admin_file_hash, form_token as admin_form_token, write as admin_write,
+    fetch_path as admin_fetch_path, file_hash as admin_file_hash, form_token as admin_form_token,
+    write as admin_write,
 };
 pub use detail::Details;
 pub use enrolling::{EnrollAdmin, default_control_url};
@@ -94,6 +96,33 @@ pub struct Stats {
     pub go_lag: Option<i64>,
 }
 
+/// The gate, asked in process for one data-plane path as a package manager
+/// would. The admin's fetch-and-vet action (#387) goes through it, so a fetch
+/// takes the same verify, scan and record path as any other.
+#[derive(Clone)]
+pub struct Fetcher {
+    gate: Arc<crate::gate::Gate>,
+}
+
+impl Fetcher {
+    #[mvl::total]
+    pub fn new(gate: Arc<crate::gate::Gate>) -> Fetcher {
+        Fetcher { gate }
+    }
+
+    /// `GET path` as a layer speaking the gate's protocol; the status it
+    /// answered.
+    #[mvl::partial]
+    pub fn get(&self, path: &str) -> u16 {
+        let mut request = crate::http::request::RequestHead::get(path);
+        request.headers.push((
+            crate::protocol::PROTOCOL_HEADER.to_string(),
+            crate::protocol::PROTOCOL_VERSION.to_string(),
+        ));
+        self.gate.handle(request).status
+    }
+}
+
 /// Where the numbers come from.
 #[derive(Clone)]
 pub struct Sources {
@@ -116,6 +145,12 @@ pub struct Sources {
     pub advisory_max_age: Option<i64>,
     /// How far behind the Go feed its index is, if this server follows it.
     pub go_follow: Option<Arc<crate::registry::go::index::Follow>>,
+    /// The `clamd` address artifacts are scanned by, if any (#373); shown on
+    /// the admin rules page.
+    pub scanner: Option<String>,
+    /// The gate, for the admin's fetch-and-vet action; `None` where there is
+    /// no admin.
+    pub fetcher: Option<Fetcher>,
 }
 
 /// How old the advisory data may get before `/ready` says so, given the
@@ -730,6 +765,7 @@ fn nav(path: &str, served: bool, queries: bool, admin: bool, signed_in: bool) ->
     if admin {
         out.push_str(&item("/admin", "Admin", path == "/admin"));
     }
+    out.push_str(&item("/help", "Help", path == "/help"));
     if signed_in {
         out.push_str(
             "<form method=\"post\" action=\"/sso/logout\"><button>Sign out</button></form>",
@@ -891,6 +927,7 @@ pub fn handle_full(
         }
         "/health" => return health(&request.method),
         "/ready" => return ready(&request.method, &cache.get(now), now),
+        "/help" => help::response(admin.map(|a| a.enrollment.is_some())),
         "/stats.json" => {
             let mut r = text(200, "OK", &to_json(&cache.get(now)));
             r.headers = vec![("Content-Type".to_string(), "application/json".to_string())];
@@ -922,13 +959,13 @@ pub fn handle_full(
                         path,
                         query,
                         now,
-                        signin::cookie(&request, "sluis_session").as_deref(),
+                        signin::cookie(&request, signin::session_name(a.secure)).as_deref(),
                     )
                 })
             })
             .unwrap_or_else(|| text(404, "Not Found", "sluis: not found\n")),
     };
-    let signed_in = signin::cookie(&request, "sluis_session").is_some();
+    let signed_in = signin::has_session(&request);
     response = with_nav(
         response,
         &nav(

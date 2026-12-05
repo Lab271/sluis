@@ -116,6 +116,18 @@ The server fetches the data itself at start and every `osv-refresh-secs`
 the data copied in). Without current data an artifact is held, not
 released, and the refusal says why.
 
+## Malware scan
+
+With `clamd = "127.0.0.1:3310"` in `server.toml`, the server sends every
+artifact it fetches from a registry to ClamAV's `clamd`, after the hash check
+and before the delay rule counts. A detection blocks the artifact for good
+(`malware: ClamAV found <signature>`); only an administrator's release lifts
+it. If `clamd` gives no answer, the artifact is refused and scanned again on
+the next request. Without the key nothing is scanned. The admin rules page
+shows `av scanning` yes or no. `clamd` limits a stream to 25 MB by default
+(`StreamMaxLength`); raise it in `clamd.conf` if you serve larger artifacts.
+Run it as a service of its own, not the host's nightly scan. See ADR-0031.
+
 ## `[security_fixes]`: a fix waits hours, not days
 
 When an advisory is published, the version that fixes it is usually as new
@@ -171,6 +183,13 @@ sluis admin allowed-names
 sluis admin allow-source tool "git+https://example.com/tool#abc" --reason "pinned and reviewed"
 sluis admin unallow-source tool "git+https://example.com/tool#abc"
 sluis admin allowed-sources
+
+sluis admin allow-git Lab271 --reason "our own repositories"
+sluis admin deny-git evil --repo tool --reason "known bad"
+sluis admin unallow-git Lab271
+sluis admin undeny-git evil --repo tool
+sluis admin allowed-git
+sluis admin denied-git                                          # git owners (ADR-0032)
 ```
 
 `--reason` is required: it is what every refusal shows. The date is today's.
@@ -219,6 +238,18 @@ A locked package fetched from outside the registry (a cargo `git+` source, an
 npm git URL or `file:` path) bypasses every registry, and therefore sluis.
 The audit flags it unless it is listed here.
 
+Which checks read it:
+
+| Check | Reads `[[allow_source]]` | Leaves out the repository's own packages |
+|---|---|---|
+| `sluis audit` (with or without `--server`) | yes, by name and source | yes, from the lockfile |
+| `sluis sbom check` | yes, by name only: a package URL carries no source | only with `--lockfile`, which names a `Cargo.lock` or `package-lock.json` |
+| the gate (proxy and server) | no: it sees registry requests only | not applicable |
+
+`sluis sbom check` reports a listed package as `allowed by policy` and does
+not ask the server about it. It reads `--policy FILE`, else
+`./sluis-policy.toml`.
+
 | Key | Value |
 |---|---|
 | `name` | Required. The package name. |
@@ -232,6 +263,56 @@ another crate in the tree), and an npm workspace package (`link`, a relative
 them out. A path or link that leaves the lockfile's directory
 (`path = "../elsewhere"`) is a non-registry source like any other: list it
 here with source `"path"` for cargo, or the `resolved` path for npm.
+
+## `[[allow_git]]` and `[[deny_git]]`: which git repositories a cargo dependency may come from
+
+ADR-0032. A cargo `git+` dependency is judged by its repository's owner, not
+by package name. The URL is normalised first (case, a trailing `.git` or
+slash, a `?rev=` or `#commit` suffix, a doubled slash), so spelling cannot get
+round the list. Only `https://HOST/OWNER/REPO` is a repository: a URL with a
+userinfo, a port, another scheme or a different path depth is denied.
+
+| Table | Key | Value |
+|---|---|---|
+| `[[allow_git]]` | `owner` | Required. A repository owner, served without a prompt. |
+| | `host` | Optional. A bare host name, default `github.com`. |
+| | `reason` | Required. Why the owner is trusted. |
+| `[[deny_git]]` | `owner` | Required. The owner to refuse. |
+| | `repo` | Optional. One repository of the owner; without it, all of them. |
+| | `host`, `reason` | As above. |
+
+A deny wins over an allow. An owner on neither list is quarantined until an
+administrator releases it. No policy means every git source is quarantined.
+
+### Pointing cargo at it
+
+Cargo replaces a git source per URL, so there is no block per owner.
+`sluis setup --lockfile Cargo.lock` (repeatable) reads the git dependencies
+of a lockfile and writes, into cargo's `config.toml`, a `[source.git-…]` block
+for each repository, replaced by a `[source.sluis-git-…]` block on the data
+plane (`http://127.0.0.1:7271/git/<token>/HOST/OWNER/REPO`). The file then
+holds the token, so setup writes it user-only (0600). `sluis setup --undo`
+takes the blocks out again. Run setup again when a new git dependency appears.
+
+### How the gate enforces it
+
+The data plane serves a repository at `/git/HOST/OWNER/REPO/`: `GET
+info/refs?service=git-upload-pack` and the one `POST git-upload-pack` (ADR-0008,
+amended). An allowed repository is mirrored on first use into
+`<data>/git/HOST/OWNER/REPO.git` and refreshed on every ref advertisement; a
+fetch is answered from the mirror by `git upload-pack`. A denied or unlisted
+owner gets a `403` and is never cloned; the refusal is logged as a security
+event (`git-denied`, `git-quarantined`). The `git` binary must be on the
+server's `PATH`.
+
+`git-origin` in `server.toml` sets where mirrors come from. The default is
+`https://`, so `github.com/owner/repo` is cloned from
+`https://github.com/owner/repo`. Point it at a directory to serve from local
+repositories, as the tests do:
+
+```toml
+git-origin = "/srv/git-origins/"
+```
 
 ## Example
 

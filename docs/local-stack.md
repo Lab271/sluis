@@ -66,11 +66,13 @@ container's user isn't the file's owner on the host; it is a laptop-only CA.
 
 By default the artifacts are in Garage, an S3 store in the stack, in the two
 buckets of ADR-0021: `sluis-quarantine` and `sluis-released`
-(`blob-store` and `released-blob-store` in the generated `server.toml`). Garage's
+(`blob-store` and `released-blob-store` in the generated `server.toml`). The log
+tables (ADR-0023) go to a third bucket, `sluis-logs`, under `logs/<table>/`
+(`log-store`); only their write-ahead log stays on the `sluis-state` volume. Garage's
 data is in the `garage-data` and `garage-meta` volumes; its key is in
 `deploy/podman/state/s3.env`, which sluis reads from its environment, never from
 `server.toml`. `make up S3=0` keeps the artifacts on the `sluis-state` volume and
-starts no Garage. The same key opens both buckets here; scoping a key per bucket
+starts no Garage. The same key opens all three buckets here; scoping a key per bucket
 (data plane read-only on released) is for a real deployment.
 
 Garage shares sluis's network, as Caddy does, because sluis takes plain

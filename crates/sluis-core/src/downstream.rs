@@ -43,6 +43,35 @@ use std::sync::{Arc, Mutex};
 /// store (`hit`) or through the gate (`miss`). Package managers ignore it.
 pub const CACHE_HEADER: &str = "Sluis-Cache";
 
+/// The header a package manager (or an operator's proxy) can read to see
+/// where a response came from: `HIT` (kept by sluis), `MISS` (fetched now),
+/// `REVALIDATED` (upstream said nothing changed), `STALE` (upstream failed or
+/// dropped it; the kept copy is served) or `OFFLINE`. Set by layer 3 on every
+/// 200 and 304, and logged on the request line.
+pub const X_CACHE_HEADER: &str = "X-Cache";
+
+/// The `X-Cache` value for `response`: layer 3's own store for an artifact
+/// ([`CACHE_HEADER`]), else how layer 1 answered
+/// ([`crate::upstream::MIRROR_HEADER`]). `None` for a refusal or any answer
+/// that says neither.
+#[mvl::total]
+pub fn x_cache(response: &Response) -> Option<&'static str> {
+    if ![200, 304].contains(&response.status) {
+        return None;
+    }
+    match (
+        response.header(CACHE_HEADER),
+        response.header(crate::upstream::MIRROR_HEADER),
+    ) {
+        (Some("hit"), _) | (None, Some("hit")) => Some("HIT"),
+        (Some("miss"), _) | (None, Some("miss")) => Some("MISS"),
+        (Some("offline"), _) => Some("OFFLINE"),
+        (None, Some("revalidated")) => Some("REVALIDATED"),
+        (None, Some("stale" | "removed")) => Some("STALE"),
+        _ => None,
+    }
+}
+
 /// The header on a response whose bytes couldn't be kept in the store (a
 /// full disk, a permission problem), so `sluis dev` can log it. The response
 /// itself is still good. Stripped before it reaches a package manager.
@@ -225,6 +254,13 @@ impl Downstream {
     /// else as [`Downstream::handle`] does.
     #[mvl::partial]
     pub fn handle_request(&self, request: Request) -> Response {
+        let request = Request {
+            head: self.admit(request.head),
+            ..request
+        };
+        if request.head.path.starts_with(crate::gitmirror::GIT_PREFIX) {
+            return harden_data_plane(self.git(&request));
+        }
         let audit = [
             request.head.method == "POST",
             request.head.path == NPM_AUDIT_PATH,
@@ -238,6 +274,72 @@ impl Downstream {
             }
         }
         harden_data_plane(self.npm_audit(&request))
+    }
+
+    /// A git fetch (ADR-0032), passed to the gate unchanged: the ref
+    /// advertisement (`GET`) and `git-upload-pack` (`POST`, ADR-0008's one
+    /// exception). Only those two routes are forwarded, nothing is cached.
+    #[mvl::partial]
+    fn git(&self, request: &Request) -> Response {
+        if let Some(guard) = &self.guard {
+            if let Err(refusal) = guard.check(&request.head, None) {
+                return refusal;
+            }
+        }
+        if self.offline {
+            return crate::http::server::text(
+                503,
+                "Service Unavailable",
+                "sluis: a git fetch needs the gate, and this sluis is offline\n",
+            );
+        }
+        if crate::gitmirror::route(&request.head.path).is_none() {
+            return Refusal::not_found(
+                "sluis: not a git path this serves; git fetches with GET info/refs and POST git-upload-pack\n"
+                    .to_string(),
+            )
+            .into_response();
+        }
+        let token = match &self.gate_tls {
+            Some(_) => None,
+            None => self.guard.as_ref().map(Guard::token),
+        };
+        let mut headers =
+            with_authorization(&forward_headers_as(&request.head, self.protocol), token);
+        let sent = match request.head.method.as_str() {
+            "POST" => {
+                if let Some(kind) = request.head.header("content-type") {
+                    headers.push(("Content-Type".to_string(), kind.to_string()));
+                }
+                crate::http::client::post_via(
+                    self.gate_tls.as_ref(),
+                    &self.gate.host,
+                    self.gate.port,
+                    &request.head.path,
+                    &headers,
+                    &request.body,
+                    &self.limits,
+                )
+            }
+            _ => fetch_via(
+                self.gate_tls.as_ref(),
+                &self.gate.host,
+                self.gate.port,
+                &request.head.path,
+                &headers,
+                &self.limits,
+            ),
+        };
+        match sent {
+            Ok(response) => for_client(response),
+            Err(e) => Refusal::unreachable(
+                "sluis",
+                "the gate",
+                &format!("{}:{}", self.gate.host, self.gate.port),
+                &e,
+            )
+            .into_response(),
+        }
     }
 
     /// `npm audit`'s bulk advisory request, answered in npm's format from the

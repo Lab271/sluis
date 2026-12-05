@@ -27,6 +27,9 @@ use std::time::Duration;
 pub struct Options {
     /// The loopback port package managers talk to (0: any free port).
     pub port: u16,
+    /// `--metrics ADDR`: where a scraper reads `/metrics` (#203); off by
+    /// default. Checked when the listener opens.
+    pub metrics: Option<String>,
     /// The server this proxy sits in front of.
     pub server: LayerAddr,
     /// Whether the server is reached over mTLS
@@ -122,6 +125,7 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
     let mut offline = false;
     let mut no_cache = false;
     let (enroll, args) = take_enroll_token(args);
+    let (metrics, args) = super::layers::take_metrics(&args);
     let mut awaiting: Option<&str> = None;
     for arg in &args {
         match awaiting.take() {
@@ -185,6 +189,7 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
     let (server, tls) = server;
     Ok(Options {
         port,
+        metrics,
         server,
         tls,
         server_ca,
@@ -200,13 +205,48 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
     })
 }
 
+/// The scraper's listener (`--metrics`), when asked for (#203): the proxy's
+/// store size and the counters.
+#[mvl::partial]
+#[mvl::effect(Console, Fs, Clock)]
+fn spawn_proxy_metrics(options: &Options) -> Result<(), String> {
+    let Some(address) = &options.metrics else {
+        return Ok(());
+    };
+    let (host, port) = super::layers::parse_metrics(address)?;
+    let metrics = listen(&host, port)?;
+    let at = local(&metrics)?;
+    println!(
+        "  metrics:  http://{}:{}/metrics (read-only, loopback)",
+        at.host, at.port
+    );
+    let store_root = if options.no_cache {
+        None
+    } else {
+        dirs::store_dir()
+    };
+    super::layers::spawn_metrics(metrics, move || {
+        store_root
+            .iter()
+            .map(|root| sluis_core::metrics::Gauge {
+                name: "sluis_store_bytes",
+                help: "Bytes in the proxy's store.",
+                labels: Vec::new(),
+                value: sluis_core::metrics::dir_bytes_cached(root, 30),
+            })
+            .collect()
+    });
+    Ok(())
+}
+
 /// Run `sluis proxy` until the process is stopped. Returns an exit code only
 /// when startup fails.
 #[mvl::partial]
 #[mvl::effect(Console, Env, Fs, Clock, Net)]
 pub fn command(args: &[String]) -> i32 {
     let mut stderr = std::io::stderr();
-    let options = match parse_options(args) {
+    let args = with_enrolled_server(args);
+    let options = match parse_options(args.as_slice()) {
         Ok(o) => o,
         Err(e) => return fail(&mut stderr, "sluis proxy", &e, 2),
     };
@@ -218,6 +258,44 @@ pub fn command(args: &[String]) -> i32 {
         Ok(()) => 0,
         Err(e) => fail(&mut stderr, "sluis proxy", &e, 1),
     }
+}
+
+/// The data-plane URL of the server an enrollment names: its control URL's
+/// host on the gate's default port, 7272.
+#[mvl::total]
+pub fn gate_url(control: &str) -> Option<String> {
+    let origin = Origin::parse(control).ok()?;
+    let host = if origin.host.contains(':') {
+        format!("[{}]", origin.host)
+    } else {
+        origin.host
+    };
+    let scheme = if origin.tls { "https" } else { "http" };
+    Some(format!("{scheme}://{host}:7272"))
+}
+
+/// `args`, with `--server` added from this machine's enrollment when none
+/// of `--server`, `--offline` or `--enroll-token` was given: a service
+/// started by `brew services` has no arguments to carry the server.
+#[mvl::partial]
+#[mvl::effect(Console, Env, Fs)]
+fn with_enrolled_server(args: &[String]) -> Vec<String> {
+    let named = ["--server", "--offline", "--enroll-token"];
+    let mut out = args.to_vec();
+    if args.iter().any(|a| named.contains(&a.as_str())) {
+        return out;
+    }
+    let Ok(files) = client_files(None, None, None) else {
+        return out;
+    };
+    if let Some(url) =
+        super::login::enrolled(&files).and_then(|(record, _)| gate_url(&record.control))
+    {
+        println!("sluis proxy: no --server, using the enrolled server {url}");
+        out.push("--server".to_string());
+        out.push(url);
+    }
+    out
 }
 
 /// Redeem `--enroll-token` before starting, unless this machine already has
@@ -381,6 +459,7 @@ fn start(options: &Options, enrolled: Option<Credentials>) -> Result<(), String>
             downstream.purger(),
         );
     }
+    spawn_proxy_metrics(options)?;
     let mode = if options.offline { " (offline)" } else { "" };
     exit_when_stdin_closes();
     serve_layer3(listener, limits, downstream, mode);

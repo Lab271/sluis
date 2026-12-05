@@ -39,6 +39,7 @@ and after, are in the `decisions` log, not in the line.
 
 ## Shipping
 
-On the STACKIT deployment Fluent Bit reads the journal and ships two streams
-to two STACKIT Logs instances, because retention is set per instance. See the
-deployment repository for the instances, tokens and retention.
+Ship the two streams to two destinations, because retention is usually set per
+destination: the application stream for operations, the security stream for
+audit. A log shipper that reads the journal (Fluent Bit, Vector, or the like)
+can split them on `class=security`.

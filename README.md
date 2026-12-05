@@ -73,26 +73,42 @@ This is the design; M1 builds the skeleton of all three layers and M2 fills in t
 - **Never anonymous** ([ADR-0007](.openspec/adr/0007-public-server-identity-ci.md)):
   - A public server only talks to sluis clients: developers over mTLS, CI jobs through an OIDC exchange.
   - CI is protected first by `sluis audit` against its lockfiles; the CI proxy comes on top of that.
-- **An advisor for coding agents.** `sluis mcp` is a local, read-only MCP server. It tells a coding agent which dependencies are candidates to regenerate rather than keep ([ADR-0009](.openspec/adr/0009-mcp-regeneration-advisor.md)).
+- **An advisor for coding agents (planned).** `sluis mcp` will be a local, read-only MCP server, started by your own MCP client over stdio, with no login of its own: it reads what your enrolled proxy already holds ([ADR-0030](.openspec/adr/0030-mcp-is-local-stdio-read-only.md)). It will tell a coding agent which dependencies are candidates to regenerate rather than keep ([ADR-0009](.openspec/adr/0009-mcp-regeneration-advisor.md)).
 
 ## Quick start
 
-For now you build from source. You need a Rust toolchain; the version is pinned in `rust-toolchain.toml`.
+**macOS with Homebrew:** the proxy as a launchd service, with a menu bar icon. The proxy talks to a sluis server: you need an invitation.
+
+```sh
+brew install lab271/sluis/sluis
+sluis login --code 'sluis-invite:...'     # once
+sluis-bar install                         # the service, the menu bar icon, `sluis setup`
+```
+
+No invitation yet? `sluis-bar install` still works, and the proxy stays off until you use "Log in…" in the menu bar icon.
+
+`sluis-bar` (a Swift program that comes with the formula, in [packaging/macos](packaging/macos/SluisBar)) runs the proxy on `127.0.0.1:7271`, started at login. `sluis setup` is what makes your package managers use it; `sluis setup --undo` puts their config files back byte for byte, and `sluis-bar uninstall` does that and removes the service. Start, stop, restart and status are `sluis-bar start | stop | restart | status` or the menu bar icon.
+
+The service runs `sluis proxy` with no arguments, so it uses the server you enrolled with: the host from `sluis status` on the gate port 7272. That assumes the server's gate listens on 7272, the default. If yours doesn't, change the server in the Log in… dialog.
+
+The logs are the text log in `~/Library/Logs/sluis/proxy.log` and the log tables under `$XDG_STATE_HOME/sluis/log`; see [Homebrew](docs/homebrew.md).
+
+**From source.** You build it yourself. You need a Rust toolchain; the version is pinned in `rust-toolchain.toml`.
 
 ```sh
 cargo build --release
-./target/release/sluis setup          # configure cargo and npm for sluis
+./target/release/sluis setup          # configure cargo, npm, uv, pip and go for sluis
 ./target/release/sluis dev            # default port 7271
 ```
 
-`sluis setup` points cargo and npm at `sluis dev` and gives them your per-user token, which sluis requires on every request (other local processes and web pages can't use it). It writes where each tool reads its user config: `$CARGO_HOME` (or `~/.cargo`) and `$NPM_CONFIG_USERCONFIG` (or `~/.npmrc`). `sluis setup --undo` restores those files byte for byte. The token lives user-only in `$XDG_DATA_HOME/sluis/token`.
+`sluis setup` points cargo, npm, uv, pip and go at `sluis dev` and gives them your per-user token, which sluis requires on every request (other local processes and web pages can't use it). It writes where each tool reads its user config: `$CARGO_HOME` (or `~/.cargo`), `$NPM_CONFIG_USERCONFIG` (or `~/.npmrc`), uv's `uv.toml`, pip's `pip.conf` and go's env file (`go env GOENV`). `sluis setup --undo` restores those files byte for byte. The token lives user-only in `$XDG_DATA_HOME/sluis/token`.
 
 **Server and proxy.** `sluis dev` runs everything in one process. The same layers also run split, on one machine over plain HTTP on loopback:
 
 ```sh
 sluis server                                  # layers 1 and 2: data plane :7272, control plane :7273
-sluis proxy --server http://127.0.0.1:7272    # layer 3, what cargo and npm talk to (:7271)
-sluis setup                                   # points cargo and npm at the proxy
+sluis proxy --server http://127.0.0.1:7272    # layer 3, what the package managers talk to (:7271)
+sluis setup                                   # points the package managers at the proxy
 ```
 
 The server keeps a mirror of everything that is used and holds each new artifact in quarantine until it matches the hash its registry publishes. Every stored artifact has a signed CycloneDX record next to it (no database), metadata served downward lists only released versions, and the logs are queryable column tables under `$XDG_STATE_HOME/sluis/log`, or in S3 (`upstream`, `decisions`, `downloads`; a proxy keeps its own `served`), with the gate recording each artifact it hands out and to whom ([docs/logs.md](docs/logs.md)). An administrator on the server's machine can `sluis server recall|block|release PACKAGE_URL --reason TEXT` an artifact (a block is permanent; the way out is `release … --exception-approved-by NAME --reason TEXT`, and a proxy deletes what the server recalls or blocks), `sluis server reload` makes the server read its policy file again now and prints the diff, and `sluis server verify` re-hashes every stored artifact (a background job does it on the interval in `$XDG_CONFIG_HOME/sluis/server.toml`).
@@ -247,14 +263,29 @@ sluis is built **from working to working**: every MVP works end to end against t
 | Milestone | MVPs |
 |---|---|
 | **M1 Local, Rust + JS** | **MVP 1** cargo and npm through sluis ✓ (v0.1.0) · **MVP 2** cached, verified, offline ✓ (v0.2.0) |
-| **M2 The gate** | **MVP 3** the gate verifies and keeps · **MVP 4** compromised versions stay out, on laptops and in CI |
+| **M2 The gate** | **MVP 3** the gate verifies and keeps ✓ (v0.4.0) · **MVP 4** compromised versions stay out, on laptops and in CI ✓ |
 | **M3 More languages** | **MVP 5** Rust, JavaScript, Python and Go protected ✓ (v0.15.0) |
-| **M4 Shared** | **MVP 6** one server for the organization · **MVP 7** public, with SSO |
-| **M5 Added value** | **MVP 8** every team and CI job behind sluis, with SBOMs · **MVP 9** sluis advises what to regenerate · **MVP 10** containers through sluis |
+| **M4 Shared** | **MVP 6** one server for the organization ✓ (live) · **MVP 7** public, with SSO: the web screens sign in through Okta ✓, enrolling through Okta is still to do ([#237](https://github.com/Lab271/sluis/issues/237)); machines enroll by invitation |
+| **M5 Added value** | **MVP 8** every team and CI job behind sluis, with SBOMs: the SBOM check and the `sluis-build` image are in, `sluis ci` is not ([#383](https://github.com/Lab271/sluis/issues/383)) · **MVP 9** sluis advises what to regenerate, planned ([#384](https://github.com/Lab271/sluis/issues/384)) · **MVP 10** containers through sluis, planned ([#385](https://github.com/Lab271/sluis/issues/385)) |
+
+**Where it stands:** the core, a gate that quarantines, verifies and recalls for cargo, npm, Python and Go, on laptops, in CI and on a shared server with mTLS and SSO, is released and runs as a public instance. M5 is added value on top and is not done.
 
 **Later:** OS packages (apt, dnf, apk), a Nix binary cache and toolchains. These would be the first stopgap when a provider pulls the plug.
 
 ## Documentation
+
+Also published as a site: <https://lab271.github.io/sluis/>.
+
+**Guides**
+
+- [Getting started](docs/onboarding.md): install, setup, and what every refusal means
+- [Homebrew](docs/homebrew.md): the tap, the macOS service and menu bar icon, upgrade and removal
+- [Enrolling a machine, and cleaning up](docs/enrollment.md), also served at `/help` on the server's web page; [mTLS and the CA](docs/mtls.md)
+- [The policy file](docs/policy.md), [the audit in CI](docs/ci.md), [the audit's JSON](docs/audit-json.md)
+- [The statistics page and its Caddy setup](docs/web.md) (`--web`), [logging](docs/logging.md), [the log tables](docs/logs.md)
+- [The local stack](docs/local-stack.md) (`make up`), [container builds](docs/build-image.md) (`sluis-build`, `sluis proxy --no-cache`)
+
+**Design** ([OpenSpec](.openspec/README.md))
 
 - [Vision](.openspec/vision.md): the problem, the promises, what sluis is and isn't
 - [Plan](.openspec/plan.md): milestones, epics, MVPs
@@ -266,8 +297,6 @@ sluis is built **from working to working**: every MVP works end to end against t
   - [004 policy](.openspec/specs/004-policy/spec.md)
   - [005 operations](.openspec/specs/005-operations/spec.md)
   - [006 observability and storage](.openspec/specs/006-observability-and-storage/spec.md)
-- [Getting started](docs/onboarding.md): install, setup, and what every refusal means
-- [The audit in CI](docs/ci.md), [the policy file](docs/policy.md), [the audit's JSON](docs/audit-json.md), [the statistics page and its Caddy setup](docs/web.md) (`--web`), [the local stack](docs/local-stack.md) (`make up`), [container builds](docs/build-image.md) (`sluis-build`, `sluis proxy --no-cache`)
 
 ## Licence
 

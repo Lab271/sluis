@@ -22,6 +22,8 @@ fn no_file_means_the_defaults_and_keys_override_them() {
             log_store: None,
             blob_store: None,
             released_blob_store: None,
+            clamd: None,
+            git_origin: None,
             metadata_ttl_secs: 0,
             osv_refresh_secs: 0,
             tls: None,
@@ -151,4 +153,34 @@ fn enrollment_takes_both_files_and_the_tls_keys() {
         unreachable!("a number is not a path");
     };
     assert!(why.contains("takes a path"), "{why}");
+}
+
+#[test]
+fn clamd_takes_a_host_and_port() {
+    assert_eq!(
+        ServerConfig::parse("clamd = \"127.0.0.1:3310\"\n").map(|c| c.clamd),
+        Ok(Some("127.0.0.1:3310".to_string()))
+    );
+    assert_eq!(ServerConfig::parse("").map(|c| c.clamd), Ok(None));
+    for bad in [
+        "clamd = \"127.0.0.1\"\n",
+        "clamd = \"host:port\"\n",
+        "clamd = \":3310\"\n",
+        "clamd = 3310\n",
+    ] {
+        let Err(why) = ServerConfig::parse(bad) else {
+            unreachable!("{bad} is refused");
+        };
+        assert!(why.contains("clamd takes a \"host:port\""), "{why}");
+    }
+}
+
+#[test]
+fn git_origin_takes_a_location_and_nothing_else() {
+    let config = ServerConfig::parse("git-origin = \"/srv/mirror\"\n");
+    assert_eq!(
+        config.map(|c| c.git_origin),
+        Ok(Some("/srv/mirror".to_string()))
+    );
+    assert!(ServerConfig::parse("git-origin = 5\n").is_err());
 }

@@ -311,6 +311,64 @@ fn login_enrolls_a_proxy_and_revocation_shuts_it_out() {
         get(shut_out.port, "/cargo/dl/cfg-if/1.0.0/download").status,
         200
     );
+
+    // `sluis logout` (#371) refuses while a proxy listens, then forgets the
+    // enrollment and says the server still has to revoke.
+    let busy = sluis(&["logout", "--port", &proxy.port.to_string()], &client);
+    assert_eq!(busy.status.code(), Some(1));
+    assert!(text(&busy.stderr).contains("a proxy is listening"));
+    assert!(text(&sluis(&["status"], &client).stdout).contains("alice-laptop"));
+    let gone = sluis(&["logout", "--port", &free_port().to_string()], &client);
+    assert!(gone.status.success(), "{}", text(&gone.stderr));
+    assert!(text(&gone.stdout).contains("removed"));
+    assert!(text(&gone.stdout).contains("sluis admin revoke alice-laptop"));
+    assert!(text(&sluis(&["status"], &client).stdout).contains("not enrolled"));
+    let again = sluis(&["logout", "--port", &free_port().to_string()], &client);
+    assert!(text(&again.stdout).contains("nothing to remove"));
+    assert_eq!(
+        sluis(&["logout", "--port", "x"], &client).status.code(),
+        Some(2)
+    );
+}
+
+/// An enrolled machine's `sluis proxy` with no `--server` (what `brew services`
+/// runs) uses the enrolled server's host on the gate port 7272 (#364).
+#[test]
+fn a_proxy_without_server_uses_the_enrolled_one() {
+    use std::io::{BufRead, BufReader};
+    use std::process::Stdio;
+    let upstream = UpstreamServer::start();
+    let (server_xdg, _) = enrolling_server("enrolled-default-server");
+    let (listen, control) = (free_port(), free_port());
+    let mut args = upstream_args(&upstream);
+    args.extend([
+        "--listen".to_string(),
+        format!("127.0.0.1:{listen}"),
+        "--control".to_string(),
+        format!("127.0.0.1:{control}"),
+    ]);
+    let _server = spawn_server_at(&server_xdg, listen, control, &args);
+    let client = XdgSandbox::new("enrolled-default-client");
+    let code = invite(&server_xdg, "carol-laptop", control);
+    assert!(sluis(&["login", "--code", &code], &client).status.success());
+
+    let mut child = ok(Command::new(env!("CARGO_BIN_EXE_sluis"))
+        .args(["proxy", "--port", "0"])
+        .envs(client.env())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn());
+    let lines = BufReader::new(ok(child.stdout.take().ok_or("no stdout")));
+    let found = lines
+        .lines()
+        .map_while(Result::ok)
+        .find(|l| l.contains("using the enrolled server"));
+    ok(child.kill());
+    ok(child.wait());
+    assert_eq!(
+        found.as_deref(),
+        Some("sluis proxy: no --server, using the enrolled server https://127.0.0.1:7272")
+    );
 }
 
 /// `sluis proxy --enroll-token` enrolls, then serves with the certificate it
@@ -437,4 +495,36 @@ fn a_proxy_renews_a_certificate_that_is_half_way_through_its_life() {
     assert_ne!(ok(std::fs::read(dir.join("client.pem"))), before);
     let response = get(proxy.port, "/cargo/dl/cfg-if/1.0.0/download");
     assert_eq!(response.status, 200);
+}
+
+/// `sluis renew` does not wait for half the certificate's life: a fresh one
+/// is replaced at once, and the command says when the new one expires.
+#[test]
+fn renew_replaces_the_certificate_now_and_says_when_it_expires() {
+    let upstream = UpstreamServer::start();
+    let (server_xdg, _) = enrolling_server("enrolling-renew-now-server");
+    let (listen, control) = (free_port(), free_port());
+    let mut args = upstream_args(&upstream);
+    args.extend([
+        "--listen".to_string(),
+        format!("127.0.0.1:{listen}"),
+        "--control".to_string(),
+        format!("127.0.0.1:{control}"),
+    ]);
+    let _server = spawn_server_at(&server_xdg, listen, control, &args);
+    let client = XdgSandbox::new("enrolling-renew-now-client");
+    let done = sluis(
+        &["login", "--code", &invite(&server_xdg, "bob-now", control)],
+        &client,
+    );
+    assert!(done.status.success(), "{}", text(&done.stderr));
+    let dir = client.root.join("xdg-data/sluis");
+    let before = ok(std::fs::read(dir.join("client.pem")));
+
+    let out = sluis(&["renew"], &client);
+    let said = text(&out.stdout);
+    assert!(out.status.success(), "{said}{}", text(&out.stderr));
+    assert!(said.contains("certificate expires"), "{said}");
+    assert!(said.contains("last renewal: ok"), "{said}");
+    assert_ne!(ok(std::fs::read(dir.join("client.pem"))), before);
 }

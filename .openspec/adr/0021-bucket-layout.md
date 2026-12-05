@@ -1,10 +1,10 @@
 # 0021: Bucket layout: a quarantine bucket and a released bucket, ecosystem as prefix
 
-**Status:** Accepted · **Date:** 2026-11-27 · **Issue:** #242 · **Amends:** ADR-0012 choice 1
+**Status:** Accepted · **Date:** 2026-11-27 · **Issue:** #242 · **Amends:** ADR-0012 choice 1 · **Amended:** 2026-12-03 (third bucket for the logs)
 
 ## Context
 
-#145 puts blobs in S3 (Garage in tests, STACKIT Object Storage in production). ADR-0012 choice 1 keeps an artifact's state as a field in the signed sidecar, because S3 has no rename: the path never changes and release is a re-signed sidecar. The proposal was one bucket per ecosystem plus a quarantine bucket. That makes release a copy and delete across buckets. Is the gain worth it?
+#145 puts blobs in S3 (Garage in tests, a managed S3-compatible service in production). ADR-0012 choice 1 keeps an artifact's state as a field in the signed sidecar, because S3 has no rename: the path never changes and release is a re-signed sidecar. The proposal was one bucket per ecosystem plus a quarantine bucket. That makes release a copy and delete across buckets. Is the gain worth it?
 
 | | One bucket, state in sidecar (ADR-0012) | Two buckets: quarantine + released, ecosystem prefix | Five buckets: one per ecosystem + quarantine |
 |---|---|---|---|
@@ -27,8 +27,9 @@ The gate is one process that holds the credentials for all ecosystems, so splitt
 | Data plane (serves downstreams) | none | `GetObject`, `ListBucket` | cannot serve quarantine, whatever a bug does |
 | Gate (intake, scan, release, recall) | read, write, delete | write on release only; read | the one writer (below) |
 | Backup | read | read | no write, no delete |
+| Gate, logs | none | none | `sluis-logs` only: read, write, delete, on a key of its own |
 
-On STACKIT these are separate access keys on separate credential groups with bucket-scoped policies; on Garage, separate keys with per-bucket allow flags. While the data plane and the gate are one process (today), the split is enforced by which key each code path uses; it becomes a process boundary when they split (E8-S6).
+On a managed S3 service these are separate access keys on separate credential groups with bucket-scoped policies; on Garage, separate keys with per-bucket allow flags. While the data plane and the gate are one process (today), the split is enforced by which key each code path uses; it becomes a process boundary when they split (E8-S6).
 
 ### Release and recall
 
@@ -57,7 +58,9 @@ So the artifact is never visible in neither place (the quarantine copy is delete
 ### Where the rest lives
 
 - **Sidecars:** next to their blob (same bucket, same prefix).
-- **Logs:** the gate's local disk, or with `log-store = "s3://bucket/prefix"` a bucket of their own, one prefix per table (ADR-0023). Not the artifact buckets: the data plane has no business reading who downloaded what.
+- **Logs:** the gate's local disk, or with `log-store = "s3://bucket/prefix"` a third bucket, **`sluis-logs`** (suffixed like the others), one folder per table under the prefix: `logs/<table>/` for `upstream`, `decisions`, `downloads`, `served` (ADR-0023). Not the artifact buckets: the data plane has no business reading who downloaded what. Its key is a third one, held by the gate only, with no access to the artifact buckets and the data-plane key none to this one. The write-ahead log and lock stay on the gate's local disk (ADR-0023), so the bucket holds only closed hours (`live/`) and closed days (`archive/`).
+  - **Retention** is sluis's: it drops days past `log-retention-days` (30 by default). A lifecycle rule on `logs/<table>/live/` and `logs/<table>/archive/` (`log-retention-days` + 5 days) is a backstop only; never one on `logs/<table>/` as a whole, which would expire the table manifest.
+  - **Backup:** no versioning, no replication by default. The logs are an account, not the record (ADR-0012); a lost log bucket loses history, never state. Turn versioning on for `decisions` if that history is audit evidence.
 - **Signing key, snapshots, metadata mirror, configuration:** the gate's local disk, as in #145 phase 1. **The signing key never goes in a bucket the data plane can read**; if snapshots or the mirror move to S3 later, they go in a third bucket the data plane may read only for snapshots, never next to the key.
 - **No local filesystem cache** in front of the buckets: every read is re-verified anyway, a cache would be one more copy of released bytes to recall.
 
@@ -75,14 +78,11 @@ One gate process writes a given bucket and prefix. S3 conditional writes are not
 
 Against the in-process fake S3 (#145 level 2), inject a failure after each of steps 1, 2, 3 and 4 in turn. After each: restart, run the recovery above, and assert (a) the artifact is served at most from released and only once its sidecar says `released`, (b) no object remains in both buckets, (c) a retried release succeeds and the result equals an uninterrupted one.
 
-## Cost note (STACKIT Object Storage)
+## Cost note
 
-Expected size: an assumption, to be replaced by the first measured mirror. Take 500 GB released and 20 GB in quarantine.
+Expected size is an assumption, to be replaced by the first measured mirror. Object storage is billed per byte stored and per request, not per bucket, so splitting into two buckets does not change the bill. Release adds one copy, one read, one write and one delete per artifact, a handful of requests, negligible against intake. Versioning counts old versions, bounded by how often sidecars (a few KB) are re-signed.
 
-- **Storage:** STACKIT Object Storage Premium-EU01 lists €0.0000369777 per GB-hour, about **€0.027 per GB-month**, so ≈ €14 per month for 520 GB. Versioning counts old versions, so it is bounded by how often sidecars are re-signed; sidecars are a few KB.
-- **Requests:** I found no per-request charge in STACKIT's published pricing; to be confirmed in the price list when the bucket is created. Release adds one copy, one read, one write and one delete per artifact, a handful of requests, negligible against intake.
-- **Egress:** not found in the pages checked (the pricing whitepaper has an egress section whose rates I could not read). To be confirmed. The data plane serves downstreams from the bucket through sluis, so egress is the cost to watch; this is the argument for a cache layer only if the figure turns out to matter.
-- Splitting into two buckets does not change the bill: storage and requests are per byte and per call, not per bucket.
+Egress is the cost to watch: the data plane serves downstreams from the bucket through sluis. That is the argument for a cache layer, only if the figure turns out to matter. The log bucket adds compressed Parquet, small beside the artifacts; measure it with the first month of `downloads`.
 
 ## Consequences
 

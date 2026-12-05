@@ -28,10 +28,21 @@ class Sluis < Formula
 
   def install
     bin.install "sluis"
+    bin.install "sluis-bar" if OS.mac?
   end
 
-  # `brew services start sluis` runs the per-user proxy. Enroll first with
-  # `sluis login --code 'sluis-invite:...'`, then `sluis setup`.
+  def caveats
+    <<~EOS
+      Enroll once:                  sluis login --code 'sluis-invite:...'
+      macOS, service and menu bar:  sluis-bar install (runs sluis setup too)
+      Linux, point the tools at it: sluis setup
+    EOS
+  end
+
+  # Linux: `brew services start sluis` runs the per-user proxy. Enroll first
+  # with `sluis login --code 'sluis-invite:...'`, then `sluis setup`. On macOS,
+  # `sluis-bar install` runs the proxy as its own launchd agent, and stops this
+  # brew service if it finds one.
   service do
     run [opt_bin/"sluis", "proxy"]
     keep_alive true

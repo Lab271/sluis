@@ -7,8 +7,9 @@
 use super::layers::{
     ServerLogs, client_files, config_path, describe_advisories, describe_places, describe_policy,
     exit_when_stdin_closes, fail, listen, load_config, load_policy, local, open_advisories,
-    open_log, open_token, parse_web, policy_path, spawn_control_plane, spawn_layers_1_and_2,
-    spawn_osv_refresh, spawn_reverify, spawn_web, warn_plaintext,
+    open_log, open_token, parse_metrics, parse_web, policy_path, spawn_control_plane,
+    spawn_layers_1_and_2, spawn_metrics, spawn_osv_refresh, spawn_reverify, spawn_web,
+    warn_plaintext,
 };
 use sluis_core::control::ControlPlane;
 use sluis_core::enroller::Enroller;
@@ -41,6 +42,10 @@ pub struct Options {
     pub sumdb_key: Option<String>,
     /// `server.toml` (`--config`); `None` is the default place.
     pub config: Option<std::path::PathBuf>,
+    /// Where a scraper reads `/metrics` (`--metrics ADDR`, loopback; #203).
+    /// Off unless given: a fixed default port would collide between servers.
+    /// Checked when the listener opens.
+    pub metrics: Option<String>,
 }
 
 /// Split `HOST:PORT`.
@@ -96,17 +101,19 @@ fn check_exposure(options: &Options, tls: bool) -> Result<(), String> {
 /// Parse `sluis server` arguments.
 #[mvl::total]
 pub fn parse_options(args: &[String]) -> Result<Options, String> {
+    let (metrics, args) = super::layers::take_metrics(args);
     let mut options = Options {
         listen: ("127.0.0.1".to_string(), 7272),
         control: ("127.0.0.1".to_string(), 7273),
         web: ("127.0.0.1".to_string(), 7274),
+        metrics,
         origins: Vec::new(),
         policy: None,
         sumdb_key: None,
         config: None,
     };
     let mut awaiting: Option<&str> = None;
-    for arg in args {
+    for arg in &args {
         match awaiting.take() {
             Some("--listen") => options.listen = parse_listen("--listen", arg)?,
             Some("--control") => options.control = parse_listen("--control", arg)?,
@@ -760,7 +767,8 @@ fn start(options: &Options, config: ServerConfig) -> Result<(), String> {
     let layer1_addr = local(&layer1)?;
     let control = listen(&options.control.0, options.control.1)?;
     let control_addr = local(&control)?;
-    let (web, web_addr, sso) = open_web(&options.web, &config)?;
+    let (web, web_addr, sso, metrics) =
+        open_web(&options.web, &config, options.metrics.as_deref())?;
     let plane = ControlPlane::new();
 
     println!("sluis server {}", sluis_core::VERSION);
@@ -787,7 +795,9 @@ fn start(options: &Options, config: ServerConfig) -> Result<(), String> {
         "  web:      http://{}:{} (statistics page, read-only: put Caddy in front)",
         web_addr.host, web_addr.port
     );
+    announce_metrics(metrics.as_ref().map(|(_, addr)| addr));
     announce_sso(&sso);
+    announce_scan(config.clamd.as_deref());
     let warn_open = sso.is_none();
     if warn_open {
         warn_signin_off();
@@ -802,7 +812,7 @@ fn start(options: &Options, config: ServerConfig) -> Result<(), String> {
     );
     let upstream_log = upstream.log().cloned();
     let go_follow = upstream.go_follow();
-    let book = spawn_layers_1_and_2(
+    let (book, fetcher) = spawn_layers_1_and_2(
         upstream,
         token.clone(),
         limits,
@@ -814,7 +824,14 @@ fn start(options: &Options, config: ServerConfig) -> Result<(), String> {
         &logs,
         config.blob_store.as_deref(),
         config.released_blob_store.as_deref(),
+        config.clamd.as_deref().map(sluis_core::clamd::Clamd::at),
+        config.git_origin.as_deref(),
     )?;
+    spawn_server_metrics(
+        metrics.map(|(listener, _)| listener),
+        std::sync::Arc::clone(&advisories),
+        std::sync::Arc::clone(&book),
+    );
     spawn_web(
         web,
         sluis_core::web::Sources {
@@ -827,6 +844,8 @@ fn start(options: &Options, config: ServerConfig) -> Result<(), String> {
             packages: true,
             advisory_max_age: sluis_core::web::advisory_max_age(config.osv_refresh_secs),
             go_follow: Some(go_follow),
+            scanner: config.clamd.clone(),
+            fetcher: Some(fetcher),
         },
         sso,
         warn_open,
@@ -849,6 +868,99 @@ fn start(options: &Options, config: ServerConfig) -> Result<(), String> {
     }
 }
 
+/// The scraper's listener (`--metrics`), bound early so a bad address stops
+/// the start, with where it listens.
+#[mvl::partial]
+#[mvl::effect(Fs)]
+fn open_metrics(address: Option<&str>) -> Result<Option<(TcpListener, LayerAddr)>, String> {
+    let Some(address) = address else {
+        return Ok(None);
+    };
+    let (host, port) = parse_metrics(address)?;
+    let listener = listen(&host, port)?;
+    let addr = local(&listener)?;
+    Ok(Some((listener, addr)))
+}
+
+/// The `metrics:` line of the banner, when the listener is on.
+#[mvl::partial]
+#[mvl::effect(Console)]
+fn announce_metrics(addr: Option<&LayerAddr>) {
+    if let Some(addr) = addr {
+        println!(
+            "  metrics:  http://{}:{}/metrics (read-only, loopback: a scraper on this machine reads it)",
+            addr.host, addr.port
+        );
+    }
+}
+
+/// Serve `/metrics` once the book is open, when the listener is on.
+#[mvl::partial]
+#[mvl::effect(Fs, Clock)]
+fn spawn_server_metrics(
+    listener: Option<TcpListener>,
+    advisories: std::sync::Arc<sluis_core::osv::db::Advisories>,
+    book: std::sync::Arc<sluis_core::book::Book>,
+) {
+    if let Some(listener) = listener {
+        spawn_metrics(listener, gauges(advisories, book));
+    }
+}
+
+/// The gauges `/metrics` reads at each scrape (#203): how old the advisory
+/// data and the snapshot are, the snapshot's sequence, and the mirror's size
+/// on local disk (an S3-backed mirror shows 0 here).
+#[mvl::partial]
+#[mvl::effect(Fs, Clock)]
+fn gauges(
+    advisories: std::sync::Arc<sluis_core::osv::db::Advisories>,
+    book: std::sync::Arc<sluis_core::book::Book>,
+) -> impl Fn() -> Vec<sluis_core::metrics::Gauge> + Send + Sync + 'static {
+    use sluis_core::metrics::Gauge;
+    move || {
+        let mut out = Vec::new();
+        for registry in Registry::ALL {
+            if let Some(stamp) = advisories.stamp(registry) {
+                out.push(Gauge {
+                    name: "sluis_advisory_data_age_seconds",
+                    help: "Seconds since the advisory data for a registry was replaced.",
+                    labels: vec![("registry", registry.name().to_string())],
+                    value: stamp.elapsed().map_or(0.0, |age| age.as_secs() as f64),
+                });
+            }
+        }
+        let sequence = book.root().join("snapshots").join("sequence");
+        if let Ok(modified) = std::fs::metadata(&sequence).and_then(|m| m.modified()) {
+            out.push(Gauge {
+                name: "sluis_snapshot_age_seconds",
+                help: "Seconds since the server last issued a snapshot.",
+                labels: Vec::new(),
+                value: modified.elapsed().map_or(0.0, |age| age.as_secs() as f64),
+            });
+        }
+        if let Some(n) = std::fs::read_to_string(&sequence)
+            .ok()
+            .and_then(|t| t.trim().parse::<u64>().ok())
+        {
+            out.push(Gauge {
+                name: "sluis_snapshot_sequence",
+                help: "The sequence number of the latest snapshot.",
+                labels: Vec::new(),
+                value: n as f64,
+            });
+        }
+        if let Some(root) = sluis_core::dirs::data_dir() {
+            out.push(Gauge {
+                name: "sluis_mirror_bytes",
+                help: "Bytes in the mirror on local disk.",
+                labels: Vec::new(),
+                value: sluis_core::metrics::dir_bytes_cached(&root.join("store"), 30),
+            });
+        }
+        out
+    }
+}
+
 /// Okta sign-in from `server.toml` (#236): the secret is read from its file
 /// here, so a missing or empty file stops the start, never a half-open page.
 #[mvl::partial]
@@ -856,16 +968,28 @@ fn start(options: &Options, config: ServerConfig) -> Result<(), String> {
 /// Okta sign-in, when the config asks for it.
 type OpenSso = Option<std::sync::Arc<sluis_core::sso::Sso<sluis_core::sso::Network>>>;
 
-/// The web listener, its address and the Okta sign-in settings, if any.
+/// The web listener and its address, the Okta sign-in settings, and the
+/// scraper's listener with its address.
+type WebListeners = (
+    TcpListener,
+    LayerAddr,
+    OpenSso,
+    Option<(TcpListener, LayerAddr)>,
+);
+
+/// The web listener, its address, the Okta sign-in settings if any, and the
+/// scraper's listener when `--metrics` asks for one: all the loopback
+/// listeners that serve people or scrapers, opened together.
 #[mvl::partial]
 #[mvl::effect(Fs)]
 fn open_web(
     address: &(String, u16),
     config: &ServerConfig,
-) -> Result<(TcpListener, LayerAddr, OpenSso), String> {
+    metrics: Option<&str>,
+) -> Result<WebListeners, String> {
     let web = listen(&address.0, address.1)?;
     let addr = local(&web)?;
-    Ok((web, addr, open_sso(config)?))
+    Ok((web, addr, open_sso(config)?, open_metrics(metrics)?))
 }
 
 /// The warning that the web screens have no sign-in: on the console beside
@@ -885,6 +1009,18 @@ fn warn_signin_off() {
             "no sso-* keys: the web screens are open to whoever reaches the port".to_string(),
         )],
     );
+}
+
+/// The banner line for the malware scan: on at a `clamd`, or off.
+#[mvl::partial]
+#[mvl::effect(Console)]
+fn announce_scan(clamd: Option<&str>) {
+    match clamd {
+        Some(address) => println!(
+            "  av scan:  clamd at {address} (every fetched artifact; no answer fails closed)"
+        ),
+        None => println!("  av scan:  off (set clamd in server.toml to scan fetched artifacts)"),
+    }
 }
 
 /// The banner line for Okta sign-in, when it is on.

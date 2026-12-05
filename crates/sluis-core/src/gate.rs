@@ -40,11 +40,15 @@ use crate::references::{ArtifactKey, References, artifact_id, artifact_key, desc
 use crate::refusal::{Reason, Refusal};
 use crate::registry::{Registry, cargo, go, npm, pypi};
 use crate::review::{self, Assessment, Now, Target};
-use crate::upstream::UPSTREAM_URL_HEADER;
+use crate::upstream::{MIRROR_HEADER, UPSTREAM_URL_HEADER};
 use crate::verified::{VerifiedBytes, into_response_body, release, verify_artifact};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
+
+/// The start of the reason of a block the malware scan made. Not
+/// [`BY_POLICY`]: such a block stays until an administrator releases it.
+pub const MALWARE: &str = "malware: ";
 
 /// The header on a response the gate refused for integrity, so `sluis dev`
 /// can log the incident. Never forwarded to a package manager.
@@ -136,6 +140,12 @@ pub struct Gate {
     /// only, and only ever a shortcut: a view that doesn't match what the
     /// request finds now is built again.
     views: Views,
+    /// The `clamd` every fetched artifact is scanned by before it is judged
+    /// (#373); `None` is no scan.
+    scanner: Option<crate::clamd::Clamd>,
+    /// The git mirror behind `/git/…` and where it fetches from (ADR-0032);
+    /// `None` serves no git.
+    git: Option<(crate::gitmirror::GitMirror, String)>,
 }
 
 /// The views, by registry and package.
@@ -221,6 +231,51 @@ impl Gate {
             reviewing: Arc::default(),
             issuer,
             views: Arc::default(),
+            scanner: None,
+            git: None,
+        }
+    }
+
+    /// The same gate, serving git repositories from `mirror` (ADR-0032),
+    /// fetched from `origin` followed by `host/owner/repo` (`https://`).
+    #[mvl::total]
+    pub fn with_git(self, mirror: crate::gitmirror::GitMirror, origin: &str) -> Gate {
+        Gate {
+            git: Some((mirror, origin.to_string())),
+            ..self
+        }
+    }
+
+    /// [`Gate::handle`] for a request with its body: git's fetch is a
+    /// `POST` (ADR-0008's one exception on the data plane), everything else
+    /// is as `handle` answers it.
+    #[mvl::partial]
+    pub fn handle_request(&self, request: crate::http::server::Request) -> Response {
+        let git = self
+            .git
+            .as_ref()
+            .filter(|_| request.head.path.starts_with(crate::gitmirror::GIT_PREFIX));
+        let Some((mirror, origin)) = git else {
+            return self.handle(request.head);
+        };
+        if let Err(refusal) = check_version_as(&request.head, self.protocol) {
+            return harden_data_plane(refusal);
+        }
+        let policy = self.policy();
+        let answer = mirror.answer(origin, &policy, &request.head, &request.body);
+        harden_data_plane(answer.unwrap_or_else(|| {
+            Refusal::not_found("sluis: not a git path this serves\n".to_string()).into_response()
+        }))
+    }
+
+    /// The same gate, scanning every fetched artifact with `clamd` before it
+    /// is judged: a detection blocks it for good, and a scan that gives no
+    /// answer holds it back (#373).
+    #[mvl::total]
+    pub fn with_scanner(self, scanner: crate::clamd::Clamd) -> Gate {
+        Gate {
+            scanner: Some(scanner),
+            ..self
         }
     }
 
@@ -692,6 +747,11 @@ impl Gate {
     /// (ADR-0008): `GET` and `HEAD` only, no cookies, never HTML.
     #[mvl::partial]
     pub fn handle(&self, request: RequestHead) -> Response {
+        let registry = Registry::from_path(&request.path).map_or("other", |(r, _)| r.name());
+        crate::metrics::inc(
+            "sluis_requests_total",
+            &[("layer", "2"), ("registry", registry)],
+        );
         harden_data_plane(self.respond(request))
     }
 
@@ -1128,8 +1188,20 @@ impl Gate {
             // npm's lifecycle scripts and cargo's build.rs arrive with E10.
             Registry::Cargo | Registry::Npm | Registry::Go => InstallCode::default(),
         };
+        // The bytes that match their published hash go to the malware scan
+        // (#373); the labelled bytes can't be borrowed, so it reads them
+        // here, and its verdict is applied below once they verify.
+        let scan = match &self.scanner {
+            Some(scanner) if native.verify(&body) => Some(scanner.scan(&body)),
+            _ => None,
+        };
         match verify_artifact("sluis gate", key, Some(&native), body) {
             Ok(bytes) => {
+                if let Err(refusal) =
+                    self.scanned(registry, key, &id, &native, &sluis_hash, &url, scan)
+                {
+                    return refusal;
+                }
                 let judged = self.judged(registry, key, &id, &native, &sluis_hash, &url, &install);
                 let judged = match judged {
                     Ok(judged) => judged,
@@ -1292,6 +1364,75 @@ impl Gate {
                 "its record no longer says released",
             )
             .into_response_for(Some(registry))),
+        }
+    }
+
+    /// The malware scan of verified bytes (#373): `Ok` if no scanner is set
+    /// or it found nothing; else the refusal. A detection is written as a
+    /// block that isn't by policy, so the baseline never re-judges it and an
+    /// administrator must release it. A scan with no answer fails closed: the
+    /// bytes are refused as an incident and nothing is recorded, so the next
+    /// request scans again.
+    #[mvl::partial]
+    #[allow(clippy::too_many_arguments)]
+    fn scanned(
+        &self,
+        registry: Registry,
+        key: &ArtifactKey,
+        id: &Id,
+        native: &NativeHash,
+        sluis_hash: &Sha256,
+        url: &str,
+        scan: Option<Result<crate::clamd::Scan, crate::clamd::ScanError>>,
+    ) -> Result<(), Response> {
+        // A scanner is set exactly when `scan` is `Some` for verified bytes.
+        let Some(outcome) = scan else {
+            return Ok(());
+        };
+        let what = describe(key);
+        match outcome {
+            Ok(crate::clamd::Scan::Clean) => Ok(()),
+            Ok(crate::clamd::Scan::Found(signature)) => {
+                let reason = format!("{MALWARE}ClamAV found {signature}");
+                let facts = self.facts.get(id);
+                let draft = Draft {
+                    sluis_sha256: Some(sluis_hash.clone()),
+                    native: native.clone(),
+                    upstream_url: url.to_string(),
+                    published_at: facts.published_at,
+                    licence: facts.licence,
+                    yanked: facts.yanked,
+                    install_code: None,
+                    advisories: Vec::new(),
+                    state: State::Blocked,
+                    reason: reason.clone(),
+                };
+                let action = match self.book.write(id, draft) {
+                    Ok(_) => "blocked",
+                    Err(_) => "refused (the record could not be written)",
+                };
+                self.book
+                    .note_incident(&format!("{} {}: {reason}", id.1, id.2), action);
+                Err(
+                    Refusal::withheld("sluis gate", &what, State::Blocked.name(), &reason)
+                        .into_response_for(Some(registry)),
+                )
+            }
+            Err(why) => {
+                self.book.note_incident(
+                    &format!("{} {}: malware scan failed: {why}", id.1, id.2),
+                    "refused, nothing released",
+                );
+                Err(incident(
+                    Refusal::withheld(
+                        "sluis gate",
+                        &what,
+                        "held",
+                        &format!("the malware scan gave no answer ({why})"),
+                    ),
+                    registry,
+                ))
+            }
         }
     }
 
@@ -1555,6 +1696,15 @@ impl Gate {
         }
     }
 
+    /// `response` with layer 1's answer state on it, if it gave one.
+    #[mvl::total]
+    fn with_mirror(mut response: Response, mirror: Option<String>) -> Response {
+        if let Some(mirror) = mirror {
+            response.headers.push((MIRROR_HEADER.to_string(), mirror));
+        }
+        response
+    }
+
     /// Keep `view` for `package`, unless it alone would fill the space.
     #[mvl::total]
     fn keep_view(&self, registry: Registry, package: &str, view: View) {
@@ -1609,10 +1759,13 @@ impl Gate {
             }
             Err(refusal) => return refusal,
         };
+        // How layer 1 answered, for the `X-Cache` layer 3 sets. It describes
+        // this request, not the document, so a kept view never holds it.
+        let mirror = response.header(MIRROR_HEADER).map(str::to_string);
         if let (304, Some(view)) = (response.status, &kept) {
             // Unchanged at the origin, and nothing the view was built from
             // has changed: the view is what the gate would build again.
-            return Self::answer_from(view, request);
+            return Self::with_mirror(Self::answer_from(view, request), mirror);
         }
         if response.status != 200 {
             return response;
@@ -1680,7 +1833,7 @@ impl Gate {
             // The validators of the unfiltered document don't describe this
             // one, and its caching rules are the gate's to set.
             .filter(|(k, _)| {
-                !["etag", "last-modified", "cache-control"]
+                !["etag", "last-modified", "cache-control", MIRROR_HEADER]
                     .iter()
                     .any(|h| k.eq_ignore_ascii_case(h))
             })
@@ -1699,7 +1852,7 @@ impl Gate {
             headers,
             body,
         };
-        let answer = Self::answer_from(&view, request);
+        let answer = Self::with_mirror(Self::answer_from(&view, request), mirror);
         // Without a validator from layer 1 there is nothing to ask it with.
         if origin_etag.is_some() {
             self.keep_view(registry, &package, view);

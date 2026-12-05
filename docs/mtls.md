@@ -14,62 +14,23 @@ Okta (E9) will issue the same certificates later.
 
 ## Enrollment by invitation
 
-Once, on a machine that holds the root CA's key (it stays offline):
+The steps for a machine, and how to clean up, are in [enrollment.md](enrollment.md); the server serves them at `/help` with no sign-in. This section is the CA side.
+
+Enrollment uses an **intermediate CA** under the root, so the root's key stays offline. Once, on a machine that holds the root CA's key:
 
 ```sh
 sluis server init-enroll --root-ca ca.pem --root-key ca.key --dir ./tls
 ```
 
-It writes an intermediate CA, `enroll-ca.pem` and `enroll-ca.key`, and prints
-the two `server.toml` lines to add (`enroll-ca`, `enroll-ca-key`). Then, per
-machine, on the server:
+It writes `enroll-ca.pem` and `enroll-ca.key` and prints the two `server.toml` lines to add (`enroll-ca`, `enroll-ca-key`).
 
-```sh
-sluis admin enroll --for build-agent-7 --url https://sluis.example.org:7273
-# sluis-invite:https://sluis.example.org:7273#<fingerprint>:<secret>
-```
+What the server guarantees about an invitation:
 
-The invitation is single-use and valid for 6 hours (`--ttl`, at most 24h).
-On the machine:
-
-```sh
-sluis login --code 'sluis-invite:...'   # or --code - from stdin, or $SLUIS_INVITE
-```
-
-It checks the server's CA against the fingerprint in the invitation before
-sending the secret, then stores the client key and certificate, `server-ca.pem`
-and the server's snapshot key in `~/.local/share/sluis`. `sluis proxy` renews
-the certificate half way through its 7 days. `sluis status` shows when it
-expires and how the last renewal went, and warns when under a quarter of its
-life remains. `sluis admin revoke NAME` shuts a
-machine out at its next connection.
-
-`sluis admin enroll --list` shows every invitation on record (pending, used,
-expired) by id, never its secret, and `sluis admin enroll --withdraw ID` takes
-back an unused one, so its secret no longer redeems. `sluis admin clients`
-lists the enrolled clients with when their certificate expires, when one was
-last issued to them (their renewal, about every half life: the server sees a
-client only then, so this is not a per-request "last seen") and who enrolled
-them.
-
-A proxy can enroll itself in one step, with no separate login:
-
-```sh
-sluis proxy --server https://sluis.example.org:7272 --enroll-token -   # token on stdin
-sluis proxy --server https://sluis.example.org:7272 --enroll-token env # from $SLUIS_INVITE
-```
-
-`--enroll-token` redeems the invitation, then starts with the certificate it
-got. With `--no-cache` ([build-image.md](build-image.md)) the key, certificate,
-CA and the server's snapshot key stay in memory, renewal included, and nothing
-is written. Prefer `-` or `env` to the token itself on the command line, where `ps`
-shows it. On a machine that already has a certificate the token is ignored,
-so a restart with the same, now spent, token still starts. The token is
-single-use, short-lived (`--ttl`), bound to the name it was minted for, stored
-hashed, and the key never leaves the machine. The redeem endpoint needs no
-certificate, answers identically for an unknown, used or expired token, and
-allows ten tries per address per 15 minutes; each redemption goes to the
-operational log with the name, the minter and the peer address.
+- It is single-use, short-lived (`--ttl`), bound to the name it was minted for, and stored hashed. The client's key never leaves the machine.
+- `sluis login` checks the server's CA against the fingerprint in the invitation before it sends the secret.
+- The certificate lasts 7 days and the proxy renews it half way through. One that has expired cannot renew itself: a new invitation is needed.
+- The redeem endpoint needs no certificate, answers identically for an unknown, used or expired token, and allows ten tries per address per 15 minutes. Each redemption goes to the operational log with the name, the minter and the peer address.
+- A proxy can redeem an invitation itself (`--enroll-token`); with `--no-cache` nothing is written ([build-image.md](build-image.md)).
 
 ## Quick start: `sluis server init-tls`
 

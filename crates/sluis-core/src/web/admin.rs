@@ -34,6 +34,14 @@ pub struct Admin {
     pub decisions: Arc<Log>,
     /// The enrollment screens (#303 to #305), when the server enrolls.
     pub enrollment: Option<super::enrolling::EnrollAdmin>,
+    /// Whether sign-in runs over https, which names the session cookie
+    /// (`__Host-sluis_session`, else `sluis_session`).
+    pub secure: bool,
+    /// The `clamd` address every fetched artifact is scanned by (#373);
+    /// `None` is no scan. Set in `server.toml`, so read-only here.
+    pub scanner: Option<String>,
+    /// Fetches a version through the gate (#387); `None` where it can't.
+    pub fetcher: Option<super::Fetcher>,
 }
 
 /// The facts the gate would judge `record` on today: what the record keeps
@@ -192,6 +200,8 @@ pub(super) const KEYS_HELP: &str = "The scalar settings of the policy file (<cod
 <code>sdists</code> and <code>pth_files</code>: permit or refuse PyPI source distributions and wheels with \
 <code>.pth</code> files, which run code at install or interpreter start. \
 <code>security_fixes</code>: a fix to a known advisory waits hours, not days. \
+<code>av scanning</code>: whether every artifact the server fetches is scanned by ClamAV (<code>clamd</code> in <code>server.toml</code>); \
+a detection blocks it for good, and a scan that gives no answer holds it back. \
 This table is read-only: edit the file in git, then run <code>sluis server reload</code>.";
 pub(super) const EXCLUSIONS_HELP: &str = "Packages that must not be used: a version of an excluded package \
 (or every version, when none is listed) fails the gate and the audit, with the reason shown in the failure. \
@@ -206,6 +216,11 @@ pub(super) const SOURCES_HELP: &str = "A locked package fetched from outside the
 an npm git URL or <code>file:</code> path) bypasses every registry, and therefore sluis, so the audit flags it unless it is listed here. \
 An entry names the package and the source as the lockfile records it, with a reason. \
 <b>Add</b> writes an <code>[[allow_source]]</code> table; <b>remove</b> deletes it.";
+pub(super) const GIT_HELP: &str = "A cargo <code>git+</code> dependency is judged by its repository's owner (ADR-0032). \
+An owner on the allow-list is served without a prompt; one on neither list is held until an administrator releases it; \
+a deny, of an owner or of one repository, wins over the allow-list. The URL is normalised first (case, <code>.git</code>, a trailing slash, <code>?rev=</code>), \
+so spelling cannot get round the list, and only <code>https://HOST/OWNER/REPO</code> counts as a repository. \
+<b>Add</b> writes an <code>[[allow_git]]</code> or <code>[[deny_git]]</code> table; <b>remove</b> deletes it.";
 pub(super) const INTERNAL_HELP: &str = "The namespaces your own registries own, against dependency confusion: \
 a name in such a namespace resolves from its internal registry only, never from the public one (not even when the internal one is down), \
 and is refused from any other origin. Set in the policy file (<code>[[internal]]</code>: registry, namespace, origin); read-only here.";
@@ -222,7 +237,12 @@ which takes effect at the next request. Commit the file to git afterwards so the
 
 /// The rules page: every key and table of the policy in force.
 #[mvl::total]
-pub fn rules_html(policy: &Policy, controls: Option<&Controls>, notice: Option<&str>) -> String {
+pub fn rules_html(
+    policy: &Policy,
+    controls: Option<&Controls>,
+    notice: Option<&str>,
+    scanner: Option<&str>,
+) -> String {
     let yes_no = |p: Permit| {
         if p == Permit::Allow {
             "allow"
@@ -259,6 +279,12 @@ pub fn rules_html(policy: &Policy, controls: Option<&Controls>, notice: Option<&
             "security_fixes".into(),
             policy.security_fixes.map_or("absent".to_string(), |f| {
                 format!("{} hours, from {:?} up", f.delay_hours, f.min_severity).to_lowercase()
+            }),
+        ],
+        vec![
+            "av scanning (server.toml)".into(),
+            scanner.map_or("no".to_string(), |address| {
+                format!("yes: clamd at {}", escape(address))
             }),
         ],
     ];
@@ -373,7 +399,7 @@ pub fn rules_html(policy: &Policy, controls: Option<&Controls>, notice: Option<&
             vec![what, c.reason.clone()]
         })
         .collect();
-    format!(
+    let rules = format!(
         "<h1>admin</h1><p class=\"asof\">the policy in force · \
 <a href=\"/admin/explain\">explain a version</a> · <a href=\"/admin/help\">help</a> · which checks exist: ADR-0026</p>{status}\
 {}{}\
@@ -428,6 +454,70 @@ pub fn rules_html(policy: &Policy, controls: Option<&Controls>, notice: Option<&
             KILL_HELP
         ),
         table_with(&["what", "reason"], &cuts, &cut_actions),
+    );
+    rules + &git_sections(policy, controls)
+}
+
+/// The git source rules (ADR-0032): the owners allowed and the owners or
+/// repositories denied, each with its add form and remove buttons.
+#[mvl::total]
+fn git_sections(policy: &Policy, controls: Option<&Controls>) -> String {
+    let removal = |action: &str, fields: &[(&str, &str)]| {
+        controls.map_or(String::new(), |c| w::remove_form(c, action, fields))
+    };
+    let (add_allow, add_deny) = controls.map_or((String::new(), String::new()), w::git_forms);
+    let allowed: Vec<Vec<String>> = policy
+        .allowed_git
+        .iter()
+        .map(|a| vec![a.host.clone(), a.owner.clone(), a.reason.clone()])
+        .collect();
+    let allow_actions: Vec<String> = policy
+        .allowed_git
+        .iter()
+        .map(|a| removal("unallow-git", &[("host", &a.host), ("owner", &a.owner)]))
+        .collect();
+    let denied: Vec<Vec<String>> = policy
+        .denied_git
+        .iter()
+        .map(|d| {
+            vec![
+                d.host.clone(),
+                d.owner.clone(),
+                d.repo.clone().unwrap_or_else(|| "every repository".into()),
+                d.reason.clone(),
+            ]
+        })
+        .collect();
+    let deny_actions: Vec<String> = policy
+        .denied_git
+        .iter()
+        .map(|d| {
+            removal(
+                "undeny-git",
+                &[
+                    ("host", &d.host),
+                    ("owner", &d.owner),
+                    ("repo", d.repo.as_deref().unwrap_or("")),
+                ],
+            )
+        })
+        .collect();
+    format!(
+        "{}{}{add_allow}{}{}{add_deny}",
+        section(
+            "allowed-git",
+            "Allowed git owners",
+            "Owners whose cargo git repositories are served without a prompt.",
+            GIT_HELP
+        ),
+        table_with(&["host", "owner", "reason"], &allowed, &allow_actions),
+        section(
+            "denied-git",
+            "Denied git owners and repositories",
+            "Refused whatever the allow-list says.",
+            GIT_HELP
+        ),
+        table_with(&["host", "owner", "repo", "reason"], &denied, &deny_actions),
     )
 }
 
@@ -471,7 +561,7 @@ pub fn rules_response(
     html(
         status,
         "sluis: admin",
-        &rules_html(&policy, controls.as_ref(), notice),
+        &rules_html(&policy, controls.as_ref(), notice, a.scanner.as_deref()),
     )
 }
 
@@ -531,9 +621,14 @@ pub fn answer(
                             enc(&version)
                         ));
                     }
-                    None => body.push_str(
-                        "<p>This server has no record of that version: it has not been asked for yet.</p>",
-                    ),
+                    None => {
+                        body.push_str(
+                            "<p>This server has no record of that version: it has not been asked for yet.</p>",
+                        );
+                        if let (Some(session), Some(_)) = (session, &a.fetcher) {
+                            body.push_str(&w::fetch_form(session, &eco, &package, &version));
+                        }
+                    }
                 }
             }
             Some(html(200, "sluis: explain", &body))
@@ -549,7 +644,7 @@ mod tests {
     #[test]
     #[mvl::partial]
     fn every_section_has_a_hint_and_an_info_panel() {
-        let html = rules_html(&Policy::default(), None, None);
+        let html = rules_html(&Policy::default(), None, None, None);
         for id in [
             "keys",
             "exclusions",
@@ -572,7 +667,7 @@ mod tests {
     #[test]
     #[mvl::partial]
     fn the_kill_switch_panel_says_how_to_activate() {
-        let html = rules_html(&Policy::default(), None, None);
+        let html = rules_html(&Policy::default(), None, None, None);
         for needle in [
             "[[cut]]",
             "sluis server reload",

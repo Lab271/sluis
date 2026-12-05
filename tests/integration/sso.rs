@@ -165,6 +165,25 @@ fn set_cookie(r: &Response, name: &str) -> Option<String> {
         })
 }
 
+/// The whole `Set-Cookie` line of a cookie the response sets.
+fn set_cookie_line(r: &Response, name: &str) -> Option<String> {
+    let prefix = format!("{name}=");
+    r.headers
+        .iter()
+        .filter(|(k, _)| k.eq_ignore_ascii_case("set-cookie"))
+        .find(|(_, v)| v.starts_with(&prefix))
+        .map(|(_, v)| v.clone())
+}
+
+/// That the response clears the sign-in's state cookie (#300).
+fn assert_state_cleared(r: &Response) {
+    let line = set_cookie_line(r, "sluis_sso_state").unwrap_or_default();
+    assert!(
+        line.starts_with("sluis_sso_state=;") && line.contains("Max-Age=0"),
+        "{line}"
+    );
+}
+
 fn param(url: &str, key: &str) -> String {
     url.split(&format!("{key}="))
         .nth(1)
@@ -178,6 +197,16 @@ fn server_with_sso(
     tag: &str,
     person: Arc<Mutex<Person>>,
     calls: Arc<Mutex<Vec<String>>>,
+) -> (crate::dev::Spawned, u16, XdgSandbox) {
+    server_with_sso_args(tag, person, calls, &[])
+}
+
+/// [`server_with_sso`] with more arguments to the server (an upstream).
+fn server_with_sso_args(
+    tag: &str,
+    person: Arc<Mutex<Person>>,
+    calls: Arc<Mutex<Vec<String>>>,
+    args: &[String],
 ) -> (crate::dev::Spawned, u16, XdgSandbox) {
     let issuer = identity_provider(person, calls);
     let xdg = XdgSandbox::new(tag);
@@ -196,7 +225,7 @@ fn server_with_sso(
         "sso-issuer = \"{issuer}\"\nsso-client-id = \"{CLIENT}\"\nsso-client-secret-file = \"sso-client-secret\"\nsso-redirect-url = \"http://127.0.0.1/sso/callback\"\n"
     ));
     ok(std::fs::write(&toml, text));
-    let server = spawn_server(&xdg, &[]);
+    let server = spawn_server(&xdg, args);
     let port = web_port(&server);
     (server, port, xdg)
 }
@@ -209,6 +238,15 @@ fn sign_in(port: u16, person: &Mutex<Person>) -> Response {
     assert!(to.contains("code_challenge_method=S256"), "{to}");
     let state_cookie = set_cookie(&start, "sluis_sso_state").unwrap_or_default();
     assert!(state_cookie.starts_with("sluis_sso_state="));
+    // Over loopback http the names stay plain and the cookie has no `Secure`
+    // (a browser refuses a `__Host-` cookie without it); the state cookie
+    // sits at the root, where a `__Host-` one must.
+    let line = set_cookie_line(&start, "sluis_sso_state").unwrap_or_default();
+    assert!(
+        line.contains("Path=/;") && !line.contains("Secure"),
+        "{line}"
+    );
+    assert!(set_cookie_line(&start, "__Host-sluis_sso_state").is_none());
     ok(person.lock().map_err(|e| e.to_string())).nonce = param(&to, "nonce");
     get(
         port,
@@ -235,7 +273,9 @@ fn an_admin_signs_in_sees_the_screens_and_signs_out() {
     for path in ["/stats.json", "/served.json", "/query.json"] {
         assert_eq!(get(port, path, None).status, 401, "{path}");
     }
-    assert_eq!(get(port, "/sso/callback?code=x&state=y", None).status, 403);
+    let stray = get(port, "/sso/callback?code=x&state=y", None);
+    assert_eq!(stray.status, 403);
+    assert_state_cleared(&stray);
     assert_eq!(
         get(
             port,
@@ -248,6 +288,9 @@ fn an_admin_signs_in_sees_the_screens_and_signs_out() {
     let back = sign_in(port, &person);
     assert_eq!(back.status, 303, "{}", String::from_utf8_lossy(&back.body));
     assert_eq!(back.header("location"), Some("/"));
+    // The state is spent: the browser drops its cookie rather than keeping it.
+    assert_state_cleared(&back);
+    assert!(set_cookie_line(&back, "__Host-sluis_session").is_none());
     let session = set_cookie(&back, "sluis_session").unwrap_or_default();
     assert!(session.len() > "sluis_session=".len());
     let cookie_line = back
@@ -320,6 +363,8 @@ fn someone_outside_the_admin_group_is_refused() {
     let back = sign_in(port, &person);
     assert_eq!(back.status, 403);
     assert!(set_cookie(&back, "sluis_session").is_none());
+    // A refused sign-in does not leave its state cookie for ten minutes.
+    assert_state_cleared(&back);
     assert_eq!(get(port, "/", None).status, 303);
 }
 
@@ -416,4 +461,67 @@ fn port_of(url: &str) -> u16 {
         .next()
         .and_then(|p| p.parse().ok())
         .unwrap_or_default()
+}
+
+/// A form `POST` as the browser sends it from the admin's own page.
+fn post_form(port: u16, path: &str, cookie: &str, form: &str) -> Response {
+    let mut stream = ok(TcpStream::connect(("127.0.0.1", port)));
+    ok(stream.write_all(
+        format!(
+            "POST {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nCookie: {cookie}\r\nOrigin: null\r\nSec-Fetch-Site: same-origin\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{form}",
+            form.len()
+        )
+        .as_bytes(),
+    ));
+    ok(read_response(
+        &mut BufReader::new(stream),
+        &Limits::standard(),
+        false,
+    ))
+}
+
+#[test]
+fn an_admin_fetches_and_vets_a_version_the_server_has_not_seen() {
+    let upstream = crate::upstream_server::UpstreamServer::start();
+    let person = Arc::new(Mutex::new(Person {
+        groups: "[\"sluis-admins\"]",
+        nonce: String::new(),
+    }));
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let (_server, port, _xdg) = server_with_sso_args(
+        "sso-fetch",
+        Arc::clone(&person),
+        calls,
+        &crate::split::upstream_args(&upstream),
+    );
+    let back = sign_in(port, &person);
+    let session = set_cookie(&back, "sluis_session").unwrap_or_default();
+    let token = sluis_core::web::admin_form_token(session.split_once('=').map_or("", |s| s.1));
+    let page = "/admin/explain?eco=npm&package=ms&version=2.1.3";
+    let before = get(port, page, Some(&session));
+    let said = String::from_utf8_lossy(&before.body).into_owned();
+    assert!(said.contains("not been asked for yet"), "{said}");
+    assert!(said.contains("Fetch and vet"), "{said}");
+
+    let form = format!("form={token}&eco=npm&package=ms&version=2.1.3&reason=needed+for+a+build");
+    let done = post_form(port, "/admin/fetch", &session, &form);
+    assert_eq!(done.status, 303, "{}", String::from_utf8_lossy(&done.body));
+    let after = get(port, page, Some(&session));
+    let said = String::from_utf8_lossy(&after.body).into_owned();
+    assert!(!said.contains("not been asked for yet"), "{said}");
+    assert!(
+        said.contains("quarantined") || said.contains("released"),
+        "{said}"
+    );
+    // A second press finds a record: the page was stale.
+    let again = post_form(port, "/admin/fetch", &session, &form);
+    assert_eq!(again.status, 409);
+    // Without the form token nothing is fetched.
+    let bare = post_form(
+        port,
+        "/admin/fetch",
+        &session,
+        "form=x&eco=npm&package=ms&version=9.9.9&reason=r",
+    );
+    assert_eq!(bare.status, 403);
 }

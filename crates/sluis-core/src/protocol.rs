@@ -38,13 +38,14 @@ pub const FORWARDED_REQUEST_HEADERS: [&str; 3] = ["accept", "if-none-match", "if
 pub const NATIVE_HEADER: &str = "Sluis-Native";
 
 /// Response headers a layer passes back to the layer below.
-pub const FORWARDED_RESPONSE_HEADERS: [&str; 6] = [
+pub const FORWARDED_RESPONSE_HEADERS: [&str; 7] = [
     "content-type",
     "etag",
     "last-modified",
     "cache-control",
     PROTOCOL_HEADER,
     NATIVE_HEADER,
+    crate::upstream::MIRROR_HEADER,
 ];
 
 /// Check that a request from the layer below speaks a protocol version this

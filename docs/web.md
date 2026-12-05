@@ -19,6 +19,45 @@ is refused. `sluis dev` and `sluis server` also have [the served screen](#the-se
 `ADDR` must be loopback; anything else is refused at startup (ADR-0022).
 sluis never binds ports 80 or 443.
 
+## Metrics for a scraper
+
+`sluis server --metrics ADDR` and `sluis proxy --metrics ADDR` serve
+`GET /metrics` in the Prometheus text format, for Grafana Alloy or Prometheus
+running on the same machine (for example `--metrics 127.0.0.1:7276`). The flag is off unless given (a fixed default
+port would collide between servers); `ADDR` must be loopback, like `--web`
+(ADR-0022). It carries no token and no sign-in: it is not on the web listener
+and never goes through Caddy, so only a process on the machine reaches it.
+
+What it holds is what the logs cannot give cheaply. Verdicts, served blobs and
+recalls are in the `decisions`, `served` and `upstream` logs; chart them from
+the shipped logs ([logging.md](logging.md)).
+
+| Series | Kind | Where |
+|---|---|---|
+| `sluis_requests_total{layer,registry}` | counter | server (layer 2), proxy (layer 3) |
+| `sluis_cache_total{layer,registry,source}` | counter | proxy |
+| `sluis_mirror_total{result}` | counter | server |
+| `sluis_upstream_errors_total{registry}` | counter | server |
+| `sluis_upstream_request_seconds{registry}` | histogram | server |
+| `sluis_advisory_data_age_seconds{registry}` | gauge | server |
+| `sluis_snapshot_age_seconds`, `sluis_snapshot_sequence` | gauge | server |
+| `sluis_mirror_bytes` | gauge | server (local disk; 0 for an S3 mirror) |
+| `sluis_store_bytes` | gauge | proxy |
+
+Counters start at zero when the process restarts. The byte gauges walk the
+disk at most every 30 seconds. An Alloy scrape of the server:
+
+```
+prometheus.scrape "sluis" {
+  targets    = [{"__address__" = "127.0.0.1:7276"}]
+  forward_to = [prometheus.remote_write.grafana.receiver]
+}
+```
+
+Alert on the gauges in Grafana, for example `sluis_advisory_data_age_seconds`
+or `sluis_snapshot_age_seconds` above a threshold, so the thresholds change
+without a redeploy.
+
 ## The menu, artifact lists and sign-out
 
 Every page has a menu on top: Overview, Served and Query (where the mode has
@@ -81,12 +120,15 @@ the network unless [Okta sign-in](#okta-sign-in) is on, and until a column polic
 
 ## The admin pages
 
+Where each admin action runs (dashboard, server host, `sluis dev`) is in
+[admin-actions.md](admin-actions.md).
+
 Signed-in admins get an **Admin** item in the menu (ADR-0027). It exists only
 when sign-in is configured and `packages` is on; otherwise `/admin` is 404.
 
 - `/admin` lists the rules in force: the baseline rules in order (ADR-0026)
   and what `sluis-policy.toml` adds (exclusions, allowed names, allowed
-  sources). Each section has a one-line hint and an (i) panel that explains it,
+  sources, git owners). Each section has a one-line hint and an (i) panel that explains it,
   including how the kill switch is activated, and a link to the full guide.
 - `/admin/help` is that guide: how a change reaches the server (policy file,
   `sluis server check`, `sluis server reload`, rollback with `git revert`),
@@ -188,6 +230,43 @@ monitor ([the health check](#the-health-check)). Without it, let only the
 administrator's address reach port 443 in the security group. Ports 7272 (data plane, mTLS) and 7273 (control plane) are
 sluis's own; see [mtls.md](mtls.md).
 
+## Limits on the web listener
+
+The page is for a handful of people behind a proxy, and it shares the
+process's threads and file descriptors with the data plane, so its listener
+runs with small limits (`Limits::web()`):
+
+| Limit | Value |
+|---|---|
+| Request head | 16 KiB, per line as well as in all |
+| Request body | 64 KiB (the forms are under 8 KiB) |
+| A request, first byte to last | 10 s |
+| One read | 5 s |
+| Open connections | 32; further ones get a quick `503` |
+
+The 10 s covers the head and the body together and starts at the request's
+first byte. `io_timeout` alone does not do this: it bounds each read, so a peer
+sending a byte every few seconds never trips it. A connection that sends
+nothing is closed after 5 s without an answer, and an idle keep-alive
+connection after its own, longer idle wait.
+
+Measured on a laptop with the unit-test listener, before and after:
+
+| A peer that | Before | After |
+|---|---|---|
+| sends one header line with no newline | 256 MiB buffered (RSS 7 to 265 MiB), no answer | `431` after 1 MiB |
+| declares a 200 MB body | 150 MiB read (RSS 265 to 417 MiB) | `413` at once, no body read |
+| sends one byte every 8 s | stays open | cut at 10 s |
+| opens 300 idle connections | 44 refused, the rest held 10 s | 268 refused, the rest held 5 s |
+
+The cap protects threads and file descriptors, not availability: 32 idle
+connections still fill the listener for 5 s at a time, and the page, `/health`
+and the sign-in all share those 32 slots. A monitor then sees a `503` from the
+listener (plain text, "at its connection limit"), not from the check itself.
+Rate limiting and per-address caps belong at the proxy, as for
+[the health check](#the-health-check); stock Caddy has none, so use the
+security group or a proxy that has them.
+
 ## When sign-in is off
 
 Without the `sso-*` keys below, `sluis server --web` serves `/`, `/served` and
@@ -221,6 +300,17 @@ provider.
 Without the keys the page is served as before, so remove Caddy's basic auth in
 the same change that turns SSO on.
 
+The sign-in sets two cookies, both `HttpOnly`, `SameSite=Lax` and `Path=/`: the
+session and, for the ten minutes between `/sso/login` and the callback, one that
+binds the browser to the sign-in it began. Over https (a `sso-redirect-url`
+starting `https://`) they are `__Host-sluis_session` and
+`__Host-sluis_sso_state`, with `Secure`; the prefix makes a browser refuse a
+copy set from a sibling subdomain. Over the loopback http of `sluis dev` they
+are `sluis_session` and `sluis_sso_state`. A callback whose state cookie does
+not match, or that the provider refuses, clears the state cookie. Upgrading
+from an older version signs everyone out once, because the session cookie has a
+new name.
+
 In Okta: an OIDC web app with the authorization-code grant, PKCE required, the
 redirect URI above, assigned to the admin group; the authorization server's
 `groups` claim must include that group.
@@ -229,15 +319,10 @@ redirect URI above, assigned to the admin group; the authorization server's
 
 The menu has Clients (after Served) and Admin (last). Where the server has
 enrollment off the screens say so and name the `server.toml` lines to add
-(`docs/mtls.md`); where it is on, `/admin/clients` is where enrollment is run:
-a form to mint an invitation (name, control URL, 1 to 24 hours, re-enroll,
-reason; the control URL starts as the sign-in host on the control port, and
-is empty when sign-in is off), then one table with a row per unused token (`invited`, its expiry, an
-Expire button) and a row per enrolled client (when it last renewed, when its
-certificate expires, Revoke). `/admin/invitations`, linked from there, is the
-full history (used, expired, withdrawn; never secrets). A minted invitation is
-shown once, in the answer to the form, with a link to download it as
-`NAME.invite` (use it with `sluis login --code - < NAME.invite`); it cannot be
-shown again. The local stack (`make up`) has enrollment on; it has no sign-in,
-so use `sluis admin enroll` there. Every change needs a reason and
-is recorded in the `decisions` log with the signed-in person.
+([mtls.md](mtls.md)); where it is on, `/admin/clients` is where enrollment is run: a form to
+mint an invitation, then one table with a row per unused token (with an Expire
+button) and a row per enrolled client (Revoke). `/admin/invitations` is the full
+history, never secrets. A minted invitation is shown once, with a link to download it as
+`NAME.invite`. The steps are in [enrollment.md](enrollment.md). The local stack (`make up`) has
+enrollment on but no sign-in, so use `sluis admin enroll` there. Every change
+needs a reason and is recorded in the `decisions` log with the signed-in person.

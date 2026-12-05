@@ -1040,6 +1040,7 @@ impl Upstream {
     /// A response answering from a mirrored entry.
     #[mvl::total]
     fn answer_from_mirror(&self, entry: Entry, how: &str) -> Response {
+        crate::metrics::inc("sluis_mirror_total", &[("result", how)]);
         let mut headers = Vec::new();
         for (name, value) in [
             ("Content-Type", &entry.content_type),
@@ -1105,6 +1106,11 @@ impl Upstream {
             .pool
             .get(tls, &origin.host, origin.port, path, headers, &self.limits);
         self.log_fetch(origin, path, &result, started.elapsed());
+        crate::metrics::observe_upstream(
+            registry.name(),
+            started.elapsed().as_secs_f64(),
+            result.as_ref().is_ok_and(|r| r.status < 500),
+        );
         self.note_health(origin, &result);
         match result {
             Ok(response) if response.status >= 500 => Err(Refusal::upstream_error(

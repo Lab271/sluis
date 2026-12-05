@@ -7,8 +7,108 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.60.0] - 2026-12-05
+
 ### Added
-- `GET /ready` on the web listener (#358): `200` when the server can do its job, `503` with `{"status":"not_ready","failing":[...]}` naming each failing check (`advisories`, `snapshot`, `store`, `go_index`). Public like `/health`, no cookie and no version; point the monitor's alert at it and keep `/health` for "is it up". See `docs/web.md`.
+- Cargo git dependencies are fetched through sluis from a mirror, pinned by commit; `sluis setup` points cargo at it.
+- Git sources are governed by owner (`[[allow_git]]`, `[[deny_git]]`), managed with `sluis admin` and the web admin page.
+- `sluis audit` and `sluis sbom check` judge git packages by repository and commit and flag unpinned or unlisted sources.
+
+## [0.59.1] - 2026-12-05
+
+### Fixed
+- `sluis sbom check` takes `--lockfile` to leave out the repository's own packages, and `--policy` to honour `[[allow_source]]` (reported as allowed by policy).
+
+## [0.59.0] - 2026-12-05
+
+### Added
+- `sluis preflight` lists what the server withholds from a project's lockfiles or named packages, in one read-only run; exits 1 when something is withheld.
+- The admin web can fetch and vet a cargo or npm version the server has no record of, with a reason; a recorded fetch goes through the normal checks.
+
+## [0.58.3] - 2026-12-05
+
+### Changed
+- CI cancels a PR's superseded runs when a newer push arrives
+- The image build runs on a PR only when the Containerfile, build script, `Cargo.lock` or toolchain change; `main` still builds on every Rust change
+
+## [0.58.2] - 2026-12-05
+
+### Added
+- `make sbom-source` writes a CycloneDX SBOM of the Cargo workspace to `target/sbom/`
+
+## [0.58.1] - 2026-12-05
+
+### Fixed
+
+- `sluis server release|recall|block` names the book it acts on and refuses on a client machine, where it would act on an empty local book (#386).
+
+## [0.58.0] - 2026-12-05
+
+### Added
+
+- `sluis mcp`: a local, read-only MCP server over stdio that lets a coding agent name the dependencies worth replacing with generated code. Its tools are `dependency_graph` (each locked component with its transitive weight, dependents, advisory history and risk score), `regeneration_candidates` (direct dependencies ranked by risk and the tree they pull in, with reasons) and `regeneration_ticket` (a ticket with an evidence requirement, for the agent to create). It listens on no port, makes no network call and writes nothing; upstream free text is dropped. A project sets how much it shows in `sluis-mcp.toml` (`classification`, `internal` by default). Dependency edges come from `Cargo.lock` and `package-lock.json`; Scorecard, install-time code, size, release frequency and usage count wait for the E10 facts (ADR-0030, #384).
+
+## [0.57.0] - 2026-12-05
+
+### Added
+
+- `clamd = "host:port"` in `server.toml` scans every artifact the gate fetches with ClamAV's `clamd`, after the hash check and before the delay rule counts. A detection blocks the artifact for good (`malware: ClamAV found <signature>`); a scan that gets no answer fails closed and is recorded as an incident. Without the key nothing is scanned. The admin rules page shows `av scanning` as yes or no (ADR-0031).
+- The release workflow scans the release tarballs with ClamAV before attaching them.
+
+## [0.56.0] - 2026-12-04
+
+### Added
+
+- `sluis-bar version` (also `--version`, `-V`) prints the version, and the menu bar menu shows it above Quit.
+
+## [0.55.0] - 2026-12-04
+
+### Added
+
+- `sluis-bar`, a macOS menu bar app and service installer written in Swift. `sluis-bar install` runs the proxy as a launchd agent at login with the sluis favicon in the menu bar (in colour while the proxy runs, greyed out when it does not; the menu shows running in green and not running in red), and runs `sluis setup`; `uninstall`, `start`, `stop`, `restart` and `status` do what they say. The icon's Log in… dialog enrolls with an invitation and derives the server from its control URL (port 7273 becomes the gate port 7272), which you can change. Release tarballs and both formulas ship it on macOS.
+- `sluis renew` renews this machine's certificate on demand, and a Renew certificate item in the `sluis-bar` menu (`sluis-bar renew`) does the same and restarts the proxy so it uses the new certificate.
+- The tap's README is now `packaging/homebrew/README.md` and is pushed to `lab271/homebrew-sluis` by the release workflow.
+
+### Changed
+
+- On macOS the proxy runs as `sluis-bar`'s own launchd agent (`io.lab271.sluis`) and logs to `~/Library/Logs/sluis/proxy.log`; `sluis-bar install` stops the `brew services` agent.
+
+### Removed
+
+- `sluis-menubar` and the SwiftBar plugin.
+
+## [0.54.1] - 2026-12-03
+
+### Added
+
+- Every `200` and `304` carries `X-Cache: HIT | MISS | REVALIDATED | STALE | OFFLINE`, for artifacts and metadata, and the request log line has the same value as `cache=` (`none` for a refusal). `Sluis-Cache` stays on artifacts as before (#368).
+- The server and `sluis-build` images carry `org.opencontainers.image.description`, which ghcr.io shows on the package page.
+
+## [0.54.0] - 2026-12-03
+
+### Added
+
+- `sluis-menubar install` sets up SwiftBar, a menu bar plugin and the `brew services` agent on macOS (#364).
+
+### Changed
+
+- `sluis proxy` with no `--server` on an enrolled machine uses the enrolled server's host on gate port 7272, so `brew services start sluis` runs without arguments (#364).
+
+## [0.53.3] - 2026-12-03
+
+### Added
+- The web listener (`sluis server --web`, `sluis dev --web`) has its own limits (`Limits::web()`): a 64 KiB body, 5 s per read, 10 s for a whole request, 32 connections (#316)
+
+### Fixed
+- `sluis server verify` and `sluis server rescan` take `--config`; the `sluis dev` banner prints the address that works, not `/<token>/` (#279)
+- Stale `--help` text, README and comments corrected (#279)
+- Over https the sign-in cookies are `__Host-sluis_session` and `__Host-sluis_sso_state`, with `Secure`; the callback compares the state in constant time and a refused callback clears the state cookie. Everyone is signed in again once after upgrading (#300)
+- A request head line is read no further than the head limit, so one endless line is refused with `431` instead of being buffered; a peer sending a byte at a time no longer holds a web connection open (#316)
+
+## [0.53.2] - 2026-12-03
+
+### Added
+- `--metrics ADDR` on `sluis server` and `sluis proxy` serves Prometheus-text `/metrics` on a loopback port of its own: request, cache, mirror and upstream counters, an upstream latency histogram, and data-age, snapshot and store-size gauges (#203)
 
 ## [0.53.1] - 2026-12-03
 

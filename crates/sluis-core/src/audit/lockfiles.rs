@@ -145,6 +145,19 @@ pub fn notes(found: &[Found]) -> Vec<super::Finding> {
 /// that can't be read or parsed is an error naming it.
 #[mvl::partial]
 pub fn read(found: &[Found]) -> Result<Vec<(Registry, LockfileEntry)>, String> {
+    read_where(found, false)
+}
+
+/// The repository's own packages the lockfiles list (workspace members),
+/// the ones [`read`] leaves out.
+#[mvl::partial]
+pub fn read_own(found: &[Found]) -> Result<Vec<(Registry, LockfileEntry)>, String> {
+    read_where(found, true)
+}
+
+/// The lockfiles' packages that are (`own`) or are not the repository's own.
+#[mvl::partial]
+fn read_where(found: &[Found], own: bool) -> Result<Vec<(Registry, LockfileEntry)>, String> {
     let mut locked = Vec::new();
     for lockfile in found {
         let bytes = fs::read(&lockfile.path).map_err(|e| describe(&lockfile.path, e))?;
@@ -173,7 +186,7 @@ pub fn read(found: &[Found]) -> Result<Vec<(Registry, LockfileEntry)>, String> {
         locked.extend(
             entries
                 .into_iter()
-                .filter(|e| !is_own(name, &crates, e))
+                .filter(|e| is_own(name, &crates, e) == own)
                 .map(|e| (lockfile.registry, e)),
         );
     }

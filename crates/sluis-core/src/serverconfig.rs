@@ -9,6 +9,8 @@
 //! log-retention-days = 30               # log days older than this are dropped (ADR-0023)
 //! log-store = "s3://sluis/logs"         # where the log tables live (default: the log directory)
 //! blob-store = "s3://sluis/blobs"      # where artifact blobs live (default: the data directory)
+//! clamd = "127.0.0.1:3310"             # scan every fetched artifact with ClamAV's clamd (#373); default: no scan
+//! git-origin = "https://"               # where git mirrors are fetched from, then host/owner/repo (ADR-0032); default: https://
 //! released-blob-store = "s3://sluis/released"  # with blob-store: the blobs of released artifacts (ADR-0021)
 //! metadata-ttl-secs = 30                # index files and packuments confirmed this recently are current (0: always ask)
 //! osv-refresh-secs = 86400              # fetch OSV's advisory data this often (0: never)
@@ -76,6 +78,13 @@ pub struct EnrollFiles {
     pub key: PathBuf,
 }
 
+/// Whether `text` is `host:port` with a nonempty host and a port number.
+#[mvl::total]
+fn is_host_port(text: &str) -> bool {
+    text.rsplit_once(':')
+        .is_some_and(|(host, port)| !host.is_empty() && port.parse::<u16>().is_ok())
+}
+
 /// What the server reads from `server.toml`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServerConfig {
@@ -94,6 +103,12 @@ pub struct ServerConfig {
     pub blob_store: Option<String>,
     /// Where released artifacts' blobs live; `blob-store` is then the quarantine.
     pub released_blob_store: Option<String>,
+    /// The `host:port` of a `clamd` that scans every fetched artifact
+    /// (#373); `None` is no scan.
+    pub clamd: Option<String>,
+    /// Where git mirrors are fetched from, followed by `host/owner/repo`;
+    /// `None` is `https://` (ADR-0032).
+    pub git_origin: Option<String>,
     /// How long metadata confirmed against its registry counts as current.
     pub metadata_ttl_secs: u64,
     /// How often the server fetches OSV's advisory data (0: never, for a
@@ -119,6 +134,8 @@ impl Default for ServerConfig {
             log_store: None,
             blob_store: None,
             released_blob_store: None,
+            clamd: None,
+            git_origin: None,
             metadata_ttl_secs: 30,
             osv_refresh_secs: 86_400,
             tls: None,
@@ -215,23 +232,16 @@ impl ServerConfig {
             return Ok(());
         }
         if matches!(field.key.as_str(), "blob-store" | "released-blob-store") {
-            let Value::Str(location) = &field.value else {
-                return Err(format!(
-                    "line {}: {} takes an s3:// location",
-                    field.line, field.key
-                ));
+            return self.apply_blob_store(field);
+        }
+        if field.key == "clamd" {
+            return self.apply_clamd(field);
+        }
+        if field.key == "git-origin" {
+            let Value::Str(origin) = &field.value else {
+                return Err(format!("line {}: git-origin takes a location", field.line));
             };
-            if !location.starts_with("s3://") {
-                return Err(format!(
-                    "line {}: {} takes an s3:// location",
-                    field.line, field.key
-                ));
-            }
-            if field.key == "blob-store" {
-                self.blob_store = Some(location.clone());
-            } else {
-                self.released_blob_store = Some(location.clone());
-            }
+            self.git_origin = Some(origin.clone());
             return Ok(());
         }
         if field.key == "log-store" {
@@ -245,6 +255,44 @@ impl ServerConfig {
             return Ok(());
         }
         self.apply_number(field)
+    }
+
+    /// Set `blob-store` or `released-blob-store`, which take an `s3://` location.
+    #[mvl::total]
+    fn apply_blob_store(&mut self, field: &Field) -> Result<(), String> {
+        let Value::Str(location) = &field.value else {
+            return Err(format!(
+                "line {}: {} takes an s3:// location",
+                field.line, field.key
+            ));
+        };
+        if !location.starts_with("s3://") {
+            return Err(format!(
+                "line {}: {} takes an s3:// location",
+                field.line, field.key
+            ));
+        }
+        if field.key == "blob-store" {
+            self.blob_store = Some(location.clone());
+        } else {
+            self.released_blob_store = Some(location.clone());
+        }
+        Ok(())
+    }
+
+    /// Set `clamd`, which takes a `host:port`.
+    #[mvl::total]
+    fn apply_clamd(&mut self, field: &Field) -> Result<(), String> {
+        match &field.value {
+            Value::Str(address) if is_host_port(address) => {
+                self.clamd = Some(address.clone());
+                Ok(())
+            }
+            _ => Err(format!(
+                "line {}: clamd takes a \"host:port\" address",
+                field.line
+            )),
+        }
     }
 
     /// Set a numeric key.

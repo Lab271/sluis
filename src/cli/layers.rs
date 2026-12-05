@@ -3,12 +3,15 @@
 //! serving layer 3.
 
 use sluis_core::dirs;
-use sluis_core::downstream::{CACHE_HEADER, Downstream, STORE_ERROR_HEADER};
+use sluis_core::downstream::{
+    CACHE_HEADER, Downstream, STORE_ERROR_HEADER, X_CACHE_HEADER, x_cache,
+};
 use sluis_core::http::Limits;
 use sluis_core::http::server::{Request, serve, serve_requests, serve_tls, serve_with};
 use sluis_core::http::tls::{ClientFiles, Refresh, TlsClient, TlsNote, TlsServer};
 use sluis_core::oplog::{self, Layer, Level};
 use sluis_core::protocol::LayerAddr;
+use sluis_core::upstream::MIRROR_HEADER;
 use sluis_core::upstream::Origin;
 use std::io::Write;
 use std::net::TcpListener;
@@ -138,9 +141,16 @@ pub fn serve_layer3(
                 );
             }
             // Internal to sluis: the package manager doesn't need it.
-            response
-                .headers
-                .retain(|(k, _)| !k.eq_ignore_ascii_case(STORE_ERROR_HEADER));
+            let cache = x_cache(&response);
+            response.headers.retain(|(k, _)| {
+                !k.eq_ignore_ascii_case(STORE_ERROR_HEADER)
+                    && !k.eq_ignore_ascii_case(MIRROR_HEADER)
+            });
+            if let Some(cache) = cache {
+                response
+                    .headers
+                    .push((X_CACHE_HEADER.to_string(), cache.to_string()));
+            }
             // A refusal says why on the same line (#224): a 502 or 503 alone
             // doesn't say which neighbour failed.
             let why = sluis_core::refusal::logged_reason(&response)
@@ -151,6 +161,16 @@ pub fn serve_layer3(
                 Some(_) => "fetched",
                 None => "none",
             };
+            let registry =
+                sluis_core::registry::Registry::from_path(&path).map_or("other", |(r, _)| r.name());
+            sluis_core::metrics::inc(
+                "sluis_requests_total",
+                &[("layer", "3"), ("registry", registry)],
+            );
+            sluis_core::metrics::inc(
+                "sluis_cache_total",
+                &[("layer", "3"), ("registry", registry), ("source", source)],
+            );
             let level = if response.status >= 500 {
                 Level::Warn
             } else {
@@ -165,6 +185,7 @@ pub fn serve_layer3(
                     ("path", path),
                     ("status", response.status.to_string()),
                     ("source", source.to_string()),
+                    ("cache", cache.unwrap_or("none").to_string()),
                     ("mode", mode.trim().trim_matches(['(', ')']).to_string()),
                     ("reason", why.trim_start_matches(": ").to_string()),
                 ],
@@ -224,7 +245,15 @@ pub fn spawn_layers_1_and_2(
     logs: &ServerLogs,
     blob_store: Option<&str>,
     released_blob_store: Option<&str>,
-) -> Result<std::sync::Arc<sluis_core::book::Book>, String> {
+    scanner: Option<sluis_core::clamd::Clamd>,
+    git_origin: Option<&str>,
+) -> Result<
+    (
+        std::sync::Arc<sluis_core::book::Book>,
+        sluis_core::web::Fetcher,
+    ),
+    String,
+> {
     use sluis_core::gate::{Gate, INCIDENT_HEADER};
     use sluis_core::guard::Guard;
     use sluis_core::upstream::{REMOVED_HEADER, REMOVED_NEW_HEADER};
@@ -285,16 +314,27 @@ pub fn spawn_layers_1_and_2(
         .with_token(token)
         .with_watched_policy(policy)
         .with_advisories(advisories)
-        .with_downloads(std::sync::Arc::clone(&downloads));
+        .with_downloads(std::sync::Arc::clone(&downloads))
+        .with_git(
+            sluis_core::gitmirror::GitMirror::new(book.root().join("git")),
+            git_origin.unwrap_or("https://"),
+        );
+    let gate = match scanner {
+        Some(scanner) => gate.with_scanner(scanner),
+        None => gate,
+    };
+    let gate = std::sync::Arc::new(gate);
+    let fetcher = sluis_core::web::Fetcher::new(std::sync::Arc::clone(&gate));
     std::thread::spawn(move || {
-        serve_server_listener(layer2, limits, false, tls, guard, move |req| {
+        serve_server_listener(layer2, limits, true, tls, guard, move |req| {
             let id = oplog::id_of(&req.head);
             oplog::scoped(&id, || {
                 let path = req.head.path.clone();
                 let is_head = req.head.method == "HEAD";
-                let response = gate.handle(req.head);
+                let peer = req.peer.clone();
+                let response = gate.handle_request(req);
                 if !is_head {
-                    record_download(&downloads, &req.peer, &path, &response);
+                    record_download(&downloads, &peer, &path, &response);
                 }
                 oplog::emit(
                     Level::Info,
@@ -314,7 +354,7 @@ pub fn spawn_layers_1_and_2(
             })
         })
     });
-    Ok(book)
+    Ok((book, fetcher))
 }
 
 /// Serve one of the server's own listeners (the gate, the control plane).
@@ -403,18 +443,67 @@ pub fn spawn_control_plane(
 /// Caddy's job.
 #[mvl::total]
 pub fn parse_web(value: &str) -> Result<(String, u16), String> {
+    parse_loopback("--web", value, "put Caddy in front for other access")
+}
+
+/// `--metrics HOST:PORT`: the scraper's listener, loopback only (#203).
+#[mvl::total]
+pub fn parse_metrics(value: &str) -> Result<(String, u16), String> {
+    parse_loopback(
+        "--metrics",
+        value,
+        "a scraper on this machine (Grafana Alloy) reads it",
+    )
+}
+
+/// `--metrics VALUE` out of the arguments, and the arguments without it. The
+/// value is checked later by [`parse_metrics`], where a failure can be
+/// reported; a `--metrics` with no value is left for the caller's parser to
+/// refuse.
+#[mvl::total]
+pub fn take_metrics(args: &[String]) -> (Option<String>, Vec<String>) {
+    let at = args.iter().position(|a| a == "--metrics");
+    let value = at.and_then(|i| args.get(i.saturating_add(1))).cloned();
+    let rest = match (at, &value) {
+        (Some(i), Some(_)) => args
+            .iter()
+            .enumerate()
+            .filter(|(n, _)| *n != i && *n != i.saturating_add(1))
+            .map(|(_, a)| a.clone())
+            .collect(),
+        _ => args.to_vec(),
+    };
+    (value, rest)
+}
+
+#[mvl::total]
+fn parse_loopback(flag: &str, value: &str, advice: &str) -> Result<(String, u16), String> {
     let (host, port) = value
         .rsplit_once(':')
-        .ok_or_else(|| format!("--web needs HOST:PORT, got {value}"))?;
+        .ok_or_else(|| format!("{flag} needs HOST:PORT, got {value}"))?;
     let port = port
         .parse::<u16>()
-        .map_err(|_| format!("invalid port in --web: {value}"))?;
+        .map_err(|_| format!("invalid port in {flag}: {value}"))?;
     if !["127.0.0.1", "localhost"].contains(&host) {
         return Err(format!(
-            "--web listens on loopback only (127.0.0.1 or localhost); put Caddy in front for other access: {value}"
+            "{flag} listens on loopback only (127.0.0.1 or localhost); {advice}: {value}"
         ));
     }
     Ok((host.to_string(), port))
+}
+
+/// Serve `GET /metrics` on `listener` (loopback, read-only, no token: only a
+/// process on this machine reaches it). `gauges` is read at each scrape.
+#[mvl::partial]
+pub fn spawn_metrics<G>(listener: TcpListener, gauges: G)
+where
+    G: Fn() -> Vec<sluis_core::metrics::Gauge> + Send + Sync + 'static,
+{
+    std::thread::spawn(move || {
+        sluis_core::http::server::serve(listener, Limits::standard(), move |head| {
+            sluis_core::metrics::handle(&head, &gauges)
+        });
+    });
 }
 
 /// Serve the statistics page on `listener`; with `sso`, only to a person who
@@ -459,6 +548,9 @@ pub fn spawn_web(
         advisories: std::sync::Arc::clone(&sources.advisories),
         decisions: std::sync::Arc::clone(&sources.decisions),
         enrollment,
+        secure: sso.as_ref().is_some_and(|s| s.config().secure()),
+        scanner: sources.scanner.clone(),
+        fetcher: sources.fetcher.clone(),
     });
     let writer = admin.clone();
     let cache = sluis_core::web::cache_over(sources);
@@ -479,9 +571,9 @@ pub fn spawn_web(
         }
     };
     std::thread::spawn(move || match sso {
-        None => serve(listener, Limits::standard(), answer),
+        None => serve(listener, Limits::web(), answer),
         // The body is read for the admin forms; a POST elsewhere still gets 405.
-        Some(sso) => serve_with(listener, Limits::standard(), true, move |req: Request| {
+        Some(sso) => serve_with(listener, Limits::web(), true, move |req: Request| {
             // The monitor can't sign in (#358): `/ready` needs the cached
             // reading, which the guard doesn't hold, so it is answered here,
             // before it, as `/health` is answered inside it.

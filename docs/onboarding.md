@@ -21,13 +21,17 @@ sluis version
 of main from source instead, `brew install --HEAD sluis-source`; it conflicts
 with `sluis`, so pick one.
 
-`brew services start sluis` keeps `sluis proxy` running in the background;
-enroll first with `sluis login` (below). Or build it from a checkout you trust:
+On macOS, `sluis-bar install` keeps `sluis proxy` running in the background
+([Homebrew](homebrew.md)); on Linux, `brew services start sluis` does. Enroll first with `sluis
+login`. Or build it from a checkout you trust:
 
 ```sh
 cargo install --locked --path .
 sluis version
 ```
+
+A macOS service with a menu bar icon, the formulas, upgrade and removal are in
+[Homebrew](homebrew.md).
 
 ## 2. Point cargo, npm, uv, pip and go at sluis
 
@@ -47,7 +51,7 @@ sluis setup
 
 The easiest way in: whoever runs the server gives you an invitation, and
 `sluis login --code 'sluis-invite:...'` stores everything below, the server's
-key included ([mtls.md](mtls.md#enrollment-by-invitation)); skip the rest of
+key included ([enrollment.md](enrollment.md), which also covers cleaning up; [mtls.md](mtls.md#enrollment-by-invitation) has the CA side); skip the rest of
 this paragraph, and `--server-key`. To skip the separate login too, start the
 proxy with `--enroll-token -` (token on stdin) or `--enroll-token env`
 (`$SLUIS_INVITE`): it enrolls, then serves.

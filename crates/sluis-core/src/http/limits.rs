@@ -25,6 +25,11 @@ pub struct Limits {
     /// How long an idle connection waits for its next request. Short, since
     /// an idle connection holds one of `max_connections`.
     pub idle_timeout: Duration,
+    /// How long one request may take to arrive, from its first byte to its
+    /// last (head and body), however the peer paces it: `io_timeout` is per
+    /// read, so a peer sending a byte every few seconds never trips it. `None`
+    /// sets no deadline (the listeners of the machines sluis trusts).
+    pub request_timeout: Option<Duration>,
 }
 
 impl Limits {
@@ -42,6 +47,25 @@ impl Limits {
             max_connections: 256,
             max_requests_per_connection: 100,
             idle_timeout: Duration::from_secs(5),
+            request_timeout: None,
+        }
+    }
+
+    /// The limits of the web listener (#316): a page and a few forms for a
+    /// handful of people, reached through a proxy, so a small body (the forms
+    /// are under 8 KiB), short timeouts, a deadline on the whole request and
+    /// few connections. The cap is low because the listener shares the
+    /// process's file descriptors and threads with the data plane, which a
+    /// flood on the page must not starve; it does not make the page
+    /// flood-proof (rate limiting lives at the proxy, docs/web.md).
+    #[mvl::total]
+    pub fn web() -> Limits {
+        Limits {
+            max_body_bytes: 64 * 1024,
+            io_timeout: Duration::from_secs(5),
+            max_connections: 32,
+            request_timeout: Some(Duration::from_secs(10)),
+            ..Limits::standard()
         }
     }
 

@@ -11,7 +11,7 @@
 //!
 //! Rules:
 //! 1. **One writer per table:** the process that opens it first holds its
-//!    lock. Another process (an administrator's `sluis release` next to a
+//!    lock. Another process (an administrator's `sluis server release` next to a
 //!    running server) finds it held and appends to `<name>.spool` instead;
 //!    the holder moves the spool into the table on its next maintenance
 //!    tick ([`Log::maintain`]), as FRANK's audit log does.

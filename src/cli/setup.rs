@@ -13,10 +13,14 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 /// Options for `sluis setup`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Options {
     pub undo: bool,
     pub port: u16,
+    /// `Cargo.lock` files whose git dependencies are routed through sluis
+    /// (ADR-0032). Cargo replaces a git source per URL, so each repository
+    /// gets its own block.
+    pub lockfiles: Vec<PathBuf>,
 }
 
 /// Parse `sluis setup` arguments.
@@ -25,22 +29,24 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
     let mut options = Options {
         undo: false,
         port: 7271,
+        lockfiles: Vec::new(),
     };
-    let mut awaiting_port = false;
+    let mut awaiting: Option<&str> = None;
     for arg in args {
-        if awaiting_port {
-            options.port = arg.parse().map_err(|_| format!("invalid port: {arg}"))?;
-            awaiting_port = false;
-            continue;
-        }
-        match arg.as_str() {
-            "--undo" => options.undo = true,
-            "--port" => awaiting_port = true,
-            other => return Err(format!("unknown argument for setup: {other}")),
+        match (awaiting.take(), arg.as_str()) {
+            (Some("--port"), value) => {
+                options.port = value
+                    .parse()
+                    .map_err(|_| format!("invalid port: {value}"))?;
+            }
+            (Some(_), value) => options.lockfiles.push(PathBuf::from(value)),
+            (None, "--undo") => options.undo = true,
+            (None, flag @ ("--port" | "--lockfile")) => awaiting = Some(flag),
+            (None, other) => return Err(format!("unknown argument for setup: {other}")),
         }
     }
-    if awaiting_port {
-        return Err("--port needs a value".to_string());
+    if let Some(flag) = awaiting {
+        return Err(format!("{flag} needs a value"));
     }
     Ok(options)
 }
@@ -77,7 +83,7 @@ struct Target {
     path: PathBuf,
     /// `(table, key, value)`; no table for a flat ini file, `""` for the top
     /// of a TOML file.
-    edits: Vec<(Option<&'static str>, String, String)>,
+    edits: Vec<(Option<String>, String, String)>,
     /// An ini file with sections (pip's): values are written unquoted.
     ini: bool,
     /// Holds the token: written user-only (0600).
@@ -103,6 +109,64 @@ fn env_path(var: &str) -> Option<PathBuf> {
 #[mvl::effect(Env)]
 fn home() -> Option<PathBuf> {
     std::env::var("HOME").ok().map(PathBuf::from)
+}
+
+/// The repositories a `Cargo.lock` takes from git, normalised and without
+/// repeats; a source that is not a plain `https://HOST/OWNER/REPO` is left
+/// out (sluis refuses it anyway).
+#[mvl::total]
+fn git_repos(lock: &str) -> Vec<sluis_core::policy::git::GitRepo> {
+    let mut repos: Vec<sluis_core::policy::git::GitRepo> = Vec::new();
+    for line in lock.lines() {
+        let Some(url) = line
+            .trim()
+            .strip_prefix("source = \"")
+            .and_then(|rest| rest.strip_suffix('"'))
+        else {
+            continue;
+        };
+        if !url.starts_with("git+") {
+            continue;
+        }
+        if let Some(repo) = sluis_core::policy::git::normalize(url) {
+            if !repos.contains(&repo) {
+                repos.push(repo);
+            }
+        }
+    }
+    repos
+}
+
+/// The `config.toml` edits that send each git repository in `repos` to
+/// sluis: the original source, replaced by one on the data plane. The token
+/// is the first path segment, as for Go.
+#[mvl::total]
+fn git_edits(
+    repos: &[sluis_core::policy::git::GitRepo],
+    port: u16,
+    token: &str,
+) -> Vec<(Option<String>, String, String)> {
+    let mut edits = Vec::new();
+    for r in repos {
+        let slug = format!("{}-{}-{}", r.host, r.owner, r.repo).replace(['.', '/'], "-");
+        let (from, to) = (
+            format!("source.git-{slug}"),
+            format!("source.sluis-git-{slug}"),
+        );
+        let origin = format!("https://{}/{}/{}", r.host, r.owner, r.repo);
+        let sluis = format!(
+            "http://127.0.0.1:{port}/git/{token}/{}/{}/{}",
+            r.host, r.owner, r.repo
+        );
+        edits.push((Some(from.clone()), "git".to_string(), origin));
+        edits.push((
+            Some(from),
+            "replace-with".to_string(),
+            format!("sluis-git-{slug}"),
+        ));
+        edits.push((Some(to), "git".to_string(), sluis));
+    }
+    edits
 }
 
 /// Where each tool's user config is.
@@ -133,16 +197,24 @@ fn targets(port: u16, places: &Places, token: &str) -> Vec<Target> {
             path: cargo_home.join("config.toml"),
             edits: vec![
                 (
-                    Some("source.crates-io"),
+                    Some("source.crates-io".to_string()),
                     "replace-with".to_string(),
                     "sluis".to_string(),
                 ),
-                (Some("source.sluis"), "registry".to_string(), index.clone()),
+                (
+                    Some("source.sluis".to_string()),
+                    "registry".to_string(),
+                    index.clone(),
+                ),
                 // The same index as a registry, so cargo sends it the token
                 // (sluis's config.json sets `auth-required`, E2-S6).
-                (Some("registries.sluis"), "index".to_string(), index),
                 (
-                    Some("registries.sluis"),
+                    Some("registries.sluis".to_string()),
+                    "index".to_string(),
+                    index,
+                ),
+                (
+                    Some("registries.sluis".to_string()),
                     "credential-provider".to_string(),
                     "cargo:token".to_string(),
                 ),
@@ -154,7 +226,7 @@ fn targets(port: u16, places: &Places, token: &str) -> Vec<Target> {
             name: "cargo-credentials",
             path: cargo_home.join("credentials.toml"),
             edits: vec![(
-                Some("registries.sluis"),
+                Some("registries.sluis".to_string()),
                 "token".to_string(),
                 token.to_string(),
             )],
@@ -183,11 +255,11 @@ fn targets(port: u16, places: &Places, token: &str) -> Vec<Target> {
             name: "uv-config",
             path: places.uv_toml.clone(),
             edits: vec![
-                (Some(""), "index-url".to_string(), pypi.clone()),
+                (Some("".to_string()), "index-url".to_string(), pypi.clone()),
                 // No Python downloads from releases.astral.sh and GitHub,
                 // around sluis (spike 004, finding 12).
                 (
-                    Some(""),
+                    Some("".to_string()),
                     "python-downloads".to_string(),
                     "never".to_string(),
                 ),
@@ -199,9 +271,9 @@ fn targets(port: u16, places: &Places, token: &str) -> Vec<Target> {
             name: "pip-config",
             path: places.pip_conf.clone(),
             edits: vec![
-                (Some("global"), "index-url".to_string(), pypi),
+                (Some("global".to_string()), "index-url".to_string(), pypi),
                 (
-                    Some("global"),
+                    Some("global".to_string()),
                     "disable-pip-version-check".to_string(),
                     "true".to_string(),
                 ),
@@ -220,6 +292,32 @@ fn targets(port: u16, places: &Places, token: &str) -> Vec<Target> {
         });
     }
     targets
+}
+
+/// Every target to edit: the tools' own, and cargo's git sources for the
+/// lockfiles named.
+#[mvl::total]
+#[mvl::effect(Env, Fs)]
+fn all_targets(options: &Options, places: &Places, token: &str) -> Result<Vec<Target>, String> {
+    let mut repos = Vec::new();
+    for lockfile in &options.lockfiles {
+        let text = std::fs::read_to_string(lockfile)
+            .map_err(|e| format!("cannot read {}: {e}", lockfile.display()))?;
+        repos.extend(git_repos(&text));
+    }
+    let mut all = targets(options.port, places, token);
+    // The token is in the URLs, so the file is user-only like the others.
+    // On `--undo` the target is always there, to take recorded edits out.
+    if matches!((options.undo, repos.is_empty()), (true, _) | (_, false)) {
+        all.push(Target {
+            name: "cargo-git",
+            path: places.cargo_home.join("config.toml"),
+            edits: git_edits(&repos, options.port, token),
+            ini: false,
+            secret: true,
+        });
+    }
+    Ok(all)
 }
 
 #[mvl::total]
@@ -243,7 +341,7 @@ fn run(options: &Options) -> Result<(), String> {
     };
     // Where each tool really reads its user config: many developers move
     // them out of $HOME (XDG-style dotfiles), and writing the default path
-    // then would leave cargo and npm going around sluis.
+    // then would leave the tools going around sluis.
     let config_home = env_path("XDG_CONFIG_HOME").unwrap_or_else(|| home_dir.join(".config"));
     let places = Places {
         cargo_home: env_path("CARGO_HOME").unwrap_or_else(|| home_dir.join(".cargo")),
@@ -269,7 +367,8 @@ fn run(options: &Options) -> Result<(), String> {
             options.port
         );
     }
-    for target in targets(options.port, &places, &token) {
+    let all = all_targets(options, &places, &token)?;
+    for target in all {
         let log_path = state_dir.join(format!("{}.edits", target.name));
         let legacy = legacy_path(target.name, &home_dir);
         if options.undo {
