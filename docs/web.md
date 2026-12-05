@@ -177,16 +177,42 @@ answers, not that the data is current (`/stats.json` shows the snapshot time).
 
 Access control, if you want it, belongs at the proxy. Stock Caddy has no rate
 limiting, so use the security group to allow only the monitor's probe
-addresses, or have Caddy require a shared header the monitor sends:
+addresses, or have Caddy require a shared header the monitor sends (the path
+list covers [`/ready`](#the-readiness-check) too):
 
 ```
-@health path /health
+@health path /health /ready
 handle @health {
     @no_token not header X-Probe-Token {env.PROBE_TOKEN}
     respond @no_token 403
     reverse_proxy 127.0.0.1:7274
 }
 ```
+
+## The readiness check
+
+`/health` says the process answers. `GET /ready` (#358) says it can do its
+job: `200` with `{"status":"ready"}`, or `503` with
+`{"status":"not_ready","failing":["store"]}` naming each check that fails. Point
+the alert at `/ready` and keep `/health` for "is it up". Like `/health` it is
+unauthenticated, has no version and no cookie, takes `GET` and `HEAD` only, and
+its names are coarse words, never a path.
+
+| Name | Fails when |
+|---|---|
+| `advisories` | the oldest registry's advisory data is older than twice `osv-refresh-secs` plus an hour, or is missing. Off when `osv-refresh-secs = 0`, as nothing then keeps the data current. |
+| `snapshot` | the snapshot counter cannot be read. Not its age: the server reissues a snapshot only when the withdrawn set or the policy changes, so a quiet server has an old one on purpose (ADR-0013). |
+| `store` | a file cannot be written beside the records and removed again (disk full, read-only, wrong owner). |
+| `go_index` | Go is in use, the delay is on, and the Go index feed has not caught up for 15 minutes. |
+
+The answer comes from the same 30-second reading as the statistics page, so a
+flood of probes costs one read per half minute and a store that breaks shows up
+within that time. A reading that could not be taken is not ready.
+
+A `503` from `/ready` is the server speaking. Behind Caddy a stopped sluis
+gives Caddy's own empty `502` or `503`, and the connection limit
+answers a plain-text `503` too, so a monitor should match `"status":"not_ready"`
+in the body to tell "sluis says it is not ready" from "nothing is answering".
 
 ## Caddy in front of `sluis server`
 

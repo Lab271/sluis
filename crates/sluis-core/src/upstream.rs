@@ -215,6 +215,8 @@ pub struct Upstream {
     /// Whether the thread that follows the Go index has been started: by the
     /// first Go request, so a machine that never uses Go never reads the feed.
     go_following: Arc<std::sync::atomic::AtomicBool>,
+    /// How far behind the feed that thread is, for the readiness answer.
+    go_follow: Arc<index::Follow>,
 }
 
 /// How long a miss in the Go index trusts the last time it was brought up to
@@ -255,6 +257,7 @@ impl Upstream {
             go_index: None,
             go_refreshed: Arc::default(),
             go_following: Arc::default(),
+            go_follow: Arc::default(),
         }
     }
 
@@ -314,6 +317,13 @@ impl Upstream {
     #[mvl::total]
     pub fn log(&self) -> Option<&Arc<Log>> {
         self.log.as_ref()
+    }
+
+    /// How far behind the Go feed the index is, shared with this layer's
+    /// clones: the readiness answer reads it (#358).
+    #[mvl::total]
+    pub fn go_follow(&self) -> Arc<index::Follow> {
+        Arc::clone(&self.go_follow)
     }
 
     /// The same layer, logging every fetch from a registry to `log`.
@@ -549,6 +559,7 @@ impl Upstream {
             return;
         }
         let layer = self.clone();
+        self.go_follow.started_at(crate::clock::now_unix());
         std::thread::spawn(move || {
             let mut pruned = Instant::now();
             loop {
@@ -590,6 +601,8 @@ impl Upstream {
     #[mvl::partial]
     fn read_go_index(&self) {
         let (Some(index), Some(start)) = (&self.go_index, self.go_window_start()) else {
+            // No delay, so nothing to follow and nothing to be behind on.
+            self.go_follow.caught_up_at(crate::clock::now_unix());
             return;
         };
         let origin = self.go_index_origin();
@@ -609,6 +622,7 @@ impl Upstream {
             index.absorb(&entries);
             if entries.len() < GO_INDEX_PAGE {
                 index.mark_covered(start);
+                self.go_follow.caught_up_at(crate::clock::now_unix());
                 return;
             }
             // A page that moved nothing would be read forever.

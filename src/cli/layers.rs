@@ -574,6 +574,12 @@ pub fn spawn_web(
         None => serve(listener, Limits::web(), answer),
         // The body is read for the admin forms; a POST elsewhere still gets 405.
         Some(sso) => serve_with(listener, Limits::web(), true, move |req: Request| {
+            // The monitor can't sign in (#358): `/ready` needs the cached
+            // reading, which the guard doesn't hold, so it is answered here,
+            // before it, as `/health` is answered inside it.
+            if sluis_core::web::is_ready_path(&req.head.path) {
+                return answer(req.head.clone());
+            }
             let note = |why: &str| {
                 oplog::emit_security(
                     Level::Warn,

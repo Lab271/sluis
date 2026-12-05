@@ -193,3 +193,71 @@ fn dev_serves_the_query_screen() {
     assert_eq!(refused.status, 400);
     assert_eq!(request(port, "POST", "/query").status, 405);
 }
+
+/// #358: `/ready` says whether the server can do its job, where `/health`
+/// only says it is up. Advisory data is fresh from the fixtures, so every
+/// check holds; the answer is public JSON with no cookie and no version.
+#[test]
+fn ready_answers_200_when_the_server_can_do_its_job() {
+    let server = spawn_server(&XdgSandbox::new("web-ready"), &[]);
+    let port = web_port(&server);
+    let ready = request(port, "GET", "/ready");
+    assert_eq!(ready.status, 200, "{}", text(&ready));
+    assert_eq!(text(&ready), "{\"status\":\"ready\"}");
+    assert_eq!(ready.header("content-type"), Some("application/json"));
+    assert!(ready.header("set-cookie").is_none());
+    assert!(ready.header("content-security-policy").is_some());
+    assert!(request(port, "HEAD", "/ready").body.is_empty());
+    assert_eq!(request(port, "HEAD", "/ready").status, 200);
+    assert_eq!(request(port, "POST", "/ready").status, 405);
+    assert_eq!(request(port, "GET", "/ready?x=1").status, 200);
+    assert_eq!(request(port, "GET", "/readyz").status, 404);
+    // Liveness stays as it was.
+    assert_eq!(request(port, "GET", "/health").status, 200);
+}
+
+/// #358: a store that cannot be written is not ready, and the answer names
+/// the check, not the path. A directory where the probe file goes fails the
+/// write on every platform and for every user, root included.
+#[test]
+fn ready_answers_503_when_the_store_cannot_be_written() {
+    let xdg = XdgSandbox::new("web-ready-store");
+    ok(std::fs::create_dir_all(
+        xdg.root.join("xdg-data/sluis/.ready-probe"),
+    ));
+    let server = spawn_server(&xdg, &[]);
+    let port = web_port(&server);
+    let ready = request(port, "GET", "/ready");
+    assert_eq!(ready.status, 503, "{}", text(&ready));
+    assert_eq!(
+        text(&ready),
+        "{\"status\":\"not_ready\",\"failing\":[\"store\"]}"
+    );
+    assert!(!text(&ready).contains(&xdg.root.to_string_lossy().into_owned()));
+    assert_eq!(request(port, "HEAD", "/ready").status, 503);
+    // Up is not the same as ready: liveness still says 200.
+    assert_eq!(request(port, "GET", "/health").status, 200);
+}
+
+/// #358: with refresh off nothing keeps the advisory data current, so its age
+/// is no measure of health and the check is off with it. (The late-data case
+/// is in the unit tests: the refresh thread would fetch from the network.)
+#[test]
+fn ready_ignores_advisory_age_when_refresh_is_off() {
+    let xdg = XdgSandbox::new("web-ready-no-refresh");
+    ok(std::fs::remove_file(xdg.store().join("osv/npm/manifest")));
+    let config = xdg.root.join("no-refresh.toml");
+    ok(std::fs::write(
+        &config,
+        "metadata-ttl-secs = 0\nosv-refresh-secs = 0\n",
+    ));
+    let server = spawn_server(
+        &xdg,
+        &[
+            "--config".to_string(),
+            config.to_string_lossy().into_owned(),
+        ],
+    );
+    let ready = request(web_port(&server), "GET", "/ready");
+    assert_eq!(ready.status, 200, "{}", text(&ready));
+}

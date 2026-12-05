@@ -338,6 +338,132 @@ fn health_is_the_only_page_the_guard_opens_besides_signin() {
     }
 }
 
+// #358: the readiness answer. The clock is passed in, so each check is a
+// row: what the reading holds, and what `/ready` says of it at `NOW`.
+const NOW: i64 = 1_000_000;
+
+/// A reading in which every check passes at `NOW`.
+fn all_good() -> Stats {
+    Stats {
+        advisories_max_age: Some(90_000),
+        advisories_oldest: Some(NOW - 3_600),
+        snapshot_ok: true,
+        store_ok: true,
+        go_lag: Some(30),
+        ..Stats::default()
+    }
+}
+
+fn ready_through_the_page(stats: Stats, method: &str) -> Response {
+    let cache = Cache::over(move |now| Stats {
+        taken: now,
+        ..stats.clone()
+    });
+    let mut head = RequestHead::get("/ready");
+    head.method = method.to_string();
+    web::handle_full(head, &cache, NOW, None, None, None, None)
+}
+
+#[test]
+fn ready_says_so_when_nothing_fails_and_carries_nothing() {
+    let out = ready_through_the_page(all_good(), "GET");
+    assert_eq!(
+        (out.status, body(&out)),
+        (200, "{\"status\":\"ready\"}".to_string())
+    );
+    assert_eq!(header(&out, "Content-Type"), Some("application/json"));
+    assert!(header(&out, "Set-Cookie").is_none());
+    assert!(!body(&out).contains(env!("CARGO_PKG_VERSION")));
+}
+
+#[test]
+fn not_ready_is_a_503_that_names_each_failing_check() {
+    let stats = Stats {
+        advisories_oldest: None,
+        store_ok: false,
+        ..all_good()
+    };
+    let out = ready_through_the_page(stats, "GET");
+    assert_eq!(out.status, 503);
+    assert_eq!(
+        body(&out),
+        "{\"status\":\"not_ready\",\"failing\":[\"advisories\",\"store\"]}"
+    );
+    assert_eq!(header(&out, "Content-Type"), Some("application/json"));
+    assert!(header(&out, "Set-Cookie").is_none());
+}
+
+#[test]
+fn ready_head_has_the_status_and_no_body_and_other_methods_are_refused() {
+    let down = Stats {
+        snapshot_ok: false,
+        ..all_good()
+    };
+    let head = ready_through_the_page(down, "HEAD");
+    assert_eq!(head.status, 503);
+    assert!(head.body.is_empty());
+    let post = ready_through_the_page(all_good(), "POST");
+    assert_eq!(post.status, 405);
+    assert_eq!(header(&post, "Allow"), Some("GET, HEAD"));
+}
+
+#[test]
+fn each_check_fails_on_its_own_and_only_past_its_limit() {
+    let with = |f: fn(&mut Stats)| {
+        let mut s = all_good();
+        f(&mut s);
+        web::failing(&s, NOW)
+    };
+    assert!(web::failing(&all_good(), NOW).is_empty());
+    // Advisory data: no data, or older than the limit; exactly the limit is fine.
+    assert_eq!(with(|s| s.advisories_oldest = None), ["advisories"]);
+    assert!(with(|s| s.advisories_oldest = Some(NOW - 90_000)).is_empty());
+    assert_eq!(
+        with(|s| s.advisories_oldest = Some(NOW - 90_001)),
+        ["advisories"]
+    );
+    // Nothing refreshes it: not judged, however old.
+    assert!(
+        with(|s| {
+            s.advisories_max_age = None;
+            s.advisories_oldest = None;
+        })
+        .is_empty()
+    );
+    assert_eq!(with(|s| s.snapshot_ok = false), ["snapshot"]);
+    assert_eq!(with(|s| s.store_ok = false), ["store"]);
+    // The Go index: 15 minutes behind is fine, one second more is not; unused is fine.
+    assert!(with(|s| s.go_lag = Some(900)).is_empty());
+    assert_eq!(with(|s| s.go_lag = Some(901)), ["go_index"]);
+    assert!(with(|s| s.go_lag = None).is_empty());
+}
+
+#[test]
+fn a_reading_that_was_not_taken_is_not_ready() {
+    assert_eq!(web::failing(&Stats::default(), NOW), ["snapshot", "store"]);
+}
+
+#[test]
+fn the_advisory_limit_is_two_refreshes_and_an_hour_and_off_without_a_refresh() {
+    assert_eq!(web::advisory_max_age(0), None);
+    assert_eq!(web::advisory_max_age(86_400), Some(2 * 86_400 + 3_600));
+    assert_eq!(web::advisory_max_age(u64::MAX), Some(i64::MAX));
+}
+
+#[test]
+fn only_slash_ready_is_the_ready_path() {
+    for (target, is) in [
+        ("/ready", true),
+        ("/ready?x=1", true),
+        ("/readyz", false),
+        ("/ready/x", false),
+        ("/health", false),
+        ("/", false),
+    ] {
+        assert_eq!(web::is_ready_path(target), is, "{target}");
+    }
+}
+
 // #372: the help page for a machine that was just handed an invitation. It has
 // no session and no certificate yet, so the guard lets `/help` (GET) through.
 #[test]

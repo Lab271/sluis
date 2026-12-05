@@ -228,6 +228,7 @@ fn online_downstream(
     );
     let logs = ServerLogs::open(&config)?;
     let upstream_log = upstream.log().cloned();
+    let go_follow = upstream.go_follow();
     let (book, fetcher) = spawn_layers_1_and_2(
         upstream,
         wiring.token.clone(),
@@ -253,6 +254,8 @@ fn online_downstream(
             served: Some(std::sync::Arc::clone(&wiring.served_log)),
             upstream: upstream_log,
             packages: true,
+            advisory_max_age: sluis_core::web::advisory_max_age(config.osv_refresh_secs),
+            go_follow: Some(go_follow),
             scanner: config.clamd.clone(),
             fetcher: Some(fetcher),
         },

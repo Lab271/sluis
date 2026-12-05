@@ -277,15 +277,32 @@ impl Issuer {
     #[mvl::partial]
     #[mvl::effect(Fs)]
     fn last_sequence(&self) -> io::Result<u64> {
-        match fs::read_to_string(self.dir.join("sequence")) {
-            Ok(text) => text
-                .trim()
-                .parse()
-                .map_err(|_| io::Error::other("snapshots/sequence is not a number")),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(0),
-            Err(e) => Err(e),
-        }
+        read_sequence(&self.dir)
     }
+}
+
+/// The last sequence number issued in `dir`, from `sequence` (0 if none yet).
+#[mvl::partial]
+#[mvl::effect(Fs)]
+fn read_sequence(dir: &Path) -> io::Result<u64> {
+    match fs::read_to_string(dir.join("sequence")) {
+        Ok(text) => text
+            .trim()
+            .parse()
+            .map_err(|_| io::Error::other("snapshots/sequence is not a number")),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(0),
+        Err(e) => Err(e),
+    }
+}
+
+/// Whether the issuer keeping its snapshots in `dir` could issue the next
+/// one: the counter it numbers them by reads. It says nothing of the
+/// snapshot's age, which is no staleness here: a snapshot is issued when what
+/// it holds changes, so a quiet server's is old and right (ADR-0013).
+#[mvl::partial]
+#[mvl::effect(Fs)]
+pub fn issuable(dir: &Path) -> bool {
+    read_sequence(dir).is_ok()
 }
 
 /// The downstream's side: the last snapshot accepted, the server's pinned
