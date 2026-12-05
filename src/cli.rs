@@ -9,6 +9,7 @@ mod enrolling;
 mod layers;
 mod login;
 mod logout;
+mod mcp;
 mod prefetch;
 mod proxy;
 mod records;
@@ -49,6 +50,8 @@ commands:
              --control URL, --format json, -q)
   logout     forget this machine's enrollment: delete its credentials (--port 7271)
   setup      point cargo, npm, uv, pip and go at sluis dev or sluis proxy (--undo, --port 7271)
+  mcp        serve the regeneration advisor to a coding agent over stdio (read-only,
+             local; reads lockfiles and advisory data, opens no port)
   status     show this machine's certificate expiry and last renewal
   renew      renew this machine's certificate now
   help       show this help
@@ -73,6 +76,7 @@ pub fn run(args: &[String]) -> i32 {
         Some("renew") => login::renew_command(args.get(1..).unwrap_or(&[])),
         Some("proxy") => proxy::command(args.get(1..).unwrap_or(&[])),
         Some("server") => server::command(args.get(1..).unwrap_or(&[])),
+        Some("mcp") => mcp::command(args.get(1..).unwrap_or(&[])),
         Some("prefetch") => prefetch::command(args.get(1..).unwrap_or(&[])),
         Some("sbom") => sbom::command(args.get(1..).unwrap_or(&[])),
         Some("setup") => setup::command(args.get(1..).unwrap_or(&[])),

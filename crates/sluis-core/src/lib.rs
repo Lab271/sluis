@@ -22,6 +22,7 @@ pub mod json;
 pub mod keys;
 pub mod lockfile;
 pub mod logs;
+pub mod mcp;
 pub mod metrics;
 pub mod mirror;
 pub mod model;
