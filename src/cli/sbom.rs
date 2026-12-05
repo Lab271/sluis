@@ -38,6 +38,27 @@ struct Options {
     quiet: bool,
 }
 
+/// `--server`: the certificate is the credential, so the token never
+/// travels in the clear.
+#[mvl::total]
+fn parse_server(value: &str) -> Result<Origin, String> {
+    let origin = Origin::parse(value).map_err(|e| format!("--server: {e}"))?;
+    if !origin.tls {
+        return Err(format!("--server must be https:// (mTLS): {value}"));
+    }
+    Ok(origin)
+}
+
+/// `--format`: true for json.
+#[mvl::total]
+fn parse_format(value: &str) -> Result<bool, String> {
+    match value {
+        "json" => Ok(true),
+        "text" => Ok(false),
+        other => Err(format!("unknown format `{other}`; expected text or json")),
+    }
+}
+
 /// Parse `sluis sbom` arguments.
 #[mvl::total]
 fn parse_args(args: &[String]) -> Result<Options, String> {
@@ -59,28 +80,13 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
     let mut awaiting: Option<&str> = None;
     for arg in rest {
         match (awaiting.take(), arg.as_str()) {
-            (Some("--server"), value) => {
-                let origin = Origin::parse(value).map_err(|e| format!("--server: {e}"))?;
-                // The certificate is the credential; the token never travels in the clear.
-                if !origin.tls {
-                    return Err(format!("--server must be https:// (mTLS): {value}"));
-                }
-                server = Some(origin);
-            }
+            (Some("--server"), value) => server = Some(parse_server(value)?),
             (Some("--server-ca"), value) => server_ca = Some(PathBuf::from(value)),
             (Some("--client-cert"), value) => client_cert = Some(PathBuf::from(value)),
             (Some("--client-key"), value) => client_key = Some(PathBuf::from(value)),
             (Some("--lockfile"), value) => lockfiles.push(PathBuf::from(value)),
             (Some("--policy"), value) => policy = Some(PathBuf::from(value)),
-            (Some(_), value) => {
-                json = match value {
-                    "json" => true,
-                    "text" => false,
-                    other => {
-                        return Err(format!("unknown format `{other}`; expected text or json"));
-                    }
-                };
-            }
+            (Some(_), value) => json = parse_format(value)?,
             (
                 None,
                 flag @ ("--server" | "--server-ca" | "--client-cert" | "--client-key" | "--format"
@@ -127,6 +133,39 @@ pub fn command(args: &[String]) -> i32 {
     }
 }
 
+/// The server's facts for the packages asked about, a batch at a time.
+#[mvl::partial]
+#[mvl::effect(Net)]
+fn ask(
+    server: &Server,
+    asked: &[&String],
+    origin: &Origin,
+) -> Result<Vec<(String, Value)>, String> {
+    let mut facts: Vec<(String, Value)> = Vec::new();
+    for batch in asked.chunks(BATCH) {
+        let list: Vec<String> = batch.iter().map(|p| review::encode(p)).collect();
+        let path = format!("{REVIEW_PATH}?purls={}", list.join(","));
+        let response = server.get(&path).map_err(|e| match e {
+            ServerError::Status { status: 404, .. } => {
+                "the server has no review route: upgrade the sluis server".to_string()
+            }
+            ServerError::Status { status: 503, .. } => {
+                "the server is busy with other reviews or has no advisory data; retry shortly"
+                    .to_string()
+            }
+            e => format!(
+                "cannot ask the sluis server on {}:{} (is sluis server running?): {e:?}",
+                origin.host, origin.port
+            ),
+        })?;
+        let doc = json::parse(&response).map_err(|_| "the server's answer is not JSON")?;
+        if let Some(Value::Object(found)) = doc.get("purls") {
+            facts.extend(found.iter().cloned());
+        }
+    }
+    Ok(facts)
+}
+
 #[mvl::partial]
 #[mvl::effect(Console, Fs, Net, Env)]
 fn run(options: &Options) -> Result<i32, String> {
@@ -157,28 +196,7 @@ fn run(options: &Options) -> Result<i32, String> {
             _ => false,
         })
         .collect();
-    let mut facts: Vec<(String, Value)> = Vec::new();
-    for batch in asked.chunks(BATCH) {
-        let list: Vec<String> = batch.iter().map(|p| review::encode(p)).collect();
-        let path = format!("{REVIEW_PATH}?purls={}", list.join(","));
-        let response = server.get(&path).map_err(|e| match e {
-            ServerError::Status { status: 404, .. } => {
-                "the server has no review route: upgrade the sluis server".to_string()
-            }
-            ServerError::Status { status: 503, .. } => {
-                "the server is busy with other reviews or has no advisory data; retry shortly"
-                    .to_string()
-            }
-            e => format!(
-                "cannot ask the sluis server on {}:{} (is sluis server running?): {e:?}",
-                options.server.host, options.server.port
-            ),
-        })?;
-        let doc = json::parse(&response).map_err(|_| "the server's answer is not JSON")?;
-        if let Some(Value::Object(found)) = doc.get("purls") {
-            facts.extend(found.iter().cloned());
-        }
-    }
+    let facts = ask(&server, &asked, &options.server)?;
     let assessments: Vec<review::Assessment> = purls
         .iter()
         .map(|purl| {
