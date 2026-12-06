@@ -1560,9 +1560,15 @@ impl Gate {
                 checked => (checked, fixes),
             })
             .collect();
+        // An administrator's release outranks the baseline's hold, here as
+        // at download (#408).
+        let released = self.book.released(registry, package);
         let mut refused = Vec::new();
         let mut until: Option<i64> = None;
         for ((version, facts), (advisories, fixes)) in versions.into_iter().zip(advisories) {
+            if released.contains(&version) {
+                continue;
+            }
             let id = (registry, package.to_string(), version.clone(), None);
             let candidate = Candidate {
                 registry,

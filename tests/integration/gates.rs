@@ -5,7 +5,7 @@
 
 use crate::dev::{XdgSandbox, ok};
 use crate::harness::{body, get};
-use crate::record::{CRATE, CRATE_PURL, Stack, TARBALL, TARBALL_PURL, record_of};
+use crate::record::{CRATE, CRATE_PURL, Stack, TARBALL, TARBALL_PURL, record_of, sluis, text};
 use crate::upstream_server::{
     CARGO_CRATE, CARGO_INDEX, NPM_PACKUMENT, NPM_TARBALL, UpstreamServer, fixture,
 };
@@ -323,6 +323,27 @@ fn a_malware_advisory_blocks_and_hides_the_version() {
     let record = record_of(&stack.xdg, CRATE_PURL);
     assert_eq!(record.state, State::Blocked);
     assert_eq!(record.advisories, ["MAL-2026-0100"]);
+}
+
+/// #408: the served index follows the book, as the download does: a version
+/// the baseline blocked is listed once an administrator has released it.
+#[test]
+fn an_admin_release_of_a_blocked_version_is_listed_in_the_index() {
+    let stack = Stack::start("gates-release-blocked");
+    install_gate_advisories(&stack.xdg);
+    let proxy = stack.proxy(0);
+    assert_eq!(get(proxy.port, CRATE).status, 403);
+    let hidden = get(proxy.port, "/cargo/index/cf/g-/cfg-if");
+    assert!(!body(&hidden).contains("\"vers\":\"1.0.0\""));
+
+    let out = sluis(&stack.xdg, &["server", "release", CRATE_PURL]);
+    assert!(out.status.success(), "{}", text(&out));
+    let index = get(stack.proxy(1).port, "/cargo/index/cf/g-/cfg-if");
+    assert!(
+        body(&index).contains("\"vers\":\"1.0.0\""),
+        "{}",
+        body(&index)
+    );
 }
 
 #[test]

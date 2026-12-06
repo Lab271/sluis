@@ -776,7 +776,9 @@ fn state_change(a: &Admin, body: &str, reason: &str, who: &str, now: i64) -> Res
     }
     let by = format!("{reason} (by {who} on the web)");
     for id in &ids {
-        let blocked = a.book.record(id).is_some_and(|r| r.state == State::Blocked);
+        // Only a block that never lifts needs the exception path, as in
+        // `sluis server release`; the baseline's own block is lifted plainly.
+        let blocked = a.book.record(id).is_some_and(|r| r.permanent());
         let changed = if target == State::Released && blocked {
             a.book.release_exception(id, who, reason)
         } else {
