@@ -203,9 +203,9 @@ S3 ?= 1
 up: image ## Start the local stack
 	deploy/podman/prepare.sh $(S3)
 	$(STACK) --profile s3 down
-# Down first: containers that share sluis's namespace can't be replaced in place.
-# sluis exits if it starts before Garage answers. Garage and Caddy share its
-# network namespace, so a failed sluis means taking all three down and up again.
+# Down first: containers that share a namespace can't be replaced in place.
+# sluis exits if it starts before Garage answers and restarts until it does;
+# the `net` holder keeps the shared namespace, so that is safe (#415).
 ifneq ($(S3),0)
 	for try in 1 2 3; do \
 		( $(STACK) --profile s3 up -d --no-build ) && \
