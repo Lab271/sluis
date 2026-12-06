@@ -246,9 +246,9 @@ Which checks read it:
 | `sluis sbom check` | yes, by name only: a package URL carries no source; the server's policy, or `--policy FILE` | only with `--lockfile`, which names a `Cargo.lock` or `package-lock.json` |
 | the gate (proxy and server) | no: it sees registry requests only | not applicable |
 
-`sluis sbom check` reports a listed package as `allowed by policy` and does
-not ask the server about it. It reads `--policy FILE`, else
-`./sluis-policy.toml`.
+`sluis sbom check` reports a listed package as `allowed by policy`. The
+server judges it with its own policy; `--policy FILE` judges by a local file
+instead and does not ask the server about it.
 
 | Key | Value |
 |---|---|
