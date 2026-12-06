@@ -226,7 +226,7 @@ pub fn artifact_html(r: &Record, history: &[Value]) -> String {
     }
     facts.push_str(&html_row(
         "upstream",
-        if r.upstream_url.starts_with("https://") || r.upstream_url.starts_with("http://") {
+        if r.upstream_url.starts_with("https://") {
             link(&r.upstream_url, &r.upstream_url)
         } else {
             escape(&r.upstream_url)
@@ -384,5 +384,20 @@ mod tests {
         assert!(html.contains("https://osv.dev/vulnerability/X%22%3E%3Cb%3E"));
         assert!(!html.contains("<b>"));
         assert!(html.contains("href=\"https://up.example/a\""));
+    }
+
+    #[test]
+    #[mvl::partial]
+    fn upstream_links_only_https_urls() {
+        let mut r = record(Registry::Pypi, "idna", &[]);
+        for (url, linked) in [
+            ("https://up.example/a", true),
+            ("http://up.example/a", false),
+            ("file:///etc/passwd", false),
+        ] {
+            r.upstream_url = url.to_string();
+            let html = artifact_html(&r, &[]);
+            assert_eq!(html.contains(&format!("href=\"{url}\"")), linked, "{url}");
+        }
     }
 }
