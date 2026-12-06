@@ -629,6 +629,28 @@ impl Book {
         held
     }
 
+    /// The versions of `package` an administrator (or a verified fetch)
+    /// released: a trusted Released record the baseline didn't write. The
+    /// served index lists them even where the baseline would hold them, as
+    /// the download does.
+    #[mvl::total]
+    pub fn released(&self, registry: Registry, package: &str) -> Vec<String> {
+        let Ok(entries) = self.entries.lock() else {
+            return Vec::new();
+        };
+        let mut out: Vec<String> = entries
+            .iter()
+            .filter(|((r, p, _, _), _)| *r == registry && p == package)
+            .filter(|(_, entry)| match &entry.standing {
+                Standing::Trusted(record) => record.state == State::Released && !record.by_policy(),
+                Standing::Untrusted(_) => false,
+            })
+            .map(|((_, _, version, _), _)| version.clone())
+            .collect();
+        out.sort();
+        out
+    }
+
     /// Proof that the book holds a released, trusted record for `id`: the
     /// only thing that lets verified bytes become releasable.
     #[mvl::total]

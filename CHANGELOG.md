@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.62.1] - 2026-12-06
+
+### Fixed
+- An administrator's release of a version the baseline blocked is now listed in the served index, as the download already was (#408). The web release takes the exception path only for a permanent block, as `sluis server release` does.
+
 ## [0.62.0] - 2026-12-06
 
 ### Changed
