@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.63.0] - 2026-12-06
+
+### Added
+- The artifact page links advisories to OSV, shows the registry page, an all-versions page, OSV's list for the package and deps.dev, and links the upstream URL.
+
 ## [0.62.3] - 2026-12-06
 
 ### Fixed
