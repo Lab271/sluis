@@ -1,5 +1,5 @@
 # Caddy in front of the statistics page (docs/web.md). sluis binds its page to
-# loopback only (ADR-0022), so Caddy shares sluis's network namespace
+# loopback only (ADR-0022), so Caddy shares the stack's network namespace
 # (compose.yaml) and reaches it at 127.0.0.1. 8081 redirects to 8443; the
 # local CA is Caddy's own (`make trust` adds it to the macOS keychain).
 # /health and /ready (docs/web.md) are open to the external monitor by design;

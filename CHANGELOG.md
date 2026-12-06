@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.62.2] - 2026-12-06
+
+### Fixed
+- The local podman stack no longer crash-loops sluis: a `net` holder container owns the shared network namespace, so sluis restarting until Garage answers does not strand Garage and Caddy; `deploy/garage/init.sh` replaces a stale `sluis-key` whose id differs from `state/s3.env` (#415).
+
 ## [0.62.1] - 2026-12-06
 
 ### Fixed

@@ -20,7 +20,12 @@ if garage status | grep -q 'NO ROLE ASSIGNED'; then
 	garage layout assign -z dc1 -c 1G "$id" >/dev/null
 	garage layout apply --version 1 >/dev/null
 fi
-garage key info sluis-key >/dev/null 2>&1 || garage key import --yes -n sluis-key "$access" "$secret" >/dev/null
+# By id, not name: a volume that outlived state/s3.env holds a sluis-key whose
+# id no longer matches the one sluis presents (#415).
+if ! garage key info "$access" >/dev/null 2>&1; then
+	garage key delete --yes sluis-key >/dev/null 2>&1 || true
+	garage key import --yes -n sluis-key "$access" "$secret" >/dev/null
+fi
 for bucket in sluis-quarantine sluis-released sluis-logs; do
 	garage bucket info "$bucket" >/dev/null 2>&1 || garage bucket create "$bucket" >/dev/null
 	garage bucket allow --read --write --owner "$bucket" --key sluis-key >/dev/null
