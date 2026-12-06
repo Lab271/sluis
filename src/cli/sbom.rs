@@ -7,15 +7,13 @@
 //! 2 when it couldn't run.
 
 use super::layers::{client_files, fail};
-use sluis_core::audit::is_commit;
 use sluis_core::audit::lockfiles::{Found, read_own};
 use sluis_core::audit::server::{Server, ServerError};
 use sluis_core::http::tls::TlsClient;
 use sluis_core::json::{self, Value};
-use sluis_core::policy::git::GitVerdict;
 use sluis_core::policy::{self, Policy};
 use sluis_core::registry::Registry;
-use sluis_core::review::{self, GitJudged, REVIEW_PATH, Target};
+use sluis_core::review::{self, REVIEW_PATH, Target};
 use sluis_core::upstream::Origin;
 use std::path::PathBuf;
 
@@ -34,7 +32,8 @@ struct Options {
     client_key: Option<PathBuf>,
     /// Lockfiles that say which packages are the repository's own.
     lockfiles: Vec<PathBuf>,
-    /// The policy (`--policy`), else `./sluis-policy.toml` if there is one.
+    /// `--policy`: judge git owners and allowed sources by this file instead
+    /// of by the server's policy (offline use).
     policy: Option<PathBuf>,
     json: bool,
     quiet: bool,
@@ -174,7 +173,10 @@ fn run(options: &Options) -> Result<i32, String> {
     let body = std::fs::read(&options.file)
         .map_err(|e| format!("cannot read {}: {e}", options.file.display()))?;
     let purls = review::purls(&body).map_err(|why| format!("not an SBOM: {why}"))?;
-    let policy = load_policy(options.policy.as_deref())?;
+    let policy = match &options.policy {
+        Some(path) => Some(load_policy(path)?),
+        None => None,
+    };
     let own = own_packages(&options.lockfiles)?;
     let purls: Vec<String> = purls.into_iter().filter(|p| !is_own(p, &own)).collect();
     // The certificate is the credential.
@@ -190,26 +192,53 @@ fn run(options: &Options) -> Result<i32, String> {
         token,
         tls,
     };
-    // Only packages of registries sluis serves are asked about.
+    // Packages of registries sluis serves and git components are asked
+    // about; the server's policy judges the git ones (#413), unless
+    // `--policy` says to judge by a local file.
     let asked: Vec<&String> = purls
         .iter()
         .filter(|p| match review::target(p) {
-            Target::Package { .. } => allowed_reason(&review::target(p), &policy).is_none(),
+            Target::Package { .. } => policy
+                .as_ref()
+                .is_none_or(|pol| review::allowed_reason(&review::target(p), pol).is_none()),
+            Target::Git { .. } => policy.is_none(),
             _ => false,
         })
         .collect();
     let facts = ask(&server, &asked, &options.server)?;
+    // A server from before #413 leaves git components out of its answer.
+    if policy.is_none() {
+        if let Some(git) = asked.iter().find(|p| {
+            matches!(review::target(p), Target::Git { .. })
+                && !facts
+                    .iter()
+                    .any(|(f, v)| f.as_str() == p.as_str() && v.get("git").is_some())
+        }) {
+            return Err(format!(
+                "the server did not judge {git}: upgrade the sluis server, or pass --policy FILE"
+            ));
+        }
+    }
     let assessments: Vec<review::Assessment> = purls
         .iter()
         .map(|purl| {
             let empty = Value::Object(Vec::new());
             let found = facts.iter().find(|(p, _)| p == purl).map(|(_, v)| v);
             let mut a = review::assessment(purl, found.unwrap_or(&empty));
-            if let Some(reason) = allowed_reason(&a.target, &policy) {
-                a.target = Target::Allowed { reason };
-                a.known = None;
+            if let Some(policy) = &policy {
+                if let Some(reason) = review::allowed_reason(&a.target, policy) {
+                    a.target = Target::Allowed { reason };
+                    a.known = None;
+                }
+                if let Target::Git {
+                    repo,
+                    commit,
+                    judged,
+                } = &mut a.target
+                {
+                    *judged = Some(review::judge_git(repo, commit, policy));
+                }
             }
-            judge_git(&mut a.target, &policy);
             if !matches!(a.target, Target::Package { .. }) {
                 a.now = None;
             }
@@ -225,23 +254,13 @@ fn run(options: &Options) -> Result<i32, String> {
     Ok(i32::from(review::failed(&answer)))
 }
 
-/// The policy from `--policy`, else `./sluis-policy.toml` if there is one,
-/// else the defaults (as `sluis audit` reads it).
+/// The policy in `--policy`.
 #[mvl::partial]
 #[mvl::effect(Fs)]
-fn load_policy(path: Option<&std::path::Path>) -> Result<Policy, String> {
-    let (path, required) = match path {
-        Some(p) => (p.to_path_buf(), true),
-        None => (PathBuf::from("sluis-policy.toml"), false),
-    };
-    match std::fs::read_to_string(&path) {
-        Ok(text) => policy::parse(&text)
-            .map_err(|e| format!("{}: line {}: {}", path.display(), e.line, e.what)),
-        Err(e) => match (required, e.kind()) {
-            (false, std::io::ErrorKind::NotFound) => Ok(Policy::default()),
-            _ => Err(format!("cannot read the policy {}: {e}", path.display())),
-        },
-    }
+fn load_policy(path: &std::path::Path) -> Result<Policy, String> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| format!("cannot read the policy {}: {e}", path.display()))?;
+    policy::parse(&text).map_err(|e| format!("{}: line {}: {}", path.display(), e.line, e.what))
 }
 
 /// The repository's own packages (workspace members) the lockfiles list.
@@ -285,38 +304,4 @@ fn is_own(purl: &str, own: &[(Registry, String, String)]) -> bool {
     };
     own.iter()
         .any(|(r, n, v)| *r == registry && registry.same_package(n, &name) && *v == version)
-}
-
-/// Fill in what the git policy says of a git component: its owner's verdict,
-/// and whether the commit is pinned in full.
-#[mvl::partial]
-fn judge_git(target: &mut Target, policy: &Policy) {
-    let Target::Git {
-        repo,
-        commit,
-        judged,
-    } = target
-    else {
-        return;
-    };
-    *judged = Some(match policy.git_verdict(repo) {
-        GitVerdict::Deny { reason } => GitJudged::Denied(reason),
-        GitVerdict::Quarantine => GitJudged::Unlisted,
-        GitVerdict::Allow { .. } if !is_commit(commit) => GitJudged::Unpinned,
-        GitVerdict::Allow { reason } => GitJudged::Allowed(reason),
-    });
-}
-
-/// The reason of the `[[allow_source]]` entry that names this package, if
-/// any. A purl carries no source, so the match is on the name.
-#[mvl::partial]
-fn allowed_reason(target: &Target, policy: &Policy) -> Option<String> {
-    let Target::Package { registry, name, .. } = target else {
-        return None;
-    };
-    policy
-        .allowed_sources
-        .iter()
-        .find(|a| registry.same_package(&a.name, name))
-        .map(|a| a.reason.clone())
 }

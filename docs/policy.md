@@ -243,7 +243,7 @@ Which checks read it:
 | Check | Reads `[[allow_source]]` | Leaves out the repository's own packages |
 |---|---|---|
 | `sluis audit` (with or without `--server`) | yes, by name and source | yes, from the lockfile |
-| `sluis sbom check` | yes, by name only: a package URL carries no source | only with `--lockfile`, which names a `Cargo.lock` or `package-lock.json` |
+| `sluis sbom check` | yes, by name only: a package URL carries no source; the server's policy, or `--policy FILE` | only with `--lockfile`, which names a `Cargo.lock` or `package-lock.json` |
 | the gate (proxy and server) | no: it sees registry requests only | not applicable |
 
 `sluis sbom check` reports a listed package as `allowed by policy` and does

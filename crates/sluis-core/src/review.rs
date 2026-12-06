@@ -11,7 +11,8 @@
 use crate::json::{self, Value};
 use crate::logs::Log;
 use crate::osv::Advisory;
-use crate::policy::Severity;
+use crate::policy::git::GitVerdict;
+use crate::policy::{Policy, Severity};
 use crate::record::{Record, State};
 use crate::registry::{Registry, pypi};
 use crate::time::format_rfc3339;
@@ -645,6 +646,60 @@ pub fn facts_json(assessment: &Assessment) -> Value {
     Value::Object(fields)
 }
 
+/// What the git policy says of a git component: its owner's verdict, and
+/// whether the commit is pinned in full.
+#[mvl::partial]
+pub fn judge_git(repo: &str, commit: &str, policy: &Policy) -> GitJudged {
+    match policy.git_verdict(repo) {
+        GitVerdict::Deny { reason } => GitJudged::Denied(reason),
+        GitVerdict::Quarantine => GitJudged::Unlisted,
+        GitVerdict::Allow { .. } if !crate::audit::is_commit(commit) => GitJudged::Unpinned,
+        GitVerdict::Allow { reason } => GitJudged::Allowed(reason),
+    }
+}
+
+/// The reason of the `[[allow_source]]` entry that names this package, if
+/// any. A purl carries no source, so the match is on the name.
+#[mvl::partial]
+pub fn allowed_reason(target: &Target, policy: &Policy) -> Option<String> {
+    let Target::Package { registry, name, .. } = target else {
+        return None;
+    };
+    policy
+        .allowed_sources
+        .iter()
+        .find(|a| registry.same_package(&a.name, name))
+        .map(|a| a.reason.clone())
+}
+
+/// What the gate's policy says of a component, in the answer's JSON
+/// (#413): `{"allowed": REASON}` for a package an `[[allow_source]]` entry
+/// names, `{"git": {"verdict": …, "reason": …}}` for a git component.
+/// `None` for anything the policy has no say in.
+#[mvl::partial]
+pub fn policy_facts(target: &Target, policy: &Policy) -> Option<Value> {
+    let text = |s: &str| Value::String(s.to_string());
+    if let Some(reason) = allowed_reason(target, policy) {
+        return Some(Value::Object(vec![("allowed".to_string(), text(&reason))]));
+    }
+    let Target::Git { repo, commit, .. } = target else {
+        return None;
+    };
+    let (verdict, reason) = match judge_git(repo, commit, policy) {
+        GitJudged::Allowed(r) => ("allowed", r),
+        GitJudged::Denied(r) => ("denied", r),
+        GitJudged::Unlisted => ("unlisted", String::new()),
+        GitJudged::Unpinned => ("unpinned", String::new()),
+    };
+    Some(Value::Object(vec![(
+        "git".to_string(),
+        Value::Object(vec![
+            ("verdict".to_string(), text(verdict)),
+            ("reason".to_string(), text(&reason)),
+        ]),
+    )]))
+}
+
 /// The [`Assessment`] of `purl` from the gate's answer for it ([`facts_json`]).
 #[mvl::partial]
 pub fn assessment(purl: &str, facts: &Value) -> Assessment {
@@ -693,9 +748,23 @@ pub fn assessment(purl: &str, facts: &Value) -> Assessment {
         (_, Some(why)) => Some(Now::Unavailable(why)),
         _ => None,
     };
+    let mut target = target(purl);
+    if let Some(reason) = text(facts, "allowed") {
+        target = Target::Allowed { reason };
+    }
+    if let (Target::Git { judged, .. }, Some(git)) = (&mut target, facts.get("git")) {
+        let reason = text(git, "reason").unwrap_or_default();
+        *judged = match text(git, "verdict").as_deref() {
+            Some("allowed") => Some(GitJudged::Allowed(reason)),
+            Some("denied") => Some(GitJudged::Denied(reason)),
+            Some("unlisted") => Some(GitJudged::Unlisted),
+            Some("unpinned") => Some(GitJudged::Unpinned),
+            _ => None,
+        };
+    }
     Assessment {
         purl: purl.to_string(),
-        target: target(purl),
+        target,
         known,
         now,
         users: number(facts, "users") as usize,
