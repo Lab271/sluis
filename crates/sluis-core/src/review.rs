@@ -700,6 +700,26 @@ pub fn policy_facts(target: &Target, policy: &Policy) -> Option<Value> {
     )]))
 }
 
+/// `target` with what the gate's policy said of it ([`policy_facts`]).
+#[mvl::partial]
+fn judged_target(mut target: Target, facts: &Value) -> Target {
+    let text = |v: &Value, name: &str| v.get(name).and_then(Value::as_str).map(str::to_string);
+    if let Some(reason) = text(facts, "allowed") {
+        return Target::Allowed { reason };
+    }
+    if let (Target::Git { judged, .. }, Some(git)) = (&mut target, facts.get("git")) {
+        let reason = text(git, "reason").unwrap_or_default();
+        *judged = match text(git, "verdict").as_deref() {
+            Some("allowed") => Some(GitJudged::Allowed(reason)),
+            Some("denied") => Some(GitJudged::Denied(reason)),
+            Some("unlisted") => Some(GitJudged::Unlisted),
+            Some("unpinned") => Some(GitJudged::Unpinned),
+            _ => None,
+        };
+    }
+    target
+}
+
 /// The [`Assessment`] of `purl` from the gate's answer for it ([`facts_json`]).
 #[mvl::partial]
 pub fn assessment(purl: &str, facts: &Value) -> Assessment {
@@ -748,20 +768,7 @@ pub fn assessment(purl: &str, facts: &Value) -> Assessment {
         (_, Some(why)) => Some(Now::Unavailable(why)),
         _ => None,
     };
-    let mut target = target(purl);
-    if let Some(reason) = text(facts, "allowed") {
-        target = Target::Allowed { reason };
-    }
-    if let (Target::Git { judged, .. }, Some(git)) = (&mut target, facts.get("git")) {
-        let reason = text(git, "reason").unwrap_or_default();
-        *judged = match text(git, "verdict").as_deref() {
-            Some("allowed") => Some(GitJudged::Allowed(reason)),
-            Some("denied") => Some(GitJudged::Denied(reason)),
-            Some("unlisted") => Some(GitJudged::Unlisted),
-            Some("unpinned") => Some(GitJudged::Unpinned),
-            _ => None,
-        };
-    }
+    let target = judged_target(target(purl), facts);
     Assessment {
         purl: purl.to_string(),
         target,

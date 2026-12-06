@@ -137,11 +137,7 @@ pub fn command(args: &[String]) -> i32 {
 /// The server's facts for the packages asked about, a batch at a time.
 #[mvl::partial]
 #[mvl::effect(Net)]
-fn ask(
-    server: &Server,
-    asked: &[&String],
-    origin: &Origin,
-) -> Result<Vec<(String, Value)>, String> {
+fn ask(server: &Server, asked: &[String], origin: &Origin) -> Result<Vec<(String, Value)>, String> {
     let mut facts: Vec<(String, Value)> = Vec::new();
     for batch in asked.chunks(BATCH) {
         let list: Vec<String> = batch.iter().map(|p| review::encode(p)).collect();
@@ -192,32 +188,10 @@ fn run(options: &Options) -> Result<i32, String> {
         token,
         tls,
     };
-    // Packages of registries sluis serves and git components are asked
-    // about; the server's policy judges the git ones (#413), unless
-    // `--policy` says to judge by a local file.
-    let asked: Vec<&String> = purls
-        .iter()
-        .filter(|p| match review::target(p) {
-            Target::Package { .. } => policy
-                .as_ref()
-                .is_none_or(|pol| review::allowed_reason(&review::target(p), pol).is_none()),
-            Target::Git { .. } => policy.is_none(),
-            _ => false,
-        })
-        .collect();
+    let asked = to_ask(&purls, policy.as_ref());
     let facts = ask(&server, &asked, &options.server)?;
-    // A server from before #413 leaves git components out of its answer.
     if policy.is_none() {
-        if let Some(git) = asked.iter().find(|p| {
-            matches!(review::target(p), Target::Git { .. })
-                && !facts
-                    .iter()
-                    .any(|(f, v)| f.as_str() == p.as_str() && v.get("git").is_some())
-        }) {
-            return Err(format!(
-                "the server did not judge {git}: upgrade the sluis server, or pass --policy FILE"
-            ));
-        }
+        refuse_old_server(&asked, &facts)?;
     }
     let assessments: Vec<review::Assessment> = purls
         .iter()
@@ -226,18 +200,7 @@ fn run(options: &Options) -> Result<i32, String> {
             let found = facts.iter().find(|(p, _)| p == purl).map(|(_, v)| v);
             let mut a = review::assessment(purl, found.unwrap_or(&empty));
             if let Some(policy) = &policy {
-                if let Some(reason) = review::allowed_reason(&a.target, policy) {
-                    a.target = Target::Allowed { reason };
-                    a.known = None;
-                }
-                if let Target::Git {
-                    repo,
-                    commit,
-                    judged,
-                } = &mut a.target
-                {
-                    *judged = Some(review::judge_git(repo, commit, policy));
-                }
+                judge_locally(&mut a, policy);
             }
             if !matches!(a.target, Target::Package { .. }) {
                 a.now = None;
@@ -252,6 +215,58 @@ fn run(options: &Options) -> Result<i32, String> {
         print!("{}", review::text(&answer, options.quiet));
     }
     Ok(i32::from(review::failed(&answer)))
+}
+
+/// Packages of registries sluis serves and git components are asked about;
+/// the server's policy judges the git ones (#413), unless `--policy` says to
+/// judge by a local file.
+#[mvl::partial]
+fn to_ask(purls: &[String], policy: Option<&Policy>) -> Vec<String> {
+    purls
+        .iter()
+        .filter(|p| match review::target(p) {
+            Target::Package { .. } => {
+                policy.is_none_or(|pol| review::allowed_reason(&review::target(p), pol).is_none())
+            }
+            Target::Git { .. } => policy.is_none(),
+            _ => false,
+        })
+        .cloned()
+        .collect()
+}
+
+/// A server from before #413 leaves git components out of its answer.
+#[mvl::partial]
+fn refuse_old_server(asked: &[String], facts: &[(String, Value)]) -> Result<(), String> {
+    let unjudged = asked.iter().find(|p| {
+        matches!(review::target(p), Target::Git { .. })
+            && !facts
+                .iter()
+                .any(|(f, v)| f.as_str() == p.as_str() && v.get("git").is_some())
+    });
+    match unjudged {
+        Some(git) => Err(format!(
+            "the server did not judge {git}: upgrade the sluis server, or pass --policy FILE"
+        )),
+        None => Ok(()),
+    }
+}
+
+/// Judge a component by the local `--policy` file, as the server would.
+#[mvl::partial]
+fn judge_locally(a: &mut review::Assessment, policy: &Policy) {
+    if let Some(reason) = review::allowed_reason(&a.target, policy) {
+        a.target = Target::Allowed { reason };
+        a.known = None;
+    }
+    if let Target::Git {
+        repo,
+        commit,
+        judged,
+    } = &mut a.target
+    {
+        *judged = Some(review::judge_git(repo, commit, policy));
+    }
 }
 
 /// The policy in `--policy`.
