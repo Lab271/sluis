@@ -12210,9 +12210,19 @@
     "wildcard_risk": false
   },
   {
+    "id": "review_level_d8c8225c",
+    "file": "crates/sluis-core/src/review.rs",
+    "line": 242,
+    "decision": "match (self.fails, self.rule == \"allowed\") {\n            (true, _) => \"fail\",\n            (false, true) => \"info\",\n            (false, false) => \"warn\",\n        }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
     "id": "review_rank_d9b70595",
     "file": "crates/sluis-core/src/review.rs",
-    "line": 240,
+    "line": 253,
     "decision": "match state {\n        State::Blocked => 4,\n        State::Recalled => 3,\n        State::Quarantined => 2,\n        State::Released => 1,\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12222,7 +12232,7 @@
   {
     "id": "review_findings_343dd466",
     "file": "crates/sluis-core/src/review.rs",
-    "line": 259,
+    "line": 272,
     "decision": "let Target::Allowed { reason } = &assessment.target",
     "conditions": 1,
     "vectors_required": 2,
@@ -12232,7 +12242,7 @@
   {
     "id": "review_findings_2c30f4a6",
     "file": "crates/sluis-core/src/review.rs",
-    "line": 266,
+    "line": 279,
     "decision": "let Target::Git {\n        repo,\n        commit,\n        judged: Some(judged),\n    } = &assessment.target",
     "conditions": 1,
     "vectors_required": 2,
@@ -12242,7 +12252,7 @@
   {
     "id": "review_findings_0da063c1",
     "file": "crates/sluis-core/src/review.rs",
-    "line": 275,
+    "line": 288,
     "decision": "match &assessment.target {\n            Target::Other(kind) => format!(\"a {kind} package: not a registry sluis serves\"),\n            _ => \"not a package URL sluis reads\".to_string(),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12252,7 +12262,7 @@
   {
     "id": "review_findings_21736809",
     "file": "crates/sluis-core/src/review.rs",
-    "line": 292,
+    "line": 305,
     "decision": "match known.state {\n        State::Blocked => out.push(finding(\"blocked\", true, known.reason.clone())),\n        State::Recalled => out.push(finding(\"recalled\", true, known.reason.clone())),\n        State::Quarantined => out.push(finding(\"held\", false, known.reason.clone())),\n        State::Released => {}\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12262,7 +12272,7 @@
   {
     "id": "review_findings_2a01879e",
     "file": "crates/sluis-core/src/review.rs",
-    "line": 298,
+    "line": 311,
     "decision": "match &assessment.now {\n        Some(Now::Checked(advisories)) => {\n            for advisory in advisories {\n                let malware = advisory.id.starts_with(\"MAL-\");\n                let severity = advisory\n                    .severity\n                    .map_or(\"severity unknown\".to_string(), |s| {\n                        format!(\"{s:?}\").to_lowercase()\n                    });\n                let new = if known.advisories_then.contains(&advisory.id) {\n                    \"\"\n                } else {\n                    \", new since it was first fetched\"\n                };\n                out.push(finding(\n                    if malware { \"malware\" } else { \"advisory\" },\n                    malware,\n                    format!(\"{} ({severity}{new}): {}\", advisory.id, advisory.summary),\n                ));\n            }\n        }\n        Some(Now::Unavailable(why)) => {\n            out.push(finding(\n                \"not-checked\",\n                false,\n                format!(\"advisories now: {why}\"),\n            ));\n        }\n        None => {}\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12272,7 +12282,7 @@
   {
     "id": "review_findings_b31e6887",
     "file": "crates/sluis-core/src/review.rs",
-    "line": 307,
+    "line": 320,
     "decision": "known.advisories_then.contains(&advisory.id)",
     "conditions": 1,
     "vectors_required": 2,
@@ -12282,7 +12292,7 @@
   {
     "id": "review_findings_34943148",
     "file": "crates/sluis-core/src/review.rs",
-    "line": 313,
+    "line": 326,
     "decision": "malware",
     "conditions": 1,
     "vectors_required": 2,
@@ -12292,7 +12302,7 @@
   {
     "id": "review_git_finding_ced56100",
     "file": "crates/sluis-core/src/review.rs",
-    "line": 335,
+    "line": 348,
     "decision": "match judged {\n        GitJudged::Allowed(reason) => (\n            \"allowed\",\n            false,\n            format!(\"{at}: owner allowed by policy: {reason}\"),\n        ),\n        GitJudged::Denied(reason) => (\n            \"git-denied\",\n            true,\n            format!(\"{at}: refused by policy: {reason}\"),\n        ),\n        GitJudged::Unlisted => (\n            \"git-unlisted\",\n            true,\n            format!(\"{at}: owner not on the git allow-list (sluis admin allow-git <owner>)\"),\n        ),\n        GitJudged::Unpinned => (\n            \"git-unpinned\",\n            true,\n            format!(\"{at}: not a full commit hash\"),\n        ),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12302,7 +12312,7 @@
   {
     "id": "review_answer_09a06b6a",
     "file": "crates/sluis-core/src/review.rs",
-    "line": 379,
+    "line": 392,
     "decision": "let Target::Package {\n            registry,\n            name,\n            version,\n        } = &a.target",
     "conditions": 1,
     "vectors_required": 2,
@@ -12312,7 +12322,7 @@
   {
     "id": "review_answer_896d800d",
     "file": "crates/sluis-core/src/review.rs",
-    "line": 390,
+    "line": 403,
     "decision": "let Some(known) = &a.known",
     "conditions": 1,
     "vectors_required": 2,
@@ -12322,7 +12332,7 @@
   {
     "id": "review_answer_413626fc",
     "file": "crates/sluis-core/src/review.rs",
-    "line": 404,
+    "line": 417,
     "decision": "match &a.now {\n            Some(Now::Checked(advisories)) => fields.push((\n                \"advisories_now\".to_string(),\n                Value::Array(advisories.iter().map(|adv| text(&adv.id)).collect()),\n            )),\n            Some(Now::Unavailable(why)) => {\n                fields.push((\"advisories_now_unavailable\".to_string(), text(why)));\n            }\n            None => {}\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12330,9 +12340,19 @@
     "wildcard_risk": false
   },
   {
+    "id": "review_line_level_f0e16fe4",
+    "file": "crates/sluis-core/src/review.rs",
+    "line": 472,
+    "decision": "match (finding.get(\"fails\"), level) {\n        (Some(Value::Bool(true)), _) => \"FAIL\",\n        (_, Some(\"info\")) => \"info\",\n        _ => \"warn\",\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": true
+  },
+  {
     "id": "review_text_57f56d6b",
     "file": "crates/sluis-core/src/review.rs",
-    "line": 469,
+    "line": 494,
     "decision": "match n {\n                Value::Number(n) => Some(*n as u64),\n                _ => None,\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12342,7 +12362,7 @@
   {
     "id": "review_text_b2cdf68d",
     "file": "crates/sluis-core/src/review.rs",
-    "line": 476,
+    "line": 501,
     "decision": "let Some(Value::Array(components)) = answer.get(\"components\")",
     "conditions": 1,
     "vectors_required": 2,
@@ -12352,7 +12372,7 @@
   {
     "id": "review_text_830518de",
     "file": "crates/sluis-core/src/review.rs",
-    "line": 478,
+    "line": 503,
     "decision": "match field(component, \"registry\") {\n                r if r.is_empty() => field(component, \"purl\"),\n                r => format!(\n                    \"{r}:{}@{}\",\n                    field(component, \"name\"),\n                    field(component, \"version\")\n                ),\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12362,7 +12382,7 @@
   {
     "id": "review_text_62ca1ea1",
     "file": "crates/sluis-core/src/review.rs",
-    "line": 479,
+    "line": 504,
     "decision": "r.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -12370,29 +12390,19 @@
     "wildcard_risk": false
   },
   {
-    "id": "review_text_a818c77b",
+    "id": "review_text_64d7e0f3",
     "file": "crates/sluis-core/src/review.rs",
-    "line": 491,
-    "decision": "fails",
-    "conditions": 1,
-    "vectors_required": 2,
-    "compiler_void": false,
-    "wildcard_risk": false
-  },
-  {
-    "id": "review_text_f259a5f6",
-    "file": "crates/sluis-core/src/review.rs",
-    "line": 497,
-    "decision": "!quiet",
-    "conditions": 1,
-    "vectors_required": 2,
+    "line": 516,
+    "decision": "level == \"FAIL\" || !quiet",
+    "conditions": 2,
+    "vectors_required": 3,
     "compiler_void": false,
     "wildcard_risk": false
   },
   {
     "id": "review_text_ff640772",
     "file": "crates/sluis-core/src/review.rs",
-    "line": 512,
+    "line": 531,
     "decision": "match (count(\"failures\"), count(\"warnings\")) {\n        (0, _) if quiet => {}\n        (0, 0) => out.push_str(&format!(\"{head}ok\\n\")),\n        (0, w) => out.push_str(&format!(\"{head}ok ({w} warnings)\\n\")),\n        (f, _) => out.push_str(&format!(\"{head}FAILED ({f} findings)\\n\")),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12402,7 +12412,7 @@
   {
     "id": "review_text_783888c3",
     "file": "crates/sluis-core/src/review.rs",
-    "line": 513,
+    "line": 532,
     "decision": "quiet",
     "conditions": 1,
     "vectors_required": 2,
@@ -12412,7 +12422,7 @@
   {
     "id": "review_encode_b8135214",
     "file": "crates/sluis-core/src/review.rs",
-    "line": 542,
+    "line": 561,
     "decision": "byte.is_ascii_alphanumeric() || b\"-._~\".contains(&byte)",
     "conditions": 2,
     "vectors_required": 3,
@@ -12422,7 +12432,7 @@
   {
     "id": "review_served_users_8b3f7d30",
     "file": "crates/sluis-core/src/review.rs",
-    "line": 588,
+    "line": 607,
     "decision": "let (Some(purl), Some(who)) = (field(\"purl\"), field(\"who\"))",
     "conditions": 1,
     "vectors_required": 2,
@@ -12432,7 +12442,7 @@
   {
     "id": "review_facts_json_1d4e27ee",
     "file": "crates/sluis-core/src/review.rs",
-    "line": 601,
+    "line": 620,
     "decision": "let Some(known) = &assessment.known",
     "conditions": 1,
     "vectors_required": 2,
@@ -12442,7 +12452,7 @@
   {
     "id": "review_facts_json_5a63cb44",
     "file": "crates/sluis-core/src/review.rs",
-    "line": 619,
+    "line": 638,
     "decision": "match &assessment.now {\n        Some(Now::Checked(advisories)) => fields.push((\n            \"advisories_now\".to_string(),\n            Value::Array(\n                advisories\n                    .iter()\n                    .map(|a| {\n                        Value::Object(vec![\n                            (\"id\".to_string(), text(&a.id)),\n                            (\n                                \"severity\".to_string(),\n                                a.severity.map_or(Value::Null, |s| {\n                                    text(&format!(\"{s:?}\").to_lowercase())\n                                }),\n                            ),\n                            (\"summary\".to_string(), text(&a.summary)),\n                        ])\n                    })\n                    .collect(),\n            ),\n        )),\n        Some(Now::Unavailable(why)) => {\n            fields.push((\"advisories_now_unavailable\".to_string(), text(why)));\n        }\n        None => {}\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12452,7 +12462,7 @@
   {
     "id": "review_judge_git_71e99a45",
     "file": "crates/sluis-core/src/review.rs",
-    "line": 653,
+    "line": 672,
     "decision": "match policy.git_verdict(repo) {\n        GitVerdict::Deny { reason } => GitJudged::Denied(reason),\n        GitVerdict::Quarantine => GitJudged::Unlisted,\n        GitVerdict::Allow { .. } if !crate::audit::is_commit(commit) => GitJudged::Unpinned,\n        GitVerdict::Allow { reason } => GitJudged::Allowed(reason),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12462,7 +12472,7 @@
   {
     "id": "review_judge_git_6eafc5d4",
     "file": "crates/sluis-core/src/review.rs",
-    "line": 656,
+    "line": 675,
     "decision": "!crate::audit::is_commit(commit)",
     "conditions": 1,
     "vectors_required": 2,
@@ -12472,7 +12482,7 @@
   {
     "id": "review_policy_facts_542621d1",
     "file": "crates/sluis-core/src/review.rs",
-    "line": 682,
+    "line": 701,
     "decision": "let Some(reason) = allowed_reason(target, policy)",
     "conditions": 1,
     "vectors_required": 2,
@@ -12482,7 +12492,7 @@
   {
     "id": "review_policy_facts_602865b4",
     "file": "crates/sluis-core/src/review.rs",
-    "line": 688,
+    "line": 707,
     "decision": "match judge_git(repo, commit, policy) {\n        GitJudged::Allowed(r) => (\"allowed\", r),\n        GitJudged::Denied(r) => (\"denied\", r),\n        GitJudged::Unlisted => (\"unlisted\", String::new()),\n        GitJudged::Unpinned => (\"unpinned\", String::new()),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12492,7 +12502,7 @@
   {
     "id": "review_judged_target_c91501ae",
     "file": "crates/sluis-core/src/review.rs",
-    "line": 707,
+    "line": 726,
     "decision": "let Some(reason) = text(facts, \"allowed\")",
     "conditions": 1,
     "vectors_required": 2,
@@ -12502,7 +12512,7 @@
   {
     "id": "review_judged_target_40230983",
     "file": "crates/sluis-core/src/review.rs",
-    "line": 710,
+    "line": 729,
     "decision": "let (Target::Git { judged, .. }, Some(git)) = (&mut target, facts.get(\"git\"))",
     "conditions": 1,
     "vectors_required": 2,
@@ -12512,7 +12522,7 @@
   {
     "id": "review_judged_target_2d0f544e",
     "file": "crates/sluis-core/src/review.rs",
-    "line": 712,
+    "line": 731,
     "decision": "match text(git, \"verdict\").as_deref() {\n            Some(\"allowed\") => Some(GitJudged::Allowed(reason)),\n            Some(\"denied\") => Some(GitJudged::Denied(reason)),\n            Some(\"unlisted\") => Some(GitJudged::Unlisted),\n            Some(\"unpinned\") => Some(GitJudged::Unpinned),\n            _ => None,\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12522,7 +12532,7 @@
   {
     "id": "review_assessment_324c16aa",
     "file": "crates/sluis-core/src/review.rs",
-    "line": 727,
+    "line": 746,
     "decision": "match v.get(name) {\n        Some(Value::Number(n)) => *n,\n        _ => 0.0,\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12532,7 +12542,7 @@
   {
     "id": "review_assessment_2a93d947",
     "file": "crates/sluis-core/src/review.rs",
-    "line": 736,
+    "line": 755,
     "decision": "match k.get(\"advisories_then\") {\n                Some(Value::Array(ids)) => ids\n                    .iter()\n                    .filter_map(|id| id.as_str().map(str::to_string))\n                    .collect(),\n                _ => Vec::new(),\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12542,7 +12552,7 @@
   {
     "id": "review_assessment_ee8e8de3",
     "file": "crates/sluis-core/src/review.rs",
-    "line": 746,
+    "line": 765,
     "decision": "match (\n        facts.get(\"advisories_now\"),\n        text(facts, \"advisories_now_unavailable\"),\n    ) {\n        (Some(Value::Array(list)), _) => Some(Now::Checked(\n            list.iter()\n                .filter_map(|a| {\n                    Some(Advisory {\n                        id: text(a, \"id\")?,\n                        severity: match text(a, \"severity\").as_deref() {\n                            Some(\"low\") => Some(Severity::Low),\n                            Some(\"medium\") => Some(Severity::Medium),\n                            Some(\"high\") => Some(Severity::High),\n                            Some(\"critical\") => Some(Severity::Critical),\n                            _ => None,\n                        },\n                        withdrawn: false,\n                        summary: text(a, \"summary\").unwrap_or_default(),\n                    })\n                })\n                .collect(),\n        )),\n        (_, Some(why)) => Some(Now::Unavailable(why)),\n        _ => None,\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12552,7 +12562,7 @@
   {
     "id": "review_assessment_ffb04693",
     "file": "crates/sluis-core/src/review.rs",
-    "line": 755,
+    "line": 774,
     "decision": "match text(a, \"severity\").as_deref() {\n                            Some(\"low\") => Some(Severity::Low),\n                            Some(\"medium\") => Some(Severity::Medium),\n                            Some(\"high\") => Some(Severity::High),\n                            Some(\"critical\") => Some(Severity::Critical),\n                            _ => None,\n                        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -19880,9 +19890,19 @@
     "wildcard_risk": false
   },
   {
+    "id": "cli_sbom_lockfiles_or_default_17bdf0e1",
+    "file": "src/cli/sbom.rs",
+    "line": 286,
+    "decision": "!given.is_empty()",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
     "id": "cli_sbom_own_packages_fa86cada",
     "file": "src/cli/sbom.rs",
-    "line": 288,
+    "line": 303,
     "decision": "match name {\n            \"Cargo.lock\" => Registry::Cargo,\n            \"package-lock.json\" => Registry::Npm,\n            _ => {\n                return Err(format!(\n                    \"--lockfile: {} is not a Cargo.lock or package-lock.json\",\n                    path.display()\n                ));\n            }\n        }",
     "conditions": 0,
     "vectors_required": 0,

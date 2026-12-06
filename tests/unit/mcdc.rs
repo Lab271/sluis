@@ -664,6 +664,45 @@ fn mcdc__review_encode_b8135214__v3_anything_else_is_percent_encoded() {
     assert_eq!(sluis_core::review::encode(" :"), "%20%3A");
 }
 
+// == review_text_64d7e0f3: level == "FAIL" || !quiet ==
+
+fn review_line(fails: bool, rule: &str, level: &str) -> Value {
+    let doc = format!(
+        r#"{{"components":[{{"purl":"pkg:cargo/a@1","findings":[{{"rule":"{rule}","fails":{fails},"level":"{level}","detail":"d"}}]}}],"summary":{{}}}}"#
+    );
+    ok(json::parse(doc.as_bytes()))
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__review_text_64d7e0f3__v1_a_quiet_report_hides_a_non_failure() {
+    let text = sluis_core::review::text(&review_line(false, "allowed", "info"), true);
+    assert!(!text.contains("info "), "{text}");
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__review_text_64d7e0f3__v2_a_loud_report_shows_a_non_failure() {
+    let text = sluis_core::review::text(&review_line(false, "allowed", "info"), false);
+    assert!(text.contains("info pkg:cargo/a@1 allowed: d"), "{text}");
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__review_text_64d7e0f3__v3_a_quiet_report_still_shows_a_failure() {
+    let text = sluis_core::review::text(&review_line(true, "unlisted", "fail"), true);
+    assert!(text.contains("FAIL pkg:cargo/a@1 unlisted: d"), "{text}");
+}
+
 // == gate_cached_users_c81ef268: a cache entry that is present and younger than the TTL ==
 
 fn one_user() -> Arc<ServedUsers> {

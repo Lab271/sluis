@@ -392,3 +392,77 @@ fn the_server_allows_a_listed_source() {
         text(&out)
     );
 }
+
+/// #416: a policy-allowed component is information, not a warning.
+#[test]
+fn an_allowed_component_is_info_not_a_warning() {
+    let stack = Tls::start_with_policy(
+        "sbom-info",
+        "[[allow_source]]\nname = \"db-core\"\nsource = \"git+https://github.com/t-rust-db/db-core\"\nreason = \"our own engine\"\n",
+    );
+    let client = XdgSandbox::new("sbom-info-client");
+    let file = client.root.join("sbom.json");
+    ok(fs::write(&file, sbom(&["pkg:cargo/db-core@0.3.0"])));
+    let out = check(&stack, &client, &file, &[]);
+    let said = text(&out);
+    assert_eq!(out.status.code(), Some(0), "{said}");
+    assert!(
+        said.contains("info pkg:cargo/db-core@0.3.0 allowed"),
+        "{said}"
+    );
+    assert!(!said.contains("warn "), "{said}");
+    assert!(said.contains("· ok\n"), "{said}");
+    // -q hides it; the JSON names the level and counts no warning.
+    let out = check(&stack, &client, &file, &["-q"]);
+    assert_eq!(text(&out), "", "{}", text(&out));
+    let out = check(&stack, &client, &file, &["--format", "json"]);
+    let doc = ok(json::parse(text(&out).as_bytes()));
+    let summary = doc.get("summary");
+    assert_eq!(
+        summary.and_then(|s| s.get("warnings")),
+        Some(&Value::Number(0.0)),
+        "{}",
+        text(&out)
+    );
+    assert!(text(&out).contains("\"level\":\"info\""), "{}", text(&out));
+}
+
+/// #416: with no `--lockfile`, the `Cargo.lock` of the working directory
+/// names the workspace members to leave out.
+#[test]
+fn the_lockfile_of_the_working_directory_is_the_default() {
+    let stack = Tls::start("sbom-default-lock");
+    let client = XdgSandbox::new("sbom-default-lock-client");
+    let root = &client.root;
+    ok(fs::create_dir_all(root.join("crates/mine")));
+    ok(fs::write(
+        root.join("crates/mine/Cargo.toml"),
+        "[package]\nname = \"mine\"\nversion = \"0.1.0\"\n",
+    ));
+    ok(fs::write(
+        root.join("Cargo.lock"),
+        "[[package]]\nname = \"mine\"\nversion = \"0.1.0\"\n",
+    ));
+    let file = root.join("sbom.json");
+    ok(fs::write(&file, sbom(&["pkg:cargo/mine@0.1.0"])));
+    let server = format!("https://127.0.0.1:{}", stack.listen);
+    let run = |extra: &[&str]| {
+        ok(std::process::Command::new(env!("CARGO_BIN_EXE_sluis"))
+            .current_dir(root)
+            .args(["sbom", "check", "sbom.json", "--server", &server])
+            .args(["--server-ca", &mtls::mtls("ca.pem")])
+            .args(["--client-cert", &mtls::mtls("client.pem")])
+            .args(["--client-key", &mtls::mtls("client.key")])
+            .args(extra)
+            .envs(client.env())
+            .output())
+    };
+    let out = run(&[]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    assert!(text(&out).contains("0 components"), "{}", text(&out));
+    // An explicit --lockfile replaces the default: this one names nothing.
+    ok(fs::create_dir_all(root.join("other")));
+    ok(fs::write(root.join("other/Cargo.lock"), ""));
+    let out = run(&["--lockfile", "other/Cargo.lock"]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+}
