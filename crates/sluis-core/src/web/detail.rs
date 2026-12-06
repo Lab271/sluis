@@ -313,6 +313,7 @@ mod tests {
     use crate::model::NativeHash;
     use crate::record::State;
 
+    #[mvl::partial]
     fn record(registry: Registry, package: &str, advisories: &[&str]) -> Record {
         Record {
             registry,
@@ -336,6 +337,7 @@ mod tests {
     }
 
     #[test]
+    #[mvl::partial]
     fn registry_pages() {
         let url = |r, p| registry_url(&record(r, p, &[]));
         assert_eq!(
@@ -357,6 +359,7 @@ mod tests {
     }
 
     #[test]
+    #[mvl::partial]
     fn investigation_links() {
         let r = record(Registry::Pypi, "urllib3", &[]);
         assert_eq!(
@@ -373,6 +376,7 @@ mod tests {
     }
 
     #[test]
+    #[mvl::partial]
     fn advisories_link_to_osv_and_are_escaped() {
         let r = record(Registry::Pypi, "idna", &["PYSEC-2026-215", "X\"><b>"]);
         let html = artifact_html(&r, &[]);
