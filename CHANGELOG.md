@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.62.2] - 2026-12-06
+
+### Fixed
+
+- `sluis sbom check` prints allowed components (policy-allowed git owners and `[[allow_source]]` packages) as `info`: not a warning, hidden by `-q`, with a `level` in the JSON
+- `sluis sbom check` without `--lockfile` uses `./Cargo.lock` and `./package-lock.json`, so workspace crates are no longer reported as never through sluis
+
 ## [0.62.1] - 2026-12-06
 
 ### Fixed
