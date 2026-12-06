@@ -108,10 +108,45 @@ pub fn history(log: &Log, purl: &str) -> Vec<Value> {
         .collect()
 }
 
+/// `s` as a URL path segment run, keeping `/` and `@` (npm scopes, Go
+/// module paths).
+#[mvl::total]
+fn path_enc(s: &str) -> String {
+    s.split('/')
+        .map(enc)
+        .collect::<Vec<_>>()
+        .join("/")
+        .replace("%40", "@")
+}
+
+/// The package's own page on its registry, for the artifact's version.
+#[mvl::total]
+pub fn registry_url(r: &Record) -> String {
+    let (name, version) = (path_enc(&r.package), enc(&r.version));
+    match r.registry {
+        Registry::Cargo => format!("https://crates.io/crates/{name}/{version}"),
+        Registry::Npm => format!("https://www.npmjs.com/package/{name}/v/{version}"),
+        Registry::Pypi => format!("https://pypi.org/project/{name}/{version}/"),
+        Registry::Go => format!("https://pkg.go.dev/{name}@{version}"),
+    }
+}
+
+/// An external link; `text` is escaped, `url` must be an `https://` URL
+/// built here or checked by the caller.
+#[mvl::total]
+fn link(url: &str, text: &str) -> String {
+    format!(
+        "<a href=\"{}\" rel=\"noopener noreferrer\" target=\"_blank\">{}</a>",
+        escape(url),
+        escape(text)
+    )
+}
+
 /// One artifact's page: the record and its history.
 #[mvl::total]
 pub fn artifact_html(r: &Record, history: &[Value]) -> String {
     let row = |k: &str, v: String| format!("<tr><td>{k}</td><td>{}</td></tr>", escape(&v));
+    let html_row = |k: &str, v: String| format!("<tr><td>{k}</td><td>{v}</td></tr>");
     let opt = |v: &Option<String>| v.clone().unwrap_or_else(|| "-".to_string());
     let mut facts = String::new();
     facts.push_str(&row("package", r.package.clone()));
@@ -128,15 +163,28 @@ pub fn artifact_html(r: &Record, history: &[Value]) -> String {
     facts.push_str(&row("licence", opt(&r.licence)));
     facts.push_str(&row("yanked", opt(&r.yanked)));
     facts.push_str(&row("install code", opt(&r.install_code)));
-    facts.push_str(&row(
+    facts.push_str(&html_row(
         "advisories",
         if r.advisories.is_empty() {
             "-".to_string()
         } else {
-            r.advisories.join(", ")
+            r.advisories
+                .iter()
+                .map(|id| link(&format!("https://osv.dev/vulnerability/{}", enc(id)), id))
+                .collect::<Vec<_>>()
+                .join(", ")
         },
     ));
-    facts.push_str(&row("upstream", r.upstream_url.clone()));
+    let registry_page = registry_url(r);
+    facts.push_str(&html_row("registry", link(&registry_page, &registry_page)));
+    facts.push_str(&html_row(
+        "upstream",
+        if r.upstream_url.starts_with("https://") || r.upstream_url.starts_with("http://") {
+            link(&r.upstream_url, &r.upstream_url)
+        } else {
+            escape(&r.upstream_url)
+        },
+    ));
     let events: String = history
         .iter()
         .map(|v| {
@@ -208,5 +256,66 @@ pub fn answer(d: &Details, path: &str, query: &str) -> Option<Response> {
             })
         }
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::hash::Sha256;
+    use crate::model::NativeHash;
+    use crate::record::State;
+
+    fn record(registry: Registry, package: &str, advisories: &[&str]) -> Record {
+        Record {
+            registry,
+            package: package.to_string(),
+            version: "1.0".to_string(),
+            file: None,
+            sluis_sha256: None,
+            native: NativeHash::Pypi(Sha256::of(b"x")),
+            upstream_url: "https://up.example/a".to_string(),
+            first_seen: 0,
+            published_at: None,
+            licence: None,
+            yanked: None,
+            install_code: None,
+            advisories: advisories.iter().map(|s| s.to_string()).collect(),
+            state: State::Blocked,
+            reason: "r".to_string(),
+            state_at: 0,
+            revision: 1,
+        }
+    }
+
+    #[test]
+    fn registry_pages() {
+        let url = |r, p| registry_url(&record(r, p, &[]));
+        assert_eq!(
+            url(Registry::Pypi, "idna"),
+            "https://pypi.org/project/idna/1.0/"
+        );
+        assert_eq!(
+            url(Registry::Cargo, "cfg-if"),
+            "https://crates.io/crates/cfg-if/1.0"
+        );
+        assert_eq!(
+            url(Registry::Npm, "@scope/name"),
+            "https://www.npmjs.com/package/@scope/name/v/1.0"
+        );
+        assert_eq!(
+            url(Registry::Go, "golang.org/x/text"),
+            "https://pkg.go.dev/golang.org/x/text@1.0"
+        );
+    }
+
+    #[test]
+    fn advisories_link_to_osv_and_are_escaped() {
+        let r = record(Registry::Pypi, "idna", &["PYSEC-2026-215", "X\"><b>"]);
+        let html = artifact_html(&r, &[]);
+        assert!(html.contains("href=\"https://osv.dev/vulnerability/PYSEC-2026-215\""));
+        assert!(html.contains("https://osv.dev/vulnerability/X%22%3E%3Cb%3E"));
+        assert!(!html.contains("<b>"));
+        assert!(html.contains("href=\"https://up.example/a\""));
     }
 }

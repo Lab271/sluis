@@ -652,6 +652,8 @@ mod tests {
             "allowed-sources",
             "internal",
             "kill-switch",
+            "allowed-git",
+            "denied-git",
         ] {
             assert!(html.contains(&format!("<h2 id=\"{id}\">")), "{id} heading");
             assert!(
@@ -659,8 +661,8 @@ mod tests {
                 "{id} panel"
             );
         }
-        assert_eq!(html.matches("<details").count(), 6);
-        assert_eq!(html.matches("<h2").count(), 6);
+        assert_eq!(html.matches("<details").count(), 8);
+        assert_eq!(html.matches("<h2").count(), 8);
         assert!(!html.contains("<script"));
     }
 
