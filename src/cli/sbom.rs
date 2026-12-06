@@ -173,7 +173,7 @@ fn run(options: &Options) -> Result<i32, String> {
         Some(path) => Some(load_policy(path)?),
         None => None,
     };
-    let own = own_packages(&options.lockfiles)?;
+    let own = own_packages(&lockfiles_or_default(&options.lockfiles))?;
     let purls: Vec<String> = purls.into_iter().filter(|p| !is_own(p, &own)).collect();
     // The certificate is the credential.
     let files = client_files(
@@ -276,6 +276,21 @@ fn load_policy(path: &std::path::Path) -> Result<Policy, String> {
     let text = std::fs::read_to_string(path)
         .map_err(|e| format!("cannot read the policy {}: {e}", path.display()))?;
     policy::parse(&text).map_err(|e| format!("{}: line {}: {}", path.display(), e.line, e.what))
+}
+
+/// `--lockfile`s as given, else the `./Cargo.lock` and `./package-lock.json`
+/// there are, as `sluis audit` finds its lockfiles (#416).
+#[mvl::partial]
+#[mvl::effect(Fs)]
+fn lockfiles_or_default(given: &[PathBuf]) -> Vec<PathBuf> {
+    if !given.is_empty() {
+        return given.to_vec();
+    }
+    ["Cargo.lock", "package-lock.json"]
+        .iter()
+        .map(PathBuf::from)
+        .filter(|p| p.is_file())
+        .collect()
 }
 
 /// The repository's own packages (workspace members) the lockfiles list.

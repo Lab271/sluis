@@ -234,6 +234,19 @@ pub struct Finding {
     pub detail: String,
 }
 
+impl Finding {
+    /// `fail`, `info` (a decision the policy already made: `allowed`) or
+    /// `warn`: only a warning is counted as one.
+    #[mvl::total]
+    pub fn level(&self) -> &'static str {
+        match (self.fails, self.rule == "allowed") {
+            (true, _) => "fail",
+            (false, true) => "info",
+            (false, false) => "warn",
+        }
+    }
+}
+
 /// How bad a state is, for the worst of a version's records.
 #[mvl::total]
 pub fn rank(state: State) -> u8 {
@@ -374,7 +387,7 @@ pub fn answer(assessments: &[Assessment]) -> Value {
     for a in assessments {
         let found = findings(a);
         failures = failures.saturating_add(found.iter().filter(|f| f.fails).count());
-        warnings = warnings.saturating_add(found.iter().filter(|f| !f.fails).count());
+        warnings = warnings.saturating_add(found.iter().filter(|f| f.level() == "warn").count());
         let mut fields = vec![("purl".to_string(), text(&a.purl))];
         if let Target::Package {
             registry,
@@ -421,6 +434,7 @@ pub fn answer(assessments: &[Assessment]) -> Value {
                         Value::Object(vec![
                             ("rule".to_string(), text(f.rule)),
                             ("fails".to_string(), Value::Bool(f.fails)),
+                            ("level".to_string(), text(f.level())),
                             ("detail".to_string(), text(&f.detail)),
                         ])
                     })
@@ -451,8 +465,19 @@ pub fn base_purl(purl: &str) -> &str {
     purl.split('?').next().unwrap_or(purl)
 }
 
+/// `FAIL`, `info` or `warn`: how a finding of an answer starts its line.
+#[mvl::partial]
+fn line_level(finding: &Value) -> &'static str {
+    let level = finding.get("level").and_then(Value::as_str);
+    match (finding.get("fails"), level) {
+        (Some(Value::Bool(true)), _) => "FAIL",
+        (_, Some("info")) => "info",
+        _ => "warn",
+    }
+}
+
 /// The text report of a review answer ([`answer`]), as `sluis audit` writes
-/// its own: one line per failure, one per warning unless `quiet`, and a
+/// its own: one line per failure, one per warning or info unless `quiet`, and a
 /// summary line (always when something fails).
 #[mvl::partial]
 pub fn text(answer: &Value, quiet: bool) -> String {
@@ -487,16 +512,10 @@ pub fn text(answer: &Value, quiet: bool) -> String {
                 continue;
             };
             for f in found {
-                let fails = matches!(f.get("fails"), Some(Value::Bool(true)));
-                if fails {
+                let level = line_level(f);
+                if level == "FAIL" || !quiet {
                     out.push_str(&format!(
-                        "FAIL {subject} {}: {}\n",
-                        field(f, "rule"),
-                        field(f, "detail")
-                    ));
-                } else if !quiet {
-                    out.push_str(&format!(
-                        "warn {subject} {}: {}\n",
+                        "{level} {subject} {}: {}\n",
                         field(f, "rule"),
                         field(f, "detail")
                     ));
