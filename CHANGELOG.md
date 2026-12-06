@@ -7,12 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-## [0.62.2] - 2026-12-06
+## [0.62.3] - 2026-12-06
 
 ### Fixed
 
 - `sluis sbom check` prints allowed components (policy-allowed git owners and `[[allow_source]]` packages) as `info`: not a warning, hidden by `-q`, with a `level` in the JSON
 - `sluis sbom check` without `--lockfile` uses `./Cargo.lock` and `./package-lock.json`, so workspace crates are no longer reported as never through sluis
+
+## [0.62.2] - 2026-12-06
+
+### Fixed
+- The local podman stack no longer crash-loops sluis: a `net` holder container owns the shared network namespace, so sluis restarting until Garage answers does not strand Garage and Caddy; `deploy/garage/init.sh` replaces a stale `sluis-key` whose id differs from `state/s3.env` (#415).
 
 ## [0.62.1] - 2026-12-06
 

@@ -2,10 +2,24 @@
 # Run it through the Makefile (`make up`, `make down`), which builds the image,
 # makes the mTLS files and picks podman or docker.
 #
-# Caddy has no network of its own: it joins sluis's, because the statistics
-# page listens on 127.0.0.1 only (ADR-0022). That is also why every published
-# port is on the sluis service.
+# sluis, Caddy and Garage share one network namespace, owned by the `net`
+# holder, because the statistics page listens on 127.0.0.1 only (ADR-0022) and
+# sluis takes plain http to loopback only (Garage). The holder never restarts,
+# so sluis can (it exits until Garage answers) without stranding the others in
+# a stale namespace (#415). That is also why every published port is on `net`.
 services:
+  net:
+    image: docker.io/library/caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    container_name: sluis-net
+    entrypoint: ["sleep", "infinity"]
+    ports:
+      # mTLS data plane and control plane (sluis proxy --server https://localhost:7272).
+      - "127.0.0.1:7272:7272"
+      - "127.0.0.1:7273:7273"
+      # Caddy's: HTTPS and the redirect.
+      - "127.0.0.1:8443:8443"
+      - "127.0.0.1:8081:8081"
+
   sluis:
     image: sluis:local
     container_name: sluis-server
@@ -37,20 +51,16 @@ services:
       # The policy, writable: the web admin edits it (write-then-rename needs
       # the directory, which is why it is not in the read-only mount).
       - ./state/policy:/policy
-    ports:
-      # mTLS data plane and control plane (sluis proxy --server https://localhost:7272).
-      - "127.0.0.1:7272:7272"
-      - "127.0.0.1:7273:7273"
-      # Caddy's: HTTPS and the redirect.
-      - "127.0.0.1:8443:8443"
-      - "127.0.0.1:8081:8081"
+    network_mode: "service:net"
+    depends_on:
+      - net
 
   caddy:
     image: docker.io/library/caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
     container_name: sluis-caddy
-    network_mode: "service:sluis"
+    network_mode: "service:net"
     depends_on:
-      - sluis
+      - net
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       # The local CA lives here; keeping it means `make trust` is once.
@@ -62,9 +72,10 @@ services:
     image: docker.io/dxflrs/garage:v2.1.0@sha256:4c9b34c113e61358466e83fd6e7d66e6d18657ede14b776eb78a93ee8da7cf6a
     profiles: [s3]
     container_name: sluis-garage
-    # sluis takes plain http to loopback only, so Garage shares its network
-    # too and is at 127.0.0.1:3900 (the port-less S3 API stays inside).
-    network_mode: "service:sluis"
+    # Garage is at 127.0.0.1:3900 (the port-less S3 API stays inside).
+    network_mode: "service:net"
+    depends_on:
+      - net
     env_file: ./state/garage.env
     volumes:
       - ../garage/garage.toml:/etc/garage.toml:ro
