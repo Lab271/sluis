@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.62.0] - 2026-12-06
+
+### Changed
+- `sluis sbom check --server` judges git owners and allowed sources by the server's policy, not a local file; `--policy FILE` is now an offline override. Needs a server with this change.
+
 ## [0.61.0] - 2026-12-05
 
 ### Added

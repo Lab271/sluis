@@ -373,12 +373,20 @@ impl Gate {
         self.book.notice_outside_changes();
         let users = self.served_users();
         let mut answers = Vec::new();
+        let policy = self.policy();
         for purl in purls {
+            let target = review::target(&purl);
+            // The policy's say first (#413): a git component, or a package
+            // an `[[allow_source]]` entry names, has no records to look at.
+            if let Some(facts) = review::policy_facts(&target, &policy) {
+                answers.push((purl, facts));
+                continue;
+            }
             let Target::Package {
                 registry,
                 name,
                 version,
-            } = review::target(&purl)
+            } = target
             else {
                 continue;
             };

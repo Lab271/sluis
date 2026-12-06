@@ -34,8 +34,19 @@ pub(crate) struct Tls {
 
 impl Tls {
     pub(crate) fn start(tag: &str) -> Tls {
+        Tls::start_with_policy(tag, "")
+    }
+
+    /// The same, the server enforcing `policy` (the file's text).
+    pub(crate) fn start_with_policy(tag: &str, policy: &str) -> Tls {
         let upstream = UpstreamServer::start();
         let xdg = mtls::tls_server_sandbox(tag);
+        if !policy.is_empty() {
+            ok(fs::write(
+                xdg.root.join("xdg-config/sluis/sluis-policy.toml"),
+                policy,
+            ));
+        }
         let (listen, control) = (mtls::free_port(), mtls::free_port());
         let server = spawn_server_at(&xdg, listen, control, &upstream_args(&upstream));
         let gate = format!("gate:     https://127.0.0.1:{listen}");
@@ -328,4 +339,56 @@ fn an_allowed_git_source_is_allowed_by_policy() {
         text(&out)
     );
     assert!(!text(&out).contains("never came through"), "{}", text(&out));
+}
+
+const COMMIT: &str = "a8ac84b537de98a94d9a07938efda09fd2db76db";
+
+fn git_purl(owner: &str, commit: &str) -> String {
+    format!("pkg:cargo/dep@0.1.0?vcs_url=git%2Bhttps://github.com/{owner}/dep%40{commit}")
+}
+
+/// #413: with no `--policy` (and no policy file in the working directory),
+/// the server's policy judges git components.
+#[test]
+fn the_server_judges_git_owners() {
+    let stack = Tls::start_with_policy(
+        "sbom-git-server",
+        "[[allow_git]]\nowner = \"t-rust-db\"\nreason = \"our engine\"\n\n[[deny_git]]\nowner = \"evil\"\nreason = \"no\"\n",
+    );
+    let client = XdgSandbox::new("sbom-git-server-client");
+    let file = client.root.join("sbom.json");
+    let run = |purl: String| {
+        ok(fs::write(&file, sbom(&[&purl])));
+        check(&stack, &client, &file, &[])
+    };
+    let out = run(git_purl("t-rust-db", COMMIT));
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    assert!(text(&out).contains("our engine"), "{}", text(&out));
+    let out = run(git_purl("t-rust-db", "main"));
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    let out = run(git_purl("stranger", COMMIT));
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    assert!(text(&out).contains("git-unlisted"), "{}", text(&out));
+    let out = run(git_purl("evil", COMMIT));
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    assert!(text(&out).contains("git-denied"), "{}", text(&out));
+}
+
+/// #413: a package the server's `[[allow_source]]` names is allowed.
+#[test]
+fn the_server_allows_a_listed_source() {
+    let stack = Tls::start_with_policy(
+        "sbom-source-server",
+        "[[allow_source]]\nname = \"db-core\"\nsource = \"git+https://github.com/t-rust-db/db-core\"\nreason = \"our own engine\"\n",
+    );
+    let client = XdgSandbox::new("sbom-source-server-client");
+    let file = client.root.join("sbom.json");
+    ok(fs::write(&file, sbom(&["pkg:cargo/db-core@0.3.0"])));
+    let out = check(&stack, &client, &file, &[]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    assert!(
+        text(&out).contains("allowed by policy: our own engine"),
+        "{}",
+        text(&out)
+    );
 }

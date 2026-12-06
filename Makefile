@@ -38,7 +38,7 @@ build: ## Build the release binary
 # ARGS=--offline or ARGS='--port 7281'.
 serve: build ## Run sluis dev
 	./target/release/sluis dev $(ARGS)
-check: lint deny vet mvl-check check-state-model check-assurance test ## Run all CI gates
+check: lint deny vet mvl-check check-mcdc-fresh check-state-model check-assurance test ## Run all CI gates
 fmt: ## Format the code
 	cargo fmt
 version: ## Print the workspace version
