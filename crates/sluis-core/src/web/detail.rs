@@ -131,6 +131,46 @@ pub fn registry_url(r: &Record) -> String {
     }
 }
 
+/// The package's page listing all its versions on its registry.
+#[mvl::total]
+pub fn versions_url(r: &Record) -> String {
+    let name = path_enc(&r.package);
+    match r.registry {
+        Registry::Cargo => format!("https://crates.io/crates/{name}/versions"),
+        Registry::Npm => format!("https://www.npmjs.com/package/{name}?activeTab=versions"),
+        Registry::Pypi => format!("https://pypi.org/project/{name}/#history"),
+        Registry::Go => format!("https://pkg.go.dev/{name}?tab=versions"),
+    }
+}
+
+/// OSV's list of the advisories that name this package.
+#[mvl::total]
+pub fn osv_list_url(r: &Record) -> String {
+    let eco = match r.registry {
+        Registry::Cargo => "crates.io",
+        Registry::Npm => "npm",
+        Registry::Pypi => "PyPI",
+        Registry::Go => "Go",
+    };
+    format!("https://osv.dev/list?ecosystem={eco}&q={}", enc(&r.package))
+}
+
+/// deps.dev's page for this version: dependencies, dependents, advisories.
+#[mvl::total]
+pub fn deps_dev_url(r: &Record) -> String {
+    let system = match r.registry {
+        Registry::Cargo => "cargo",
+        Registry::Npm => "npm",
+        Registry::Pypi => "pypi",
+        Registry::Go => "go",
+    };
+    format!(
+        "https://deps.dev/{system}/{}/{}",
+        enc(&r.package),
+        enc(&r.version)
+    )
+}
+
 /// An external link; `text` is escaped, `url` must be an `https://` URL
 /// built here or checked by the caller.
 #[mvl::total]
@@ -177,6 +217,13 @@ pub fn artifact_html(r: &Record, history: &[Value]) -> String {
     ));
     let registry_page = registry_url(r);
     facts.push_str(&html_row("registry", link(&registry_page, &registry_page)));
+    for (k, url) in [
+        ("all versions", versions_url(r)),
+        ("osv for package", osv_list_url(r)),
+        ("deps.dev", deps_dev_url(r)),
+    ] {
+        facts.push_str(&html_row(k, link(&url, &url)));
+    }
     facts.push_str(&html_row(
         "upstream",
         if r.upstream_url.starts_with("https://") || r.upstream_url.starts_with("http://") {
@@ -307,6 +354,22 @@ mod tests {
             url(Registry::Go, "golang.org/x/text"),
             "https://pkg.go.dev/golang.org/x/text@1.0"
         );
+    }
+
+    #[test]
+    fn investigation_links() {
+        let r = record(Registry::Pypi, "urllib3", &[]);
+        assert_eq!(
+            versions_url(&r),
+            "https://pypi.org/project/urllib3/#history"
+        );
+        assert_eq!(
+            osv_list_url(&r),
+            "https://osv.dev/list?ecosystem=PyPI&q=urllib3"
+        );
+        assert_eq!(deps_dev_url(&r), "https://deps.dev/pypi/urllib3/1.0");
+        let html = artifact_html(&r, &[]);
+        assert!(html.contains("ecosystem=PyPI&amp;q=urllib3"));
     }
 
     #[test]
