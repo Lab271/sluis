@@ -17,7 +17,7 @@ A project's dependency list is also sensitive: it reveals the technology stack, 
 
 **`sluis mcp` is an MCP server in layer 3**, started by the coding agent over stdio on the developer's machine.
 
-- **Local and read-only.** It answers from what the downstream already holds: the fact snapshots, the project's lockfiles and the local audit log. It makes no extra call to the server and changes nothing: no policy, no cache, no configuration.
+- **Local and read-only.** It reads the project's lockfiles and asks the server for the facts through the local proxy, a read on the data plane (amendment in ADR-0030, 2026-12-07). It changes nothing: no policy, no cache, no configuration.
 - **What it offers:** the dependency graph of a project with transitive weight; per component the facts behind its risk score; which other projects and builds use it (where the downstream knows); and a ranked list of candidates with the reasons.
 - **What it leaves to the agent:** reading the code to measure the used surface, proposing the replacement, and opening a **regeneration ticket with an AAE evidence requirement**: tests that show the generated code behaves like the part of the dependency it replaces, as the transition factory in the position paper requires.
 
@@ -33,4 +33,4 @@ A project's dependency list is also sensitive: it reveals the technology stack, 
 
 - The risk score gets a decision it drives: which dependencies to regenerate.
 - `sluis mcp` adds no new attack surface to the server and no write path anywhere.
-- The regeneration advice is only as current as the downstream's last fact snapshot, which is at most minutes old when online.
+- The regeneration advice is as current as the server's own data; it needs the local proxy and the server, and says so when it has neither.

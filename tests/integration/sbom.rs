@@ -178,6 +178,31 @@ fn an_sbom_is_reviewed_against_what_the_server_knows() {
 }
 
 #[test]
+fn the_proxy_relays_the_review_to_the_server() {
+    // `sluis mcp` asks here: the proxy, not the machine, holds the link.
+    let stack = Tls::start("review-relay");
+    let proxy = stack.proxy("review-relay-proxy", "client");
+    assert_eq!(get(proxy.port, CRATE).status, 200);
+    let out = sluis(
+        &stack.xdg,
+        &["server", "recall", CRATE_PURL, "--reason", "MAL-2026-0100"],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    let path = format!(
+        "{}?purls={}",
+        sluis_core::review::REVIEW_PATH,
+        sluis_core::review::encode(CRATE_PURL)
+    );
+    let r = get(proxy.port, &path);
+    assert_eq!(r.status, 200);
+    let body = String::from_utf8_lossy(&r.body).to_string();
+    assert!(
+        body.contains("recalled") && body.contains("MAL-2026-0100"),
+        "{body}"
+    );
+}
+
+#[test]
 fn an_sbom_that_came_entirely_through_sluis_passes() {
     let stack = Tls::start("sbom-pass");
     let proxy = stack.proxy("sbom-pass-proxy", "client");
