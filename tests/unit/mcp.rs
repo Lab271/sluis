@@ -54,15 +54,11 @@ fn ctx(project: &Path, enrolled: bool) -> Context {
     ctx_with(project, enrolled, |_| Ok(Vec::new()))
 }
 
-fn ctx_with(
-    project: &Path,
-    enrolled: bool,
-    ask: impl Fn(&[String]) -> Result<Vec<(String, Value)>, String> + 'static,
-) -> Context {
+fn ctx_with(project: &Path, enrolled: bool, ask: Asker) -> Context {
     Context {
         enrolled,
         project: project.to_path_buf(),
-        ask: Some(Box::new(ask) as Asker),
+        ask: Some(ask),
     }
 }
 

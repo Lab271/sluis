@@ -64,7 +64,7 @@ pub fn command(args: &[String]) -> i32 {
     let ctx = Context {
         enrolled: is_enrolled,
         project: std::env::current_dir().unwrap_or_else(|_| ".".into()),
-        ask: Some(Box::new(ask_through_proxy) as Asker),
+        ask: Some(ask_through_proxy as Asker),
     };
     let mut out = std::io::stdout().lock();
     for line in std::io::stdin().lock().lines() {

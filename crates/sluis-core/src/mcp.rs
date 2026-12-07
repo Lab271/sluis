@@ -15,7 +15,7 @@ use std::path::PathBuf;
 
 /// Asks the sluis server about package URLs (at most [`MAX_PURLS`] at a
 /// time) and returns the facts per URL, or why it could not.
-pub type Asker = Box<dyn Fn(&[String]) -> Result<Vec<(String, Value)>, String>>;
+pub type Asker = fn(&[String]) -> Result<Vec<(String, Value)>, String>;
 
 /// What the server runs with.
 pub struct Context {

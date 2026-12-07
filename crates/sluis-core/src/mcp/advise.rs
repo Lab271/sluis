@@ -102,7 +102,7 @@ impl Facts {
 
 /// What the server withdrew: a version it will not serve.
 #[mvl::total]
-fn withdrawn(state: State) -> bool {
+fn is_withdrawn(state: State) -> bool {
     matches!(state, State::Recalled | State::Blocked)
 }
 
@@ -110,7 +110,7 @@ impl Facts {
     /// The server will not serve this version.
     #[mvl::total]
     fn withdrawn(&self) -> bool {
-        self.known.as_ref().is_some_and(|k| withdrawn(k.state))
+        self.known.as_ref().is_some_and(|k| is_withdrawn(k.state))
     }
 }
 
@@ -346,7 +346,7 @@ pub fn candidates(graph: &Graph, level: Classification, reviews: &Reviews) -> Va
 #[mvl::total]
 fn reasons(f: &Facts) -> Vec<String> {
     let mut out = Vec::new();
-    if let Some(k) = f.known.as_ref().filter(|k| withdrawn(k.state)) {
+    if let Some(k) = f.known.as_ref().filter(|k| is_withdrawn(k.state)) {
         out.push(format!("the sluis server withdrew it: {}", k.state.name()));
     }
     let malware = f
