@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.63.1] - 2026-12-07
+
+### Fixed
+- `sluis mcp` asks the sluis server for its facts, through the local proxy: a blocked or recalled dependency shows its state, reason, advisories and users, and an unreachable server is an error, not risk 0.
+
 ## [0.63.0] - 2026-12-06
 
 ### Added
