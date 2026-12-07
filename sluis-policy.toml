@@ -1,5 +1,5 @@
-# sluis's own audit policy: `sluis audit --standalone` runs as the first job of
-# CI (.github/workflows/ci.yml, ADR-0007). The format is in docs/policy.md.
+# sluis's own audit policy, for `sluis audit --standalone` (CI no longer runs
+# it). The format is in docs/policy.md.
 
 delay_days = 3
 
