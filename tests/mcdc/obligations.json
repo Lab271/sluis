@@ -16130,19 +16130,19 @@
     "wildcard_risk": true
   },
   {
-    "id": "web_detail_list_html_1e2a3a33",
+    "id": "web_detail_list_html_cfa96156",
     "file": "crates/sluis-core/src/web/detail.rs",
-    "line": 73,
-    "decision": "match (state.is_empty(), eco.is_empty()) {\n        (false, false) => format!(\"{state} · {eco}\"),\n        (false, true) => state.to_string(),\n        (true, false) => eco.to_string(),\n        (true, true) => \"all\".to_string(),\n    }",
-    "conditions": 0,
-    "vectors_required": 0,
-    "compiler_void": true,
+    "line": 78,
+    "decision": "parts.is_empty()",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
     "wildcard_risk": false
   },
   {
     "id": "web_detail_registry_url_d69dcccd",
     "file": "crates/sluis-core/src/web/detail.rs",
-    "line": 126,
+    "line": 130,
     "decision": "match r.registry {\n        Registry::Cargo => format!(\"https://crates.io/crates/{name}/{version}\"),\n        Registry::Npm => format!(\"https://www.npmjs.com/package/{name}/v/{version}\"),\n        Registry::Pypi => format!(\"https://pypi.org/project/{name}/{version}/\"),\n        Registry::Go => format!(\"https://pkg.go.dev/{name}@{version}\"),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -16152,7 +16152,7 @@
   {
     "id": "web_detail_versions_url_4ccc45d1",
     "file": "crates/sluis-core/src/web/detail.rs",
-    "line": 138,
+    "line": 142,
     "decision": "match r.registry {\n        Registry::Cargo => format!(\"https://crates.io/crates/{name}/versions\"),\n        Registry::Npm => format!(\"https://www.npmjs.com/package/{name}?activeTab=versions\"),\n        Registry::Pypi => format!(\"https://pypi.org/project/{name}/#history\"),\n        Registry::Go => format!(\"https://pkg.go.dev/{name}?tab=versions\"),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -16162,7 +16162,7 @@
   {
     "id": "web_detail_osv_list_url_d2318d66",
     "file": "crates/sluis-core/src/web/detail.rs",
-    "line": 149,
+    "line": 153,
     "decision": "match r.registry {\n        Registry::Cargo => \"crates.io\",\n        Registry::Npm => \"npm\",\n        Registry::Pypi => \"PyPI\",\n        Registry::Go => \"Go\",\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -16172,7 +16172,7 @@
   {
     "id": "web_detail_deps_dev_url_e47aeaf9",
     "file": "crates/sluis-core/src/web/detail.rs",
-    "line": 161,
+    "line": 165,
     "decision": "match r.registry {\n        Registry::Cargo => \"cargo\",\n        Registry::Npm => \"npm\",\n        Registry::Pypi => \"pypi\",\n        Registry::Go => \"go\",\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -16180,9 +16180,59 @@
     "wildcard_risk": false
   },
   {
+    "id": "web_detail_versions_html_8aebbaea",
+    "file": "crates/sluis-core/src/web/detail.rs",
+    "line": 201,
+    "decision": "!order.contains(&r.version.as_str())",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "web_detail_versions_html_2362d198",
+    "file": "crates/sluis-core/src/web/detail.rs",
+    "line": 214,
+    "decision": "!states.contains(&r.state.name())",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "web_detail_versions_html_7247abcb",
+    "file": "crates/sluis-core/src/web/detail.rs",
+    "line": 218,
+    "decision": "!ids.contains(&a.as_str())",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "web_detail_versions_html_73d93b62",
+    "file": "crates/sluis-core/src/web/detail.rs",
+    "line": 223,
+    "decision": "ids.is_empty()",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "web_detail_versions_html_f9601491",
+    "file": "crates/sluis-core/src/web/detail.rs",
+    "line": 231,
+    "decision": "first.version == current.version",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
     "id": "web_detail_artifact_html_f82b1029",
     "file": "crates/sluis-core/src/web/detail.rs",
-    "line": 208,
+    "line": 276,
     "decision": "r.advisories.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -16192,7 +16242,7 @@
   {
     "id": "web_detail_artifact_html_fbc47f76",
     "file": "crates/sluis-core/src/web/detail.rs",
-    "line": 229,
+    "line": 297,
     "decision": "r.upstream_url.starts_with(\"https://\")",
     "conditions": 1,
     "vectors_required": 2,
@@ -16200,10 +16250,10 @@
     "wildcard_risk": false
   },
   {
-    "id": "web_detail_answer_9cbd3c48",
+    "id": "web_detail_answer_702b1c8f",
     "file": "crates/sluis-core/src/web/detail.rs",
-    "line": 271,
-    "decision": "match path {\n        \"/artifacts\" => {\n            let (state, eco) = (arg(\"state\"), arg(\"eco\"));\n            // \"\" is no filter; anything else must be a name we have.\n            let states = [\"\", \"quarantined\", \"released\", \"recalled\", \"blocked\"];\n            let known = |eco: &str| {\n                Some(eco)\n                    .filter(|e| !e.is_empty())\n                    .is_none_or(|e| Registry::from_name(e).is_some())\n            };\n            match (states.contains(&state.as_str()), known(&eco)) {\n                (true, true) => {}\n                _ => {\n                    return Some(text(\n                        404,\n                        \"Not Found\",\n                        \"sluis: unknown state or ecosystem\\n\",\n                    ));\n                }\n            }\n            let all = matching(d.book.records(), &state, &eco);\n            Some(wrap(list_html(&all, &state, &eco)))\n        }\n        \"/artifact\" => {\n            let (eco, package, version) = (arg(\"eco\"), arg(\"package\"), arg(\"version\"));\n            let found =\n                d.book.records().into_iter().find(|r| {\n                    r.registry.name() == eco && r.package == package && r.version == version\n                });\n            Some(match found {\n                Some(r) => wrap(artifact_html(&r, &history(&d.decisions, &r.purl()))),\n                None => text(404, \"Not Found\", \"sluis: no such artifact\\n\"),\n            })\n        }\n        _ => None,\n    }",
+    "line": 340,
+    "decision": "match path {\n        \"/artifacts\" => {\n            let (state, eco, package) = (arg(\"state\"), arg(\"eco\"), arg(\"package\"));\n            // \"\" is no filter; anything else must be a name we have.\n            let states = [\"\", \"quarantined\", \"released\", \"recalled\", \"blocked\"];\n            let known = |eco: &str| {\n                Some(eco)\n                    .filter(|e| !e.is_empty())\n                    .is_none_or(|e| Registry::from_name(e).is_some())\n            };\n            match (states.contains(&state.as_str()), known(&eco)) {\n                (true, true) => {}\n                _ => {\n                    return Some(text(\n                        404,\n                        \"Not Found\",\n                        \"sluis: unknown state or ecosystem\\n\",\n                    ));\n                }\n            }\n            let all = matching(d.book.records(), &state, &eco, &package);\n            Some(wrap(list_html(&all, &state, &eco, &package)))\n        }\n        \"/artifact\" => {\n            let (eco, package, version) = (arg(\"eco\"), arg(\"package\"), arg(\"version\"));\n            let records = d.book.records();\n            let found = records\n                .iter()\n                .find(|r| r.registry.name() == eco && r.package == package && r.version == version);\n            Some(match found {\n                Some(r) => wrap(artifact_html(\n                    r,\n                    &records,\n                    &history(&d.decisions, &r.purl()),\n                )),\n                None => text(404, \"Not Found\", \"sluis: no such artifact\\n\"),\n            })\n        }\n        _ => None,\n    }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
@@ -16212,7 +16262,7 @@
   {
     "id": "web_detail_answer_2210e270",
     "file": "crates/sluis-core/src/web/detail.rs",
-    "line": 281,
+    "line": 350,
     "decision": "match (states.contains(&state.as_str()), known(&eco)) {\n                (true, true) => {}\n                _ => {\n                    return Some(text(\n                        404,\n                        \"Not Found\",\n                        \"sluis: unknown state or ecosystem\\n\",\n                    ));\n                }\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -16220,13 +16270,23 @@
     "wildcard_risk": true
   },
   {
-    "id": "web_detail_answer_31cfccbd",
+    "id": "web_detail_answer_7df592e8",
     "file": "crates/sluis-core/src/web/detail.rs",
-    "line": 300,
-    "decision": "match found {\n                Some(r) => wrap(artifact_html(&r, &history(&d.decisions, &r.purl()))),\n                None => text(404, \"Not Found\", \"sluis: no such artifact\\n\"),\n            }",
+    "line": 369,
+    "decision": "match found {\n                Some(r) => wrap(artifact_html(\n                    r,\n                    &records,\n                    &history(&d.decisions, &r.purl()),\n                )),\n                None => text(404, \"Not Found\", \"sluis: no such artifact\\n\"),\n            }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "web_detail_versions_escape_and_cap_75f0ec8a",
+    "file": "crates/sluis-core/src/web/detail.rs",
+    "line": 544,
+    "decision": "let Some(first) = many.first()",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
     "wildcard_risk": false
   },
   {
