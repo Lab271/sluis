@@ -342,6 +342,42 @@ impl Downstream {
         }
     }
 
+    /// What the gate knows of some packages (`sluis mcp` asks here, on
+    /// loopback behind the per-user token): the gate's own answer, relayed
+    /// over this proxy's authenticated link. A read; nothing is cached.
+    #[mvl::partial]
+    fn review(&self, request: &RequestHead) -> Response {
+        if self.offline {
+            return crate::http::server::text(
+                503,
+                "Service Unavailable",
+                "sluis: a review needs the gate, and this sluis is offline\n",
+            );
+        }
+        let token = match &self.gate_tls {
+            Some(_) => None,
+            None => self.guard.as_ref().map(Guard::token),
+        };
+        let headers = with_authorization(&forward_headers_as(request, self.protocol), token);
+        match fetch_via(
+            self.gate_tls.as_ref(),
+            &self.gate.host,
+            self.gate.port,
+            &request.path,
+            &headers,
+            &self.limits,
+        ) {
+            Ok(response) => for_client(response),
+            Err(e) => Refusal::unreachable(
+                "sluis",
+                "the gate",
+                &format!("{}:{}", self.gate.host, self.gate.port),
+                &e,
+            )
+            .into_response(),
+        }
+    }
+
     /// `npm audit`'s bulk advisory request, answered in npm's format from the
     /// gate: `{name: [{id, url, title, severity, vulnerable_versions}]}`.
     #[mvl::partial]
@@ -513,6 +549,9 @@ impl Downstream {
         }
         if let Err(refusal) = require_read(&request) {
             return refusal;
+        }
+        if request.path.starts_with(crate::review::REVIEW_PATH) {
+            return self.review(&request);
         }
         let Some((registry, rest)) = Registry::from_path(&request.path) else {
             let prefixes: Vec<String> = Registry::ALL

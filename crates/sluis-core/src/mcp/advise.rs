@@ -9,8 +9,13 @@
 use super::graph::{Component, Graph};
 use crate::json::Value;
 use crate::osv::Advisory;
-use crate::osv::db::Advisories;
 use crate::policy::Severity;
+use crate::record::{State, package_url};
+use crate::review::{Assessment, Known, Now};
+use std::collections::HashMap;
+
+/// What the server said of each component, by package URL.
+pub type Reviews = HashMap<String, Assessment>;
 
 /// How much of a project `sluis mcp` shows (ADR-0009's data classification).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,8 +63,12 @@ pub fn classification(config: Option<&str>) -> Classification {
 struct Facts {
     transitive: usize,
     dependents: usize,
-    /// None: no advisory data on this machine.
+    /// None: the server has no current advisory data for it.
     advisories: Option<Vec<Advisory>>,
+    /// The server's record of it; None: it never came through this server.
+    known: Option<Known>,
+    /// How many users the server served it to.
+    users: usize,
 }
 
 impl Facts {
@@ -91,23 +100,60 @@ impl Facts {
     }
 }
 
+/// What the server withdrew: a version it will not serve.
+#[mvl::total]
+fn withdrawn(state: State) -> bool {
+    matches!(state, State::Recalled | State::Blocked)
+}
+
+impl Facts {
+    /// The server will not serve this version.
+    #[mvl::total]
+    fn withdrawn(&self) -> bool {
+        self.known.as_ref().is_some_and(|k| withdrawn(k.state))
+    }
+}
+
+/// The package URLs the server is asked about: the registry components.
+#[mvl::total]
+pub fn purls(graph: &Graph, level: Classification) -> Vec<String> {
+    let (shown, _) = visible(graph, level);
+    shown
+        .iter()
+        .filter_map(|i| graph.components.get(*i))
+        .filter(|c| !c.non_registry)
+        .map(|c| package_url(c.registry, &c.name, &c.version))
+        .collect()
+}
+
 #[mvl::partial]
-fn facts(graph: &Graph, index: usize, osv: Option<&Advisories>) -> Facts {
-    let advisories = osv.and_then(|db| {
-        let c = graph.components.get(index)?;
-        if c.non_registry {
-            return None;
-        }
-        let found = db
-            .affecting(c.registry, &c.name, std::slice::from_ref(&c.version))
-            .ok()?;
-        found.into_iter().next()
-    });
+fn facts(graph: &Graph, index: usize, reviews: &Reviews) -> Facts {
+    let reviewed = graph
+        .components
+        .get(index)
+        .and_then(|c| reviews.get(&package_url(c.registry, &c.name, &c.version)));
     Facts {
         transitive: graph.transitive(index),
         dependents: graph.dependents(index),
-        advisories,
+        advisories: reviewed.and_then(|a| match &a.now {
+            Some(Now::Checked(list)) => Some(list.clone()),
+            _ => None,
+        }),
+        known: reviewed.and_then(|a| a.known.clone()),
+        users: reviewed.map_or(0, |a| a.users),
     }
+}
+
+/// The server's reason as one short quoted line: it is policy text that can
+/// carry an upstream advisory summary, so no line breaks and a hard limit.
+#[mvl::total]
+fn quoted(reason: &str) -> Value {
+    let flat: String = reason
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .take(160)
+        .collect();
+    text(&flat)
 }
 
 /// A name or version as a plain identifier, or nothing.
@@ -183,14 +229,29 @@ fn component(c: &Component, f: &Facts) -> Value {
         ("from_registry", Value::Bool(!c.non_registry)),
         ("transitive_components", count(f.transitive)),
         ("dependents", count(f.dependents)),
-        ("risk_score", count(f.risk())),
+        (
+            "state",
+            match &f.known {
+                Some(k) => text(k.state.name()),
+                None => text("never fetched through this sluis server"),
+            },
+        ),
+        (
+            "reason_quoted",
+            f.known.as_ref().map_or(Value::Null, |k| quoted(&k.reason)),
+        ),
+        ("users", count(f.users)),
+        (
+            "risk_score",
+            f.advisories
+                .as_ref()
+                .map_or(Value::Null, |_| count(f.risk())),
+        ),
         (
             "advisories",
             match &f.advisories {
                 Some(list) => Value::Array(list.iter().map(advisory).collect()),
-                None => {
-                    text("unavailable: no advisory data on this machine (sluis audit update-db)")
-                }
+                None => text("unavailable: the sluis server has no advisory data for this one"),
             },
         ),
         (
@@ -201,7 +262,6 @@ fn component(c: &Component, f: &Facts) -> Value {
                     "install_time_code",
                     "size",
                     "release_frequency",
-                    "usage_count",
                 ]
                 .iter()
                 .map(|s| text(s))
@@ -213,7 +273,7 @@ fn component(c: &Component, f: &Facts) -> Value {
 
 /// The `dependency_graph` tool: every shown component with its facts.
 #[mvl::partial]
-pub fn components(graph: &Graph, level: Classification, osv: Option<&Advisories>) -> Value {
+pub fn components(graph: &Graph, level: Classification, reviews: &Reviews) -> Value {
     let (shown, withheld) = visible(graph, level);
     let list = shown
         .iter()
@@ -221,7 +281,7 @@ pub fn components(graph: &Graph, level: Classification, osv: Option<&Advisories>
             graph
                 .components
                 .get(*i)
-                .map(|c| component(c, &facts(graph, *i, osv)))
+                .map(|c| component(c, &facts(graph, *i, reviews)))
         })
         .collect();
     object(vec![
@@ -238,7 +298,7 @@ const TOP: usize = 20;
 /// the tree they pull in, each with its reasons from the facts. Whether a
 /// small part of the component is used is for the agent to find in the code.
 #[mvl::partial]
-pub fn candidates(graph: &Graph, level: Classification, osv: Option<&Advisories>) -> Value {
+pub fn candidates(graph: &Graph, level: Classification, reviews: &Reviews) -> Value {
     let (shown, withheld) = visible(graph, level);
     let any_direct = shown
         .iter()
@@ -246,8 +306,8 @@ pub fn candidates(graph: &Graph, level: Classification, osv: Option<&Advisories>
     let mut ranked: Vec<(usize, usize, Facts)> = shown
         .iter()
         .filter(|i| !any_direct || graph.components.get(**i).is_some_and(|c| c.direct))
-        .map(|i| (*i, facts(graph, *i, osv)))
-        .filter(|(_, f)| f.risk() > 0 || f.transitive >= 5)
+        .map(|i| (*i, facts(graph, *i, reviews)))
+        .filter(|(_, f)| f.risk() > 0 || f.withdrawn() || f.transitive >= 5)
         .map(|(i, f)| (f.score(), i, f))
         .collect();
     ranked.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
@@ -286,6 +346,9 @@ pub fn candidates(graph: &Graph, level: Classification, osv: Option<&Advisories>
 #[mvl::total]
 fn reasons(f: &Facts) -> Vec<String> {
     let mut out = Vec::new();
+    if let Some(k) = f.known.as_ref().filter(|k| withdrawn(k.state)) {
+        out.push(format!("the sluis server withdrew it: {}", k.state.name()));
+    }
     let malware = f
         .advisories
         .iter()
@@ -309,8 +372,11 @@ fn reasons(f: &Facts) -> Vec<String> {
     if f.dependents > 1 {
         out.push(format!("{} components depend on it", f.dependents));
     }
+    if f.users > 1 {
+        out.push(format!("{} users were served it", f.users));
+    }
     if f.advisories.is_none() {
-        out.push("advisory data is not available on this machine".to_string());
+        out.push("the sluis server has no advisory data for it".to_string());
     }
     out
 }
@@ -322,7 +388,7 @@ fn reasons(f: &Facts) -> Vec<String> {
 pub fn ticket(
     graph: &Graph,
     level: Classification,
-    osv: Option<&Advisories>,
+    reviews: &Reviews,
     name: &str,
     surface: &str,
 ) -> Result<Value, String> {
@@ -333,7 +399,7 @@ pub fn ticket(
         .find(|i| graph.components.get(*i).is_some_and(|c| c.name == name))
         .ok_or_else(|| "no such component in this project".to_string())?;
     let c = graph.components.get(index).ok_or("no such component")?;
-    let f = facts(graph, index, osv);
+    let f = facts(graph, index, reviews);
     let (n, v) = (
         safe(&c.name).ok_or("component name is not a plain identifier")?,
         safe(&c.version).unwrap_or_else(|| "(withheld)".to_string()),

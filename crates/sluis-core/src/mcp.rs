@@ -1,27 +1,31 @@
 //! `sluis mcp`: a local, read-only MCP server over stdio (ADR-0009, ADR-0030).
 //! The coding agent spawns it as a child process; it speaks JSON-RPC, one
-//! message per line, and answers from the project's lockfiles and the local
-//! advisory data. It opens no socket and writes no file: the only effect it
-//! declares is `Fs` (reading).
+//! message per line, and answers from the project's lockfiles and the facts
+//! the sluis server holds. It opens no socket itself and writes no file: the
+//! facts arrive through the [`Asker`] the command gives it, which asks the
+//! local proxy, and the proxy asks the server over its authenticated link.
 
 pub mod advise;
 pub mod graph;
 
 use crate::audit::lockfiles::{discover, read};
 use crate::json::{self, Value};
-use crate::osv::db::Advisories;
+use crate::review::{self, MAX_PURLS};
 use std::path::PathBuf;
 
+/// Asks the sluis server about package URLs (at most [`MAX_PURLS`] at a
+/// time) and returns the facts per URL, or why it could not.
+pub type Asker = Box<dyn Fn(&[String]) -> Result<Vec<(String, Value)>, String>>;
+
 /// What the server runs with.
-#[derive(Debug)]
 pub struct Context {
     /// Whether this machine is enrolled: without a certificate sluis has
     /// nothing to say, and the tools tell the agent to log in.
     pub enrolled: bool,
     /// The project asked about when a call names none.
     pub project: PathBuf,
-    /// The local advisory data, if there is any.
-    pub advisories: Option<Advisories>,
+    /// How the sluis server is asked; `None` when there is no way to.
+    pub ask: Option<Asker>,
 }
 
 const PROTOCOL: &str = "2024-11-05";
@@ -214,18 +218,36 @@ fn run(ctx: &Context, params: Option<&Value>) -> Result<Value, String> {
     }
     let flat = read(&found)?;
     let graph = graph::build(&found, &flat)?;
-    let osv = ctx.advisories.as_ref();
+    let reviews = reviews(ctx, &advise::purls(&graph, level))?;
+    let reviews = &reviews;
     match tool {
-        "dependency_graph" => Ok(advise::components(&graph, level, osv)),
-        "regeneration_candidates" => Ok(advise::candidates(&graph, level, osv)),
+        "dependency_graph" => Ok(advise::components(&graph, level, reviews)),
+        "regeneration_candidates" => Ok(advise::candidates(&graph, level, reviews)),
         "regeneration_ticket" => {
             let surface: String = arg("surface")
                 .unwrap_or("(the agent did not say)")
                 .chars()
                 .take(2000)
                 .collect();
-            advise::ticket(&graph, level, osv, arg("name").unwrap_or(""), &surface)
+            advise::ticket(&graph, level, reviews, arg("name").unwrap_or(""), &surface)
         }
         _ => Err("unknown tool".to_string()),
     }
+}
+
+/// What the server says of each package URL. An error, not an empty answer,
+/// when it cannot be asked: no facts must never read as no risk.
+#[mvl::partial]
+fn reviews(ctx: &Context, purls: &[String]) -> Result<advise::Reviews, String> {
+    let ask = ctx.ask.as_ref().ok_or(
+        "the sluis server cannot be asked: start `sluis dev` or `sluis proxy` (the local proxy relays the question over this machine's enrollment)",
+    )?;
+    let mut out = advise::Reviews::new();
+    for batch in purls.chunks(MAX_PURLS) {
+        for (purl, facts) in ask(batch)? {
+            let assessment = review::assessment(&purl, &facts);
+            out.insert(purl, assessment);
+        }
+    }
+    Ok(out)
 }
