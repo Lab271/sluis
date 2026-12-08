@@ -54,13 +54,14 @@ pub fn artifact_link(r: &Record) -> String {
     )
 }
 
-/// The records matching `state` and `eco` (an empty filter matches all),
-/// newest state change first, at most [`LIST_MAX`].
+/// The records matching `state`, `eco` and `package` (an empty filter
+/// matches all), newest state change first, at most [`LIST_MAX`].
 #[mvl::total]
-pub fn matching(mut records: Vec<Record>, state: &str, eco: &str) -> Vec<Record> {
+pub fn matching(mut records: Vec<Record>, state: &str, eco: &str, package: &str) -> Vec<Record> {
     records.retain(|r| {
         (state.is_empty() || r.state.name() == state)
             && (eco.is_empty() || r.registry.name() == eco)
+            && (package.is_empty() || r.package == package)
     });
     records.sort_by_key(|r| std::cmp::Reverse(r.state_at));
     records.truncate(LIST_MAX);
@@ -69,12 +70,15 @@ pub fn matching(mut records: Vec<Record>, state: &str, eco: &str) -> Vec<Record>
 
 /// The list screen's table.
 #[mvl::total]
-pub fn list_html(records: &[Record], state: &str, eco: &str) -> String {
-    let what = match (state.is_empty(), eco.is_empty()) {
-        (false, false) => format!("{state} · {eco}"),
-        (false, true) => state.to_string(),
-        (true, false) => eco.to_string(),
-        (true, true) => "all".to_string(),
+pub fn list_html(records: &[Record], state: &str, eco: &str, package: &str) -> String {
+    let parts: Vec<&str> = [state, eco, package]
+        .into_iter()
+        .filter(|p| !p.is_empty())
+        .collect();
+    let what = if parts.is_empty() {
+        "all".to_string()
+    } else {
+        parts.join(" · ")
     };
     let rows: String = records
         .iter()
@@ -182,9 +186,73 @@ fn link(url: &str, text: &str) -> String {
     )
 }
 
-/// One artifact's page: the record and its history.
+/// The other versions of `current`'s package that sluis holds, one row per
+/// version (PyPI keeps a record per file), newest state change first, at
+/// most [`LIST_MAX`]; and the link to the package's full list.
 #[mvl::total]
-pub fn artifact_html(r: &Record, history: &[Value]) -> String {
+pub fn versions_html(all: &[Record], current: &Record) -> String {
+    let mut same: Vec<&Record> = all
+        .iter()
+        .filter(|r| r.registry == current.registry && r.package == current.package)
+        .collect();
+    same.sort_by_key(|r| std::cmp::Reverse(r.state_at));
+    let mut order: Vec<&str> = Vec::new();
+    for r in &same {
+        if !order.contains(&r.version.as_str()) {
+            order.push(&r.version);
+        }
+    }
+    order.truncate(LIST_MAX);
+    let rows: String = order
+        .iter()
+        .filter_map(|v| {
+            let group: Vec<&&Record> = same.iter().filter(|r| r.version == *v).collect();
+            let first = group.first()?;
+            let mut states: Vec<&str> = Vec::new();
+            let mut ids: Vec<&str> = Vec::new();
+            for r in &group {
+                if !states.contains(&r.state.name()) {
+                    states.push(r.state.name());
+                }
+                for a in &r.advisories {
+                    if !ids.contains(&a.as_str()) {
+                        ids.push(a);
+                    }
+                }
+            }
+            let advisories = if ids.is_empty() {
+                "-".to_string()
+            } else {
+                ids.iter()
+                    .map(|id| link(&format!("https://osv.dev/vulnerability/{}", enc(id)), id))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            let here = if first.version == current.version {
+                " (this)"
+            } else {
+                ""
+            };
+            Some(format!(
+                "<tr><td class=\"q\"><a href=\"{}\">{}</a>{here}</td><td>{}</td><td>{advisories}</td></tr>",
+                artifact_link(first),
+                escape(&first.version),
+                escape(&states.join(", "))
+            ))
+        })
+        .collect();
+    format!(
+        "<h2>Versions in sluis</h2><p class=\"note\"><a href=\"/artifacts?eco={}&amp;package={}\">all records of {}</a></p><table>{rows}</table>",
+        enc(current.registry.name()),
+        enc(&current.package),
+        escape(&current.package)
+    )
+}
+
+/// One artifact's page: the record, the package's other versions and its
+/// history.
+#[mvl::total]
+pub fn artifact_html(r: &Record, siblings: &[Record], history: &[Value]) -> String {
     let row = |k: &str, v: String| format!("<tr><td>{k}</td><td>{}</td></tr>", escape(&v));
     let html_row = |k: &str, v: String| format!("<tr><td>{k}</td><td>{v}</td></tr>");
     let opt = |v: &Option<String>| v.clone().unwrap_or_else(|| "-".to_string());
@@ -244,9 +312,10 @@ pub fn artifact_html(r: &Record, history: &[Value]) -> String {
             )
         })
         .collect();
+    let versions = versions_html(siblings, r);
     format!(
         "<h1>{}</h1><p class=\"asof\">{} {} · <a href=\"/artifacts?state={}\">more {}</a></p>\
-<h2>Record</h2><table>{facts}</table><h2>History</h2><p class=\"note\">from the newest {HISTORY_EVENTS} logged events</p><table>{events}</table>",
+<h2>Record</h2><table>{facts}</table>{versions}<h2>History</h2><p class=\"note\">from the newest {HISTORY_EVENTS} logged events</p><table>{events}</table>",
         escape(&r.package),
         escape(r.registry.name()),
         escape(&r.version),
@@ -270,7 +339,7 @@ pub fn answer(d: &Details, path: &str, query: &str) -> Option<Response> {
     let arg = |k: &str| param(query, k).unwrap_or_default();
     match path {
         "/artifacts" => {
-            let (state, eco) = (arg("state"), arg("eco"));
+            let (state, eco, package) = (arg("state"), arg("eco"), arg("package"));
             // "" is no filter; anything else must be a name we have.
             let states = ["", "quarantined", "released", "recalled", "blocked"];
             let known = |eco: &str| {
@@ -288,17 +357,21 @@ pub fn answer(d: &Details, path: &str, query: &str) -> Option<Response> {
                     ));
                 }
             }
-            let all = matching(d.book.records(), &state, &eco);
-            Some(wrap(list_html(&all, &state, &eco)))
+            let all = matching(d.book.records(), &state, &eco, &package);
+            Some(wrap(list_html(&all, &state, &eco, &package)))
         }
         "/artifact" => {
             let (eco, package, version) = (arg("eco"), arg("package"), arg("version"));
-            let found =
-                d.book.records().into_iter().find(|r| {
-                    r.registry.name() == eco && r.package == package && r.version == version
-                });
+            let records = d.book.records();
+            let found = records
+                .iter()
+                .find(|r| r.registry.name() == eco && r.package == package && r.version == version);
             Some(match found {
-                Some(r) => wrap(artifact_html(&r, &history(&d.decisions, &r.purl()))),
+                Some(r) => wrap(artifact_html(
+                    r,
+                    &records,
+                    &history(&d.decisions, &r.purl()),
+                )),
                 None => text(404, "Not Found", "sluis: no such artifact\n"),
             })
         }
@@ -371,7 +444,7 @@ mod tests {
             "https://osv.dev/list?ecosystem=PyPI&q=urllib3"
         );
         assert_eq!(deps_dev_url(&r), "https://deps.dev/pypi/urllib3/1.0");
-        let html = artifact_html(&r, &[]);
+        let html = artifact_html(&r, &[], &[]);
         assert!(html.contains("ecosystem=PyPI&amp;q=urllib3"));
     }
 
@@ -379,7 +452,7 @@ mod tests {
     #[mvl::partial]
     fn advisories_link_to_osv_and_are_escaped() {
         let r = record(Registry::Pypi, "idna", &["PYSEC-2026-215", "X\"><b>"]);
-        let html = artifact_html(&r, &[]);
+        let html = artifact_html(&r, &[], &[]);
         assert!(html.contains("href=\"https://osv.dev/vulnerability/PYSEC-2026-215\""));
         assert!(html.contains("https://osv.dev/vulnerability/X%22%3E%3Cb%3E"));
         assert!(!html.contains("<b>"));
@@ -396,8 +469,81 @@ mod tests {
             ("file:///etc/passwd", false),
         ] {
             r.upstream_url = url.to_string();
-            let html = artifact_html(&r, &[]);
+            let html = artifact_html(&r, &[], &[]);
             assert_eq!(html.contains(&format!("href=\"{url}\"")), linked, "{url}");
+        }
+    }
+
+    #[mvl::partial]
+    fn version(mut r: Record, v: &str, state: State, at: i64, ids: &[&str]) -> Record {
+        r.version = v.to_string();
+        r.state = state;
+        r.state_at = at;
+        r.advisories = ids.iter().map(|s| s.to_string()).collect();
+        r
+    }
+
+    #[test]
+    #[mvl::partial]
+    fn package_filter_narrows_the_list() {
+        let a = record(Registry::Pypi, "idna", &[]);
+        let b = record(Registry::Pypi, "urllib3", &[]);
+        let all = vec![a, b];
+        assert_eq!(matching(all.clone(), "", "", "").len(), 2);
+        let only = matching(all.clone(), "", "", "idna");
+        assert_eq!(only.len(), 1);
+        assert_eq!(only.first().map(|r| r.package.as_str()), Some("idna"));
+        assert!(matching(all, "released", "pypi", "idna").is_empty());
+        assert!(list_html(&only, "", "pypi", "idna").contains("pypi · idna"));
+        assert!(list_html(&[], "", "", "").contains(">all<"));
+    }
+
+    #[test]
+    #[mvl::partial]
+    fn versions_group_files_and_mark_this_one() {
+        let base = record(Registry::Pypi, "idna", &[]);
+        let wheel = version(base.clone(), "3.11", State::Blocked, 30, &["PYSEC-1"]);
+        let sdist = version(
+            base.clone(),
+            "3.11",
+            State::Released,
+            20,
+            &["PYSEC-1", "GHSA-2"],
+        );
+        let older = version(base.clone(), "3.10", State::Released, 10, &[]);
+        let other = record(Registry::Pypi, "urllib3", &[]);
+        let all = vec![older, sdist, wheel.clone(), other];
+        let html = versions_html(&all, &wheel);
+        assert_eq!(html.matches("<tr>").count(), 2, "one row per version");
+        assert!(html.contains("3.11</a> (this)"));
+        assert!(!html.contains("3.10</a> (this)"));
+        assert!(html.contains("blocked, released"));
+        assert_eq!(html.matches("osv.dev/vulnerability/PYSEC-1").count(), 1);
+        assert!(html.contains("osv.dev/vulnerability/GHSA-2"));
+        assert!(!html.contains("urllib3\"") && html.contains("package=idna"));
+        assert!(html.find("3.11") < html.find("3.10"));
+    }
+
+    #[test]
+    #[mvl::partial]
+    fn versions_escape_and_cap() {
+        let hostile = record(Registry::Npm, "<b>\"x", &[]);
+        let html = versions_html(std::slice::from_ref(&hostile), &hostile);
+        assert!(!html.contains("<b>") && html.contains("package=%3Cb%3E%22x"));
+        let many: Vec<Record> = (0..LIST_MAX + 5)
+            .map(|n| {
+                version(
+                    record(Registry::Pypi, "idna", &[]),
+                    &format!("1.{n}"),
+                    State::Released,
+                    n as i64,
+                    &[],
+                )
+            })
+            .collect();
+        if let Some(first) = many.first() {
+            let html = versions_html(&many, first);
+            assert_eq!(html.matches("<tr>").count(), LIST_MAX);
         }
     }
 }
