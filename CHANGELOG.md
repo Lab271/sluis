@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.64.0] - 2026-12-08
+
+### Added
+
+- The artifact page lists the package's other versions in sluis, and `/artifacts` can be filtered by package.
+
 ## [0.63.1] - 2026-12-08
 
 ### Fixed
