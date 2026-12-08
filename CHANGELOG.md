@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.64.1] - 2026-12-08
+
+### Changed
+
+- CI: the self-audit jobs (`audit`, `audit-server`) are removed; the supply-chain job gates pull requests.
+
 ## [0.64.0] - 2026-12-08
 
 ### Added

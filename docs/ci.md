@@ -6,8 +6,8 @@ your exclusion list, a malware advisory or a tampered lockfile fails the pull
 request, not the release. It needs no sluis server, no cache and no proxy. Put
 it in **the first job**, and make every other job wait for it.
 
-sluis's own CI does this: see the `audit` job in `.github/workflows/ci.yml` and
-the policy in `sluis-policy.toml`.
+sluis's own CI no longer runs this job (it gates on cargo-deny and cargo-vet);
+`sluis-policy.toml` is kept as a policy example.
 
 ## The policy
 
@@ -95,9 +95,8 @@ confusion, look-alikes) still run. Against a remote server it is
 presents the per-user token. The server's key is pinned with `--server-key`,
 else on first use.
 
-sluis's own CI runs it in the `audit-server` job: it starts `sluis server` and
-`sluis proxy` in the job, resolves `Cargo.lock` through them into an empty
-cargo home, then audits:
+A job that starts `sluis server` and `sluis proxy`, resolves `Cargo.lock`
+through them into an empty cargo home, then audits:
 
 ```yaml
   audit-server:
