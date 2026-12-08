@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.63.1] - 2026-12-08
+
+### Fixed
+
+- Updated `serde_json` to 1.0.157 to clear two RustSec advisories.
+
 ## [0.63.0] - 2026-12-06
 
 ### Added
