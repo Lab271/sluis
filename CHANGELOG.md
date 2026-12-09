@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.65.0] - 2026-12-09
+
+### Added
+
+- The artifact page can check the source registry's version list on demand: it shows each version the registry lists, marks those sluis has fetched, and flags yanked (cargo, PyPI) and deprecated (npm) versions.
+
 ## [0.64.2] - 2026-12-09
 
 ### Fixed

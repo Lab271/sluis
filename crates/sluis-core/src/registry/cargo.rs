@@ -351,6 +351,17 @@ pub fn index_facts(body: &[u8]) -> Vec<(String, Facts)> {
         .collect()
 }
 
+/// The versions a sparse index file marks yanked.
+#[mvl::total]
+pub fn yanked_versions(body: &[u8]) -> Vec<String> {
+    body.split(|b| *b == b'\n')
+        .filter(|l| !l.is_empty())
+        .filter_map(|line| json::parse(line).ok())
+        .filter(|entry| entry.get("yanked") == Some(&Value::Bool(true)))
+        .filter_map(|entry| Some(entry.get("vers").and_then(Value::as_str)?.to_string()))
+        .collect()
+}
+
 /// A cargo sparse index file without the lines of `held` versions. Every
 /// other line is kept byte for byte.
 #[mvl::total]

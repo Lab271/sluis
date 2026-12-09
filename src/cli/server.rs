@@ -812,7 +812,7 @@ fn start(options: &Options, config: ServerConfig) -> Result<(), String> {
     );
     let upstream_log = upstream.log().cloned();
     let go_follow = upstream.go_follow();
-    let (book, fetcher) = spawn_layers_1_and_2(
+    let (book, fetcher, lister) = spawn_layers_1_and_2(
         upstream,
         token.clone(),
         limits,
@@ -846,6 +846,7 @@ fn start(options: &Options, config: ServerConfig) -> Result<(), String> {
             go_follow: Some(go_follow),
             scanner: config.clamd.clone(),
             fetcher: Some(fetcher),
+            lister: Some(lister),
         },
         sso,
         warn_open,

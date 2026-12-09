@@ -6,6 +6,7 @@
 //! the served screen these show package names, so they are on only where
 //! that screen is (`Sources::packages`).
 
+use super::registry_versions::{Listed, Lister};
 use super::{escape, query::param};
 use crate::book::Book;
 use crate::http::response::Response;
@@ -28,6 +29,9 @@ pub const HISTORY_EVENTS: usize = 1000;
 pub struct Details {
     pub book: Arc<Book>,
     pub decisions: Arc<Log>,
+    /// Layer 1, for the registry's version list (#422); `None` where there
+    /// is none to ask.
+    pub lister: Option<Lister>,
 }
 
 /// `s` as a query-string value.
@@ -249,10 +253,70 @@ pub fn versions_html(all: &[Record], current: &Record) -> String {
     )
 }
 
-/// One artifact's page: the record, the package's other versions and its
+/// The "Versions at the registry" section: the link to ask for it, or, once
+/// asked, what the registry listed next to what sluis has fetched. A failed
+/// ask is a notice, never an error page.
+#[mvl::total]
+pub fn registry_html(
+    all: &[Record],
+    current: &Record,
+    asked: Option<&Result<Vec<Listed>, String>>,
+) -> String {
+    let heading = "<h2>Versions at the registry</h2>";
+    let listed = match asked {
+        None => {
+            return format!(
+                "{heading}<p class=\"note\"><a href=\"/artifact?eco={}&amp;package={}&amp;version={}&amp;registry=1\">check the registry</a> (asks the source registry now; the answer is kept for {} s)</p>",
+                enc(current.registry.name()),
+                enc(&current.package),
+                enc(&current.version),
+                super::registry_versions::CACHE_SECS
+            );
+        }
+        Some(Err(why)) => {
+            return format!(
+                "{heading}<p class=\"note\">the registry could not be reached: {}</p>",
+                escape(why)
+            );
+        }
+        Some(Ok(listed)) => listed,
+    };
+    let rows: String = listed
+        .iter()
+        .rev()
+        .take(LIST_MAX)
+        .map(|l| {
+            let mine = all.iter().find(|r| {
+                r.registry == current.registry
+                    && r.package == current.package
+                    && r.version == l.version
+            });
+            let here = mine.map_or_else(
+                || "not fetched".to_string(),
+                |r| format!("<a href=\"{}\">in sluis</a>", artifact_link(r)),
+            );
+            let flag = match &l.flag {
+                None => "-".to_string(),
+                Some(reason) if reason.is_empty() => "yanked or deprecated".to_string(),
+                Some(reason) => escape(reason),
+            };
+            format!(
+                "<tr><td class=\"q\">{}</td><td>{here}</td><td>{flag}</td></tr>",
+                escape(&l.version)
+            )
+        })
+        .collect();
+    format!(
+        "{heading}<p class=\"note\">{} listed, newest first, at most {LIST_MAX} shown</p><table>{rows}</table>",
+        listed.len()
+    )
+}
+
+/// One artifact's page: the record, the package's other versions, the
+/// registry's list if asked for (`registry`, from [`registry_html`]) and its
 /// history.
 #[mvl::total]
-pub fn artifact_html(r: &Record, siblings: &[Record], history: &[Value]) -> String {
+pub fn artifact_html(r: &Record, siblings: &[Record], history: &[Value], registry: &str) -> String {
     let row = |k: &str, v: String| format!("<tr><td>{k}</td><td>{}</td></tr>", escape(&v));
     let html_row = |k: &str, v: String| format!("<tr><td>{k}</td><td>{v}</td></tr>");
     let opt = |v: &Option<String>| v.clone().unwrap_or_else(|| "-".to_string());
@@ -315,7 +379,7 @@ pub fn artifact_html(r: &Record, siblings: &[Record], history: &[Value]) -> Stri
     let versions = versions_html(siblings, r);
     format!(
         "<h1>{}</h1><p class=\"asof\">{} {} · <a href=\"/artifacts?state={}\">more {}</a></p>\
-<h2>Record</h2><table>{facts}</table>{versions}<h2>History</h2><p class=\"note\">from the newest {HISTORY_EVENTS} logged events</p><table>{events}</table>",
+<h2>Record</h2><table>{facts}</table>{versions}{registry}<h2>History</h2><p class=\"note\">from the newest {HISTORY_EVENTS} logged events</p><table>{events}</table>",
         escape(&r.package),
         escape(r.registry.name()),
         escape(&r.version),
@@ -326,7 +390,7 @@ pub fn artifact_html(r: &Record, siblings: &[Record], history: &[Value]) -> Stri
 
 /// The detail screens' answer to `path`, or `None` for another path.
 #[mvl::partial]
-#[mvl::effect(Fs)]
+#[mvl::effect(Fs, Net, Clock)]
 pub fn answer(d: &Details, path: &str, query: &str) -> Option<Response> {
     let wrap = |body: String| {
         let mut r = text(200, "OK", &super::page("sluis: artifacts", &body));
@@ -367,11 +431,23 @@ pub fn answer(d: &Details, path: &str, query: &str) -> Option<Response> {
                 .iter()
                 .find(|r| r.registry.name() == eco && r.package == package && r.version == version);
             Some(match found {
-                Some(r) => wrap(artifact_html(
-                    r,
-                    &records,
-                    &history(&d.decisions, &r.purl()),
-                )),
+                Some(r) => {
+                    let asked = d
+                        .lister
+                        .as_ref()
+                        .filter(|_| !arg("registry").is_empty())
+                        .map(|l| l.list(r.registry, &r.package, super::now()));
+                    let registry = d
+                        .lister
+                        .as_ref()
+                        .map_or_else(String::new, |_| registry_html(&records, r, asked.as_ref()));
+                    wrap(artifact_html(
+                        r,
+                        &records,
+                        &history(&d.decisions, &r.purl()),
+                        &registry,
+                    ))
+                }
                 None => text(404, "Not Found", "sluis: no such artifact\n"),
             })
         }
@@ -444,7 +520,7 @@ mod tests {
             "https://osv.dev/list?ecosystem=PyPI&q=urllib3"
         );
         assert_eq!(deps_dev_url(&r), "https://deps.dev/pypi/urllib3/1.0");
-        let html = artifact_html(&r, &[], &[]);
+        let html = artifact_html(&r, &[], &[], "");
         assert!(html.contains("ecosystem=PyPI&amp;q=urllib3"));
     }
 
@@ -452,7 +528,7 @@ mod tests {
     #[mvl::partial]
     fn advisories_link_to_osv_and_are_escaped() {
         let r = record(Registry::Pypi, "idna", &["PYSEC-2026-215", "X\"><b>"]);
-        let html = artifact_html(&r, &[], &[]);
+        let html = artifact_html(&r, &[], &[], "");
         assert!(html.contains("href=\"https://osv.dev/vulnerability/PYSEC-2026-215\""));
         assert!(html.contains("https://osv.dev/vulnerability/X%22%3E%3Cb%3E"));
         assert!(!html.contains("<b>"));
@@ -469,7 +545,7 @@ mod tests {
             ("file:///etc/passwd", false),
         ] {
             r.upstream_url = url.to_string();
-            let html = artifact_html(&r, &[], &[]);
+            let html = artifact_html(&r, &[], &[], "");
             assert_eq!(html.contains(&format!("href=\"{url}\"")), linked, "{url}");
         }
     }
@@ -545,5 +621,34 @@ mod tests {
             let html = versions_html(&many, first);
             assert_eq!(html.matches("<tr>").count(), LIST_MAX);
         }
+    }
+
+    #[test]
+    #[mvl::partial]
+    fn registry_section_link_notice_and_table() {
+        let r = record(Registry::Pypi, "pkg", &[]);
+        let link = registry_html(&[], &r, None);
+        assert!(link.contains("registry=1"));
+        let down = registry_html(&[], &r, Some(&Err("the registry answered 502".to_string())));
+        assert!(down.contains("could not be reached") && down.contains("502"));
+        let listed = vec![
+            Listed {
+                version: "1.0".to_string(),
+                flag: None,
+            },
+            Listed {
+                version: "2.0".to_string(),
+                flag: Some("<b>old</b>".to_string()),
+            },
+            Listed {
+                version: "3.0".to_string(),
+                flag: Some(String::new()),
+            },
+        ];
+        let table = registry_html(&[r], &record(Registry::Pypi, "pkg", &[]), Some(&Ok(listed)));
+        assert!(table.contains("in sluis"));
+        assert!(table.contains("not fetched"));
+        assert!(table.contains("&lt;b&gt;old") && !table.contains("<b>old"));
+        assert!(table.contains("yanked or deprecated"));
     }
 }

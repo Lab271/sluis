@@ -38,6 +38,7 @@ pub mod detail;
 mod enrolling;
 mod help;
 pub mod query;
+pub mod registry_versions;
 pub mod signin;
 pub use admin::Admin;
 pub use admin_write::{
@@ -151,6 +152,8 @@ pub struct Sources {
     /// The gate, for the admin's fetch-and-vet action; `None` where there is
     /// no admin.
     pub fetcher: Option<Fetcher>,
+    /// Layer 1, for the artifact page's registry version list (#422).
+    pub lister: Option<registry_versions::Lister>,
 }
 
 /// How old the advisory data may get before `/ready` says so, given the
@@ -874,7 +877,7 @@ fn probe(method: &str, status: u16, reason: &str, body: &str) -> Response {
 
 /// Answer one request: GET and HEAD only, for `/` and `/stats.json`.
 #[mvl::partial]
-#[mvl::effect(Fs)]
+#[mvl::effect(Fs, Net, Clock)]
 pub fn handle(request: RequestHead, cache: &Cache<impl Fn(i64) -> Stats>, now: i64) -> Response {
     handle_with(request, cache, now, None, None)
 }
@@ -883,7 +886,7 @@ pub fn handle(request: RequestHead, cache: &Cache<impl Fn(i64) -> Stats>, now: i
 /// `/served.json`, the newest artifacts handed out; and with `queries`, the
 /// query screen: `/query` and `/query.json`.
 #[mvl::partial]
-#[mvl::effect(Fs)]
+#[mvl::effect(Fs, Net, Clock)]
 pub fn handle_with(
     request: RequestHead,
     cache: &Cache<impl Fn(i64) -> Stats>,
@@ -898,7 +901,7 @@ pub fn handle_with(
 /// (`/artifacts`, `/artifact`); with `admin`, the admin screens (`/admin`,
 /// `/admin/explain`). Every HTML page gets the menu.
 #[mvl::partial]
-#[mvl::effect(Fs)]
+#[mvl::effect(Fs, Net, Clock)]
 pub fn handle_full(
     request: RequestHead,
     cache: &Cache<impl Fn(i64) -> Stats>,
