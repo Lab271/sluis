@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.64.2] - 2026-12-09
+
+### Fixed
+
+- An administrator's release of a version held only by the delay is now served, and no longer overwritten by the next download. Releases made before this version have no marker and need releasing again.
+
 ## [0.64.1] - 2026-12-08
 
 ### Changed
