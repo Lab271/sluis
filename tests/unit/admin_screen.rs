@@ -1362,3 +1362,59 @@ fn a_quarantined_version_is_released_from_the_list_and_recorded() {
         "{events:?}"
     );
 }
+
+// #428: the Release action on a quarantined version's artifact page.
+fn artifact_page(admin: &Admin, package: &str, cookie: Option<String>) -> String {
+    let details = web::Details {
+        book: admin.book.clone(),
+        decisions: admin.decisions.clone(),
+        lister: None,
+    };
+    let mut head = RequestHead::get(&format!(
+        "/artifact?eco=npm&package={package}&version={}",
+        if package == "held-pkg" {
+            "3.0.0"
+        } else {
+            "2.0.0"
+        }
+    ));
+    if let Some(c) = cookie {
+        head.headers.push(("Cookie".to_string(), c));
+    }
+    body(&web::handle_full(
+        head,
+        &cache(),
+        NOW,
+        None,
+        None,
+        Some(&details),
+        Some(admin),
+    ))
+}
+
+#[test]
+fn the_artifact_page_of_a_quarantined_version_offers_release_to_an_administrator_only() {
+    let (_dir, admin) = quarantine_fixture();
+    let page = artifact_page(&admin, "held-pkg", Some(session_cookie(&admin)));
+    assert!(page.contains("action=\"/admin/state\""), "{page}");
+    assert!(
+        page.contains("name=\"was\" value=\"quarantined\""),
+        "{page}"
+    );
+    assert!(!artifact_page(&admin, "held-pkg", None).contains("/admin/state"));
+    // A released version has nothing to release.
+    let released = artifact_page(&admin, "left-pad", Some(session_cookie(&admin)));
+    assert!(!released.contains("/admin/state"), "{released}");
+    // Releasing without a reason is refused; the page's form needs one.
+    assert!(page.contains("name=\"reason\" placeholder=\"reason (required)\" required"));
+    let form = format!(
+        "form={}&eco=npm&package=held-pkg&version=3.0.0&was=quarantined&do=release&reason=",
+        token()
+    );
+    assert_eq!(post(&admin, "/admin/state", &form).status, 400);
+    let ok_form = format!("{form}fixed");
+    assert_eq!(post(&admin, "/admin/state", &ok_form).status, 303);
+    let after = artifact_page(&admin, "held-pkg", Some(session_cookie(&admin)));
+    assert!(after.contains("<td>released</td>"), "{after}");
+    assert!(!after.contains("/admin/state"), "{after}");
+}

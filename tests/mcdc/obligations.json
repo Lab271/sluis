@@ -16372,7 +16372,7 @@
   {
     "id": "web_detail_artifact_html_f82b1029",
     "file": "crates/sluis-core/src/web/detail.rs",
-    "line": 362,
+    "line": 370,
     "decision": "r.advisories.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -16382,7 +16382,7 @@
   {
     "id": "web_detail_artifact_html_fbc47f76",
     "file": "crates/sluis-core/src/web/detail.rs",
-    "line": 383,
+    "line": 391,
     "decision": "r.upstream_url.starts_with(\"https://\")",
     "conditions": 1,
     "vectors_required": 2,
@@ -16390,10 +16390,10 @@
     "wildcard_risk": false
   },
   {
-    "id": "web_detail_answer_35a6cbb4",
+    "id": "web_detail_answer_5de12421",
     "file": "crates/sluis-core/src/web/detail.rs",
-    "line": 426,
-    "decision": "match path {\n        \"/artifacts\" => {\n            let (state, eco, package) = (arg(\"state\"), arg(\"eco\"), arg(\"package\"));\n            // \"\" is no filter; anything else must be a name we have.\n            let states = [\"\", \"quarantined\", \"released\", \"recalled\", \"blocked\"];\n            let known = |eco: &str| {\n                Some(eco)\n                    .filter(|e| !e.is_empty())\n                    .is_none_or(|e| Registry::from_name(e).is_some())\n            };\n            match (states.contains(&state.as_str()), known(&eco)) {\n                (true, true) => {}\n                _ => {\n                    return Some(text(\n                        404,\n                        \"Not Found\",\n                        \"sluis: unknown state or ecosystem\\n\",\n                    ));\n                }\n            }\n            let all = matching(d.book.records(), &state, &eco, &package);\n            Some(wrap(list_html(&all, &state, &eco, &package, session)))\n        }\n        \"/artifact\" => {\n            let (eco, package, version) = (arg(\"eco\"), arg(\"package\"), arg(\"version\"));\n            let records = d.book.records();\n            let found = records\n                .iter()\n                .find(|r| r.registry.name() == eco && r.package == package && r.version == version);\n            Some(match found {\n                Some(r) => {\n                    let asked = d\n                        .lister\n                        .as_ref()\n                        .filter(|_| !arg(\"registry\").is_empty())\n                        .map(|l| l.list(r.registry, &r.package, super::now()));\n                    let registry = d\n                        .lister\n                        .as_ref()\n                        .map_or_else(String::new, |_| registry_html(&records, r, asked.as_ref()));\n                    wrap(artifact_html(\n                        r,\n                        &records,\n                        &history(&d.decisions, &r.purl()),\n                        &registry,\n                    ))\n                }\n                None => text(404, \"Not Found\", \"sluis: no such artifact\\n\"),\n            })\n        }\n        _ => None,\n    }",
+    "line": 434,
+    "decision": "match path {\n        \"/artifacts\" => {\n            let (state, eco, package) = (arg(\"state\"), arg(\"eco\"), arg(\"package\"));\n            // \"\" is no filter; anything else must be a name we have.\n            let states = [\"\", \"quarantined\", \"released\", \"recalled\", \"blocked\"];\n            let known = |eco: &str| {\n                Some(eco)\n                    .filter(|e| !e.is_empty())\n                    .is_none_or(|e| Registry::from_name(e).is_some())\n            };\n            match (states.contains(&state.as_str()), known(&eco)) {\n                (true, true) => {}\n                _ => {\n                    return Some(text(\n                        404,\n                        \"Not Found\",\n                        \"sluis: unknown state or ecosystem\\n\",\n                    ));\n                }\n            }\n            let all = matching(d.book.records(), &state, &eco, &package);\n            Some(wrap(list_html(&all, &state, &eco, &package, session)))\n        }\n        \"/artifact\" => {\n            let (eco, package, version) = (arg(\"eco\"), arg(\"package\"), arg(\"version\"));\n            let records = d.book.records();\n            let found = records\n                .iter()\n                .find(|r| r.registry.name() == eco && r.package == package && r.version == version);\n            Some(match found {\n                Some(r) => {\n                    let asked = d\n                        .lister\n                        .as_ref()\n                        .filter(|_| !arg(\"registry\").is_empty())\n                        .map(|l| l.list(r.registry, &r.package, super::now()));\n                    let registry = d\n                        .lister\n                        .as_ref()\n                        .map_or_else(String::new, |_| registry_html(&records, r, asked.as_ref()));\n                    // Only a quarantined version is released from here; a block\n                    // or recall keeps its own path on the explain page.\n                    let action = session\n                        .filter(|_| r.state == State::Quarantined)\n                        .map_or_else(String::new, |s| {\n                            super::admin_write::release_form(\n                                s,\n                                r.registry.name(),\n                                &r.package,\n                                &r.version,\n                            )\n                        });\n                    wrap(artifact_html(\n                        r,\n                        &records,\n                        &history(&d.decisions, &r.purl()),\n                        &registry,\n                        &action,\n                    ))\n                }\n                None => text(404, \"Not Found\", \"sluis: no such artifact\\n\"),\n            })\n        }\n        _ => None,\n    }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
@@ -16402,7 +16402,7 @@
   {
     "id": "web_detail_answer_2210e270",
     "file": "crates/sluis-core/src/web/detail.rs",
-    "line": 436,
+    "line": 444,
     "decision": "match (states.contains(&state.as_str()), known(&eco)) {\n                (true, true) => {}\n                _ => {\n                    return Some(text(\n                        404,\n                        \"Not Found\",\n                        \"sluis: unknown state or ecosystem\\n\",\n                    ));\n                }\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -16410,10 +16410,10 @@
     "wildcard_risk": true
   },
   {
-    "id": "web_detail_answer_f9cc21e7",
+    "id": "web_detail_answer_c5b4fd51",
     "file": "crates/sluis-core/src/web/detail.rs",
-    "line": 455,
-    "decision": "match found {\n                Some(r) => {\n                    let asked = d\n                        .lister\n                        .as_ref()\n                        .filter(|_| !arg(\"registry\").is_empty())\n                        .map(|l| l.list(r.registry, &r.package, super::now()));\n                    let registry = d\n                        .lister\n                        .as_ref()\n                        .map_or_else(String::new, |_| registry_html(&records, r, asked.as_ref()));\n                    wrap(artifact_html(\n                        r,\n                        &records,\n                        &history(&d.decisions, &r.purl()),\n                        &registry,\n                    ))\n                }\n                None => text(404, \"Not Found\", \"sluis: no such artifact\\n\"),\n            }",
+    "line": 463,
+    "decision": "match found {\n                Some(r) => {\n                    let asked = d\n                        .lister\n                        .as_ref()\n                        .filter(|_| !arg(\"registry\").is_empty())\n                        .map(|l| l.list(r.registry, &r.package, super::now()));\n                    let registry = d\n                        .lister\n                        .as_ref()\n                        .map_or_else(String::new, |_| registry_html(&records, r, asked.as_ref()));\n                    // Only a quarantined version is released from here; a block\n                    // or recall keeps its own path on the explain page.\n                    let action = session\n                        .filter(|_| r.state == State::Quarantined)\n                        .map_or_else(String::new, |s| {\n                            super::admin_write::release_form(\n                                s,\n                                r.registry.name(),\n                                &r.package,\n                                &r.version,\n                            )\n                        });\n                    wrap(artifact_html(\n                        r,\n                        &records,\n                        &history(&d.decisions, &r.purl()),\n                        &registry,\n                        &action,\n                    ))\n                }\n                None => text(404, \"Not Found\", \"sluis: no such artifact\\n\"),\n            }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
@@ -16422,7 +16422,7 @@
   {
     "id": "web_detail_versions_escape_and_cap_75f0ec8a",
     "file": "crates/sluis-core/src/web/detail.rs",
-    "line": 642,
+    "line": 662,
     "decision": "let Some(first) = many.first()",
     "conditions": 1,
     "vectors_required": 2,

@@ -13,7 +13,7 @@ use crate::http::response::Response;
 use crate::http::server::text;
 use crate::json::Value;
 use crate::logs::Log;
-use crate::record::Record;
+use crate::record::{Record, State};
 use crate::registry::Registry;
 use crate::time::format_rfc3339;
 use std::sync::Arc;
@@ -338,7 +338,15 @@ pub fn registry_html(
 /// registry's list if asked for (`registry`, from [`registry_html`]) and its
 /// history.
 #[mvl::total]
-pub fn artifact_html(r: &Record, siblings: &[Record], history: &[Value], registry: &str) -> String {
+///
+/// `action` is the administrator's form, or empty (#428).
+pub fn artifact_html(
+    r: &Record,
+    siblings: &[Record],
+    history: &[Value],
+    registry: &str,
+    action: &str,
+) -> String {
     let row = |k: &str, v: String| format!("<tr><td>{k}</td><td>{}</td></tr>", escape(&v));
     let html_row = |k: &str, v: String| format!("<tr><td>{k}</td><td>{v}</td></tr>");
     let opt = |v: &Option<String>| v.clone().unwrap_or_else(|| "-".to_string());
@@ -401,7 +409,7 @@ pub fn artifact_html(r: &Record, siblings: &[Record], history: &[Value], registr
     let versions = versions_html(siblings, r);
     format!(
         "<h1>{}</h1><p class=\"asof\">{} {} · <a href=\"/artifacts?state={}\">more {}</a></p>\
-<h2>Record</h2><table>{facts}</table>{versions}{registry}<h2>History</h2><p class=\"note\">from the newest {HISTORY_EVENTS} logged events</p><table>{events}</table>",
+<h2>Record</h2><table>{facts}</table>{action}{versions}{registry}<h2>History</h2><p class=\"note\">from the newest {HISTORY_EVENTS} logged events</p><table>{events}</table>",
         escape(&r.package),
         escape(r.registry.name()),
         escape(&r.version),
@@ -463,11 +471,24 @@ pub fn answer(d: &Details, path: &str, query: &str, session: Option<&str>) -> Op
                         .lister
                         .as_ref()
                         .map_or_else(String::new, |_| registry_html(&records, r, asked.as_ref()));
+                    // Only a quarantined version is released from here; a block
+                    // or recall keeps its own path on the explain page.
+                    let action = session
+                        .filter(|_| r.state == State::Quarantined)
+                        .map_or_else(String::new, |s| {
+                            super::admin_write::release_form(
+                                s,
+                                r.registry.name(),
+                                &r.package,
+                                &r.version,
+                            )
+                        });
                     wrap(artifact_html(
                         r,
                         &records,
                         &history(&d.decisions, &r.purl()),
                         &registry,
+                        &action,
                     ))
                 }
                 None => text(404, "Not Found", "sluis: no such artifact\n"),
@@ -482,7 +503,6 @@ mod tests {
     use super::*;
     use crate::hash::Sha256;
     use crate::model::NativeHash;
-    use crate::record::State;
 
     #[mvl::partial]
     fn record(registry: Registry, package: &str, advisories: &[&str]) -> Record {
@@ -542,7 +562,7 @@ mod tests {
             "https://osv.dev/list?ecosystem=PyPI&q=urllib3"
         );
         assert_eq!(deps_dev_url(&r), "https://deps.dev/pypi/urllib3/1.0");
-        let html = artifact_html(&r, &[], &[], "");
+        let html = artifact_html(&r, &[], &[], "", "");
         assert!(html.contains("ecosystem=PyPI&amp;q=urllib3"));
     }
 
@@ -550,7 +570,7 @@ mod tests {
     #[mvl::partial]
     fn advisories_link_to_osv_and_are_escaped() {
         let r = record(Registry::Pypi, "idna", &["PYSEC-2026-215", "X\"><b>"]);
-        let html = artifact_html(&r, &[], &[], "");
+        let html = artifact_html(&r, &[], &[], "", "");
         assert!(html.contains("href=\"https://osv.dev/vulnerability/PYSEC-2026-215\""));
         assert!(html.contains("https://osv.dev/vulnerability/X%22%3E%3Cb%3E"));
         assert!(!html.contains("<b>"));
@@ -567,7 +587,7 @@ mod tests {
             ("file:///etc/passwd", false),
         ] {
             r.upstream_url = url.to_string();
-            let html = artifact_html(&r, &[], &[], "");
+            let html = artifact_html(&r, &[], &[], "", "");
             assert_eq!(html.contains(&format!("href=\"{url}\"")), linked, "{url}");
         }
     }
