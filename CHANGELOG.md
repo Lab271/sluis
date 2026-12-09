@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.66.0] - 2026-12-09
+
+### Added
+
+- Administrators can release a quarantined version from the quarantine list and from its artifact page, with a reason.
+
 ## [0.65.2] - 2026-12-09
 
 ### Fixed

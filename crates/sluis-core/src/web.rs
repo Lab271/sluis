@@ -954,7 +954,11 @@ pub fn handle_full(
             query_response(queries, path == "/query", query)
         }
         _ => details
-            .and_then(|d| detail::answer(d, path, query))
+            .and_then(|d| {
+                let session =
+                    admin.and_then(|a| signin::cookie(&request, signin::session_name(a.secure)));
+                detail::answer(d, path, query, session.as_deref())
+            })
             .or_else(|| {
                 admin.and_then(|a| {
                     admin::answer(
