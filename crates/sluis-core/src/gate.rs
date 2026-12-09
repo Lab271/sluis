@@ -2080,6 +2080,7 @@ const HIDDEN_WRITES: usize = 25;
 /// type over no bytes. A record of a hidden version (#426) has no file to
 /// hash, and nothing verifies against it: the gate judges the version again
 /// when its file is asked for.
+#[mvl::total]
 fn unfetched(registry: Registry) -> NativeHash {
     match registry {
         Registry::Npm => NativeHash::Npm(crate::hash::Sha512::of(b"")),
