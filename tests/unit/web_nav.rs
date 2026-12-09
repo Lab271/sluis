@@ -77,7 +77,14 @@ fn fixture() -> (TempDir, Details) {
             ),
         ],
     ));
-    (dir, Details { book, decisions })
+    (
+        dir,
+        Details {
+            book,
+            decisions,
+            lister: None,
+        },
+    )
 }
 
 fn get(d: Option<&Details>, path: &str, cookie: Option<&str>) -> Response {

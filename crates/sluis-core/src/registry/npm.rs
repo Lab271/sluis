@@ -313,6 +313,25 @@ pub fn packument_facts(body: &[u8]) -> Vec<(String, Facts)> {
         .collect()
 }
 
+/// `(version, message)` for every version a packument marks `deprecated`;
+/// the message may be empty.
+#[mvl::total]
+pub fn deprecated_versions(body: &[u8]) -> Vec<(String, String)> {
+    let Ok(document) = json::parse(body) else {
+        return Vec::new();
+    };
+    let Some(Value::Object(versions)) = document.get("versions") else {
+        return Vec::new();
+    };
+    versions
+        .iter()
+        .filter_map(|(version, entry)| {
+            let message = entry.get("deprecated").and_then(Value::as_str)?;
+            Some((version.clone(), message.to_string()))
+        })
+        .collect()
+}
+
 /// An npm packument without the `held` versions: they leave `versions` and
 /// `time`, and a dist-tag that pointed at one moves to the highest release
 /// left (or goes, if none is).

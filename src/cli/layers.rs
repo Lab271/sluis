@@ -251,6 +251,7 @@ pub fn spawn_layers_1_and_2(
     (
         std::sync::Arc<sluis_core::book::Book>,
         sluis_core::web::Fetcher,
+        sluis_core::web::registry_versions::Lister,
     ),
     String,
 > {
@@ -272,6 +273,7 @@ pub fn spawn_layers_1_and_2(
                 .map(|dir| dir.join("go-index"))
                 .as_deref(),
         );
+    let lister = sluis_core::web::registry_versions::Lister::new(upstream.clone());
     let guard = Guard::new(token.clone());
     let layer1_addr = local(&layer1)?;
     let layer1_guard = guard.clone();
@@ -354,7 +356,7 @@ pub fn spawn_layers_1_and_2(
             })
         })
     });
-    Ok((book, fetcher))
+    Ok((book, fetcher, lister))
 }
 
 /// Serve one of the server's own listeners (the gate, the control plane).
@@ -539,6 +541,7 @@ pub fn spawn_web(
         (sources.packages && sources.served.is_some()).then(|| sluis_core::web::Details {
             book: std::sync::Arc::clone(&sources.book),
             decisions: std::sync::Arc::clone(&sources.decisions),
+            lister: sources.lister.clone(),
         });
     // The admin screens show package names and the policy's reasons, so they
     // are served only behind sign-in (ADR-0027).
