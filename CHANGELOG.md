@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.65.1] - 2026-12-09
+
+### Fixed
+
+- The admin-actions guide gives the full `/sluis server release|recall|block` path for `podman exec`, since the image has no `PATH`.
+
 ## [0.65.0] - 2026-12-09
 
 ### Added
