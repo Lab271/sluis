@@ -22,7 +22,7 @@ use crate::keys::ServerKey;
 use crate::logs::Log;
 use crate::mirror::Mirror;
 use crate::model::NativeHash;
-use crate::record::{ReadError, Record, State, artifact_url};
+use crate::record::{BY_ADMIN, ReadError, Record, State, artifact_url};
 use crate::registry::Registry;
 use crate::verified::ReleasePermit;
 use std::collections::{HashMap, HashSet};
@@ -642,7 +642,7 @@ impl Book {
             .iter()
             .filter(|((r, p, _, _), _)| *r == registry && p == package)
             .filter(|(_, entry)| match &entry.standing {
-                Standing::Trusted(record) => record.state == State::Released && !record.by_policy(),
+                Standing::Trusted(record) => record.released_by_admin(),
                 Standing::Untrusted(_) => false,
             })
             .map(|((_, _, version, _), _)| version.clone())
@@ -840,7 +840,10 @@ impl Book {
                 install_code: record.install_code,
                 advisories: record.advisories,
                 state,
-                reason: reason.to_string(),
+                reason: match state {
+                    State::Released => format!("{BY_ADMIN}{reason}"),
+                    _ => reason.to_string(),
+                },
             },
             true,
         )

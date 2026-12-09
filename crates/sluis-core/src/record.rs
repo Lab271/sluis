@@ -67,6 +67,11 @@ impl State {
 /// once the policy no longer holds the version (E4).
 pub const BY_POLICY: &str = "policy: ";
 
+/// The start of the reason on a release an administrator made (#430): the
+/// baseline's own release has none, so the gate tells them apart, and an
+/// administrator's release is not judged again.
+pub const BY_ADMIN: &str = "admin: ";
+
 /// One artifact's record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Record {
@@ -202,6 +207,13 @@ impl Record {
     #[mvl::total]
     pub fn by_policy(&self) -> bool {
         self.reason.starts_with(BY_POLICY)
+    }
+
+    /// Whether an administrator released this record, over whatever the
+    /// baseline says of it (#430).
+    #[mvl::total]
+    pub fn released_by_admin(&self) -> bool {
+        self.state == State::Released && self.reason.starts_with(BY_ADMIN)
     }
 
     /// Whether this record is a block that never lifts: one an administrator
