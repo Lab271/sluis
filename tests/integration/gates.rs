@@ -415,6 +415,30 @@ fn an_admin_release_of_a_delay_held_version_is_served() {
     assert_eq!(after.state_at, record.state_at);
 }
 
+/// #438: a version only listed, hidden and never fetched, has a record
+/// without bytes; releasing it is accepted and the first download is served
+/// and keeps its bytes.
+#[test]
+fn an_admin_release_of_a_hidden_unfetched_version_is_served() {
+    let holder = XdgSandbox::new("gates-release-hidden-policy");
+    let stack = Stack::start_with("gates-release-hidden", &policy(&holder, "delay_days = 3\n"));
+    young_versions(&stack.upstream, Some(86_400));
+    let proxy = stack.proxy(0);
+    let _ = get(proxy.port, "/cargo/index/cf/g-/cfg-if");
+    let hidden = record_of(&stack.xdg, "pkg:cargo/cfg-if@1.0.1");
+    assert!(hidden.sluis_sha256.is_none());
+
+    let out = sluis(&stack.xdg, &["server", "release", "pkg:cargo/cfg-if@1.0.1"]);
+    assert!(out.status.success(), "{}", text(&out));
+    let proxy = stack.proxy(1);
+    let r = get(proxy.port, YOUNG_CRATE);
+    assert_eq!(r.status, 200, "{}", body(&r));
+    let record = record_of(&stack.xdg, "pkg:cargo/cfg-if@1.0.1");
+    assert_eq!(record.state, State::Released);
+    assert!(record.sluis_sha256.is_some());
+    assert!(record.released_by_admin(), "{}", record.reason);
+}
+
 /// #430: an administrator's recall after a release still refuses the
 /// download: the release does not outrank a later recall.
 #[test]

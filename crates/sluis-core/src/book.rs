@@ -847,9 +847,11 @@ impl Book {
                 }
             }
         }
-        if let (State::Released, None) = (state, &record.sluis_sha256) {
+        if let (State::Released, None, false) = (state, &record.sluis_sha256, record.by_policy()) {
             // No bytes were kept: it is released by being fetched again and
-            // verified, not by a word.
+            // verified, not by a word. A version the baseline only hid (#426)
+            // never had bytes to lose: releasing it lets the first fetch
+            // verify and keep them.
             return Err(ChangeError::NoBytes);
         }
         self.write_as(

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.66.1] - 2026-12-09
+
+### Fixed
+
+- Releasing a version the baseline hid from the index (#426, no bytes yet) now works from the quarantine list and the artifact page; it was refused with "no bytes were kept".
+
 ## [0.66.0] - 2026-12-09
 
 ### Added
