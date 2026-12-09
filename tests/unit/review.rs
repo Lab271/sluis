@@ -103,6 +103,7 @@ fn advisory(id: &str) -> Advisory {
         id: id.to_string(),
         severity: Some(Severity::High),
         withdrawn: false,
+        informational: None,
         summary: format!("about {id}"),
     }
 }
@@ -251,6 +252,7 @@ fn a_gates_answer_round_trips_into_the_same_assessment() {
             id: "GHSA-b".to_string(),
             severity: Some(Severity::High),
             withdrawn: false,
+            informational: None,
             summary: "bad".to_string(),
         }])),
         users: 3,

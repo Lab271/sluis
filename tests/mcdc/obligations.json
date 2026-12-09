@@ -7682,7 +7682,7 @@
   {
     "id": "osv_judge_5c88d484",
     "file": "crates/sluis-core/src/osv.rs",
-    "line": 121,
+    "line": 126,
     "decision": "advisory.withdrawn",
     "conditions": 1,
     "vectors_required": 2,
@@ -7692,8 +7692,18 @@
   {
     "id": "osv_judge_101605db",
     "file": "crates/sluis-core/src/osv.rs",
-    "line": 124,
+    "line": 129,
     "decision": "advisory.id.starts_with(\"MAL-\")",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "osv_judge_8114edcd",
+    "file": "crates/sluis-core/src/osv.rs",
+    "line": 132,
+    "decision": "advisory.informational.as_deref().is_some_and(is_notice)",
     "conditions": 1,
     "vectors_required": 2,
     "compiler_void": false,
@@ -7702,7 +7712,7 @@
   {
     "id": "osv_judge_313ce0cc",
     "file": "crates/sluis-core/src/osv.rs",
-    "line": 127,
+    "line": 135,
     "decision": "match (advisory.severity, threshold) {\n        (Some(severity), Some(threshold)) if severity >= threshold => Verdict::Fails,\n        (None, Some(_)) => Verdict::Fails,\n        _ => Verdict::Reported,\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -7712,7 +7722,7 @@
   {
     "id": "osv_judge_cfd4a4fa",
     "file": "crates/sluis-core/src/osv.rs",
-    "line": 128,
+    "line": 136,
     "decision": "severity >= threshold",
     "conditions": 1,
     "vectors_required": 2,
@@ -7722,7 +7732,7 @@
   {
     "id": "osv_ecosystem_55741305",
     "file": "crates/sluis-core/src/osv.rs",
-    "line": 137,
+    "line": 145,
     "decision": "match registry {\n        Registry::Cargo => \"crates.io\",\n        Registry::Npm => \"npm\",\n        Registry::Pypi => \"PyPI\",\n        Registry::Go => \"Go\",\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -7732,7 +7742,7 @@
   {
     "id": "osv_severity_label_be807432",
     "file": "crates/sluis-core/src/osv.rs",
-    "line": 179,
+    "line": 199,
     "decision": "match label.to_ascii_uppercase().as_str() {\n        \"LOW\" => Some(Severity::Low),\n        \"MODERATE\" | \"MEDIUM\" => Some(Severity::Medium),\n        \"HIGH\" => Some(Severity::High),\n        \"CRITICAL\" => Some(Severity::Critical),\n        _ => None,\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -7742,7 +7752,7 @@
   {
     "id": "osv_audit_online_0160c393",
     "file": "crates/sluis-core/src/osv.rs",
-    "line": 215,
+    "line": 235,
     "decision": "pending.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -7752,7 +7762,7 @@
   {
     "id": "osv_audit_online_3d4d814d",
     "file": "crates/sluis-core/src/osv.rs",
-    "line": 223,
+    "line": 243,
     "decision": "let Some(found) = ids.get_mut(*index)",
     "conditions": 1,
     "vectors_required": 2,
@@ -7762,7 +7772,7 @@
   {
     "id": "osv_audit_online_45068745",
     "file": "crates/sluis-core/src/osv.rs",
-    "line": 226,
+    "line": 246,
     "decision": "let Some(token) = result.next_page_token",
     "conditions": 1,
     "vectors_required": 2,
@@ -7772,7 +7782,7 @@
   {
     "id": "osv_audit_online_e86b88e4",
     "file": "crates/sluis-core/src/osv.rs",
-    "line": 233,
+    "line": 253,
     "decision": "!pending.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -7782,7 +7792,7 @@
   {
     "id": "osv_audit_online_83d3deff",
     "file": "crates/sluis-core/src/osv.rs",
-    "line": 238,
+    "line": 258,
     "decision": "!advisories.contains_key(id)",
     "conditions": 1,
     "vectors_required": 2,
@@ -7792,7 +7802,7 @@
   {
     "id": "osv_audit_online_eb8cee4e",
     "file": "crates/sluis-core/src/osv.rs",
-    "line": 241,
+    "line": 261,
     "decision": "advisory.id != *id",
     "conditions": 1,
     "vectors_required": 2,
@@ -7802,7 +7812,7 @@
   {
     "id": "osv_build_findings_f8870c26",
     "file": "crates/sluis-core/src/osv.rs",
-    "line": 271,
+    "line": 291,
     "decision": "verdict != Verdict::Ignored",
     "conditions": 1,
     "vectors_required": 2,
@@ -7812,7 +7822,7 @@
   {
     "id": "osv_json_string_5902e5a2",
     "file": "crates/sluis-core/src/osv.rs",
-    "line": 312,
+    "line": 332,
     "decision": "match c {\n            '\"' => out.push_str(\"\\\\\\\"\"),\n            '\\\\' => out.push_str(\"\\\\\\\\\"),\n            c if c.is_control() => out.push_str(&format!(\"\\\\u{:04x}\", u32::from(c))),\n            c => out.push(c),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -7822,7 +7832,7 @@
   {
     "id": "osv_json_string_72ff525c",
     "file": "crates/sluis-core/src/osv.rs",
-    "line": 315,
+    "line": 335,
     "decision": "c.is_control()",
     "conditions": 1,
     "vectors_required": 2,
@@ -7832,7 +7842,7 @@
   {
     "id": "osv_parse_batch_dc8ab620",
     "file": "crates/sluis-core/src/osv.rs",
-    "line": 338,
+    "line": 358,
     "decision": "results.len() != expected",
     "conditions": 1,
     "vectors_required": 2,
@@ -7842,7 +7852,7 @@
   {
     "id": "osv_parse_batch_3e837429",
     "file": "crates/sluis-core/src/osv.rs",
-    "line": 344,
+    "line": 364,
     "decision": "match result.get(\"vulns\") {\n                None => Vec::new(),\n                Some(Value::Array(vulns)) => vulns\n                    .iter()\n                    .map(|v| {\n                        v.get(\"id\")\n                            .and_then(Value::as_str)\n                            .filter(|id| is_advisory_id(id))\n                            .map(str::to_string)\n                            .ok_or(OsvError::Malformed(\"vuln without a usable id\"))\n                    })\n                    .collect::<Result<Vec<_>, _>>()?,\n                Some(_) => return Err(OsvError::Malformed(\"vulns isn't a list\")),\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -7852,7 +7862,7 @@
   {
     "id": "osv_new_f9b29dda",
     "file": "crates/sluis-core/src/osv.rs",
-    "line": 379,
+    "line": 399,
     "decision": "endpoint.tls",
     "conditions": 1,
     "vectors_required": 2,
@@ -7862,7 +7872,7 @@
   {
     "id": "osv_post_6463114c",
     "file": "crates/sluis-core/src/osv.rs",
-    "line": 394,
+    "line": 414,
     "decision": "match &self.tls {\n            Some(tls) => client::post_json(tls, &e.host, e.port, path, body, &self.limits),\n            None => client::post_json_plain(&e.host, e.port, path, body, &self.limits),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -7872,7 +7882,7 @@
   {
     "id": "osv_get_response_73755ccb",
     "file": "crates/sluis-core/src/osv.rs",
-    "line": 410,
+    "line": 430,
     "decision": "match &self.tls {\n            Some(tls) => client::fetch(tls, &e.host, e.port, path, &[], &self.limits),\n            None => client::fetch_plain(&e.host, e.port, path, &[], &self.limits),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -7882,7 +7892,7 @@
   {
     "id": "osv_ok_response_ca509812",
     "file": "crates/sluis-core/src/osv.rs",
-    "line": 426,
+    "line": 446,
     "decision": "response.status == 200",
     "conditions": 1,
     "vectors_required": 2,
@@ -12670,10 +12680,10 @@
     "wildcard_risk": true
   },
   {
-    "id": "review_assessment_ee8e8de3",
+    "id": "review_assessment_5e560aac",
     "file": "crates/sluis-core/src/review.rs",
     "line": 765,
-    "decision": "match (\n        facts.get(\"advisories_now\"),\n        text(facts, \"advisories_now_unavailable\"),\n    ) {\n        (Some(Value::Array(list)), _) => Some(Now::Checked(\n            list.iter()\n                .filter_map(|a| {\n                    Some(Advisory {\n                        id: text(a, \"id\")?,\n                        severity: match text(a, \"severity\").as_deref() {\n                            Some(\"low\") => Some(Severity::Low),\n                            Some(\"medium\") => Some(Severity::Medium),\n                            Some(\"high\") => Some(Severity::High),\n                            Some(\"critical\") => Some(Severity::Critical),\n                            _ => None,\n                        },\n                        withdrawn: false,\n                        summary: text(a, \"summary\").unwrap_or_default(),\n                    })\n                })\n                .collect(),\n        )),\n        (_, Some(why)) => Some(Now::Unavailable(why)),\n        _ => None,\n    }",
+    "decision": "match (\n        facts.get(\"advisories_now\"),\n        text(facts, \"advisories_now_unavailable\"),\n    ) {\n        (Some(Value::Array(list)), _) => Some(Now::Checked(\n            list.iter()\n                .filter_map(|a| {\n                    Some(Advisory {\n                        id: text(a, \"id\")?,\n                        severity: match text(a, \"severity\").as_deref() {\n                            Some(\"low\") => Some(Severity::Low),\n                            Some(\"medium\") => Some(Severity::Medium),\n                            Some(\"high\") => Some(Severity::High),\n                            Some(\"critical\") => Some(Severity::Critical),\n                            _ => None,\n                        },\n                        withdrawn: false,\n                        informational: None,\n                        summary: text(a, \"summary\").unwrap_or_default(),\n                    })\n                })\n                .collect(),\n        )),\n        (_, Some(why)) => Some(Now::Unavailable(why)),\n        _ => None,\n    }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,

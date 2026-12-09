@@ -100,17 +100,16 @@ A malware advisory (`MAL-`) always blocks; a CVE blocks at or above
 CycloneDX `vulnerabilities`, and a blocked version is left out of the
 metadata.
 
-An advisory with no severity fails when `cve_threshold` is set — an OSV
-informational advisory included. `RUSTSEC-2026-0192` ("ttf-parser is
-unmaintained": no severity, no fix, every version affected) failed under
-`cve_threshold = "high"`: all ttf-parser versions left the served index
-and an `mmdr` install could not resolve them (#409). The artifact record
-does not show the advisory kind, and no policy key accepts an
-informational advisory; both are open (#409, #410). The consumers of the
-crate had already migrated (`usvg` 0.48+ shapes with `harfrust` and reads
-fonts with `skrifa`; `fontdb` 0.24 dropped ttf-parser), so the fix on the
-dependency graph was a version bump one layer up, not an upstream
-release.
+An advisory with no severity fails when `cve_threshold` is set: an
+unlabelled advisory can't be shown to be below it. The exception is an
+OSV *informational* advisory (`database_specific.informational` of
+`unmaintained` or `notice`, as RustSec marks them): it has no severity by
+design, so it only warns and is recorded, whatever `cve_threshold` is.
+`RUSTSEC-2026-0192` ("ttf-parser is unmaintained") once blocked every
+ttf-parser version this way (#409). `unsound` stays a failing advisory
+until #410 decides how to treat it. The artifact record does not yet show
+the advisory kind, and no policy key makes an informational advisory
+block (#410).
 
 `npm audit` through sluis is answered from the same data: layer 3 takes
 npm's POST on loopback and asks the gate about each package, so the
