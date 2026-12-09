@@ -986,9 +986,20 @@ impl Gate {
         request: &RequestHead,
         origin: Option<&str>,
     ) -> Response {
-        let not_found = || {
+        let not_found = |held: &[String]| {
+            // The newest held version and why, from the record #426 writes.
+            let newest = go::latest_of(held).and_then(|version| {
+                let id = (Registry::Go, module.to_string(), version.clone(), None);
+                let record = self.book.record(&id)?;
+                Some(format!(
+                    "; {version} is {}: {}",
+                    record.state.name(),
+                    record.reason.trim_start_matches(BY_POLICY)
+                ))
+            });
             Refusal::not_found(format!(
-                "sluis gate: every version of {module} is held, so there is no latest\n"
+                "sluis gate: every version of {module} is held, so there is no latest{}\n",
+                newest.unwrap_or_default()
             ))
             .into_response_for(Some(Registry::Go))
         };
@@ -1015,7 +1026,7 @@ impl Gate {
             .filter(|version| !held.contains(version))
             .collect();
         let Some(latest) = go::latest_of(&free) else {
-            return not_found();
+            return not_found(&held);
         };
         let info_path = format!("/go/{}/@v/{}.info", go::escape(module), go::escape(&latest));
         match self.fetch(&info_path, &self.forward(request)) {
@@ -1515,10 +1526,9 @@ impl Gate {
         };
         // Written only on a change, so a held artifact asked for again
         // doesn't rewrite its record every time.
-        let unchanged = self
-            .book
-            .record(id)
-            .is_some_and(|r| r.state == state && r.reason == draft.reason);
+        let unchanged = self.book.record(id).is_some_and(|r| {
+            r.sluis_sha256.is_some() && r.state == state && r.reason == draft.reason
+        });
         if !unchanged {
             match self.book.write(id, draft) {
                 Ok(_) | Err(_) => {}
@@ -1545,10 +1555,55 @@ impl Gate {
         Some(*seen.entry(id.clone()).or_insert(now))
     }
 
+    /// Record a version the baseline hides from the index, so it shows as
+    /// held without anyone asking for its file (#426). Written once per
+    /// state and reason (true if it wrote), while `room` is left in the
+    /// listing's budget; a record with bytes or from an administrator, a
+    /// recall or a failed check is left as it is.
+    #[mvl::partial]
+    fn note_hidden(
+        &self,
+        id: &Id,
+        facts: &facts::Facts,
+        origin: Option<&str>,
+        why: &str,
+        advisories: &Advisories,
+        room: bool,
+    ) -> bool {
+        if !room {
+            return false;
+        }
+        let state = State::Quarantined;
+        let reason = format!("{BY_POLICY}{why}");
+        let current = self.book.record(id);
+        let skip = current.as_ref().is_some_and(|r| {
+            !r.by_policy() || r.sluis_sha256.is_some() || (r.state == state && r.reason == reason)
+        });
+        if skip {
+            return false;
+        }
+        let draft = Draft {
+            sluis_sha256: None,
+            native: unfetched(id.0),
+            upstream_url: origin.unwrap_or_default().to_string(),
+            published_at: facts.published_at,
+            licence: facts.licence.clone(),
+            yanked: facts.yanked.clone(),
+            install_code: None,
+            advisories: match advisories {
+                Advisories::Checked(found) => found.iter().map(|a| a.id.clone()).collect(),
+                Advisories::Unavailable(_) | Advisories::NotChecked => Vec::new(),
+            },
+            state,
+            reason,
+        };
+        self.book.write(id, draft).is_ok()
+    }
+
     /// The versions a metadata body lists (read with [`facts::versions`])
     /// that the baseline doesn't release, and the first instant one held
     /// only for the delay is released.
-    #[mvl::total]
+    #[mvl::partial]
     fn refused_by_baseline(
         &self,
         registry: Registry,
@@ -1574,6 +1629,7 @@ impl Gate {
         let released = self.book.released(registry, package);
         let mut refused = Vec::new();
         let mut until: Option<i64> = None;
+        let mut written = 0;
         for ((version, facts), (advisories, fixes)) in versions.into_iter().zip(advisories) {
             if released.contains(&version) {
                 continue;
@@ -1594,15 +1650,33 @@ impl Gate {
                 // Per file, judged when the file is fetched.
                 install_code: InstallCode::default(),
             };
-            match baseline::judge(&policy, &candidate, now) {
-                Verdict::Release => {}
-                Verdict::Hold(held) if held.is_delay() => {
-                    let release = baseline::delay_until(&policy, &candidate, now);
-                    until = Some(until.map_or(release, |u| u.min(release)));
-                    refused.push(version);
+            let held = match baseline::judge(&policy, &candidate, now) {
+                Verdict::Release => {
+                    match self.book.forget_hidden(&id) {
+                        Ok(()) | Err(_) => {}
+                    }
+                    continue;
                 }
-                Verdict::Hold(_) | Verdict::Block(_) => refused.push(version),
+                Verdict::Hold(held) | Verdict::Block(held) => held,
+            };
+            if held.is_delay() {
+                let release = baseline::delay_until(&policy, &candidate, now);
+                until = Some(until.map_or(release, |u| u.min(release)));
             }
+            // Hidden, not yet fetched: quarantined, so an administrator finds
+            // it there; the download records a block as blocked (#426).
+            let noted = self.note_hidden(
+                &id,
+                &facts,
+                origin,
+                &held.reason,
+                &candidate.advisories,
+                written < HIDDEN_WRITES,
+            );
+            if noted {
+                written = written.saturating_add(1);
+            }
+            refused.push(version);
         }
         (refused, until)
     }
@@ -1972,5 +2046,27 @@ fn text_response(body: Vec<u8>) -> Response {
             ("Cache-Control".to_string(), "no-cache".to_string()),
         ],
         body,
+    }
+}
+
+/// The most records one listing writes for the versions it hides (#426): a
+/// module of hundreds of versions is recorded over a few requests, not in
+/// one slow one.
+const HIDDEN_WRITES: usize = 25;
+
+/// The native hash of a file that was never fetched: the registry's hash
+/// type over no bytes. A record of a hidden version (#426) has no file to
+/// hash, and nothing verifies against it: the gate judges the version again
+/// when its file is asked for.
+#[mvl::total]
+fn unfetched(registry: Registry) -> NativeHash {
+    match registry {
+        Registry::Npm => NativeHash::Npm(crate::hash::Sha512::of(b"")),
+        Registry::Cargo => NativeHash::Cargo(Sha256::of(b"")),
+        Registry::Pypi => NativeHash::Pypi(Sha256::of(b"")),
+        Registry::Go => NativeHash::Go(crate::model::GoSum {
+            document: crate::model::GoDocument::Zip,
+            digest: Sha256::of(b""),
+        }),
     }
 }

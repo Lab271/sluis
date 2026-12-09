@@ -605,6 +605,30 @@ impl Book {
             .collect()
     }
 
+    /// Drop a record the baseline wrote for a version it hid from the index
+    /// (no bytes, #426) once the baseline no longer holds it. Anything else
+    /// (admin, integrity, a record with bytes) is left alone.
+    #[mvl::partial]
+    #[mvl::effect(Fs)]
+    pub fn forget_hidden(&self, id: &Id) -> io::Result<()> {
+        let lock = self.lock_for(id);
+        let _turn = lock
+            .lock()
+            .map_err(|_| io::Error::other("the artifact's lock is poisoned"))?;
+        let path = match self.record(id) {
+            Some(r) if ![r.by_policy(), r.sluis_sha256.is_none()].contains(&false) => {
+                self.quarantine_path(id)
+            }
+            _ => return Ok(()),
+        };
+        remove_if_present(&path)?;
+        if let Ok(mut entries) = self.entries.lock() {
+            entries.remove(id);
+        }
+        self.bump();
+        Ok(())
+    }
+
     /// The versions of `package` that must not appear in metadata served
     /// downward: everything the book knows that is not released, and
     /// everything whose record can't be trusted. A record the baseline

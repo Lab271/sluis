@@ -260,6 +260,45 @@ fn a_security_fix_is_held_for_its_hours() {
     );
 }
 
+/// #426: with every affected version blocked and the fix inside the delay,
+/// nothing resolves, and the dashboard still shows both held, though no
+/// file was asked for.
+#[test]
+fn versions_hidden_from_the_index_are_recorded_without_a_download() {
+    let holder = XdgSandbox::new("gates-hidden-policy");
+    let stack = Stack::start_with("gates-hidden", &policy(&holder, "delay_days = 3\n"));
+    install_gate_advisories(&stack.xdg);
+    young_versions(&stack.upstream, Some(86_400));
+    let proxy = stack.proxy(0);
+    let index = get(proxy.port, "/cargo/index/cf/g-/cfg-if");
+    assert!(
+        !body(&index).contains("\"vers\":\"1.0.0\""),
+        "{}",
+        body(&index)
+    );
+    assert!(
+        !body(&index).contains("\"vers\":\"1.0.1\""),
+        "{}",
+        body(&index)
+    );
+    let blocked = record_of(&stack.xdg, CRATE_PURL);
+    // Hidden and not fetched: in quarantine, where an administrator looks.
+    assert_eq!(blocked.state, State::Quarantined);
+    assert_eq!(blocked.advisories, ["MAL-2026-0100"]);
+    let young = record_of(&stack.xdg, "pkg:cargo/cfg-if@1.0.1");
+    assert_eq!(young.state, State::Quarantined);
+    assert!(young.reason.contains("3-day delay"), "{}", young.reason);
+    // Asked again, nothing is rewritten.
+    let _ = get(proxy.port, "/cargo/index/cf/g-/cfg-if");
+    assert_eq!(
+        record_of(&stack.xdg, "pkg:cargo/cfg-if@1.0.1").revision,
+        young.revision
+    );
+    // The download then completes the record rather than trusting the stub.
+    let r = get(proxy.port, YOUNG_CRATE);
+    assert_eq!(r.status, 403, "{}", body(&r));
+}
+
 #[test]
 fn without_a_publish_time_the_delay_counts_from_first_seen() {
     let holder = XdgSandbox::new("gates-seen-policy");

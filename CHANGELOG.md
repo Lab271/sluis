@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.65.2] - 2026-12-09
+
+### Fixed
+
+- Versions hidden from the index by the security baseline are recorded, so the dashboard shows them as quarantined or blocked with their reason.
+- The Go "no latest" refusal names the newest held version and why.
+
 ## [0.65.1] - 2026-12-09
 
 ### Fixed
