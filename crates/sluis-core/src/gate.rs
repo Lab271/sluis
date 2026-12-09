@@ -1557,7 +1557,8 @@ impl Gate {
 
     /// Record a version the baseline hides from the index, so it shows as
     /// held without anyone asking for its file (#426). Written once per
-    /// state and reason (true if it wrote); a record with bytes or from an administrator, a
+    /// state and reason (true if it wrote), while `room` is left in the
+    /// listing's budget; a record with bytes or from an administrator, a
     /// recall or a failed check is left as it is.
     #[mvl::partial]
     fn note_hidden(
@@ -1565,10 +1566,14 @@ impl Gate {
         id: &Id,
         facts: &facts::Facts,
         origin: Option<&str>,
-        state: State,
         why: &str,
         advisories: &Advisories,
+        room: bool,
     ) -> bool {
+        if !room {
+            return false;
+        }
+        let state = State::Quarantined;
         let reason = format!("{BY_POLICY}{why}");
         let current = self.book.record(id);
         let skip = current.as_ref().is_some_and(|r| {
@@ -1645,60 +1650,33 @@ impl Gate {
                 // Per file, judged when the file is fetched.
                 install_code: InstallCode::default(),
             };
-            match baseline::judge(&policy, &candidate, now) {
-                Verdict::Release => match self.book.forget_hidden(&id) {
-                    Ok(()) | Err(_) => {}
-                },
-                Verdict::Hold(held) if held.is_delay() => {
-                    let release = baseline::delay_until(&policy, &candidate, now);
-                    until = Some(until.map_or(release, |u| u.min(release)));
-                    if written < HIDDEN_WRITES
-                        && self.note_hidden(
-                            &id,
-                            &facts,
-                            origin,
-                            State::Quarantined,
-                            &held.reason,
-                            &candidate.advisories,
-                        )
-                    {
-                        written = written.saturating_add(1);
+            let held = match baseline::judge(&policy, &candidate, now) {
+                Verdict::Release => {
+                    match self.book.forget_hidden(&id) {
+                        Ok(()) | Err(_) => {}
                     }
-                    refused.push(version);
+                    continue;
                 }
-                Verdict::Hold(held) => {
-                    if written < HIDDEN_WRITES
-                        && self.note_hidden(
-                            &id,
-                            &facts,
-                            origin,
-                            State::Quarantined,
-                            &held.reason,
-                            &candidate.advisories,
-                        )
-                    {
-                        written = written.saturating_add(1);
-                    }
-                    refused.push(version);
-                }
-                // Hidden, not yet fetched: quarantined, so an administrator finds it
-                // there; the download records a block as blocked (#426).
-                Verdict::Block(held) => {
-                    if written < HIDDEN_WRITES
-                        && self.note_hidden(
-                            &id,
-                            &facts,
-                            origin,
-                            State::Quarantined,
-                            &held.reason,
-                            &candidate.advisories,
-                        )
-                    {
-                        written = written.saturating_add(1);
-                    }
-                    refused.push(version);
-                }
+                Verdict::Hold(held) | Verdict::Block(held) => held,
+            };
+            if held.is_delay() {
+                let release = baseline::delay_until(&policy, &candidate, now);
+                until = Some(until.map_or(release, |u| u.min(release)));
             }
+            // Hidden, not yet fetched: quarantined, so an administrator finds
+            // it there; the download records a block as blocked (#426).
+            let noted = self.note_hidden(
+                &id,
+                &facts,
+                origin,
+                &held.reason,
+                &candidate.advisories,
+                written < HIDDEN_WRITES,
+            );
+            if noted {
+                written = written.saturating_add(1);
+            }
+            refused.push(version);
         }
         (refused, until)
     }

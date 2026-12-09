@@ -616,7 +616,9 @@ impl Book {
             .lock()
             .map_err(|_| io::Error::other("the artifact's lock is poisoned"))?;
         let path = match self.record(id) {
-            Some(r) if r.by_policy() && r.sluis_sha256.is_none() => self.quarantine_path(id),
+            Some(r) if ![r.by_policy(), r.sluis_sha256.is_none()].contains(&false) => {
+                self.quarantine_path(id)
+            }
             _ => return Ok(()),
         };
         remove_if_present(&path)?;

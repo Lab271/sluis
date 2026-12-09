@@ -297,13 +297,18 @@ fn a_version_crossing_the_delay_changes_the_view_and_its_etag() {
 fn a_version_hidden_by_the_delay_is_recorded_once_and_forgotten_when_released() {
     use sluis_core::record::State;
     use sluis_core::registry::Registry;
+    // Its own clock: the other tests move the shared one while they run in parallel.
+    static HIDDEN_CLOCK: AtomicI64 = AtomicI64::new(NOW);
+    fn hidden_clock() -> i64 {
+        HIDDEN_CLOCK.load(Ordering::SeqCst)
+    }
     let (addr, _) = layer1(young(3_600));
     let (_dir, book) = crate::book::test_book("views-hidden-record");
     let policy = ok(sluis_core::policy::parse("delay_days = 1\n"));
     let gate = Gate::in_front_of(addr, Limits::standard(), Arc::clone(&book))
         .with_policy(policy)
-        .with_clock(moving_clock);
-    CLOCK.store(NOW, Ordering::SeqCst);
+        .with_clock(hidden_clock);
+    HIDDEN_CLOCK.store(NOW, Ordering::SeqCst);
     let id = (Registry::Npm, "ms".to_string(), "2.0.0".to_string(), None);
     assert!(book.record(&id).is_none());
     // Listing alone, no download, records the hidden version.
@@ -316,10 +321,10 @@ fn a_version_hidden_by_the_delay_is_recorded_once_and_forgotten_when_released() 
     let again = ok(book.record(&id).ok_or("no record"));
     assert_eq!(again.revision, record.revision);
     // The delay passes: the record goes, and the version is listed.
-    CLOCK.store(NOW + 23 * 3_600 + 1, Ordering::SeqCst);
+    HIDDEN_CLOCK.store(NOW + 23 * 3_600 + 1, Ordering::SeqCst);
     assert!(text(&gate.handle(get("/npm/ms", None))).contains("2.0.0"));
     assert!(book.record(&id).is_none());
-    CLOCK.store(NOW, Ordering::SeqCst);
+    HIDDEN_CLOCK.store(NOW, Ordering::SeqCst);
 }
 
 #[test]
