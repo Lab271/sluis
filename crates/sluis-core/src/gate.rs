@@ -1320,7 +1320,12 @@ impl Gate {
         let released = match self.book.record(id) {
             // An administrator's release of a version never fetched (#426)
             // has no hash yet: these bytes are its first, and are kept below.
-            Some(record) if record.state == State::Released && record.sluis_sha256.is_some() => {
+            Some(record)
+                if matches!(
+                    (record.state, record.sluis_sha256.is_some()),
+                    (State::Released, true)
+                ) =>
+            {
                 // What was released is what is being served again.
                 if record.sluis_sha256.as_ref() != Some(&sluis_hash) {
                     self.book.note_incident(
