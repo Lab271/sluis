@@ -520,7 +520,7 @@ fn a_block_is_permanent_except_through_the_exception_path() {
     assert_eq!(released.state, State::Released);
     assert_eq!(
         released.reason,
-        "exception approved by ilja: vendor fix verified"
+        "admin: exception approved by ilja: vendor fix verified"
     );
     let lines = f.decisions();
     let last = lines
@@ -529,7 +529,7 @@ fn a_block_is_permanent_except_through_the_exception_path() {
         .and_then(Value::as_str);
     assert_eq!(
         last,
-        Some("exception approved by ilja: vendor fix verified")
+        Some("admin: exception approved by ilja: vendor fix verified")
     );
 }
 

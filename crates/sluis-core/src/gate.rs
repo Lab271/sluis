@@ -1481,6 +1481,15 @@ impl Gate {
             lookalike: crate::typosquat::lookalike(registry, &id.1),
             install_code: install.clone(),
         };
+        // An administrator's release outranks the baseline's hold, as in the
+        // index (#408): it is not judged again, nor overwritten (#430).
+        // `withheld()` has already refused a recall or block.
+        if self.book.record(id).is_some_and(|r| r.released_by_admin()) {
+            return Ok(Judged {
+                advisories: ids,
+                early: None,
+            });
+        }
         let policy = self.policy();
         let (state, held) = match baseline::judge(&policy, &candidate, now) {
             Verdict::Release => {

@@ -346,6 +346,26 @@ fn an_admin_release_of_a_blocked_version_is_listed_in_the_index() {
     );
 }
 
+/// #430: a version held only by the delay is served once an administrator
+/// has released it, and the release is not overwritten by the download.
+#[test]
+fn an_admin_release_of_a_delay_held_version_is_served() {
+    let holder = XdgSandbox::new("gates-release-delay-policy");
+    let stack = Stack::start_with("gates-release-delay", &policy(&holder, "delay_days = 3\n"));
+    young_versions(&stack.upstream, Some(86_400));
+    let proxy = stack.proxy(0);
+    assert_eq!(get(proxy.port, YOUNG_CRATE).status, 403);
+
+    let out = sluis(&stack.xdg, &["server", "release", "pkg:cargo/cfg-if@1.0.1"]);
+    assert!(out.status.success(), "{}", text(&out));
+    let proxy = stack.proxy(1);
+    let r = get(proxy.port, YOUNG_CRATE);
+    assert_eq!(r.status, 200, "{}", body(&r));
+    let record = record_of(&stack.xdg, "pkg:cargo/cfg-if@1.0.1");
+    assert_eq!(record.state, State::Released);
+    assert!(!record.by_policy(), "{}", record.reason);
+}
+
 #[test]
 fn a_cve_is_recorded_and_blocks_only_above_the_threshold() {
     // No threshold: ms 2.1.3's HIGH advisory is recorded, and it is served.
