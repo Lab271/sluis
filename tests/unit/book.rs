@@ -474,6 +474,21 @@ fn a_release_by_hand_needs_bytes_that_were_kept() {
     ok(book.set_state(&id("2.0.0"), State::Blocked, "policy"));
 }
 
+/// #438: a version the baseline only hid (#426) has no bytes to lose, so an
+/// administrator can release it; the first fetch then keeps its bytes.
+#[test]
+fn a_version_the_baseline_hid_can_be_released_without_bytes() {
+    let f = Fixture::new("book-release-hidden");
+    let (book, _) = f.open();
+    let mut hidden = draft("2.0.0", State::Quarantined, None);
+    hidden.reason = "policy: held by the delay".to_string();
+    ok(book.write(&id("2.0.0"), hidden));
+    let released = ok(book.set_state(&id("2.0.0"), State::Released, "reviewed"));
+    assert_eq!(released.state, State::Released);
+    assert!(released.released_by_admin());
+    assert!(released.sluis_sha256.is_none());
+}
+
 #[test]
 fn an_untrusted_sidecar_is_kept_and_keeps_its_artifact_held() {
     let f = Fixture::new("book-keep-untrusted");

@@ -1318,7 +1318,9 @@ impl Gate {
         // A recall may have landed while these bytes were fetched.
         self.book.refresh(std::slice::from_ref(id));
         let released = match self.book.record(id) {
-            Some(record) if record.state == State::Released => {
+            // An administrator's release of a version never fetched (#426)
+            // has no hash yet: these bytes are its first, and are kept below.
+            Some(record) if record.state == State::Released && record.sluis_sha256.is_some() => {
                 // What was released is what is being served again.
                 if record.sluis_sha256.as_ref() != Some(&sluis_hash) {
                     self.book.note_incident(
@@ -1341,6 +1343,12 @@ impl Gate {
         };
         if !released {
             let facts = self.facts.get(id);
+            // The administrator's release, and its reason, outlast the first fetch.
+            let admin_reason = self
+                .book
+                .record(id)
+                .filter(crate::record::Record::released_by_admin)
+                .map(|r| r.reason);
             let draft = Draft {
                 sluis_sha256: Some(sluis_hash),
                 native: native.clone(),
@@ -1351,13 +1359,18 @@ impl Gate {
                 install_code,
                 advisories: judged.advisories,
                 state: State::Released,
-                reason: match judged.early {
-                    Some(early) => {
-                        format!(
-                            "integrity checked against the hash the registry publishes; {early}"
-                        )
-                    }
-                    None => "integrity checked against the hash the registry publishes".to_string(),
+                reason: match (admin_reason, judged.early) {
+                    (Some(reason), _) => reason,
+                    (None, early) => match early {
+                        Some(early) => {
+                            format!(
+                                "integrity checked against the hash the registry publishes; {early}"
+                            )
+                        }
+                        None => {
+                            "integrity checked against the hash the registry publishes".to_string()
+                        }
+                    },
                 },
             };
             if let Err(e) = self.book.write(id, draft) {
