@@ -276,10 +276,13 @@ fn a_version_crossing_the_delay_changes_the_view_and_its_etag() {
     CLOCK.store(NOW, Ordering::SeqCst);
     let held = gate.handle(get("/npm/ms", None));
     assert!(!text(&held).contains("2.0.0"), "{}", text(&held));
-    // Still inside the delay: the view stands.
+    // Still inside the delay: the view stands. (The first view wrote the
+    // hidden version's record, #426, so the second is built once more.)
     CLOCK.store(NOW + 3_600, Ordering::SeqCst);
     assert_eq!(etag(&gate.handle(get("/npm/ms", None))), etag(&held));
-    assert_eq!(seen.get(), (2, 1));
+    assert_eq!(seen.get(), (2, 0));
+    assert_eq!(etag(&gate.handle(get("/npm/ms", None))), etag(&held));
+    assert_eq!(seen.get(), (3, 1));
     // The day passes (the version is 1 h old at NOW; 24 h from publication
     // is NOW + 23 h): the next request builds the view again.
     CLOCK.store(NOW + 23 * 3_600 + 1, Ordering::SeqCst);
@@ -287,6 +290,35 @@ fn a_version_crossing_the_delay_changes_the_view_and_its_etag() {
     assert_eq!(released.status, 200);
     assert!(text(&released).contains("2.0.0"), "{}", text(&released));
     assert_ne!(etag(&released), etag(&held));
+    CLOCK.store(NOW, Ordering::SeqCst);
+}
+
+#[test]
+fn a_version_hidden_by_the_delay_is_recorded_once_and_forgotten_when_released() {
+    use sluis_core::record::State;
+    use sluis_core::registry::Registry;
+    let (addr, _) = layer1(young(3_600));
+    let (_dir, book) = crate::book::test_book("views-hidden-record");
+    let policy = ok(sluis_core::policy::parse("delay_days = 1\n"));
+    let gate = Gate::in_front_of(addr, Limits::standard(), Arc::clone(&book))
+        .with_policy(policy)
+        .with_clock(moving_clock);
+    CLOCK.store(NOW, Ordering::SeqCst);
+    let id = (Registry::Npm, "ms".to_string(), "2.0.0".to_string(), None);
+    assert!(book.record(&id).is_none());
+    // Listing alone, no download, records the hidden version.
+    assert!(!text(&gate.handle(get("/npm/ms", None))).contains("2.0.0"));
+    let record = ok(book.record(&id).ok_or("no record"));
+    assert_eq!(record.state, State::Quarantined);
+    assert!(record.reason.starts_with("policy: "), "{}", record.reason);
+    // Asked again, nothing is rewritten.
+    let _ = gate.handle(get("/npm/ms", None));
+    let again = ok(book.record(&id).ok_or("no record"));
+    assert_eq!(again.revision, record.revision);
+    // The delay passes: the record goes, and the version is listed.
+    CLOCK.store(NOW + 23 * 3_600 + 1, Ordering::SeqCst);
+    assert!(text(&gate.handle(get("/npm/ms", None))).contains("2.0.0"));
+    assert!(book.record(&id).is_none());
     CLOCK.store(NOW, Ordering::SeqCst);
 }
 
