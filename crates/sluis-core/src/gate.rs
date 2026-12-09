@@ -1681,13 +1681,15 @@ impl Gate {
                     }
                     refused.push(version);
                 }
+                // Hidden, not yet fetched: quarantined, so an administrator finds it
+                // there; the download records a block as blocked (#426).
                 Verdict::Block(held) => {
                     if written < HIDDEN_WRITES
                         && self.note_hidden(
                             &id,
                             &facts,
                             origin,
-                            State::Blocked,
+                            State::Quarantined,
                             &held.reason,
                             &candidate.advisories,
                         )

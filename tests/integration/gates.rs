@@ -282,7 +282,8 @@ fn versions_hidden_from_the_index_are_recorded_without_a_download() {
         body(&index)
     );
     let blocked = record_of(&stack.xdg, CRATE_PURL);
-    assert_eq!(blocked.state, State::Blocked);
+    // Hidden and not fetched: in quarantine, where an administrator looks.
+    assert_eq!(blocked.state, State::Quarantined);
     assert_eq!(blocked.advisories, ["MAL-2026-0100"]);
     let young = record_of(&stack.xdg, "pkg:cargo/cfg-if@1.0.1");
     assert_eq!(young.state, State::Quarantined);
