@@ -364,6 +364,54 @@ fn an_admin_release_of_a_delay_held_version_is_served() {
     let record = record_of(&stack.xdg, "pkg:cargo/cfg-if@1.0.1");
     assert_eq!(record.state, State::Released);
     assert!(!record.by_policy(), "{}", record.reason);
+
+    // The release survives a restart and the next download: no revision is
+    // written by the baseline.
+    let stack = stack.restart();
+    let r = get(stack.proxy(2).port, YOUNG_CRATE);
+    assert_eq!(r.status, 200, "{}", body(&r));
+    let after = record_of(&stack.xdg, "pkg:cargo/cfg-if@1.0.1");
+    assert_eq!(after.state, State::Released);
+    assert!(!after.by_policy(), "{}", after.reason);
+    assert_eq!(after.state_at, record.state_at);
+}
+
+/// #430: an administrator's recall after a release still refuses the
+/// download: the release does not outrank a later recall.
+#[test]
+fn a_recall_after_an_admin_release_refuses_the_download() {
+    let holder = XdgSandbox::new("gates-release-recall-policy");
+    let stack = Stack::start_with("gates-release-recall", &policy(&holder, "delay_days = 3\n"));
+    young_versions(&stack.upstream, Some(86_400));
+    assert_eq!(get(stack.proxy(0).port, YOUNG_CRATE).status, 403);
+    let purl = "pkg:cargo/cfg-if@1.0.1";
+
+    let out = sluis(&stack.xdg, &["server", "release", purl]);
+    assert!(out.status.success(), "{}", text(&out));
+    assert_eq!(get(stack.proxy(1).port, YOUNG_CRATE).status, 200);
+
+    let out = sluis(&stack.xdg, &["server", "recall", purl]);
+    assert!(out.status.success(), "{}", text(&out));
+    let r = get(stack.proxy(2).port, YOUNG_CRATE);
+    assert_eq!(r.status, 403, "{}", body(&r));
+    assert_eq!(record_of(&stack.xdg, purl).state, State::Recalled);
+}
+
+/// #430: a version an advisory blocked is served once an administrator has
+/// released it, and stays released.
+#[test]
+fn an_admin_release_of_an_advisory_blocked_version_is_served() {
+    let stack = Stack::start("gates-release-advisory");
+    install_gate_advisories(&stack.xdg);
+    assert_eq!(get(stack.proxy(0).port, CRATE).status, 403);
+
+    let out = sluis(&stack.xdg, &["server", "release", CRATE_PURL]);
+    assert!(out.status.success(), "{}", text(&out));
+    let r = get(stack.proxy(1).port, CRATE);
+    assert_eq!(r.status, 200, "{}", body(&r));
+    let record = record_of(&stack.xdg, CRATE_PURL);
+    assert_eq!(record.state, State::Released);
+    assert!(!record.by_policy(), "{}", record.reason);
 }
 
 #[test]
