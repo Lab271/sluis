@@ -263,6 +263,29 @@ pub fn state_form(session: &str, eco: &str, package: &str, version: &str, was: &
     )
 }
 
+/// The one-row Release form of the quarantine list (#427): the same POST as
+/// the explain page's, with the state it saw fixed at `quarantined`.
+#[mvl::total]
+pub fn release_form(session: &str, eco: &str, package: &str, version: &str) -> String {
+    let field = |k: &str, v: &str| {
+        format!(
+            "<input type=\"hidden\" name=\"{k}\" value=\"{}\">",
+            escape(v)
+        )
+    };
+    format!(
+        "<form method=\"post\" action=\"/admin/state\">{}{}{}{}{}{} \
+<input name=\"reason\" placeholder=\"reason (required)\" required> \
+<button>Release</button></form>",
+        field("form", &form_token(session)),
+        field("eco", eco),
+        field("package", package),
+        field("version", version),
+        field("was", "quarantined"),
+        field("do", "release"),
+    )
+}
+
 /// The button that fetches a version the server has no record of, and vets
 /// it as any first fetch is (#387).
 #[mvl::total]

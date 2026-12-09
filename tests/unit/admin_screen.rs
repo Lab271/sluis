@@ -1267,3 +1267,98 @@ fn git_owners_are_allowed_denied_and_taken_off_from_the_page() {
     assert_eq!(go("undeny-git", "owner=mvl-lang&repo=bad").status, 303);
     assert!(!ok(std::fs::read_to_string(&path)).contains("[["));
 }
+
+// #427: the Release action on the quarantine list.
+fn quarantine_fixture() -> (TempDir, Admin) {
+    let (dir, admin) = fixture(Policy::default());
+    let id = (
+        Registry::Npm,
+        "held-pkg".to_string(),
+        "3.0.0".to_string(),
+        None,
+    );
+    ok(admin.book.write(
+        &id,
+        Draft {
+            sluis_sha256: Some(sluis_core::hash::Sha256::of(b"x")),
+            native: NativeHash::Cargo(sluis_core::hash::Sha256::of(b"x")),
+            upstream_url: "https://registry.test/x".to_string(),
+            published_at: Some(1_600_000_000),
+            licence: None,
+            yanked: None,
+            install_code: None,
+            advisories: Vec::new(),
+            state: State::Quarantined,
+            reason: "delay".to_string(),
+        },
+    ));
+    (dir, admin)
+}
+
+fn list_page(admin: &Admin, cookie: Option<String>) -> String {
+    let details = web::Details {
+        book: admin.book.clone(),
+        decisions: admin.decisions.clone(),
+        lister: None,
+    };
+    let mut head = RequestHead::get("/artifacts?state=quarantined");
+    if let Some(c) = cookie {
+        head.headers.push(("Cookie".to_string(), c));
+    }
+    body(&web::handle_full(
+        head,
+        &cache(),
+        NOW,
+        None,
+        None,
+        Some(&details),
+        Some(admin),
+    ))
+}
+
+#[test]
+fn a_quarantined_row_has_a_release_form_for_a_session_only() {
+    let (_dir, admin) = quarantine_fixture();
+    let page = list_page(&admin, Some(session_cookie(&admin)));
+    assert!(page.contains("action=\"/admin/state\""), "{page}");
+    assert!(
+        page.contains("name=\"was\" value=\"quarantined\""),
+        "{page}"
+    );
+    assert!(page.contains("value=\"held-pkg\""), "{page}");
+    assert!(!list_page(&admin, None).contains("/admin/state"));
+}
+
+#[test]
+fn a_quarantined_version_is_released_from_the_list_and_recorded() {
+    let (_dir, admin) = quarantine_fixture();
+    let form = format!(
+        "form={}&eco=npm&package=held-pkg&version=3.0.0&was=quarantined&do=release&reason=fixed+upstream",
+        token()
+    );
+    // No reason, and a stale page, change nothing.
+    let bare = form.replace("reason=fixed+upstream", "reason=");
+    assert_eq!(post(&admin, "/admin/state", &bare).status, 400);
+    let stale = form.replace("was=quarantined", "was=released");
+    assert_eq!(post(&admin, "/admin/state", &stale).status, 409);
+    let r = post(&admin, "/admin/state", &form);
+    assert_eq!(r.status, 303, "{}", body(&r));
+    let id = (
+        Registry::Npm,
+        "held-pkg".to_string(),
+        "3.0.0".to_string(),
+        None,
+    );
+    let record = admin
+        .book
+        .record(&id)
+        .unwrap_or_else(|| unreachable!("record"));
+    assert_eq!(record.state, State::Released);
+    let events = ok(admin.decisions.recent(10));
+    assert!(
+        events
+            .iter()
+            .any(|e| e.get("action").and_then(|v| v.as_str()) == Some("release")),
+        "{events:?}"
+    );
+}

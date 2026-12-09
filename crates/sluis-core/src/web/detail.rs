@@ -74,7 +74,16 @@ pub fn matching(mut records: Vec<Record>, state: &str, eco: &str, package: &str)
 
 /// The list screen's table.
 #[mvl::total]
-pub fn list_html(records: &[Record], state: &str, eco: &str, package: &str) -> String {
+///
+/// With a `session` and the quarantined filter, each row carries a Release
+/// form (#427, ADR-0027).
+pub fn list_html(
+    records: &[Record],
+    state: &str,
+    eco: &str,
+    package: &str,
+    session: Option<&str>,
+) -> String {
     let parts: Vec<&str> = [state, eco, package]
         .into_iter()
         .filter(|p| !p.is_empty())
@@ -84,16 +93,29 @@ pub fn list_html(records: &[Record], state: &str, eco: &str, package: &str) -> S
     } else {
         parts.join(" · ")
     };
+    let release = session.filter(|_| state == "quarantined");
     let rows: String = records
         .iter()
         .map(|r| {
             format!(
-                "<tr><td class=\"q\"><a href=\"{}\">{}</a></td><td>{}</td><td>{}</td><td>{}</td></tr>",
+                "<tr><td class=\"q\"><a href=\"{}\">{}</a></td><td>{}</td><td>{}</td><td>{}</td>{}</tr>",
                 artifact_link(r),
                 escape(&r.package),
                 escape(&r.version),
                 escape(r.state.name()),
-                format_rfc3339(r.state_at)
+                format_rfc3339(r.state_at),
+                match release {
+                    Some(s) => format!(
+                        "<td>{}</td>",
+                        super::admin_write::release_form(
+                            s,
+                            r.registry.name(),
+                            &r.package,
+                            &r.version
+                        )
+                    ),
+                    _ => String::new(),
+                }
             )
         })
         .collect();
@@ -391,7 +413,7 @@ pub fn artifact_html(r: &Record, siblings: &[Record], history: &[Value], registr
 /// The detail screens' answer to `path`, or `None` for another path.
 #[mvl::partial]
 #[mvl::effect(Fs, Net, Clock)]
-pub fn answer(d: &Details, path: &str, query: &str) -> Option<Response> {
+pub fn answer(d: &Details, path: &str, query: &str, session: Option<&str>) -> Option<Response> {
     let wrap = |body: String| {
         let mut r = text(200, "OK", &super::page("sluis: artifacts", &body));
         r.headers = vec![(
@@ -422,7 +444,7 @@ pub fn answer(d: &Details, path: &str, query: &str) -> Option<Response> {
                 }
             }
             let all = matching(d.book.records(), &state, &eco, &package);
-            Some(wrap(list_html(&all, &state, &eco, &package)))
+            Some(wrap(list_html(&all, &state, &eco, &package, session)))
         }
         "/artifact" => {
             let (eco, package, version) = (arg("eco"), arg("package"), arg("version"));
@@ -570,8 +592,8 @@ mod tests {
         assert_eq!(only.len(), 1);
         assert_eq!(only.first().map(|r| r.package.as_str()), Some("idna"));
         assert!(matching(all, "released", "pypi", "idna").is_empty());
-        assert!(list_html(&only, "", "pypi", "idna").contains("pypi · idna"));
-        assert!(list_html(&[], "", "", "").contains(">all<"));
+        assert!(list_html(&only, "", "pypi", "idna", None).contains("pypi · idna"));
+        assert!(list_html(&[], "", "", "", None).contains(">all<"));
     }
 
     #[test]
