@@ -240,6 +240,7 @@ fn released_draft(digest: &Sha256) -> Draft {
         yanked: None,
         install_code: None,
         advisories: Vec::new(),
+        informational: Default::default(),
         state: State::Released,
         reason: "test".to_string(),
     }

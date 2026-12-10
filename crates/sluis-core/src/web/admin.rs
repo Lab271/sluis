@@ -18,7 +18,7 @@ use crate::logs::Log;
 use crate::osv::db::Advisories;
 use crate::policy::baseline::{self, Advisories as Found, Candidate, Held, Ruling, Verdict};
 use crate::policy::watch::Watched;
-use crate::policy::{CutOff, OnYanked, Permit, Policy};
+use crate::policy::{CutOff, Informational, OnYanked, Permit, Policy};
 use crate::record::Record;
 use crate::registry::Registry;
 use crate::time::format_rfc3339;
@@ -196,6 +196,7 @@ pub(super) const KEYS_HELP: &str = "The scalar settings of the policy file (<cod
 <code>delay_days</code>: a version younger than this fails, so a compromised release is usually recalled before anyone installs it. \
 <code>cve_threshold</code>: an advisory at or above this severity fails (absent: advisories warn only). \
 <code>on_yanked</code>: whether a version the registry withdrew fails or warns. \
+<code>informational</code>: whether an unmaintained or notice advisory warns or blocks. \
 <code>typosquat_distance</code>: how many edits from a popular name make a look-alike (0: off). \
 <code>sdists</code> and <code>pth_files</code>: permit or refuse PyPI source distributions and wheels with \
 <code>.pth</code> files, which run code at install or interpreter start. \
@@ -264,6 +265,15 @@ pub fn rules_html(
             "on_yanked".into(),
             if policy.on_yanked == OnYanked::Fail {
                 "fail"
+            } else {
+                "warn"
+            }
+            .into(),
+        ],
+        vec![
+            "informational".into(),
+            if policy.informational == Informational::Block {
+                "block"
             } else {
                 "warn"
             }

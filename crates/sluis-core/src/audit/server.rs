@@ -160,6 +160,7 @@ pub fn check(
         };
         let purl = package_url(*registry, &entry.name, &entry.version);
         let finding = |rule: &'static str, detail: String, advice: &str| Finding {
+            kind: None,
             rule,
             registry: *registry,
             name: entry.name.clone(),
@@ -231,6 +232,7 @@ fn file_findings(
     snapshot: &Snapshot,
 ) -> Vec<Finding> {
     let finding = |rule: &'static str, detail: String, advice: &str| Finding {
+        kind: None,
         rule,
         registry,
         name: entry.name.clone(),

@@ -52,6 +52,7 @@ fn fixture() -> (TempDir, Details) {
         yanked: None,
         install_code: None,
         advisories: vec!["GHSA-1".to_string()],
+        informational: Default::default(),
         state,
         reason: reason.to_string(),
     };

@@ -106,10 +106,14 @@ OSV *informational* advisory (`database_specific.informational` of
 `unmaintained` or `notice`, as RustSec marks them): it has no severity by
 design, so it only warns and is recorded, whatever `cve_threshold` is.
 `RUSTSEC-2026-0192` ("ttf-parser is unmaintained") once blocked every
-ttf-parser version this way (#409). `unsound` stays a failing advisory
-until #410 decides how to treat it. The artifact record does not yet show
-the advisory kind, and no policy key makes an informational advisory
-block (#410).
+ttf-parser version this way (#409). `unsound` is a real
+soundness bug, so it keeps failing like any other advisory (#410). The
+artifact record keeps the kind beside the advisory, and the explain page and
+`sluis audit` show it. A team that wants no unmaintained crates sets
+`informational = "block"`: such an advisory then blocks the version and
+fails the audit. `sluis audit --informational KIND` (`unmaintained`,
+`notice`, `unsound` or `all`) lists only the informational advisories of the
+locked packages.
 
 `npm audit` through sluis is answered from the same data: layer 3 takes
 npm's POST on loopback and asks the gate about each package, so the
@@ -224,6 +228,7 @@ Comments start with `#`.
 | `delay_days` | Whole days, 0 to 3650. A version younger than this fails. | `3` |
 | `cve_threshold` | `"low"`, `"medium"`, `"high"` or `"critical"`. An advisory at or above it fails. | absent: advisories warn only |
 | `on_yanked` | `"warn"` or `"fail"`: what happens to a locked version the registry has withdrawn (cargo: yanked; npm: unpublished, so no longer in the packument). | `"warn"` |
+| `informational` | `"warn"` or `"block"`: what an informational advisory (`unmaintained`, `notice`) does. `block` refuses the version and fails the audit; there is no `hold`, since a notice never stops holding. | `"warn"` |
 | `typosquat_distance` | `0`, `1` or `2`: how many edits from one of the 5000 most downloaded names of its registry make a name a look-alike; `0` turns the check off. The server holds a look-alike, the audit fails it. | `1` |
 | `sdists` | `"allow"` or `"refuse"`. A PyPI sdist builds from source on install, running its build backend. Refused, the server blocks sdists and serves pages with wheels only, so uv and pip pick a wheel. Either way the record says which files build. | `"allow"` |
 | `pth_files` | `"allow"` or `"refuse"`. A wheel's top-level `.pth` file runs at every interpreter start (the LiteLLM case). Refused, the server blocks such wheels. Either way the record names the `.pth` files. | `"allow"` |

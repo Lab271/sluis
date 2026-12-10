@@ -258,6 +258,17 @@ pub fn rank(state: State) -> u8 {
     }
 }
 
+/// What an advisory is labelled with: its informational kind when it has one
+/// (a notice names no severity, #410), else its severity.
+#[mvl::total]
+fn label(advisory: &Advisory) -> String {
+    match (&advisory.informational, advisory.severity) {
+        (Some(kind), _) => kind.clone(),
+        (None, Some(s)) => format!("{s:?}").to_lowercase(),
+        (None, None) => "severity unknown".to_string(),
+    }
+}
+
 /// What to report about one component. Fails: not known to sluis,
 /// recalled, blocked, or a malware advisory now. Warns: held, an advisory now
 /// (new since its first fetch, or not), no advisory data, a package type sluis
@@ -312,11 +323,7 @@ pub fn findings(assessment: &Assessment) -> Vec<Finding> {
         Some(Now::Checked(advisories)) => {
             for advisory in advisories {
                 let malware = advisory.id.starts_with("MAL-");
-                let severity = advisory
-                    .severity
-                    .map_or("severity unknown".to_string(), |s| {
-                        format!("{s:?}").to_lowercase()
-                    });
+                let severity = label(advisory);
                 let new = if known.advisories_then.contains(&advisory.id) {
                     ""
                 } else {

@@ -50,6 +50,7 @@ fn fixture(policy: Policy) -> (TempDir, Admin) {
         yanked: None,
         install_code: install.map(str::to_string),
         advisories: Vec::new(),
+        informational: Default::default(),
         state,
         reason: "stored reason".to_string(),
     };
@@ -1288,6 +1289,7 @@ fn quarantine_fixture() -> (TempDir, Admin) {
             yanked: None,
             install_code: None,
             advisories: Vec::new(),
+            informational: Default::default(),
             state: State::Quarantined,
             reason: "delay".to_string(),
         },

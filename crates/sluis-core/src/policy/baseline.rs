@@ -15,7 +15,8 @@
 // Imported under another name: the totality check counts a call to a
 // function named `judge` from `judge` as recursion.
 use crate::model::InstallCode;
-use crate::osv::{Advisory, Verdict as AdvisoryVerdict, judge as advisory_verdict};
+use crate::osv::{Advisory, Verdict as AdvisoryVerdict, enforce, judge as advisory_verdict};
+use crate::policy::Informational;
 use crate::policy::{Permit, Policy, origin_key};
 use crate::registry::Registry;
 use crate::time::format_rfc3339;
@@ -373,14 +374,19 @@ pub fn advisories(
     // Malware first: it is the one that must never be missed.
     let mut failing: Vec<&Advisory> = found
         .iter()
-        .filter(|a| advisory_verdict(a, policy.cve_threshold) == AdvisoryVerdict::Fails)
+        .filter(|a| {
+            let verdict = advisory_verdict(a, policy.cve_threshold);
+            enforce(verdict, a, policy.informational == Informational::Block)
+                == AdvisoryVerdict::Fails
+        })
         .collect();
     failing.sort_by_key(|a| (!a.id.starts_with("MAL-"), a.id.clone()));
     let advisory = failing.first()?;
     let malware = advisory.id.starts_with("MAL-");
-    let severity = match advisory.severity {
-        Some(s) => format!("{s:?}").to_lowercase(),
-        None => "severity unknown".to_string(),
+    let severity = match (&advisory.informational, advisory.severity) {
+        (Some(kind), _) => kind.clone(),
+        (None, Some(s)) => format!("{s:?}").to_lowercase(),
+        (None, None) => "severity unknown".to_string(),
     };
     Some(Ruling::Block(Held {
         rule: if malware { "malware" } else { "advisory" },

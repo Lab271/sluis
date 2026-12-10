@@ -328,3 +328,20 @@ fn security_fixes_is_one_table_with_checked_values() {
     assert_eq!(refused("[security_fixes]\n[security_fixes]\n").line, 2);
     assert_eq!(refused("[security_fix]\n").line, 1);
 }
+
+#[test]
+fn informational_is_warn_or_block_and_warns_by_default() {
+    use sluis_core::policy::Informational;
+    assert_eq!(ok(policy::parse("")).informational, Informational::Warn);
+    assert_eq!(
+        ok(policy::parse("informational = \"warn\"\n")).informational,
+        Informational::Warn
+    );
+    assert_eq!(
+        ok(policy::parse("informational = \"block\"\n")).informational,
+        Informational::Block
+    );
+    // `hold` is left out on purpose: a notice never stops holding.
+    assert_eq!(refused("informational = \"hold\"\n").line, 1);
+    assert_eq!(refused("informational = 1\n").line, 1);
+}

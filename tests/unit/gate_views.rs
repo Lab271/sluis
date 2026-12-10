@@ -232,6 +232,7 @@ fn a_recall_changes_the_view_and_its_etag() {
             yanked: None,
             install_code: None,
             advisories: Vec::new(),
+            informational: Default::default(),
             state: State::Recalled,
             reason: "test: recalled".to_string(),
         },

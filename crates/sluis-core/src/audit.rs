@@ -13,8 +13,8 @@ use std::path::PathBuf;
 
 use crate::model::{LockSource, LockfileEntry};
 use crate::osv::{self, Endpoint, Verdict};
-use crate::policy::Policy;
 use crate::policy::git::GitVerdict;
+use crate::policy::{Informational, Policy};
 use crate::registry::Registry;
 
 pub mod images;
@@ -42,6 +42,9 @@ pub struct Finding {
     pub detail: String,
     /// What to do about it.
     pub advice: String,
+    /// The informational kind of an advisory that has one (`unmaintained`,
+    /// `notice`, `unsound`): a notice, not a vulnerability (#410).
+    pub kind: Option<String>,
 }
 
 /// Where advisories come from.
@@ -93,6 +96,19 @@ impl Report {
         self
     }
 
+    /// The report of the informational advisories only (#410): of `kind`, or of
+    /// any kind when `None`. What the audit found otherwise is left out.
+    #[mvl::total]
+    pub fn informational_only(mut self, kind: Option<&str>) -> Report {
+        self.findings.retain(|f| {
+            f.kind
+                .as_deref()
+                .is_some_and(|k| kind.is_none_or(|w| w == k))
+        });
+        self.images.clear();
+        self
+    }
+
     /// Whether any finding fails the audit.
     #[mvl::total]
     pub fn failed(&self) -> bool {
@@ -135,7 +151,8 @@ pub fn run(
             osv::db::audit(root, &public, policy.cve_threshold).map_err(AuditError::Osv)?
         }
     };
-    findings.extend(advisories.iter().map(advisory));
+    let block = policy.informational == Informational::Block;
+    findings.extend(advisories.iter().map(|f| advisory(f, block)));
     // Fixes are found only in the offline data: OSV's online batch query
     // answers what affects a version, not what it fixes, so online a fix
     // waits the full delay (#190).
@@ -215,6 +232,7 @@ fn sources(locked: &[(Registry, LockfileEntry)], policy: &Policy) -> Vec<Finding
             continue;
         }
         out.push(Finding {
+            kind: None,
             rule,
             registry: *registry,
             name: entry.name.clone(),
@@ -309,6 +327,7 @@ fn confusion(locked: &[(Registry, LockfileEntry)], policy: &Policy) -> Vec<Findi
         let bare = url.split_once('+').map_or(url.as_str(), |(_, u)| u);
         if crate::policy::origin_key(bare) != crate::policy::origin_key(&internal.origin) {
             out.push(Finding {
+            kind: None,
                 rule: "dependency-confusion",
                 registry: *registry,
                 name: entry.name.clone(),
@@ -347,6 +366,7 @@ fn lookalikes(locked: &[(Registry, LockfileEntry)], policy: &Policy) -> Vec<Find
         ];
         if !counts.contains(&false) {
             out.push(Finding {
+            kind: None,
                 rule: "typosquat",
                 registry: *registry,
                 name: entry.name.clone(),
@@ -376,6 +396,7 @@ fn exclusions(locked: &[(Registry, LockfileEntry)], policy: &Policy) -> Vec<Find
         for excluded in &policy.exclusions {
             if excluded.covers(*registry, &entry.name, &entry.version) {
                 out.push(Finding {
+                    kind: None,
                     rule: "excluded",
                     registry: *registry,
                     name: entry.name.clone(),
@@ -395,26 +416,30 @@ fn exclusions(locked: &[(Registry, LockfileEntry)], policy: &Policy) -> Vec<Find
 }
 
 #[mvl::total]
-fn advisory(found: &osv::Finding) -> Finding {
+fn advisory(found: &osv::Finding, block_informational: bool) -> Finding {
     let a = &found.advisory;
     let malware = a.id.starts_with("MAL-");
-    let severity = match a.severity {
-        Some(s) => format!("{s:?}").to_lowercase(),
-        None => "severity unknown".to_string(),
+    let severity = match (&a.informational, a.severity) {
+        (Some(kind), _) => kind.clone(),
+        (None, Some(s)) => format!("{s:?}").to_lowercase(),
+        (None, None) => "severity unknown".to_string(),
     };
     Finding {
         rule: if malware { "malware" } else { "advisory" },
         registry: found.registry,
         name: found.name.clone(),
         version: found.version.clone(),
-        fails: found.verdict == Verdict::Fails,
+        fails: osv::enforce(found.verdict, a, block_informational) == Verdict::Fails,
         detail: if a.summary.is_empty() {
             format!("{} ({severity})", a.id)
         } else {
             format!("{} ({severity}): {}", a.id, a.summary)
         },
+        kind: a.informational.clone(),
         advice: if malware {
             "remove it; anything that installed or ran it may be compromised".to_string()
+        } else if a.informational.is_some() {
+            "a notice, not a vulnerability: look for a maintained replacement".to_string()
         } else {
             "upgrade to a fixed version".to_string()
         },
@@ -503,6 +528,8 @@ fn fact(found: &metadata::MetaFinding) -> Finding {
         ),
     };
     Finding {
+        kind: None,
+
         rule,
         registry: found.registry,
         name: found.name.clone(),

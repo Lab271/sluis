@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.68.0] - 2026-12-10
+
+### Added
+
+- Artifacts list: one row per package with version count, worst state and last change; the dashboard counts packages under their worst state.
+- Artifacts list: paging, sorting and package-name search, with the quarantined view keeping its Release forms.
+
+## [0.67.0] - 2026-12-10
+
+### Added
+
+- Records keep the informational kind of an advisory (unmaintained, notice, unsound); the explain page, `sluis audit` (text and JSON `kind`) and `sluis sbom check` show it.
+- New policy key `informational = "warn"|"block"` (default `warn`) to refuse unmaintained crates; `sluis audit --informational KIND|all` lists informational advisories.
+
 ## [0.66.2] - 2026-12-10
 
 ### Fixed

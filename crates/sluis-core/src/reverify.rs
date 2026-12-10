@@ -108,6 +108,7 @@ pub fn run(book: &Book, rate_bytes_per_sec: u64) -> io::Result<Report> {
                 yanked: record.yanked,
                 install_code: record.install_code,
                 advisories: record.advisories,
+                informational: record.informational,
                 state: State::Quarantined,
                 reason: reason.clone(),
             },
