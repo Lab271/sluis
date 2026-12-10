@@ -197,6 +197,23 @@ pub fn kinds(found: &[Advisory]) -> BTreeMap<String, String> {
         .collect()
 }
 
+/// `verdict`, raised to [`Verdict::Fails`] when the policy blocks informational
+/// advisories (`informational = "block"`) and `advisory` is a notice (#410).
+#[mvl::total]
+pub fn enforce(verdict: Verdict, advisory: &Advisory, block_informational: bool) -> Verdict {
+    if !block_informational {
+        return verdict;
+    }
+    if verdict != Verdict::Reported {
+        return verdict;
+    }
+    if advisory.informational.as_deref().is_some_and(is_notice) {
+        Verdict::Fails
+    } else {
+        verdict
+    }
+}
+
 /// The informational kinds that only warn. `unsound` is a real soundness
 /// bug and keeps failing, as does any kind not known here (#410).
 #[mvl::total]

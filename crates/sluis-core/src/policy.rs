@@ -46,6 +46,16 @@ pub enum OnYanked {
     Fail,
 }
 
+/// What an informational advisory (`unmaintained`, `notice`) does. No `hold`:
+/// a hold ends when its rule stops holding, and a notice never does (#410).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Informational {
+    /// Report it, and pass.
+    Warn,
+    /// Block the version and fail the audit.
+    Block,
+}
+
 /// A package (and optionally versions of it) that must not be used.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Exclusion {
@@ -186,6 +196,8 @@ pub struct Policy {
     /// `None`: advisories are reported but never fail.
     pub cve_threshold: Option<Severity>,
     pub on_yanked: OnYanked,
+    /// What an informational advisory (`unmaintained`, `notice`) does (#410).
+    pub informational: Informational,
     pub exclusions: Vec<Exclusion>,
     pub allowed_sources: Vec<AllowedSource>,
     /// Internal registries and the namespaces they own.
@@ -263,6 +275,7 @@ impl Default for Policy {
             delay_days: 3,
             cve_threshold: None,
             on_yanked: OnYanked::Warn,
+            informational: Informational::Warn,
             exclusions: Vec::new(),
             allowed_sources: Vec::new(),
             internal: Vec::new(),
@@ -399,38 +412,56 @@ fn security_fixes(table: &Table) -> Result<SecurityFixes, PolicyError> {
 }
 
 #[mvl::total]
+fn distance(line: usize, d: i64) -> Result<u32, PolicyError> {
+    u32::try_from(d)
+        .ok()
+        .filter(|d| *d <= crate::typosquat::MAX_DISTANCE)
+        .ok_or_else(|| err(line, "typosquat_distance must be 0, 1 or 2"))
+}
+
+#[mvl::total]
+fn delay(line: usize, days: i64) -> Result<u32, PolicyError> {
+    u32::try_from(days)
+        .ok()
+        .filter(|d| *d <= 3650)
+        .ok_or_else(|| err(line, "delay_days must be 0 to 3650"))
+}
+
+/// `on_yanked` (`warn` or `fail`) and `informational` (`warn` or `block`).
+#[mvl::total]
+fn choice(policy: &mut Policy, key: &str, line: usize, value: &str) -> Result<(), PolicyError> {
+    match (key, value) {
+        ("on_yanked", "warn") => policy.on_yanked = OnYanked::Warn,
+        ("on_yanked", "fail") => policy.on_yanked = OnYanked::Fail,
+        ("informational", "warn") => policy.informational = Informational::Warn,
+        ("informational", "block") => policy.informational = Informational::Block,
+        ("on_yanked", _) => return Err(err(line, "on_yanked must be warn or fail")),
+        _ => return Err(err(line, "informational must be warn or block")),
+    }
+    Ok(())
+}
+
+#[mvl::total]
 fn top(table: &Table, policy: &mut Policy) -> Result<(), PolicyError> {
     for field in &table.fields {
         match (field.key.as_str(), &field.value) {
-            ("delay_days", Value::Int(days)) => {
-                policy.delay_days = u32::try_from(*days)
-                    .ok()
-                    .filter(|d| *d <= 3650)
-                    .ok_or_else(|| err(field.line, "delay_days must be 0 to 3650"))?;
-            }
+            ("delay_days", Value::Int(days)) => policy.delay_days = delay(field.line, *days)?,
             ("cve_threshold", Value::Str(s)) => {
                 policy.cve_threshold = Some(severity(field.line, "cve_threshold", s)?);
             }
             ("typosquat_distance", Value::Int(d)) => {
-                policy.typosquat_distance = u32::try_from(*d)
-                    .ok()
-                    .filter(|d| *d <= crate::typosquat::MAX_DISTANCE)
-                    .ok_or_else(|| err(field.line, "typosquat_distance must be 0, 1 or 2"))?;
+                policy.typosquat_distance = distance(field.line, *d)?;
             }
             ("sdists", Value::Str(s)) => policy.sdists = permit(field.line, "sdists", s)?,
             ("pth_files", Value::Str(s)) => {
                 policy.pth_files = permit(field.line, "pth_files", s)?;
             }
-            ("on_yanked", Value::Str(s)) => {
-                policy.on_yanked = match s.as_str() {
-                    "warn" => OnYanked::Warn,
-                    "fail" => OnYanked::Fail,
-                    _ => return Err(err(field.line, "on_yanked must be warn or fail")),
-                };
+            ("on_yanked" | "informational", Value::Str(s)) => {
+                choice(policy, field.key.as_str(), field.line, s)?;
             }
             (
-                "delay_days" | "cve_threshold" | "on_yanked" | "typosquat_distance" | "sdists"
-                | "pth_files",
+                "delay_days" | "cve_threshold" | "on_yanked" | "informational"
+                | "typosquat_distance" | "sdists" | "pth_files",
                 _,
             ) => {
                 return Err(err(field.line, format!("wrong type for `{}`", field.key)));

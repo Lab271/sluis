@@ -13,8 +13,8 @@ use std::path::PathBuf;
 
 use crate::model::{LockSource, LockfileEntry};
 use crate::osv::{self, Endpoint, Verdict};
-use crate::policy::Policy;
 use crate::policy::git::GitVerdict;
+use crate::policy::{Informational, Policy};
 use crate::registry::Registry;
 
 pub mod images;
@@ -96,6 +96,19 @@ impl Report {
         self
     }
 
+    /// The report of the informational advisories only (#410): of `kind`, or of
+    /// any kind when `None`. What the audit found otherwise is left out.
+    #[mvl::total]
+    pub fn informational_only(mut self, kind: Option<&str>) -> Report {
+        self.findings.retain(|f| {
+            f.kind
+                .as_deref()
+                .is_some_and(|k| kind.is_none_or(|w| w == k))
+        });
+        self.images.clear();
+        self
+    }
+
     /// Whether any finding fails the audit.
     #[mvl::total]
     pub fn failed(&self) -> bool {
@@ -138,7 +151,8 @@ pub fn run(
             osv::db::audit(root, &public, policy.cve_threshold).map_err(AuditError::Osv)?
         }
     };
-    findings.extend(advisories.iter().map(advisory));
+    let block = policy.informational == Informational::Block;
+    findings.extend(advisories.iter().map(|f| advisory(f, block)));
     // Fixes are found only in the offline data: OSV's online batch query
     // answers what affects a version, not what it fixes, so online a fix
     // waits the full delay (#190).
@@ -402,7 +416,7 @@ fn exclusions(locked: &[(Registry, LockfileEntry)], policy: &Policy) -> Vec<Find
 }
 
 #[mvl::total]
-fn advisory(found: &osv::Finding) -> Finding {
+fn advisory(found: &osv::Finding, block_informational: bool) -> Finding {
     let a = &found.advisory;
     let malware = a.id.starts_with("MAL-");
     let severity = match (&a.informational, a.severity) {
@@ -415,7 +429,7 @@ fn advisory(found: &osv::Finding) -> Finding {
         registry: found.registry,
         name: found.name.clone(),
         version: found.version.clone(),
-        fails: found.verdict == Verdict::Fails,
+        fails: osv::enforce(found.verdict, a, block_informational) == Verdict::Fails,
         detail: if a.summary.is_empty() {
             format!("{} ({severity})", a.id)
         } else {

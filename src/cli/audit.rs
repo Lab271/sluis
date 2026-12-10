@@ -48,6 +48,10 @@ options:
   --policy FILE      the policy (default: ./sluis-policy.toml if it exists)
   --offline          read OSV's bulk data (`sluis audit update-db`) instead of
                      asking api.osv.dev, so the dependency list stays local
+  --informational KIND
+                     list only the informational advisories (RustSec's
+                     unmaintained, notice, unsound) of the locked packages:
+                     KIND is one of those, or `all`
   --format FORMAT    text (default) or json (see docs/audit-json.md)
   -q, --quiet        print only failures, and nothing at all when the audit passes
   --port N           the port of sluis dev to ask (default 7271), when it runs
@@ -74,6 +78,8 @@ struct Options {
     policy: Option<PathBuf>,
     offline: bool,
     format: Format,
+    /// `--informational`: the kind to list, or `all`.
+    informational: Option<String>,
     quiet: bool,
     port: u16,
     osv: Option<Endpoint>,
@@ -108,18 +114,22 @@ fn endpoint(url: &str) -> Result<Endpoint, String> {
     })
 }
 
+#[mvl::total]
+fn format(value: &str) -> Result<Format, String> {
+    match value {
+        "text" => Ok(Format::Text),
+        "json" => Ok(Format::Json),
+        other => Err(format!("unknown format `{other}`; expected text or json")),
+    }
+}
+
 /// Apply the value that followed a flag.
 #[mvl::total]
 fn take_value(options: &mut Options, flag: &str, value: &str) -> Result<(), String> {
     match flag {
         "--policy" => options.policy = Some(PathBuf::from(value)),
-        "--format" => {
-            options.format = match value {
-                "text" => Format::Text,
-                "json" => Format::Json,
-                other => return Err(format!("unknown format `{other}`; expected text or json")),
-            }
-        }
+        "--format" => options.format = format(value)?,
+        "--informational" => options.informational = Some(value.to_string()),
         "--port" => {
             options.port = value
                 .parse()
@@ -174,6 +184,22 @@ fn take_value(options: &mut Options, flag: &str, value: &str) -> Result<(), Stri
     Ok(())
 }
 
+/// Why `--server` can't go with the other options, if it can't.
+#[mvl::total]
+fn conflict(options: &Options) -> Option<&'static str> {
+    options.server.as_ref()?;
+    if options.informational.is_some() {
+        return Some("--informational reads OSV's advisories; it doesn't go with --server");
+    }
+    if options.standalone {
+        return Some("--server asks the server; it doesn't go with --standalone or --offline");
+    }
+    if options.offline {
+        return Some("--server asks the server; it doesn't go with --standalone or --offline");
+    }
+    None
+}
+
 /// Parse `sluis audit` arguments. An unknown flag is an error.
 #[mvl::total]
 fn parse(args: &[String]) -> Result<Parsed, String> {
@@ -182,6 +208,7 @@ fn parse(args: &[String]) -> Result<Parsed, String> {
         policy: None,
         offline: false,
         format: Format::Text,
+        informational: None,
         quiet: false,
         port: 7271,
         osv: None,
@@ -211,6 +238,7 @@ fn parse(args: &[String]) -> Result<Parsed, String> {
             "-q" | "--quiet" => options.quiet = true,
             "--policy" => pending = Some("--policy"),
             "--format" => pending = Some("--format"),
+            "--informational" => pending = Some("--informational"),
             "--port" => pending = Some("--port"),
             "--osv" => pending = Some("--osv"),
             "--sumdb-key" => pending = Some("--sumdb-key"),
@@ -229,10 +257,8 @@ fn parse(args: &[String]) -> Result<Parsed, String> {
     if let Some(flag) = pending {
         return Err(format!("{flag} needs a value"));
     }
-    if let (Some(_), true) = (&options.server, options.standalone || options.offline) {
-        return Err(
-            "--server asks the server; it doesn't go with --standalone or --offline".to_string(),
-        );
+    if let Some(why) = conflict(&options) {
+        return Err(why.to_string());
     }
     Ok(Parsed::Audit(Box::new(options)))
 }
@@ -339,12 +365,22 @@ fn run(options: &Options) -> Result<i32, String> {
         .map_err(explain)?
         .with_notes(sluis_core::audit::lockfiles::notes(&found));
     report.images = sluis_core::audit::images::scan(&paths);
+    report = narrow(report, options);
     let rendered = match options.format {
         Format::Text => report::text(&report, options.quiet),
         Format::Json => report::json(&report),
     };
     print!("{rendered}");
     Ok(i32::from(report.failed()))
+}
+
+/// The report as `--informational` asks for it: only those advisories.
+#[mvl::total]
+fn narrow(report: audit::Report, options: &Options) -> audit::Report {
+    match &options.informational {
+        Some(kind) => report.informational_only(Some(kind.as_str()).filter(|k| *k != "all")),
+        None => report,
+    }
 }
 
 /// The policy from `--policy`, else `./sluis-policy.toml` if there is one,

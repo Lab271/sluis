@@ -34,3 +34,20 @@ fn the_kind_appears_only_on_an_informational_advisory() {
     let without = json(&report(vec![finding(None)]));
     assert!(!without.contains("\"kind\""), "{without}");
 }
+
+#[test]
+fn the_informational_query_keeps_only_the_asked_kind() {
+    let other = Finding {
+        kind: None,
+        name: "ms".to_string(),
+        ..finding(None)
+    };
+    let notice = finding(Some("notice"));
+    let unmaintained = finding(Some("unmaintained"));
+    let all = report(vec![other.clone(), notice.clone(), unmaintained.clone()]);
+    assert_eq!(
+        all.clone().informational_only(None).findings,
+        [notice.clone(), unmaintained.clone()]
+    );
+    assert_eq!(all.informational_only(Some("notice")).findings, [notice]);
+}

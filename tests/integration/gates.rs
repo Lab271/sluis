@@ -365,7 +365,37 @@ fn an_informational_advisory_leaves_every_version_served_under_a_threshold() {
     assert_eq!(r.status, 200, "{}", body(&r));
     let record = record_of(&stack.xdg, CRATE_PURL);
     assert_eq!(record.advisories, ["RUSTSEC-2026-0192"]);
+    assert_eq!(
+        record
+            .informational
+            .get("RUSTSEC-2026-0192")
+            .map(String::as_str),
+        Some("unmaintained")
+    );
     assert_ne!(record.state, State::Blocked);
+}
+
+/// #410: `informational = "block"` makes the same notice block the version.
+#[test]
+fn informational_block_refuses_an_unmaintained_crate() {
+    let holder = XdgSandbox::new("gates-informational-block-policy");
+    let stack = Stack::start_with(
+        "gates-informational-block",
+        &policy(&holder, "informational = \"block\"\n"),
+    );
+    stack.xdg.install_advisories(
+        include_bytes!("../fixtures/osv/informational/crates.io/all.zip"),
+        include_bytes!("../fixtures/osv/npm/all.zip"),
+    );
+    let proxy = stack.proxy(0);
+    let r = get(proxy.port, CRATE);
+    assert_eq!(r.status, 403, "{}", body(&r));
+    assert!(
+        body(&r).contains("OSV advisory RUSTSEC-2026-0192 (unmaintained)"),
+        "{}",
+        body(&r)
+    );
+    assert_eq!(record_of(&stack.xdg, CRATE_PURL).state, State::Blocked);
 }
 
 #[test]

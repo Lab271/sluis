@@ -34,7 +34,6 @@ src/cli/server.rs,parse_options,17
 crates/sluis-core/src/audit/metadata.rs,evaluate,16
 crates/sluis-core/src/json.rs,parse_number,16
 crates/sluis-core/src/osv.rs,audit_online,16
-crates/sluis-core/src/policy.rs,top,16
 crates/sluis-core/src/registry/go/sumdb.rs,split_lookup,16
 crates/sluis-core/src/rescan.rs,run,16
 crates/sluis-core/src/zip.rs,read,16
