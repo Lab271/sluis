@@ -35,3 +35,4 @@
 | [0031](0031-clamav-scan-in-the-gate.md) | Malware scan in the gate: every fetched artifact goes to a clamd after the hash check; a detection is a permanent block, no answer fails closed; one key, `clamd`, in `server.toml` | Accepted |
 | [0032](0032-git-dependencies-through-sluis.md) | Git dependencies through sluis: bare mirror over git smart-HTTP, `sluis setup` writes the cargo source replacement, owner allow-list, commit pins only, public cargo repos in v1; egress to be checked on the host; amends 0009 | Accepted |
 | [0033](0033-registry-version-list-on-the-artifact-page.md) | Registry version list on the artifact page: asked of layer 1 in process on demand, known packages only, cached 60 s, no dashboard egress; amends 0027 | Accepted |
+| [0034](0034-artifacts-list-by-package.md) | Artifacts list by package, with paging, sort and search: dashboard counts packages under their worst state; amends 0022 | Accepted |

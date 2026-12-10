@@ -60,9 +60,9 @@ const WINDOW_SECONDS: i64 = 24 * 60 * 60;
 pub struct Stats {
     /// Unix seconds when this was read.
     pub taken: i64,
-    /// Artifacts by state name.
+    /// Packages by their worst state name.
     pub by_state: BTreeMap<String, u64>,
-    /// Artifacts by registry name.
+    /// Packages by registry name.
     pub by_ecosystem: BTreeMap<String, u64>,
     /// Artifacts served in the last 24 h; `None` where no log says.
     pub served_24h: Option<u64>,
@@ -265,15 +265,16 @@ pub fn collect(sources: &Sources, now: i64) -> Stats {
     ] {
         stats.by_state.insert(state.name().to_string(), 0);
     }
-    for record in sources.book.records() {
+    // Counted per package, each under its worst state (#441).
+    for row in detail::package_rows(&sources.book.records()) {
         let n = stats
             .by_state
-            .entry(record.state.name().to_string())
+            .entry(row.worst.name().to_string())
             .or_default();
         *n = n.saturating_add(1);
         let n = stats
             .by_ecosystem
-            .entry(record.registry.name().to_string())
+            .entry(row.registry.to_string())
             .or_default();
         *n = n.saturating_add(1);
     }
@@ -483,7 +484,7 @@ pub fn to_html(stats: &Stats) -> String {
         &stats.by_state,
         stats.packages.then_some("state"),
     ));
-    body.push_str("</table><h2>Artifacts by ecosystem</h2><table>");
+    body.push_str("</table><p class=\"note\">A package with versions in several states counts once, under its worst state: blocked, then recalled, then quarantined, then released.</p><h2>Artifacts by ecosystem</h2><table>");
     body.push_str(&linked_rows(
         &stats.by_ecosystem,
         stats.packages.then_some("eco"),

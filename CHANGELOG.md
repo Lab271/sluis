@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.68.0] - 2026-12-10
+
+### Added
+
+- Artifacts list: one row per package with version count, worst state and last change; the dashboard counts packages under their worst state.
+- Artifacts list: paging, sorting and package-name search, with the quarantined view keeping its Release forms.
+
 ## [0.67.0] - 2026-12-10
 
 ### Added
