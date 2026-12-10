@@ -320,3 +320,26 @@ fn git_findings_follow_the_owner_verdict() {
     assert_eq!(find(GitJudged::Unlisted).rule, "git-unlisted");
     assert!(find(GitJudged::Unpinned).fails);
 }
+
+/// #410: an informational advisory says its kind where a severity would be.
+#[test]
+fn an_informational_advisory_names_its_kind() {
+    let notice = Advisory {
+        id: "RUSTSEC-2026-0192".to_string(),
+        severity: None,
+        withdrawn: false,
+        informational: Some("unmaintained".to_string()),
+        summary: "ttf-parser is unmaintained".to_string(),
+    };
+    let a = assess(
+        package(Registry::Cargo, "ttf-parser", "0.25.1"),
+        Some(known(State::Released, &["RUSTSEC-2026-0192"])),
+        Some(Now::Checked(vec![notice])),
+    );
+    let details: Vec<String> = findings(&a).into_iter().map(|f| f.detail).collect();
+    assert_eq!(
+        details,
+        ["RUSTSEC-2026-0192 (unmaintained): ttf-parser is unmaintained"],
+        "{details:?}"
+    );
+}
