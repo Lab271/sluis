@@ -63,9 +63,18 @@ without a redeploy.
 Every page has a menu on top: Overview, Served and Query (where the mode has
 them) and, behind sign-in, Sign out. Where the served screen is on, a state or
 ecosystem on the overview links to `GET /artifacts?state=blocked` or
-`?eco=npm` (the newest 200 changes), and an artifact in that list to
-`GET /artifact?eco=&package=&version=`, which shows its record and its
-history in the `decisions` log. Sign-out posts to `/sso/logout` and lands on
+`?eco=npm`. The overview counts each package once, under its worst state
+(blocked, then recalled, then quarantined, then released). The list has one
+row per package with its version count, worst state and last change; a
+package's row links to `?eco=&package=`, which lists its versions, and each
+version to `GET /artifact?eco=&package=&version=`, which shows its record and
+its history in the `decisions` log.
+
+The list pages with `page` and `per_page` (50 by default, at most 200), sorts
+with `sort=package|eco|versions|state|changed` and `dir=asc|desc`, and searches
+package names with `q` (a case-insensitive substring). Search runs first, then
+sort, then paging. Bad values fall back to the defaults; a page past the end
+shows the last page. Sign-out posts to `/sso/logout` and lands on
 `/signed-out`, which needs no session.
 
 ## The served screen

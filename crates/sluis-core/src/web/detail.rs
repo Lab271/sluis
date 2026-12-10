@@ -16,6 +16,7 @@ use crate::logs::Log;
 use crate::record::{Record, State};
 use crate::registry::Registry;
 use crate::time::format_rfc3339;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 /// The most rows a list shows.
@@ -58,71 +59,377 @@ pub fn artifact_link(r: &Record) -> String {
     )
 }
 
-/// The records matching `state`, `eco` and `package` (an empty filter
-/// matches all), newest state change first, at most [`LIST_MAX`].
+/// Rows per page when none is asked for, and the most a page may hold.
+pub const PER_PAGE: usize = 50;
+pub const PER_PAGE_MAX: usize = 200;
+
+/// The column the list is sorted by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sort {
+    Package,
+    Ecosystem,
+    Versions,
+    State,
+    Changed,
+}
+
+impl Sort {
+    /// The column a `sort=` value names, or `None` for an unknown one.
+    #[mvl::total]
+    pub fn from_name(name: &str) -> Option<Sort> {
+        match name {
+            "package" => Some(Sort::Package),
+            "eco" => Some(Sort::Ecosystem),
+            "versions" => Some(Sort::Versions),
+            "state" => Some(Sort::State),
+            "changed" => Some(Sort::Changed),
+            _ => None,
+        }
+    }
+
+    /// The `sort=` value for this column.
+    #[mvl::total]
+    pub fn name(self) -> &'static str {
+        match self {
+            Sort::Package => "package",
+            Sort::Ecosystem => "eco",
+            Sort::Versions => "versions",
+            Sort::State => "state",
+            Sort::Changed => "changed",
+        }
+    }
+}
+
+/// One list row: a package (`version` is `None`), or one record of it.
+#[derive(Debug, Clone)]
+pub struct Row {
+    pub registry: &'static str,
+    pub package: String,
+    pub version: Option<String>,
+    /// How many distinct versions the package has.
+    pub versions: usize,
+    /// The package's worst state, or the record's state.
+    pub worst: State,
+    /// Unix seconds of the latest state change.
+    pub latest: i64,
+}
+
+/// How bad a state is: a package counts under its worst.
 #[mvl::total]
-pub fn matching(mut records: Vec<Record>, state: &str, eco: &str, package: &str) -> Vec<Record> {
+pub fn rank(state: State) -> u8 {
+    match state {
+        State::Released => 0,
+        State::Quarantined => 1,
+        State::Recalled => 2,
+        State::Blocked => 3,
+    }
+}
+
+#[mvl::total]
+fn worse(a: State, b: State) -> State {
+    if rank(b) > rank(a) { b } else { a }
+}
+
+/// One row per package, under its worst state, with its version count and
+/// latest state change.
+#[mvl::total]
+pub fn package_rows(records: &[Record]) -> Vec<Row> {
+    let mut groups: BTreeMap<(&'static str, &str), (BTreeSet<&str>, State, i64)> = BTreeMap::new();
+    for r in records {
+        let group = groups
+            .entry((r.registry.name(), r.package.as_str()))
+            .or_insert_with(|| (BTreeSet::new(), r.state, i64::MIN));
+        group.0.insert(r.version.as_str());
+        group.1 = worse(group.1, r.state);
+        group.2 = group.2.max(r.state_at);
+    }
+    groups
+        .into_iter()
+        .map(|((registry, package), (versions, worst, latest))| Row {
+            registry,
+            package: package.to_string(),
+            version: None,
+            versions: versions.len(),
+            worst,
+            latest,
+        })
+        .collect()
+}
+
+/// One row per record.
+#[mvl::total]
+pub fn version_rows(records: &[Record]) -> Vec<Row> {
+    records
+        .iter()
+        .map(|r| Row {
+            registry: r.registry.name(),
+            package: r.package.clone(),
+            version: Some(r.version.clone()),
+            versions: 1,
+            worst: r.state,
+            latest: r.state_at,
+        })
+        .collect()
+}
+
+/// Whether the list shows records (a package's versions, or the quarantined
+/// view, which releases one version at a time) rather than packages.
+#[mvl::total]
+pub fn versions_mode(state: &str, package: &str) -> bool {
+    !package.is_empty() || state == "quarantined"
+}
+
+/// The records matching `state`, `eco`, `package` and the search `q` (an
+/// empty filter matches all). `q` is a case-insensitive substring of the
+/// package name.
+#[mvl::total]
+pub fn select(
+    mut records: Vec<Record>,
+    state: &str,
+    eco: &str,
+    package: &str,
+    q: &str,
+) -> Vec<Record> {
+    let q = q.to_lowercase();
     records.retain(|r| {
         (state.is_empty() || r.state.name() == state)
             && (eco.is_empty() || r.registry.name() == eco)
             && (package.is_empty() || r.package == package)
+            && (q.is_empty() || r.package.to_lowercase().contains(&q))
     });
-    records.sort_by_key(|r| std::cmp::Reverse(r.state_at));
-    records.truncate(LIST_MAX);
     records
 }
 
-/// The list screen's table.
+/// Sort `rows` by `by`, descending if `desc`. Ties fall back to package,
+/// ecosystem and version, so the order is total and stable.
 #[mvl::total]
+pub fn sort_rows(rows: &mut [Row], by: Sort, desc: bool) {
+    rows.sort_by(|a, b| {
+        let order = match by {
+            Sort::Package => a.package.cmp(&b.package),
+            Sort::Ecosystem => a.registry.cmp(b.registry),
+            Sort::Versions => a.versions.cmp(&b.versions),
+            Sort::State => rank(a.worst).cmp(&rank(b.worst)),
+            Sort::Changed => a.latest.cmp(&b.latest),
+        };
+        let order = if desc { order.reverse() } else { order };
+        order
+            .then_with(|| a.package.cmp(&b.package))
+            .then_with(|| a.registry.cmp(b.registry))
+            .then_with(|| a.version.cmp(&b.version))
+    });
+}
+
+/// The page asked for (`asked`, 1-based), clamped to the pages there are,
+/// and how many pages there are. An empty result has one page.
+#[mvl::total]
+pub fn page_of(total: usize, asked: usize, per: usize) -> (usize, usize) {
+    let pages = total.div_ceil(per.max(1)).max(1);
+    (asked.clamp(1, pages), pages)
+}
+
+/// What the list shows and how: the filters, the search, the sort and the
+/// page size.
+pub struct View {
+    pub state: String,
+    pub eco: String,
+    pub package: String,
+    pub q: String,
+    pub by: Sort,
+    pub desc: bool,
+    pub per: usize,
+}
+
+/// Where the list is: the page shown, the pages there are, and the total.
+pub struct Page {
+    pub page: usize,
+    pub pages: usize,
+    pub total: usize,
+}
+
+/// A link to the list under `v` with `by`, `desc` and `page`.
+#[mvl::total]
+fn list_href(v: &View, by: Sort, desc: bool, page: usize) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    for (key, value) in [
+        ("state", v.state.as_str()),
+        ("eco", v.eco.as_str()),
+        ("package", v.package.as_str()),
+        ("q", v.q.as_str()),
+    ] {
+        if !value.is_empty() {
+            parts.push(format!("{key}={}", enc(value)));
+        }
+    }
+    parts.push(format!("sort={}", by.name()));
+    parts.push(format!("dir={}", if desc { "desc" } else { "asc" }));
+    parts.push(format!("per_page={}", v.per));
+    parts.push(format!("page={page}"));
+    format!("/artifacts?{}", parts.join("&amp;"))
+}
+
+/// The list screen: the search form, the sortable table and the pager.
 ///
-/// With a `session` and the quarantined filter, each row carries a Release
-/// form (#427, ADR-0027).
-pub fn list_html(
-    records: &[Record],
-    state: &str,
-    eco: &str,
-    package: &str,
-    session: Option<&str>,
-) -> String {
-    let parts: Vec<&str> = [state, eco, package]
-        .into_iter()
-        .filter(|p| !p.is_empty())
-        .collect();
-    let what = if parts.is_empty() {
+/// In package mode each row links to the package's versions; in versions
+/// mode each row links to its artifact page. With a `session` and the
+/// quarantined view, each row carries a Release form (#427, ADR-0027).
+#[mvl::total]
+pub fn list_html(rows: &[Row], v: &View, p: &Page, session: Option<&str>) -> String {
+    let versions = versions_mode(&v.state, &v.package);
+    let release = session.filter(|_| v.state == "quarantined");
+    let body: String = rows.iter().map(|r| row_html(r, release)).collect();
+    let noun = if versions { "versions" } else { "packages" };
+    format!(
+        "<h1>artifacts</h1><p class=\"asof\">{}</p>{}\
+         <h2>{} {noun}</h2><table>{}{body}</table>{}",
+        escape(&what_label(v)),
+        search_html(v),
+        p.total,
+        header_html(v, versions, release.is_some()),
+        pager_html(v, p),
+    )
+}
+
+/// The filters in words, for the line under the heading.
+#[mvl::total]
+fn what_label(v: &View) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    for (label, value) in [
+        ("state", &v.state),
+        ("eco", &v.eco),
+        ("package", &v.package),
+    ] {
+        if !value.is_empty() {
+            parts.push(format!("{label} {value}"));
+        }
+    }
+    if !v.q.is_empty() {
+        parts.push(format!("search {}", v.q));
+    }
+    if parts.is_empty() {
         "all".to_string()
     } else {
         parts.join(" · ")
-    };
-    let release = session.filter(|_| state == "quarantined");
-    let rows: String = records
-        .iter()
-        .map(|r| {
-            format!(
-                "<tr><td class=\"q\"><a href=\"{}\">{}</a></td><td>{}</td><td>{}</td><td>{}</td>{}</tr>",
-                artifact_link(r),
-                escape(&r.package),
-                escape(&r.version),
-                escape(r.state.name()),
-                format_rfc3339(r.state_at),
-                match release {
-                    Some(s) => format!(
-                        "<td>{}</td>",
-                        super::admin_write::release_form(
-                            s,
-                            r.registry.name(),
-                            &r.package,
-                            &r.version
-                        )
-                    ),
-                    _ => String::new(),
-                }
-            )
-        })
-        .collect();
+    }
+}
+
+/// The search box, with the filters and sort as hidden fields.
+#[mvl::total]
+fn search_html(v: &View) -> String {
+    let mut hidden = String::new();
+    for (name, value) in [
+        ("state", v.state.clone()),
+        ("eco", v.eco.clone()),
+        ("package", v.package.clone()),
+        ("sort", v.by.name().to_string()),
+        ("dir", if v.desc { "desc" } else { "asc" }.to_string()),
+        ("per_page", v.per.to_string()),
+    ] {
+        hidden.push_str(&format!(
+            "<input type=\"hidden\" name=\"{name}\" value=\"{}\">",
+            escape(&value)
+        ));
+    }
     format!(
-        "<h1>artifacts</h1><p class=\"asof\">{}</p><h2>Newest {} changes first</h2><table>{rows}</table>",
-        escape(&what),
-        records.len()
+        "<form method=\"get\" action=\"/artifacts\">{hidden}\
+         <input type=\"search\" name=\"q\" value=\"{}\" placeholder=\"package name\"> \
+         <button type=\"submit\">search</button></form>",
+        escape(&v.q)
+    )
+}
+
+/// The table's header row: each column sorts, the current one shows its
+/// direction.
+#[mvl::total]
+fn header_html(v: &View, versions: bool, release: bool) -> String {
+    let head = |col: Sort, label: &str| {
+        let (desc, mark) = if v.by == col {
+            (!v.desc, if v.desc { " ▼" } else { " ▲" })
+        } else {
+            (col == Sort::Changed, "")
+        };
+        format!(
+            "<th><a href=\"{}\">{}{mark}</a></th>",
+            list_href(v, col, desc, 1),
+            escape(label)
+        )
+    };
+    format!(
+        "<tr>{}{}{}{}{}{}</tr>",
+        head(Sort::Package, "package"),
+        head(Sort::Ecosystem, "ecosystem"),
+        head(
+            Sort::Versions,
+            if versions { "version" } else { "versions" }
+        ),
+        head(Sort::State, if versions { "state" } else { "worst state" }),
+        head(Sort::Changed, "last change"),
+        if release { "<th></th>" } else { "" },
+    )
+}
+
+/// One row: a package links to its versions, one version to its artifact
+/// page; a quarantined version carries its Release form when there is a
+/// session.
+#[mvl::total]
+fn row_html(r: &Row, release: Option<&str>) -> String {
+    let (name_href, ver_cell) = match &r.version {
+        Some(version) => (
+            format!(
+                "/artifact?eco={}&amp;package={}&amp;version={}",
+                enc(r.registry),
+                enc(&r.package),
+                enc(version)
+            ),
+            escape(version),
+        ),
+        None => (
+            format!(
+                "/artifacts?eco={}&amp;package={}",
+                enc(r.registry),
+                enc(&r.package)
+            ),
+            r.versions.to_string(),
+        ),
+    };
+    let form = match (release, &r.version) {
+        (Some(s), Some(version)) => format!(
+            "<td>{}</td>",
+            super::admin_write::release_form(s, r.registry, &r.package, version)
+        ),
+        _ => String::new(),
+    };
+    format!(
+        "<tr><td class=\"q\"><a href=\"{name_href}\">{}</a></td><td>{}</td><td>{ver_cell}</td><td>{}</td><td>{}</td>{form}</tr>",
+        escape(&r.package),
+        escape(r.registry),
+        escape(r.worst.name()),
+        format_rfc3339(r.latest),
+    )
+}
+
+/// The pager: prev and next keep the filters, sort and page size.
+#[mvl::total]
+fn pager_html(v: &View, p: &Page) -> String {
+    let prev = if p.page > 1 {
+        format!(
+            "<a href=\"{}\">prev</a>",
+            list_href(v, v.by, v.desc, p.page.saturating_sub(1))
+        )
+    } else {
+        "prev".to_string()
+    };
+    let next = if p.page < p.pages {
+        format!(
+            "<a href=\"{}\">next</a>",
+            list_href(v, v.by, v.desc, p.page.saturating_add(1))
+        )
+    } else {
+        "next".to_string()
+    };
+    format!(
+        "<p class=\"pager\">{prev} · page {} of {} ({} total) · {next}</p>",
+        p.page, p.pages, p.total
     )
 }
 
@@ -418,6 +725,12 @@ pub fn artifact_html(
     )
 }
 
+/// A numeric query parameter, if it parses.
+#[mvl::total]
+fn number(query: &str, key: &str) -> Option<usize> {
+    param(query, key)?.parse().ok()
+}
+
 /// The detail screens' answer to `path`, or `None` for another path.
 #[mvl::partial]
 #[mvl::effect(Fs, Net, Clock)]
@@ -433,7 +746,7 @@ pub fn answer(d: &Details, path: &str, query: &str, session: Option<&str>) -> Op
     let arg = |k: &str| param(query, k).unwrap_or_default();
     match path {
         "/artifacts" => {
-            let (state, eco, package) = (arg("state"), arg("eco"), arg("package"));
+            let (state, eco, package, q) = (arg("state"), arg("eco"), arg("package"), arg("q"));
             // "" is no filter; anything else must be a name we have.
             let states = ["", "quarantined", "released", "recalled", "blocked"];
             let known = |eco: &str| {
@@ -451,8 +764,42 @@ pub fn answer(d: &Details, path: &str, query: &str, session: Option<&str>) -> Op
                     ));
                 }
             }
-            let all = matching(d.book.records(), &state, &eco, &package);
-            Some(wrap(list_html(&all, &state, &eco, &package, session)))
+            // A bad sort, direction, page or size falls back to the default.
+            let by = Sort::from_name(&arg("sort")).unwrap_or(Sort::Changed);
+            let desc = match arg("dir").as_str() {
+                "asc" => false,
+                "desc" => true,
+                _ => by == Sort::Changed,
+            };
+            let per = number(query, "per_page")
+                .unwrap_or(PER_PAGE)
+                .clamp(1, PER_PAGE_MAX);
+            let asked = number(query, "page").unwrap_or(1);
+            let mut rows = if versions_mode(&state, &package) {
+                let records = select(d.book.records(), &state, &eco, &package, &q);
+                version_rows(&records)
+            } else {
+                let records = select(d.book.records(), "", &eco, "", &q);
+                let mut rows = package_rows(&records);
+                rows.retain(|r| state.is_empty() || r.worst.name() == state);
+                rows
+            };
+            sort_rows(&mut rows, by, desc);
+            let total = rows.len();
+            let (page, pages) = page_of(total, asked, per);
+            let skip = page.saturating_sub(1).saturating_mul(per);
+            let shown: Vec<Row> = rows.into_iter().skip(skip).take(per).collect();
+            let view = View {
+                state,
+                eco,
+                package,
+                q,
+                by,
+                desc,
+                per,
+            };
+            let p = Page { page, pages, total };
+            Some(wrap(list_html(&shown, &view, &p, session)))
         }
         "/artifact" => {
             let (eco, package, version) = (arg("eco"), arg("package"), arg("version"));
@@ -601,19 +948,128 @@ mod tests {
         r
     }
 
+    #[mvl::partial]
+    fn view(state: &str, package: &str, q: &str) -> View {
+        View {
+            state: state.to_string(),
+            eco: String::new(),
+            package: package.to_string(),
+            q: q.to_string(),
+            by: Sort::Package,
+            desc: false,
+            per: PER_PAGE,
+        }
+    }
+
+    #[mvl::partial]
+    fn one_page(total: usize) -> Page {
+        Page {
+            page: 1,
+            pages: 1,
+            total,
+        }
+    }
+
     #[test]
     #[mvl::partial]
     fn package_filter_narrows_the_list() {
         let a = record(Registry::Pypi, "idna", &[]);
         let b = record(Registry::Pypi, "urllib3", &[]);
         let all = vec![a, b];
-        assert_eq!(matching(all.clone(), "", "", "").len(), 2);
-        let only = matching(all.clone(), "", "", "idna");
+        assert_eq!(select(all.clone(), "", "", "", "").len(), 2);
+        let only = select(all.clone(), "", "", "idna", "");
         assert_eq!(only.len(), 1);
         assert_eq!(only.first().map(|r| r.package.as_str()), Some("idna"));
-        assert!(matching(all, "released", "pypi", "idna").is_empty());
-        assert!(list_html(&only, "", "pypi", "idna", None).contains("pypi · idna"));
-        assert!(list_html(&[], "", "", "", None).contains(">all<"));
+        assert!(select(all, "released", "pypi", "idna", "").is_empty());
+        let rows = version_rows(&only);
+        assert!(list_html(&rows, &view("", "idna", ""), &one_page(1), None).contains("pypi"));
+        assert!(list_html(&[], &view("", "", ""), &one_page(0), None).contains("all"));
+    }
+
+    #[test]
+    #[mvl::partial]
+    fn search_is_a_case_insensitive_literal_substring() {
+        let all = vec![
+            record(Registry::Pypi, "Django", &[]),
+            record(Registry::Pypi, "idna", &[]),
+            record(Registry::Pypi, "a.b+c", &[]),
+        ];
+        let names =
+            |rows: Vec<Record>| -> Vec<String> { rows.into_iter().map(|r| r.package).collect() };
+        assert_eq!(names(select(all.clone(), "", "", "", "DJANGO")), ["Django"]);
+        assert!(select(all.clone(), "", "", "", "nomatch").is_empty());
+        // The dot and plus are literal, not regex or operators.
+        assert_eq!(names(select(all.clone(), "", "", "", "a.b+")), ["a.b+c"]);
+        assert!(select(all, "", "", "", "a*b").is_empty());
+    }
+
+    #[test]
+    #[mvl::partial]
+    fn packages_count_once_under_their_worst_state() {
+        let idna = record(Registry::Pypi, "idna", &[]);
+        let mixed = vec![
+            version(idna.clone(), "1", State::Released, 10, &[]),
+            version(idna.clone(), "2", State::Blocked, 20, &[]),
+            version(idna.clone(), "2", State::Released, 5, &[]),
+            version(
+                record(Registry::Npm, "left-pad", &[]),
+                "1",
+                State::Released,
+                3,
+                &[],
+            ),
+        ];
+        let rows = package_rows(&mixed);
+        assert_eq!(rows.len(), 2);
+        let pypi = rows.iter().find(|r| r.registry == "pypi");
+        assert_eq!(pypi.map(|r| r.worst), Some(State::Blocked));
+        assert_eq!(pypi.map(|r| r.versions), Some(2));
+        assert_eq!(pypi.map(|r| r.latest), Some(20));
+    }
+
+    #[test]
+    #[mvl::partial]
+    fn sort_then_page_and_ties_are_stable() {
+        let a = record(Registry::Pypi, "a", &[]);
+        let b = record(Registry::Pypi, "b", &[]);
+        let c = record(Registry::Pypi, "c", &[]);
+        let mut rows = package_rows(&[c, a, b]);
+        sort_rows(&mut rows, Sort::Package, true);
+        let names: Vec<&str> = rows.iter().map(|r| r.package.as_str()).collect();
+        assert_eq!(names, ["c", "b", "a"]);
+        // Equal change times fall back to package order, every time.
+        let same = |n: &str| version(record(Registry::Pypi, n, &[]), "1", State::Released, 7, &[]);
+        let mut ties = version_rows(&[same("z"), same("m")]);
+        sort_rows(&mut ties, Sort::Changed, true);
+        assert_eq!(ties.first().map(|r| r.package.as_str()), Some("m"));
+    }
+
+    #[test]
+    #[mvl::partial]
+    fn paging_edges_are_clamped_never_empty_pages_or_panics() {
+        assert_eq!(page_of(0, 1, 50), (1, 1));
+        assert_eq!(page_of(120, 1, 50), (1, 3));
+        assert_eq!(page_of(120, 3, 50), (3, 3));
+        assert_eq!(page_of(120, 99, 50), (3, 3));
+        assert_eq!(page_of(120, 0, 50), (1, 3));
+        assert_eq!(page_of(120, usize::MAX, 0), (120, 120));
+    }
+
+    #[test]
+    #[mvl::partial]
+    fn the_pager_keeps_the_filters_and_the_sort() {
+        let v = view("quarantined", "", "x");
+        let p = Page {
+            page: 2,
+            pages: 3,
+            total: 120,
+        };
+        let html = list_html(&[], &v, &p, None);
+        assert!(html.contains("state=quarantined"));
+        assert!(html.contains("q=x"));
+        assert!(html.contains("page=3"));
+        assert!(html.contains("page=1"));
+        assert!(html.contains("page 2 of 3 (120 total)"));
     }
 
     #[test]

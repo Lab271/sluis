@@ -147,7 +147,10 @@ fn the_list_filters_by_state_and_ecosystem_and_links_to_the_artifact() {
     let (_dir, d) = fixture();
     let blocked = body(&get(Some(&d), "/artifacts?state=blocked", None));
     assert!(blocked.contains("@scope/pkg") && !blocked.contains("left-pad"));
-    assert!(blocked.contains("/artifact?eco=npm&amp;package=%40scope%2Fpkg&amp;version=1.0.0"));
+    // A package row links to its versions, not to one artifact.
+    assert!(blocked.contains("/artifacts?eco=npm&amp;package=%40scope%2Fpkg"));
+    let versions = body(&get(Some(&d), "/artifacts?package=%40scope%2Fpkg", None));
+    assert!(versions.contains("/artifact?eco=npm&amp;package=%40scope%2Fpkg&amp;version=1.0.0"));
     let npm = body(&get(Some(&d), "/artifacts?eco=npm", None));
     assert!(npm.contains("@scope/pkg") && npm.contains("left-pad"));
     let cargo = body(&get(Some(&d), "/artifacts?eco=cargo", None));
@@ -515,4 +518,37 @@ fn help_is_served_through_the_guard_without_a_session() {
         unreachable!("a write to /help has no session")
     });
     assert_eq!(out.status, 303);
+}
+
+#[test]
+fn the_list_pages_searches_and_sorts_without_a_500() {
+    let (_dir, d) = fixture();
+    // Search is case-insensitive and literal; no match is an empty list.
+    assert!(body(&get(Some(&d), "/artifacts?q=LEFT-PAD", None)).contains("left-pad"));
+    let none = body(&get(Some(&d), "/artifacts?q=a.*b", None));
+    assert!(none.contains("0 packages"));
+    // Unknown sort, direction, page and size fall back; they are not errors.
+    let odd = get(
+        Some(&d),
+        "/artifacts?sort=bogus&dir=sideways&page=999999&per_page=0",
+        None,
+    );
+    assert_eq!(odd.status, 200);
+    // per_page=0 is one row a page, so the far page clamps to the last.
+    assert!(body(&odd).contains("page 2 of 2 (2 total)"));
+    // Sorting by a column links headers that keep the filters.
+    let sorted = body(&get(
+        Some(&d),
+        "/artifacts?eco=npm&sort=package&dir=asc",
+        None,
+    ));
+    assert!(sorted.contains("sort=package&amp;dir=desc"));
+    assert!(sorted.contains("eco=npm"));
+}
+
+#[test]
+fn the_dashboard_says_how_mixed_packages_count() {
+    let (_dir, d) = fixture();
+    let page = body(&get(Some(&d), "/", None));
+    assert!(page.contains("counts once, under its worst state"));
 }

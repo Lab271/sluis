@@ -1296,12 +1296,16 @@ fn quarantine_fixture() -> (TempDir, Admin) {
 }
 
 fn list_page(admin: &Admin, cookie: Option<String>) -> String {
+    list_page_at(admin, cookie, "/artifacts?state=quarantined")
+}
+
+fn list_page_at(admin: &Admin, cookie: Option<String>, path: &str) -> String {
     let details = web::Details {
         book: admin.book.clone(),
         decisions: admin.decisions.clone(),
         lister: None,
     };
-    let mut head = RequestHead::get("/artifacts?state=quarantined");
+    let mut head = RequestHead::get(path);
     if let Some(c) = cookie {
         head.headers.push(("Cookie".to_string(), c));
     }
@@ -1327,6 +1331,19 @@ fn a_quarantined_row_has_a_release_form_for_a_session_only() {
     );
     assert!(page.contains("value=\"held-pkg\""), "{page}");
     assert!(!list_page(&admin, None).contains("/admin/state"));
+}
+
+#[test]
+fn the_release_form_is_on_a_paged_sorted_searched_list() {
+    let (_dir, admin) = quarantine_fixture();
+    let cookie = Some(session_cookie(&admin));
+    let page = list_page_at(
+        &admin,
+        cookie,
+        "/artifacts?state=quarantined&q=held&sort=package&dir=asc&per_page=1&page=1",
+    );
+    assert!(page.contains("action=\"/admin/state\""), "{page}");
+    assert!(page.contains("value=\"held-pkg\""), "{page}");
 }
 
 #[test]
