@@ -24,6 +24,7 @@ use crate::keys::ServerKey;
 use crate::model::NativeHash;
 use crate::registry::Registry;
 use crate::time::{format_rfc3339, parse_rfc3339};
+use std::collections::BTreeMap;
 
 /// Where an artifact stands. Only `Released` bytes cross to layer 3.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -103,6 +104,11 @@ pub struct Record {
     pub install_code: Option<String>,
     /// The OSV advisories that affect it, by ID, as last checked.
     pub advisories: Vec<String>,
+    /// The informational kind (`unmaintained`, `notice`, `unsound`) of those
+    /// advisories that have one, by ID; the rest are vulnerabilities. A
+    /// `sluis:informational` property on the vulnerability; a record from
+    /// before it was kept has none.
+    pub informational: BTreeMap<String, String>,
     pub state: State,
     /// Why it is in this state.
     pub reason: String,
@@ -295,7 +301,7 @@ impl Record {
             .advisories
             .iter()
             .map(|id| {
-                Value::Object(vec![
+                let mut vulnerability = vec![
                     ("id".to_string(), text(id)),
                     (
                         "source".to_string(),
@@ -311,7 +317,14 @@ impl Record {
                         "affects".to_string(),
                         Value::Array(vec![Value::Object(vec![("ref".to_string(), text(&purl))])]),
                     ),
-                ])
+                ];
+                if let Some(kind) = self.informational.get(id) {
+                    vulnerability.push((
+                        "properties".to_string(),
+                        Value::Array(vec![property("informational", kind.clone())]),
+                    ));
+                }
+                Value::Object(vulnerability)
             })
             .collect();
         let mut component = vec![
@@ -461,6 +474,7 @@ impl Record {
             }),
             _ => None,
         };
+        let informational = informational_kinds(document);
         let advisories = match document.get("vulnerabilities") {
             Some(Value::Array(found)) => found
                 .iter()
@@ -486,6 +500,7 @@ impl Record {
             yanked: property("yanked").map(str::to_string),
             install_code: property("install-code").map(str::to_string),
             advisories,
+            informational,
             state: property("state")
                 .and_then(State::from_name)
                 .ok_or_else(|| bad("no sluis:state"))?,
@@ -525,4 +540,30 @@ fn serial_number(purl: &str) -> String {
         hex.get(16..20).unwrap_or(""),
         hex.get(20..32).unwrap_or("")
     )
+}
+
+/// The informational kind of each vulnerability of `document` that has one,
+/// by ID (the `sluis:informational` property).
+#[mvl::total]
+fn informational_kinds(document: &Value) -> BTreeMap<String, String> {
+    let Some(Value::Array(found)) = document.get("vulnerabilities") else {
+        return BTreeMap::new();
+    };
+    found
+        .iter()
+        .filter_map(|v| {
+            let id = v.get("id").and_then(Value::as_str)?;
+            let Some(Value::Array(props)) = v.get("properties") else {
+                return None;
+            };
+            let kind = props.iter().find_map(|p| {
+                if p.get("name").and_then(Value::as_str) == Some("sluis:informational") {
+                    p.get("value").and_then(Value::as_str)
+                } else {
+                    None
+                }
+            })?;
+            Some((id.to_string(), kind.to_string()))
+        })
+        .collect()
 }

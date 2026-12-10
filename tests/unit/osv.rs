@@ -170,3 +170,18 @@ fn an_informational_advisory_is_reported_whatever_the_threshold() {
     };
     assert_eq!(judge(&mal, Some(Severity::High)), Verdict::Fails);
 }
+
+#[test]
+fn block_informational_fails_a_notice_but_not_a_cve() {
+    use sluis_core::osv::enforce;
+    let notice = ok(parse_advisory(
+        br#"{"id":"RUSTSEC-2026-0192","database_specific":{"informational":"unmaintained"}}"#,
+    ));
+    assert_eq!(
+        enforce(Verdict::Reported, &notice, false),
+        Verdict::Reported
+    );
+    assert_eq!(enforce(Verdict::Reported, &notice, true), Verdict::Fails);
+    let cve = advisory("GHSA-1", Some(Severity::Low), false);
+    assert_eq!(enforce(Verdict::Reported, &cve, true), Verdict::Reported);
+}

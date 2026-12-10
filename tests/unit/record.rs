@@ -35,6 +35,7 @@ pub fn sample() -> Record {
         yanked: None,
         install_code: None,
         advisories: Vec::new(),
+        informational: Default::default(),
         state: State::Released,
         reason: "integrity checked".to_string(),
         state_at: 1_700_000_100,
@@ -222,6 +223,7 @@ fn a_record_without_bytes_or_facts_round_trips() {
         yanked: None,
         install_code: None,
         advisories: Vec::new(),
+        informational: Default::default(),
         state: State::Quarantined,
         ..sample()
     };
@@ -302,6 +304,31 @@ fn advisories_are_cyclonedx_vulnerabilities_and_read_back() {
     );
     // None found: no empty `vulnerabilities` member.
     assert!(!sample().to_signed_json(&key).contains("vulnerabilities"));
+}
+
+#[test]
+fn an_informational_kind_is_kept_beside_its_advisory() {
+    let dir = TempDir::new("record-informational");
+    let key = key(&dir);
+    let record = Record {
+        advisories: vec!["GHSA-1".to_string(), "RUSTSEC-2024-0436".to_string()],
+        informational: [("RUSTSEC-2024-0436".to_string(), "unmaintained".to_string())].into(),
+        ..sample()
+    };
+    let text = record.to_signed_json(&key);
+    assert!(text.contains("unmaintained"));
+    // Signed with the rest: it reads back, and the vulnerability without a kind has none.
+    assert_eq!(
+        Record::from_signed_json(&text, key.public_hex()),
+        Ok(record)
+    );
+    // A record written before the kind existed reads back with none.
+    let old = Record {
+        advisories: vec!["GHSA-1".to_string()],
+        ..sample()
+    };
+    let read = Record::from_signed_json(&old.to_signed_json(&key), key.public_hex());
+    assert_eq!(read.map(|r| r.informational.len()), Ok(0));
 }
 
 #[test]

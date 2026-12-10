@@ -25,7 +25,7 @@ use crate::model::NativeHash;
 use crate::record::{BY_ADMIN, ReadError, Record, State, artifact_url};
 use crate::registry::Registry;
 use crate::verified::ReleasePermit;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -67,6 +67,8 @@ pub struct Draft {
     pub install_code: Option<String>,
     /// The OSV advisories that affect it, by ID.
     pub advisories: Vec<String>,
+    /// The informational kind of those that have one (see [`Record::informational`]).
+    pub informational: BTreeMap<String, String>,
     pub state: State,
     pub reason: String,
 }
@@ -748,6 +750,7 @@ impl Book {
             yanked: draft.yanked,
             install_code: draft.install_code,
             advisories: draft.advisories,
+            informational: draft.informational,
             state: draft.state,
             reason: draft.reason,
             state_at: now,
@@ -865,6 +868,7 @@ impl Book {
                 yanked: record.yanked,
                 install_code: record.install_code,
                 advisories: record.advisories,
+                informational: record.informational,
                 state,
                 reason: match state {
                     State::Released => format!("{BY_ADMIN}{reason}"),

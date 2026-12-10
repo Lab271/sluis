@@ -7,6 +7,7 @@ mod artifacts;
 mod audit_git;
 mod audit_metadata;
 mod audit_ranges;
+mod audit_report;
 mod baseline;
 mod book;
 mod clamd;
