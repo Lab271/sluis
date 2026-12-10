@@ -779,6 +779,7 @@ pub fn assessment(purl: &str, facts: &Value) -> Assessment {
                             _ => None,
                         },
                         withdrawn: false,
+                        informational: None,
                         summary: text(a, "summary").unwrap_or_default(),
                     })
                 })

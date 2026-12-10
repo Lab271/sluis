@@ -215,6 +215,7 @@ fn a_fix_waits_hours_in_the_audit_too() {
         id: "RUSTSEC-2026-0348".to_string(),
         severity: Some(Severity::High),
         withdrawn: false,
+        informational: None,
         summary: String::new(),
     }];
     let e = entry(Some(hash(&a())));

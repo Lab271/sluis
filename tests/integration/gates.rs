@@ -340,6 +340,34 @@ fn install_gate_advisories(xdg: &XdgSandbox) {
     );
 }
 
+/// #409: an informational advisory (unmaintained, no severity, every version
+/// affected, as RUSTSEC-2026-0192 is for `ttf-parser`) only warns under
+/// `cve_threshold`: the version stays in the served index and downloads.
+#[test]
+fn an_informational_advisory_leaves_every_version_served_under_a_threshold() {
+    let holder = XdgSandbox::new("gates-informational-policy");
+    let stack = Stack::start_with(
+        "gates-informational",
+        &policy(&holder, "cve_threshold = \"high\"\n"),
+    );
+    stack.xdg.install_advisories(
+        include_bytes!("../fixtures/osv/informational/crates.io/all.zip"),
+        include_bytes!("../fixtures/osv/npm/all.zip"),
+    );
+    let proxy = stack.proxy(0);
+    let index = get(proxy.port, "/cargo/index/cf/g-/cfg-if");
+    assert!(
+        body(&index).contains("\"vers\":\"1.0.0\""),
+        "{}",
+        body(&index)
+    );
+    let r = get(proxy.port, CRATE);
+    assert_eq!(r.status, 200, "{}", body(&r));
+    let record = record_of(&stack.xdg, CRATE_PURL);
+    assert_eq!(record.advisories, ["RUSTSEC-2026-0192"]);
+    assert_ne!(record.state, State::Blocked);
+}
+
 #[test]
 fn a_malware_advisory_blocks_and_hides_the_version() {
     let stack = Stack::start("gates-malware");

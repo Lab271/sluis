@@ -145,7 +145,7 @@ A version SHALL be held until it is `delay_days` old. The delay SHALL count from
 
 ### Requirement 5: Advisories [MUST]
 
-The gate SHALL check every artifact against OSV advisories before releasing it. An advisory whose id starts with `MAL-` SHALL always block, whatever the policy says. Any other advisory SHALL block when its severity is at or above `cve_threshold`, and with no threshold it SHALL be recorded and not block. The advisories found SHALL be written in the artifact's record. When the advisory data cannot be read, the version SHALL be held, not released, and the refusal SHALL say why; when the data arrives, the next request releases it.
+The gate SHALL check every artifact against OSV advisories before releasing it. An advisory whose id starts with `MAL-` SHALL always block, whatever the policy says. Any other advisory SHALL block when its severity is at or above `cve_threshold`, and with no threshold it SHALL be recorded and not block. An advisory the data marks informational (`database_specific.informational` of `unmaintained` or `notice`) carries no severity by design and SHALL only be recorded, whatever the threshold; `unsound` and unknown kinds SHALL be judged like any other advisory until #410 decides. The advisories found SHALL be written in the artifact's record. When the advisory data cannot be read, the version SHALL be held, not released, and the refusal SHALL say why; when the data arrives, the next request releases it.
 
 **Implementation:** `crates/sluis-core/src/policy/baseline.rs::advisories`, `crates/sluis-core/src/gate.rs::advisories_and_fixes_for`, `crates/sluis-core/src/gate.rs::judged`
 

@@ -60,7 +60,7 @@ Rules:
 | `dependency-confusion` | A name in an internal namespace (`[[internal]]`) is locked against another registry than its internal one. |
 | `typosquat` | The name is within `typosquat_distance` of one of the most downloaded names of its registry, and not allowed by `[[allow_name]]`. |
 | `malware` | OSV has a `MAL-` advisory for it. Always. |
-| `advisory` | OSV has another advisory at or above `cve_threshold`; otherwise it is reported with `fails: false`. With a threshold set, an advisory of unknown severity fails; with none, it is reported. |
+| `advisory` | OSV has another advisory at or above `cve_threshold`; otherwise it is reported with `fails: false`. With a threshold set, an advisory of unknown severity fails; with none, it is reported. An informational advisory (`unmaintained`, `notice`) is always reported, never failed. |
 | `delay` | It was published less than `delay_days` ago, or, for a fix that `[security_fixes]` lets through early, less than its `delay_hours` ago. |
 | `security-fix` | Never: it is younger than the delay, but it fixes an advisory and has waited the hours `[security_fixes]` asks (offline data only). Reported with `fails: false`. |
 | `hash` | The lockfile's hash differs from the registry's. |
