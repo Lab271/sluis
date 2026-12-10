@@ -16,6 +16,7 @@ fn advisory(id: &str, severity: Option<Severity>, withdrawn: bool) -> Advisory {
         id: id.to_string(),
         severity,
         withdrawn,
+        informational: None,
         summary: String::new(),
     }
 }
@@ -136,4 +137,36 @@ fn data_missing_its_archive_is_unusable_and_described_so() {
         reopened.describe(Registry::Npm),
         Err("incomplete (no all.zip)".to_string())
     );
+}
+
+const TTF_PARSER_ADVISORY: &[u8] = br#"{"id":"RUSTSEC-2026-0192","summary":"`ttf-parser` is unmaintained","database_specific":{"informational":"unmaintained"}}"#;
+
+#[test]
+fn an_informational_advisory_is_reported_whatever_the_threshold() {
+    let notice = ok(parse_advisory(TTF_PARSER_ADVISORY));
+    assert_eq!(notice.informational.as_deref(), Some("unmaintained"));
+    assert_eq!(notice.severity, None);
+    for threshold in [None, Some(Severity::Low), Some(Severity::High)] {
+        assert_eq!(judge(&notice, threshold), Verdict::Reported);
+    }
+    // The same advisory without the field still fails under a threshold.
+    let plain = Advisory {
+        informational: None,
+        ..notice.clone()
+    };
+    assert_eq!(judge(&plain, Some(Severity::High)), Verdict::Fails);
+    // `unsound` is a real bug and keeps failing; so does an unknown kind.
+    for kind in ["unsound", "something-new"] {
+        let other = Advisory {
+            informational: Some(kind.to_string()),
+            ..notice.clone()
+        };
+        assert_eq!(judge(&other, Some(Severity::High)), Verdict::Fails);
+    }
+    // Malware is never informational.
+    let mal = Advisory {
+        id: "MAL-2026-1".to_string(),
+        ..notice
+    };
+    assert_eq!(judge(&mal, Some(Severity::High)), Verdict::Fails);
 }

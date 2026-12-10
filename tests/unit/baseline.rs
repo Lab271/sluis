@@ -352,6 +352,7 @@ fn advisory(id: &str, severity: Option<Severity>) -> Advisory {
         id: id.to_string(),
         severity,
         withdrawn: false,
+        informational: None,
         summary: format!("{id} summary"),
     }
 }
@@ -409,6 +410,29 @@ fn a_cve_blocks_at_or_above_the_threshold_only() {
         "{}",
         held.reason
     );
+}
+
+/// RUSTSEC-2026-0192 names every ttf-parser version and has no severity
+/// (#409): under `cve_threshold = "high"` none of them may be blocked.
+#[test]
+fn an_unmaintained_notice_does_not_block_any_version() {
+    let notice = sluis_core::osv::parse_advisory(
+        br#"{"id":"RUSTSEC-2026-0192","summary":"unmaintained","database_specific":{"informational":"unmaintained"}}"#,
+    );
+    let Ok(notice) = notice else {
+        unreachable!("advisory must parse")
+    };
+    let policy = Policy {
+        cve_threshold: Some(Severity::High),
+        ..Policy::default()
+    };
+    for version in ["0.1.0", "0.20.0", "0.25.1"] {
+        let c = Candidate {
+            advisories: Advisories::Checked(vec![notice.clone()]),
+            ..candidate(Registry::Cargo, "ttf-parser", version)
+        };
+        assert!(judge(&policy, &c, NOW).released(), "{version}");
+    }
 }
 
 #[test]
@@ -576,6 +600,7 @@ mod rules {
                 id: "MAL-1".to_string(),
                 severity: None,
                 withdrawn: false,
+                informational: None,
                 summary: "bad".to_string(),
             }]),
             ..facts(Registry::Npm, "ms", "2.1.3")

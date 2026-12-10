@@ -88,6 +88,10 @@ pub struct Advisory {
     pub severity: Option<Severity>,
     /// OSV marks it `withdrawn`: it was wrong and is ignored.
     pub withdrawn: bool,
+    /// From `database_specific.informational` (RustSec): the advisory is a
+    /// kind of notice (`unmaintained`, `notice`), not a vulnerability, and
+    /// carries no severity by design. `None` for an ordinary advisory.
+    pub informational: Option<String>,
     pub summary: String,
 }
 
@@ -113,6 +117,7 @@ pub struct Finding {
 }
 
 /// The rules: a withdrawn advisory is ignored; `MAL-` (malware) always fails;
+/// an informational advisory (`unmaintained`, `notice`) is only reported;
 /// otherwise an advisory fails at or above the threshold, and is reported
 /// below it or with no threshold. With a threshold set, an unknown severity
 /// fails too: an unlabelled advisory can't be shown to be below it.
@@ -123,6 +128,9 @@ pub fn judge(advisory: &Advisory, threshold: Option<Severity>) -> Verdict {
     }
     if advisory.id.starts_with("MAL-") {
         return Verdict::Fails;
+    }
+    if advisory.informational.as_deref().is_some_and(is_notice) {
+        return Verdict::Reported;
     }
     match (advisory.severity, threshold) {
         (Some(severity), Some(threshold)) if severity >= threshold => Verdict::Fails,
@@ -166,12 +174,24 @@ pub fn advisory_from(doc: &Value) -> Result<Advisory, OsvError> {
         id: id.to_string(),
         severity,
         withdrawn: doc.get("withdrawn").is_some(),
+        informational: doc
+            .get("database_specific")
+            .and_then(|d| d.get("informational"))
+            .and_then(Value::as_str)
+            .map(str::to_string),
         summary: doc
             .get("summary")
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_string(),
     })
+}
+
+/// The informational kinds that only warn. `unsound` is a real soundness
+/// bug and keeps failing, as does any kind not known here (#410).
+#[mvl::total]
+fn is_notice(kind: &str) -> bool {
+    matches!(kind, "unmaintained" | "notice")
 }
 
 #[mvl::total]
