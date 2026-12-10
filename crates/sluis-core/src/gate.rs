@@ -26,8 +26,8 @@ use crate::http::client::fetch_plain;
 use crate::http::request::RequestHead;
 use crate::http::response::Response;
 use crate::model::{InstallCode, NativeHash};
-use crate::osv::Advisory;
 use crate::osv::db::Advisories as AdvisoryData;
+use crate::osv::{self, Advisory};
 use crate::policy::Policy;
 use crate::policy::baseline::{self, Advisories, Candidate, Verdict};
 use crate::policy::watch::Watched;
@@ -42,7 +42,7 @@ use crate::registry::{Registry, cargo, go, npm, pypi};
 use crate::review::{self, Assessment, Now, Target};
 use crate::upstream::{MIRROR_HEADER, UPSTREAM_URL_HEADER};
 use crate::verified::{VerifiedBytes, into_response_body, release, verify_artifact};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
@@ -202,6 +202,8 @@ struct Inputs {
 struct Judged {
     /// The advisories to record with it.
     advisories: Vec<String>,
+    /// The informational kind of those that have one.
+    informational: BTreeMap<String, String>,
     /// Why it was released before the delay, for its record (#190).
     early: Option<String>,
 }
@@ -1363,6 +1365,7 @@ impl Gate {
                 yanked: facts.yanked,
                 install_code,
                 advisories: judged.advisories,
+                informational: judged.informational,
                 state: State::Released,
                 reason: match (admin_reason, judged.early) {
                     (Some(reason), _) => reason,
@@ -1441,6 +1444,7 @@ impl Gate {
                     yanked: facts.yanked,
                     install_code: None,
                     advisories: Vec::new(),
+                    informational: BTreeMap::new(),
                     state: State::Blocked,
                     reason: reason.clone(),
                 };
@@ -1498,6 +1502,10 @@ impl Gate {
             Advisories::Checked(found) => found.iter().map(|a| a.id.clone()).collect(),
             Advisories::Unavailable(_) | Advisories::NotChecked => Vec::new(),
         };
+        let kinds = match &advisories {
+            Advisories::Checked(found) => osv::kinds(found),
+            Advisories::Unavailable(_) | Advisories::NotChecked => BTreeMap::new(),
+        };
         let candidate = Candidate {
             registry,
             package: id.1.clone(),
@@ -1516,6 +1524,7 @@ impl Gate {
         if self.book.record(id).is_some_and(|r| r.released_by_admin()) {
             return Ok(Judged {
                 advisories: ids,
+                informational: kinds,
                 early: None,
             });
         }
@@ -1524,6 +1533,7 @@ impl Gate {
             Verdict::Release => {
                 return Ok(Judged {
                     advisories: ids,
+                    informational: kinds,
                     early: baseline::released_early(&policy, &candidate, now),
                 });
             }
@@ -1539,6 +1549,7 @@ impl Gate {
             yanked: facts.yanked,
             install_code: install.describe(),
             advisories: ids,
+            informational: kinds,
             state,
             reason: format!("{BY_POLICY}{}", held.reason),
         };
@@ -1611,6 +1622,10 @@ impl Gate {
             advisories: match advisories {
                 Advisories::Checked(found) => found.iter().map(|a| a.id.clone()).collect(),
                 Advisories::Unavailable(_) | Advisories::NotChecked => Vec::new(),
+            },
+            informational: match advisories {
+                Advisories::Checked(found) => osv::kinds(found),
+                Advisories::Unavailable(_) | Advisories::NotChecked => BTreeMap::new(),
             },
             state,
             reason,
@@ -1728,6 +1743,7 @@ impl Gate {
             // Its bytes didn't verify: nothing is known of what it runs.
             install_code: None,
             advisories: Vec::new(),
+            informational: BTreeMap::new(),
             state: State::Quarantined,
             reason: reason.clone(),
         };

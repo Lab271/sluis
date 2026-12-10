@@ -29,6 +29,7 @@ fn released(package: &str) -> Draft {
         yanked: None,
         install_code: None,
         advisories: Vec::new(),
+        informational: Default::default(),
         state: State::Released,
         reason: "integrity checked".to_string(),
     }

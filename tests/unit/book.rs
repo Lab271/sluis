@@ -42,6 +42,7 @@ fn draft(version: &str, state: State, blob: Option<&[u8]>) -> Draft {
         yanked: None,
         install_code: None,
         advisories: Vec::new(),
+        informational: Default::default(),
         state,
         reason: format!("test: {}", state.name()),
     }

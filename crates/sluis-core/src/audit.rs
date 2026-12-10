@@ -42,6 +42,9 @@ pub struct Finding {
     pub detail: String,
     /// What to do about it.
     pub advice: String,
+    /// The informational kind of an advisory that has one (`unmaintained`,
+    /// `notice`, `unsound`): a notice, not a vulnerability (#410).
+    pub kind: Option<String>,
 }
 
 /// Where advisories come from.
@@ -215,6 +218,7 @@ fn sources(locked: &[(Registry, LockfileEntry)], policy: &Policy) -> Vec<Finding
             continue;
         }
         out.push(Finding {
+            kind: None,
             rule,
             registry: *registry,
             name: entry.name.clone(),
@@ -309,6 +313,7 @@ fn confusion(locked: &[(Registry, LockfileEntry)], policy: &Policy) -> Vec<Findi
         let bare = url.split_once('+').map_or(url.as_str(), |(_, u)| u);
         if crate::policy::origin_key(bare) != crate::policy::origin_key(&internal.origin) {
             out.push(Finding {
+            kind: None,
                 rule: "dependency-confusion",
                 registry: *registry,
                 name: entry.name.clone(),
@@ -347,6 +352,7 @@ fn lookalikes(locked: &[(Registry, LockfileEntry)], policy: &Policy) -> Vec<Find
         ];
         if !counts.contains(&false) {
             out.push(Finding {
+            kind: None,
                 rule: "typosquat",
                 registry: *registry,
                 name: entry.name.clone(),
@@ -376,6 +382,7 @@ fn exclusions(locked: &[(Registry, LockfileEntry)], policy: &Policy) -> Vec<Find
         for excluded in &policy.exclusions {
             if excluded.covers(*registry, &entry.name, &entry.version) {
                 out.push(Finding {
+                    kind: None,
                     rule: "excluded",
                     registry: *registry,
                     name: entry.name.clone(),
@@ -398,9 +405,10 @@ fn exclusions(locked: &[(Registry, LockfileEntry)], policy: &Policy) -> Vec<Find
 fn advisory(found: &osv::Finding) -> Finding {
     let a = &found.advisory;
     let malware = a.id.starts_with("MAL-");
-    let severity = match a.severity {
-        Some(s) => format!("{s:?}").to_lowercase(),
-        None => "severity unknown".to_string(),
+    let severity = match (&a.informational, a.severity) {
+        (Some(kind), _) => kind.clone(),
+        (None, Some(s)) => format!("{s:?}").to_lowercase(),
+        (None, None) => "severity unknown".to_string(),
     };
     Finding {
         rule: if malware { "malware" } else { "advisory" },
@@ -413,8 +421,11 @@ fn advisory(found: &osv::Finding) -> Finding {
         } else {
             format!("{} ({severity}): {}", a.id, a.summary)
         },
+        kind: a.informational.clone(),
         advice: if malware {
             "remove it; anything that installed or ran it may be compromised".to_string()
+        } else if a.informational.is_some() {
+            "a notice, not a vulnerability: look for a maintained replacement".to_string()
         } else {
             "upgrade to a fixed version".to_string()
         },
@@ -503,6 +514,8 @@ fn fact(found: &metadata::MetaFinding) -> Finding {
         ),
     };
     Finding {
+        kind: None,
+
         rule,
         registry: found.registry,
         name: found.name.clone(),

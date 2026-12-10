@@ -11,6 +11,7 @@
 //! Downstreams learn of a recall through the snapshot (ADR-0013).
 
 use crate::book::{Book, Draft, Id};
+use crate::osv;
 use crate::osv::db::Advisories as AdvisoryData;
 use crate::policy::Policy;
 use crate::policy::baseline::{self, Advisories, Candidate, Verdict};
@@ -78,6 +79,7 @@ pub fn run(
             }
         };
         let ids: Vec<String> = found.iter().map(|a| a.id.clone()).collect();
+        let kinds = osv::kinds(&found);
         let candidate = Candidate {
             registry: record.registry,
             package: record.package.clone(),
@@ -110,6 +112,7 @@ pub fn run(
             state == record.state,
             reason == record.reason,
             ids == record.advisories,
+            kinds == record.informational,
         ];
         if !unchanged.contains(&false) {
             continue;
@@ -123,6 +126,7 @@ pub fn run(
             yanked: record.yanked.clone(),
             install_code: record.install_code.clone(),
             advisories: ids,
+            informational: kinds,
             state,
             reason: reason.clone(),
         };

@@ -187,6 +187,16 @@ pub fn advisory_from(doc: &Value) -> Result<Advisory, OsvError> {
     })
 }
 
+/// The informational kind of each advisory that has one, by ID: what a
+/// record keeps beside the IDs, so a notice reads differently from a CVE.
+#[mvl::total]
+pub fn kinds(found: &[Advisory]) -> BTreeMap<String, String> {
+    found
+        .iter()
+        .filter_map(|a| Some((a.id.clone(), a.informational.clone()?)))
+        .collect()
+}
+
 /// The informational kinds that only warn. `unsound` is a real soundness
 /// bug and keeps failing, as does any kind not known here (#410).
 #[mvl::total]

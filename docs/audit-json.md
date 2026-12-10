@@ -48,6 +48,7 @@ standard error).
 | `package`, `version` | What was locked. |
 | `fails` | Whether it fails the audit under the policy. |
 | `detail` | What was found, in one sentence. |
+| `kind` | Only on an informational `advisory`: `unmaintained`, `notice` or `unsound`. Absent for a vulnerability. |
 | `advice` | What to do about it. |
 
 Rules:

@@ -57,6 +57,7 @@ fn crash_child_writer() {
             yanked: base.yanked.clone(),
             install_code: base.install_code.clone(),
             advisories: Vec::new(),
+            informational: Default::default(),
             state,
             reason: "x".repeat(usize::try_from(round % 4096).unwrap_or(0)),
         };

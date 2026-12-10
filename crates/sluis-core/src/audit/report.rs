@@ -73,14 +73,18 @@ pub fn json(report: &Report) -> String {
         .iter()
         .map(|f| {
             format!(
-                "{{\"rule\":{},\"registry\":{},\"package\":{},\"version\":{},\"fails\":{},\"detail\":{},\"advice\":{}}}",
+                "{{\"rule\":{},\"registry\":{},\"package\":{},\"version\":{},\"fails\":{},\"detail\":{},\"advice\":{}{}}}",
                 json_string(f.rule),
                 json_string(f.registry.name()),
                 json_string(&f.name),
                 json_string(&f.version),
                 f.fails,
                 json_string(&f.detail),
-                json_string(&f.advice)
+                json_string(&f.advice),
+                f.kind
+                    .as_deref()
+                    .map(|k| format!(",\"kind\":{}", json_string(k)))
+                    .unwrap_or_default()
             )
         })
         .collect();

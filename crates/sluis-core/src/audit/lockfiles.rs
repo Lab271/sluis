@@ -122,6 +122,7 @@ pub fn notes(found: &[Found]) -> Vec<super::Finding> {
             .is_some_and(|dir| dir.join("vendor").join("modules.txt").is_file());
         if vendored {
             out.push(super::Finding {
+            kind: None,
                 rule: "not-checked",
                 registry: Registry::Go,
                 name: "vendor/".to_string(),

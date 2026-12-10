@@ -172,6 +172,7 @@ fn draft(state: State) -> Draft {
         yanked: None,
         install_code: None,
         advisories: Vec::new(),
+        informational: Default::default(),
         state,
         reason: format!("test: {}", state.name()),
     }

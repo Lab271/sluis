@@ -372,7 +372,13 @@ pub fn artifact_html(
         } else {
             r.advisories
                 .iter()
-                .map(|id| link(&format!("https://osv.dev/vulnerability/{}", enc(id)), id))
+                .map(|id| {
+                    let linked = link(&format!("https://osv.dev/vulnerability/{}", enc(id)), id);
+                    match r.informational.get(id) {
+                        Some(kind) => format!("{linked} ({})", escape(kind)),
+                        None => linked,
+                    }
+                })
                 .collect::<Vec<_>>()
                 .join(", ")
         },
@@ -520,6 +526,7 @@ mod tests {
             yanked: None,
             install_code: None,
             advisories: advisories.iter().map(|s| s.to_string()).collect(),
+            informational: Default::default(),
             state: State::Blocked,
             reason: "r".to_string(),
             state_at: 0,
@@ -575,6 +582,17 @@ mod tests {
         assert!(html.contains("https://osv.dev/vulnerability/X%22%3E%3Cb%3E"));
         assert!(!html.contains("<b>"));
         assert!(html.contains("href=\"https://up.example/a\""));
+    }
+
+    #[test]
+    #[mvl::partial]
+    fn an_informational_advisory_names_its_kind() {
+        let mut r = record(Registry::Cargo, "paste", &["RUSTSEC-2024-0436", "GHSA-1"]);
+        r.informational
+            .insert("RUSTSEC-2024-0436".to_string(), "unmaintained".to_string());
+        let html = artifact_html(&r, &[], &[], "", "");
+        assert!(html.contains("RUSTSEC-2024-0436</a> (unmaintained)"));
+        assert!(!html.contains("GHSA-1</a> ("));
     }
 
     #[test]
