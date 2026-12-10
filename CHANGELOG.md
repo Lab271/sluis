@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.66.2] - 2026-12-10
+
+### Fixed
+
+- An informational advisory (RustSec `unmaintained` or `notice`) no longer blocks every version of a crate under `cve_threshold`: it is reported as a warning (#409). `unsound` and unknown kinds still fail.
+
 ## [0.66.1] - 2026-12-09
 
 ### Fixed
