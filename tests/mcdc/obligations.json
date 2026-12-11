@@ -8430,10 +8430,10 @@
     "wildcard_risk": false
   },
   {
-    "id": "policy_parse_e5a24108",
+    "id": "policy_parse_59e7b669",
     "file": "crates/sluis-core/src/policy.rs",
     "line": 331,
-    "decision": "match (table.name.as_str(), table.array) {\n            (\"\", _) => top(table, &mut policy)?,\n            (name, true) if LISTS.contains(&name) => entry(name, table, &mut policy)?,\n            (\"security_fixes\", false) => policy.security_fixes = Some(security_fixes(table)?),\n            (name, false) if LISTS.contains(&name) => {\n                return Err(err(\n                    table.line,\n                    format!(\"`{}` is a list: write [[{}]]\", table.name, table.name),\n                ));\n            }\n            (\"security_fixes\", true) => {\n                return Err(err(\n                    table.line,\n                    \"`security_fixes` is one table: write [security_fixes]\",\n                ));\n            }\n            (other, _) => return Err(err(table.line, format!(\"unknown table `{other}`\"))),\n        }",
+    "decision": "match (table.name.as_str(), table.array) {\n            (\"\", _) => top(table, &mut policy)?,\n            (\"audit_skip\", true) => policy.audit_skips.push(audit_skip(table)?),\n            (name, true) if LISTS.contains(&name) => entry(name, table, &mut policy)?,\n            (\"security_fixes\", false) => policy.security_fixes = Some(security_fixes(table)?),\n            (name, false) if LISTS.contains(&name) => {\n                return Err(err(\n                    table.line,\n                    format!(\"`{}` is a list: write [[{}]]\", table.name, table.name),\n                ));\n            }\n            (\"security_fixes\", true) => {\n                return Err(err(\n                    table.line,\n                    \"`security_fixes` is one table: write [security_fixes]\",\n                ));\n            }\n            (other, _) => return Err(err(table.line, format!(\"unknown table `{other}`\"))),\n        }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
@@ -8442,7 +8442,7 @@
   {
     "id": "policy_parse_fd0ef14f",
     "file": "crates/sluis-core/src/policy.rs",
-    "line": 333,
+    "line": 334,
     "decision": "LISTS.contains(&name)",
     "conditions": 1,
     "vectors_required": 2,
@@ -8452,7 +8452,7 @@
   {
     "id": "policy_parse_fd0ef14f_2",
     "file": "crates/sluis-core/src/policy.rs",
-    "line": 335,
+    "line": 336,
     "decision": "LISTS.contains(&name)",
     "conditions": 1,
     "vectors_required": 2,
@@ -8460,10 +8460,10 @@
     "wildcard_risk": false
   },
   {
-    "id": "policy_entry_993066f3",
+    "id": "policy_entry_628060c0",
     "file": "crates/sluis-core/src/policy.rs",
-    "line": 356,
-    "decision": "match name {\n        \"exclude\" => policy.exclusions.push(exclusion(table)?),\n        \"allow_source\" => policy.allowed_sources.push(allowed_source(table)?),\n        \"allow_git\" => policy.allowed_git.push(allowed_git(table)?),\n        \"deny_git\" => policy.denied_git.push(denied_git(table)?),\n        \"internal\" => policy.internal.push(internal(table)?),\n        \"cut\" => policy.cuts.push(cut(table)?),\n        \"audit_skip\" => policy.audit_skips.push(audit_skip(table)?),\n        _ => policy.allowed_names.push(allowed_name(table)?),\n    }",
+    "line": 357,
+    "decision": "match name {\n        \"exclude\" => policy.exclusions.push(exclusion(table)?),\n        \"allow_source\" => policy.allowed_sources.push(allowed_source(table)?),\n        \"allow_git\" => policy.allowed_git.push(allowed_git(table)?),\n        \"deny_git\" => policy.denied_git.push(denied_git(table)?),\n        \"internal\" => policy.internal.push(internal(table)?),\n        \"cut\" => policy.cuts.push(cut(table)?),\n        _ => policy.allowed_names.push(allowed_name(table)?),\n    }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,

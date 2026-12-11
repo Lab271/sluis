@@ -330,6 +330,7 @@ pub fn parse(text: &str) -> Result<Policy, PolicyError> {
     for table in &tables {
         match (table.name.as_str(), table.array) {
             ("", _) => top(table, &mut policy)?,
+            ("audit_skip", true) => policy.audit_skips.push(audit_skip(table)?),
             (name, true) if LISTS.contains(&name) => entry(name, table, &mut policy)?,
             ("security_fixes", false) => policy.security_fixes = Some(security_fixes(table)?),
             (name, false) if LISTS.contains(&name) => {
@@ -360,7 +361,6 @@ fn entry(name: &str, table: &toml::Table, policy: &mut Policy) -> Result<(), Pol
         "deny_git" => policy.denied_git.push(denied_git(table)?),
         "internal" => policy.internal.push(internal(table)?),
         "cut" => policy.cuts.push(cut(table)?),
-        "audit_skip" => policy.audit_skips.push(audit_skip(table)?),
         _ => policy.allowed_names.push(allowed_name(table)?),
     }
     Ok(())
