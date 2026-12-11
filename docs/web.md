@@ -39,6 +39,7 @@ the shipped logs ([logging.md](logging.md)).
 | `sluis_mirror_total{result}` | counter | server |
 | `sluis_upstream_errors_total{registry}` | counter | server |
 | `sluis_upstream_request_seconds{registry}` | histogram | server |
+| `sluis_advisory_update_failures_total{registry}` | counter | server |
 | `sluis_advisory_data_age_seconds{registry}` | gauge | server |
 | `sluis_snapshot_age_seconds`, `sluis_snapshot_sequence` | gauge | server |
 | `sluis_mirror_bytes` | gauge | server (local disk; 0 for an S3 mirror) |
@@ -54,9 +55,25 @@ prometheus.scrape "sluis" {
 }
 ```
 
-Alert on the gauges in Grafana, for example `sluis_advisory_data_age_seconds`
-or `sluis_snapshot_age_seconds` above a threshold, so the thresholds change
-without a redeploy.
+Alert on these in Grafana, so the thresholds change without a redeploy. A
+failed advisory update is retried after 10 minutes, doubling up to
+`osv-refresh-secs`, so stale data means several failures in a row. Rules in
+Prometheus form:
+
+```yaml
+- alert: SluisAdvisoryDataStale
+  expr: sluis_advisory_data_age_seconds > 86400
+  for: 30m
+  labels: {severity: page}
+  annotations:
+    summary: "{{ $labels.registry }} advisory data is over 24 h old"
+- alert: SluisAdvisoryUpdateFailing
+  expr: increase(sluis_advisory_update_failures_total[1h]) > 0
+  for: 30m
+  labels: {severity: warn}
+```
+
+Add `sluis_snapshot_age_seconds` the same way, above the interval you expect.
 
 ## The menu, artifact lists and sign-out
 
