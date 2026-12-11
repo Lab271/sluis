@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.68.4] - 2026-12-11
+
+### Fixed
+- Policy edits in the web admin show read-only, not a 500, when the policy directory is read-only; a refused admin write logs why.
+
 ## [0.68.3] - 2026-12-11
 
 ### Changed
