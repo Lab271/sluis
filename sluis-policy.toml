@@ -33,3 +33,14 @@ reason = "the log tables' engine (ADR-0023); not on crates.io, and with the feat
 name = "sluis-core"
 source = "path"
 reason = "spike 006 builds against this repository's sluis-core"
+
+# Lockfiles under these are test cases and spikes: some are tampered on
+# purpose, some are old. The audit of the repository's own dependencies
+# leaves them out (#445).
+[[audit_skip]]
+path = "tests/fixtures"
+reason = "test fixtures, some tampered on purpose"
+
+[[audit_skip]]
+path = "tests/spike"
+reason = "spikes, locked when they were written"

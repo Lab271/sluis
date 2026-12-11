@@ -8,6 +8,7 @@ mod audit_git;
 mod audit_metadata;
 mod audit_ranges;
 mod audit_report;
+mod audit_skip;
 mod baseline;
 mod book;
 mod clamd;

@@ -8,7 +8,7 @@
 //! `sluis audit update-db` fetches OSV's bulk data for `--offline` (E2b-S3).
 
 use super::layers::{client_files, token_path};
-use sluis_core::audit::lockfiles::{discover, read};
+use sluis_core::audit::lockfiles::{discover, read, without_skipped};
 use sluis_core::audit::metadata::Origin;
 use sluis_core::audit::{self, AuditError, OsvMode, report};
 use sluis_core::guard;
@@ -263,6 +263,21 @@ fn parse(args: &[String]) -> Result<Parsed, String> {
     Ok(Parsed::Audit(Box::new(options)))
 }
 
+/// The text report: grouped and coloured on a terminal, the one-line-per-
+/// finding form everywhere else (pipes, CI, agents) and with `NO_COLOR` set.
+#[mvl::partial]
+#[mvl::effect(Console, Env)]
+fn render_text(report: &audit::Report, quiet: bool) -> String {
+    use std::io::IsTerminal;
+    if !std::io::stdout().is_terminal() {
+        return report::text(report, quiet);
+    }
+    if std::env::var_os("NO_COLOR").is_some() {
+        return report::text(report, quiet);
+    }
+    report::text_pretty(report, quiet)
+}
+
 /// Run `sluis audit …` and return the exit code.
 #[mvl::partial]
 #[mvl::effect(Console, Fs, Net, Env)]
@@ -293,7 +308,7 @@ fn run(options: &Options) -> Result<i32, String> {
     } else {
         options.paths.clone()
     };
-    let found = discover(&paths)?;
+    let found = without_skipped(discover(&paths)?, &paths, &policy.audit_skips);
     if found.is_empty() {
         return Err(format!(
             "no Cargo.lock, package-lock.json, pnpm-lock.yaml, yarn.lock, uv.lock, pylock.toml, go.sum or hash-pinned requirements.txt under {}",
@@ -341,7 +356,7 @@ fn run(options: &Options) -> Result<i32, String> {
             .with_notes(sluis_core::audit::lockfiles::notes(&found));
         report.images = sluis_core::audit::images::scan(&paths);
         let rendered = match options.format {
-            Format::Text => report::text(&report, options.quiet),
+            Format::Text => render_text(&report, options.quiet),
             Format::Json => report::json(&report),
         };
         print!("{rendered}");
@@ -367,7 +382,7 @@ fn run(options: &Options) -> Result<i32, String> {
     report.images = sluis_core::audit::images::scan(&paths);
     report = narrow(report, options);
     let rendered = match options.format {
-        Format::Text => report::text(&report, options.quiet),
+        Format::Text => render_text(&report, options.quiet),
         Format::Json => report::json(&report),
     };
     print!("{rendered}");
