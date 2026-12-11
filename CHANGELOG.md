@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.68.2] - 2026-12-11
+
+### Fixed
+- Failed advisory refreshes are retried after 10 minutes, with backoff up to the refresh interval, instead of waiting a full interval.
+
+### Added
+- New `sluis_advisory_update_failures_total{registry}` metric, and example Prometheus alert rules for stale or failing advisory data in `docs/web.md`.
+
 ## [0.68.1] - 2026-12-11
 
 ### Fixed

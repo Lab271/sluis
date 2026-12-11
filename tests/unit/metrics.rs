@@ -125,3 +125,16 @@ fn other_methods_and_paths_are_refused() {
 fn a_query_string_does_not_change_the_route() {
     assert_eq!(handle(&head("GET", "/metrics?x=1"), Vec::new).status, 200);
 }
+
+#[test]
+fn the_advisory_failure_counter_renders_per_registry() {
+    inc(
+        "sluis_advisory_update_failures_total",
+        &[("registry", "npm")],
+    );
+    let text = render(&[]);
+    assert!(
+        text.contains("sluis_advisory_update_failures_total{registry=\"npm\"} 1\n"),
+        "{text}"
+    );
+}

@@ -185,3 +185,17 @@ fn block_informational_fails_a_notice_but_not_a_cve() {
     let cve = advisory("GHSA-1", Some(Severity::Low), false);
     assert_eq!(enforce(Verdict::Reported, &cve, true), Verdict::Reported);
 }
+
+#[test]
+fn a_failed_refresh_is_retried_soon_with_backoff_up_to_the_interval() {
+    use std::time::Duration;
+    let day = Duration::from_secs(86_400);
+    let m = |n: u64| Duration::from_secs(n * 60);
+    assert_eq!(sluis_core::osv::db::retry_delay(1, day), m(10));
+    assert_eq!(sluis_core::osv::db::retry_delay(2, day), m(20));
+    assert_eq!(sluis_core::osv::db::retry_delay(3, day), m(40));
+    assert_eq!(sluis_core::osv::db::retry_delay(9, day), day);
+    assert_eq!(sluis_core::osv::db::retry_delay(u32::MAX, day), day);
+    // Never longer than the interval, even a short one.
+    assert_eq!(sluis_core::osv::db::retry_delay(1, m(5)), m(5));
+}

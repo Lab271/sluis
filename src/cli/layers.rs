@@ -846,7 +846,9 @@ pub fn spawn_osv_refresh(
     }
     let interval = std::time::Duration::from_secs(config.osv_refresh_secs);
     std::thread::spawn(move || {
+        let mut failed_passes: u32 = 0;
         loop {
+            let mut failed = false;
             for registry in Registry::ALL {
                 let recent = db::fetched_at(advisories.root(), registry)
                     .and_then(|at| at.elapsed().ok())
@@ -884,19 +886,37 @@ pub fn spawn_osv_refresh(
                             .map(|names| names.into_iter().map(|n| (registry, n)).collect());
                         rescan(&book, &advisories, &policy.in_force(), scope.as_deref());
                     }
-                    Err(e) => oplog::emit(
-                        Level::Error,
-                        Layer::Server,
-                        "advisories-update-failed",
-                        &[
-                            ("registry", registry.name().to_string()),
-                            ("error", format!("{e:?}")),
-                            ("note", "the data in force stays".to_string()),
-                        ],
-                    ),
+                    Err(e) => {
+                        failed = true;
+                        sluis_core::metrics::inc(
+                            "sluis_advisory_update_failures_total",
+                            &[("registry", registry.name())],
+                        );
+                        oplog::emit(
+                            Level::Error,
+                            Layer::Server,
+                            "advisories-update-failed",
+                            &[
+                                ("registry", registry.name().to_string()),
+                                ("error", format!("{e:?}")),
+                                ("note", "the data in force stays".to_string()),
+                            ],
+                        );
+                    }
                 }
             }
-            std::thread::sleep(interval);
+            // A failed pass is tried again soon, not after a whole interval
+            // (#448); registries that updated are skipped as recent.
+            failed_passes = if failed {
+                failed_passes.saturating_add(1)
+            } else {
+                0
+            };
+            std::thread::sleep(if failed {
+                db::retry_delay(failed_passes, interval)
+            } else {
+                interval
+            });
         }
     });
 }

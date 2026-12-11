@@ -79,6 +79,16 @@ pub fn update(root: &Path, registry: Registry, endpoint: &Endpoint) -> Result<Re
     install(root, registry, &response.body, &last_modified)
 }
 
+/// How long the refresh waits after a pass in which an update failed: 10
+/// minutes, doubling for each further failed pass in a row, never more than
+/// the refresh `interval` itself (#448). `failed_passes` counts this pass.
+#[mvl::total]
+pub fn retry_delay(failed_passes: u32, interval: Duration) -> Duration {
+    const FIRST: Duration = Duration::from_secs(600);
+    let doublings = failed_passes.saturating_sub(1).min(20);
+    FIRST.saturating_mul(1 << doublings).min(interval)
+}
+
 /// Install `archive` (an OSV `all.zip`) as `registry`'s data under `root`:
 /// check every entry, build the index and manifest, and replace the old
 /// data, which is kept if anything fails. [`update`] after its download;
