@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.68.1] - 2026-12-11
+
+### Fixed
+
+- `sluis audit`: `[[audit_skip]]` leaves directories such as test fixtures out of the audit.
+- `sluis audit` on a terminal groups findings by package, failures first, in colour (`NO_COLOR` and pipes keep the plain form).
+- Bump `serde` family to 1.0.230 (1.0.229 was yanked).
+
 ## [0.68.0] - 2026-12-10
 
 ### Added
