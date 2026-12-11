@@ -6,12 +6,66 @@
 //! leaves them and a passing summary out. JSON is documented in
 //! `docs/audit-json.md`, and stable: findings arrive sorted.
 
+use std::path::PathBuf;
+
 use super::{Finding, Report};
 use crate::osv::json_string;
 
 #[mvl::total]
 fn subject(f: &Finding) -> String {
     format!("{}:{}@{}", f.registry.name(), f.name, f.version)
+}
+
+/// The lockfiles that lock the finding's package, empty when unknown (#450).
+#[mvl::total]
+fn locked_in(report: &Report, f: &Finding) -> Vec<PathBuf> {
+    report
+        .locations
+        .get(&(
+            f.registry.name().to_string(),
+            f.name.clone(),
+            f.version.clone(),
+        ))
+        .cloned()
+        .unwrap_or_default()
+}
+
+/// `locked_in` as one comma-separated string.
+#[mvl::total]
+fn paths(list: &[PathBuf]) -> String {
+    list.iter()
+        .map(|p| p.display().to_string())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// ` (in Cargo.lock)` after a finding's line, nothing when the lockfile is unknown.
+#[mvl::total]
+fn in_lockfiles(report: &Report, f: &Finding) -> String {
+    let list = locked_in(report, f);
+    match list.is_empty() {
+        true => String::new(),
+        false => format!(" (in {})", paths(&list)),
+    }
+}
+
+/// `1 failure`, `2 failures`.
+#[mvl::total]
+fn count(n: usize, noun: &str) -> String {
+    match n {
+        1 => format!("{n} {noun}"),
+        _ => format!("{n} {noun}s"),
+    }
+}
+
+/// What a failing audit's summary says it found.
+#[mvl::total]
+fn tally(failures: usize, warnings: usize) -> String {
+    format!(
+        "{} · {}",
+        count(failures, "failure"),
+        count(warnings, "warning")
+    )
 }
 
 /// The text report. Failures always; warnings and the passing summary unless
@@ -25,16 +79,24 @@ pub fn text(report: &Report, quiet: bool) -> String {
         if f.fails {
             failures = failures.saturating_add(1);
             out.push_str(&format!(
-                "FAIL {} {}: {}; {}\n",
+                "FAIL {} {}: {}; {}{}\n",
                 subject(f),
                 f.rule,
                 f.detail,
-                f.advice
+                f.advice,
+                in_lockfiles(report, f)
             ));
         } else {
             warnings = warnings.saturating_add(1);
             if !quiet {
-                out.push_str(&format!("warn {} {}: {}\n", subject(f), f.rule, f.detail));
+                out.push_str(&format!(
+                    "warn {} {}: {}; {}{}\n",
+                    subject(f),
+                    f.rule,
+                    f.detail,
+                    f.advice,
+                    in_lockfiles(report, f)
+                ));
             }
         }
     }
@@ -55,11 +117,11 @@ pub fn text(report: &Report, quiet: bool) -> String {
         report.packages, report.lockfiles, report.delay_days
     );
     if failures > 0 {
-        out.push_str(&format!("{head}FAILED ({failures} findings)\n"));
+        out.push_str(&format!("{head}FAILED ({})\n", tally(failures, warnings)));
     } else if !quiet {
         match warnings {
             0 => out.push_str(&format!("{head}ok\n")),
-            n => out.push_str(&format!("{head}ok ({n} warnings)\n")),
+            n => out.push_str(&format!("{head}ok ({})\n", count(n, "warning"))),
         }
     }
     out
@@ -86,6 +148,19 @@ fn blocks(report: &Report, fails: bool) -> Vec<(String, Vec<&Finding>)> {
     out
 }
 
+/// The line saying which lockfiles lock a block's package; none when unknown.
+#[mvl::total]
+fn where_line(report: &Report, list: &[&Finding]) -> String {
+    let found = list
+        .first()
+        .map(|f| locked_in(report, f))
+        .unwrap_or_default();
+    match found.is_empty() {
+        true => String::new(),
+        false => format!("     {DIM}in {}{OFF}\n", paths(&found)),
+    }
+}
+
 /// The text report for a person at a terminal: failures first, then
 /// warnings, a package once with each of its findings under it, colour for
 /// the verdict and dim for the rest. The plain [`text`] stays the form for
@@ -99,6 +174,7 @@ pub fn text_pretty(report: &Report, quiet: bool) -> String {
     let mut failures = 0usize;
     for (name, list) in &failing {
         out.push_str(&format!("{RED}FAIL{OFF} {BOLD}{name}{OFF}\n"));
+        out.push_str(&where_line(report, list));
         for f in list {
             failures = failures.saturating_add(1);
             out.push_str(&format!("     {}: {}\n", f.rule, f.detail));
@@ -109,8 +185,10 @@ pub fn text_pretty(report: &Report, quiet: bool) -> String {
         warnings = warnings.saturating_add(list.len());
         if !quiet {
             out.push_str(&format!("{YELLOW}warn{OFF} {BOLD}{name}{OFF}\n"));
+            out.push_str(&where_line(report, list));
             for f in list {
                 out.push_str(&format!("     {DIM}{}: {}{OFF}\n", f.rule, f.detail));
+                out.push_str(&format!("     {DIM}→ {}{OFF}\n", f.advice));
             }
         }
     }
@@ -131,11 +209,14 @@ pub fn text_pretty(report: &Report, quiet: bool) -> String {
         report.packages, report.lockfiles, report.delay_days
     );
     if failures > 0 {
-        out.push_str(&format!("{head}{RED}FAILED ({failures} findings){OFF}\n"));
+        out.push_str(&format!(
+            "{head}{RED}FAILED ({}){OFF}\n",
+            tally(failures, warnings)
+        ));
     } else if !quiet {
         match warnings {
             0 => out.push_str(&format!("{head}{GREEN}ok{OFF}\n")),
-            n => out.push_str(&format!("{head}{GREEN}ok{OFF} ({n} warnings)\n")),
+            n => out.push_str(&format!("{head}{GREEN}ok{OFF} ({})\n", count(n, "warning"))),
         }
     }
     out
@@ -149,7 +230,7 @@ pub fn json(report: &Report) -> String {
         .iter()
         .map(|f| {
             format!(
-                "{{\"rule\":{},\"registry\":{},\"package\":{},\"version\":{},\"fails\":{},\"detail\":{},\"advice\":{}{}}}",
+                "{{\"rule\":{},\"registry\":{},\"package\":{},\"version\":{},\"fails\":{},\"detail\":{},\"advice\":{},\"lockfiles\":[{}]{}}}",
                 json_string(f.rule),
                 json_string(f.registry.name()),
                 json_string(&f.name),
@@ -157,6 +238,11 @@ pub fn json(report: &Report) -> String {
                 f.fails,
                 json_string(&f.detail),
                 json_string(&f.advice),
+                locked_in(report, f)
+                    .iter()
+                    .map(|p| json_string(&p.display().to_string()))
+                    .collect::<Vec<_>>()
+                    .join(","),
                 f.kind
                     .as_deref()
                     .map(|k| format!(",\"kind\":{}", json_string(k)))

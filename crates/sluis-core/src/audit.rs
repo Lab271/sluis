@@ -9,6 +9,7 @@
 //! audit (an [`AuditError`], exit code 2) when a check can't be made: never
 //! "no findings" for "couldn't ask".
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use crate::model::{LockSource, LockfileEntry};
@@ -77,6 +78,10 @@ pub struct Report {
     pub findings: Vec<Finding>,
     /// Container images referenced without a digest: reported, not failed.
     pub images: Vec<images::ImageRef>,
+    /// The lockfiles that lock each package, by registry name, package and
+    /// version, so a finding says where to look (#450). Empty until the
+    /// caller fills it from [`lockfiles::locations`].
+    pub locations: BTreeMap<(String, String, String), Vec<PathBuf>>,
 }
 
 impl Report {
@@ -207,6 +212,7 @@ fn report(
         delay_days: policy.delay_days,
         findings,
         images: Vec::new(),
+        locations: BTreeMap::new(),
     }
 }
 

@@ -79,6 +79,7 @@ fn report(findings: Vec<Finding>) -> Report {
         delay_days: 3,
         findings,
         images: Vec::new(),
+        locations: Default::default(),
     }
 }
 
@@ -98,7 +99,7 @@ fn the_terminal_report_lists_failures_first_and_a_package_once() {
     assert!(out.contains("advisory: advisory detail"), "{out}");
     assert!(out.contains("yanked: yanked detail"), "{out}");
     assert!(out.contains("→ do this"), "{out}");
-    assert!(out.contains("FAILED (1 findings)"), "{out}");
+    assert!(out.contains("FAILED (1 failure · 2 warnings)"), "{out}");
 }
 
 #[test]
