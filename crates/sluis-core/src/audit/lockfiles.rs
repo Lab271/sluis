@@ -3,6 +3,7 @@
 //! `uv.lock`, `pylock.toml`, a hash-pinned `requirements.txt`, and `go.sum`
 //! with the `replace` directives of its `go.mod`, under the given paths.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -171,6 +172,25 @@ pub fn notes(found: &[Found]) -> Vec<super::Finding> {
 #[mvl::partial]
 pub fn read(found: &[Found]) -> Result<Vec<(Registry, LockfileEntry)>, String> {
     read_where(found, false)
+}
+
+/// The lockfiles that lock each package, by registry name, package and
+/// version (#450). A lockfile that can't be read is left out: [`read`] has
+/// already reported it.
+#[mvl::partial]
+pub fn locations(found: &[Found]) -> BTreeMap<(String, String, String), Vec<PathBuf>> {
+    let mut out: BTreeMap<(String, String, String), Vec<PathBuf>> = BTreeMap::new();
+    for lockfile in found {
+        for (registry, entry) in read(std::slice::from_ref(lockfile)).unwrap_or_default() {
+            let paths = out
+                .entry((registry.name().to_string(), entry.name, entry.version))
+                .or_default();
+            if !paths.contains(&lockfile.path) {
+                paths.push(lockfile.path.clone());
+            }
+        }
+    }
+    out
 }
 
 /// The repository's own packages the lockfiles list (workspace members),

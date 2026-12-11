@@ -355,6 +355,7 @@ fn run(options: &Options) -> Result<i32, String> {
             .map_err(explain)?
             .with_notes(sluis_core::audit::lockfiles::notes(&found));
         report.images = sluis_core::audit::images::scan(&paths);
+        report.locations = sluis_core::audit::lockfiles::locations(&found);
         let rendered = match options.format {
             Format::Text => render_text(&report, options.quiet),
             Format::Json => report::json(&report),
@@ -380,6 +381,7 @@ fn run(options: &Options) -> Result<i32, String> {
         .map_err(explain)?
         .with_notes(sluis_core::audit::lockfiles::notes(&found));
     report.images = sluis_core::audit::images::scan(&paths);
+    report.locations = sluis_core::audit::lockfiles::locations(&found);
     report = narrow(report, options);
     let rendered = match options.format {
         Format::Text => render_text(&report, options.quiet),

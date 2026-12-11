@@ -982,8 +982,12 @@ fn warnings_are_reported_and_do_not_fail() {
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
     assert_eq!(
         stdout(&out),
-        "warn npm:ms@2.1.3 advisory: GHSA-ms00-high0-0001 (high): Regular expression denial of service in ms\n\
-         sluis audit: 2 packages · 2 lockfiles · policy delay=3d · ok (1 warnings)\n"
+        format!(
+            "warn npm:ms@2.1.3 advisory: GHSA-ms00-high0-0001 (high): Regular expression denial of service in ms; \
+             upgrade to a fixed version (in {})\n\
+             sluis audit: 2 packages · 2 lockfiles · policy delay=3d · ok (1 warning)\n",
+            project.join("package-lock.json").display()
+        )
     );
 }
 
@@ -1005,13 +1009,17 @@ fn every_failure_says_what_and_what_to_do() {
     .expect("policy");
     let out = stand.audit(&["--policy", dir(&policy), dir(&project)]);
     assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    let lock = project.join("Cargo.lock");
     assert_eq!(
         stdout(&out),
-        "FAIL cargo:cfg-if@1.0.0 delay: published in the future; the policy delay is 3d; \
-         pin the previous version, or wait until the delay has passed\n\
-         FAIL cargo:cfg-if@1.0.0 excluded: on the exclusion list since 2026-09-01: broken release; \
-         move to a version outside the excluded range, or remove the package\n\
-         sluis audit: 1 packages · 1 lockfiles · policy delay=3d · FAILED (2 findings)\n"
+        format!(
+            "FAIL cargo:cfg-if@1.0.0 delay: published in the future; the policy delay is 3d; \
+             pin the previous version, or wait until the delay has passed (in {lock})\n\
+             FAIL cargo:cfg-if@1.0.0 excluded: on the exclusion list since 2026-09-01: broken release; \
+             move to a version outside the excluded range, or remove the package (in {lock})\n\
+             sluis audit: 1 packages · 1 lockfiles · policy delay=3d · FAILED (2 failures · 0 warnings)\n",
+            lock = lock.display()
+        )
     );
 }
 

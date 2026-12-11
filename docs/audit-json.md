@@ -20,7 +20,8 @@ standard error).
       "version": "1.0.0",
       "fails": true,
       "detail": "published 1h ago; the policy delay is 3d",
-      "advice": "pin the previous version, or wait until the delay has passed"
+      "advice": "pin the previous version, or wait until the delay has passed",
+      "lockfiles": ["Cargo.lock"]
     }
   ],
   "images": [
@@ -50,6 +51,7 @@ standard error).
 | `detail` | What was found, in one sentence. |
 | `kind` | Only on an informational `advisory`: `unmaintained`, `notice` or `unsound`. Absent for a vulnerability. |
 | `advice` | What to do about it. |
+| `lockfiles` | The lockfiles that lock this package, as the paths the audit read, sorted by discovery order. Empty for a finding about no one package (a lockfile note, a server-side record). |
 
 Rules:
 

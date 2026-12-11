@@ -6,6 +6,7 @@ mod admin_screen;
 mod artifacts;
 mod audit_git;
 mod audit_metadata;
+mod audit_output;
 mod audit_ranges;
 mod audit_report;
 mod audit_skip;
