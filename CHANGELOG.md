@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.68.3] - 2026-12-11
+
+### Changed
+- `sluis audit` shows the advice for warnings, names the lockfiles each finding comes from (a new `lockfiles` field in `--format json`, schema unchanged), and counts warnings in the summary.
+
 ## [0.68.2] - 2026-12-11
 
 ### Fixed
