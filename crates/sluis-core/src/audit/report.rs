@@ -65,6 +65,82 @@ pub fn text(report: &Report, quiet: bool) -> String {
     out
 }
 
+const RED: &str = "\x1b[1;31m";
+const YELLOW: &str = "\x1b[33m";
+const BOLD: &str = "\x1b[1m";
+const DIM: &str = "\x1b[2m";
+const GREEN: &str = "\x1b[1;32m";
+const OFF: &str = "\x1b[0m";
+
+/// The findings that fail, or those that don't, one block per package.
+#[mvl::total]
+fn blocks(report: &Report, fails: bool) -> Vec<(String, Vec<&Finding>)> {
+    let mut out: Vec<(String, Vec<&Finding>)> = Vec::new();
+    for f in report.findings.iter().filter(|f| f.fails == fails) {
+        let name = subject(f);
+        match out.iter_mut().find(|(s, _)| *s == name) {
+            Some((_, list)) => list.push(f),
+            None => out.push((name, vec![f])),
+        }
+    }
+    out
+}
+
+/// The text report for a person at a terminal: failures first, then
+/// warnings, a package once with each of its findings under it, colour for
+/// the verdict and dim for the rest. The plain [`text`] stays the form for
+/// pipes and machines (and `NO_COLOR`). `quiet` leaves warnings and a
+/// passing summary out, as in [`text`].
+#[mvl::total]
+pub fn text_pretty(report: &Report, quiet: bool) -> String {
+    let mut out = String::new();
+    let failing = blocks(report, true);
+    let mut warnings = 0usize;
+    let mut failures = 0usize;
+    for (name, list) in &failing {
+        out.push_str(&format!("{RED}FAIL{OFF} {BOLD}{name}{OFF}\n"));
+        for f in list {
+            failures = failures.saturating_add(1);
+            out.push_str(&format!("     {}: {}\n", f.rule, f.detail));
+            out.push_str(&format!("     {DIM}→ {}{OFF}\n", f.advice));
+        }
+    }
+    for (name, list) in &blocks(report, false) {
+        warnings = warnings.saturating_add(list.len());
+        if !quiet {
+            out.push_str(&format!("{YELLOW}warn{OFF} {BOLD}{name}{OFF}\n"));
+            for f in list {
+                out.push_str(&format!("     {DIM}{}: {}{OFF}\n", f.rule, f.detail));
+            }
+        }
+    }
+    for image in &report.images {
+        warnings = warnings.saturating_add(1);
+        if !quiet {
+            out.push_str(&format!(
+                "{YELLOW}warn{OFF} {BOLD}image {}{OFF}\n     {DIM}{}:{} not pinned by digest; pin it as {}@sha256:…{OFF}\n",
+                image.image,
+                image.file.display(),
+                image.line,
+                image.image
+            ));
+        }
+    }
+    let head = format!(
+        "sluis audit: {} packages · {} lockfiles · policy delay={}d · ",
+        report.packages, report.lockfiles, report.delay_days
+    );
+    if failures > 0 {
+        out.push_str(&format!("{head}{RED}FAILED ({failures} findings){OFF}\n"));
+    } else if !quiet {
+        match warnings {
+            0 => out.push_str(&format!("{head}{GREEN}ok{OFF}\n")),
+            n => out.push_str(&format!("{head}{GREEN}ok{OFF} ({n} warnings)\n")),
+        }
+    }
+    out
+}
+
 /// The JSON report (schema 1).
 #[mvl::total]
 pub fn json(report: &Report) -> String {

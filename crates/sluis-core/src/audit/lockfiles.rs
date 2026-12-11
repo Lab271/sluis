@@ -109,6 +109,30 @@ pub fn discover(roots: &[PathBuf]) -> Result<Vec<Found>, String> {
     Ok(found)
 }
 
+/// `found` without the lockfiles under a directory the policy skips (#445).
+/// A skip is relative to the root the lockfile was found under, so
+/// `tests/fixtures` leaves out `<root>/tests/fixtures/…` and nothing deeper
+/// that merely has that name.
+#[mvl::total]
+pub fn without_skipped(
+    found: Vec<Found>,
+    roots: &[PathBuf],
+    skips: &[crate::policy::AuditSkip],
+) -> Vec<Found> {
+    found
+        .into_iter()
+        .filter(|f| {
+            !roots.iter().any(|root| {
+                f.path.strip_prefix(root).is_ok_and(|below| {
+                    skips
+                        .iter()
+                        .any(|skip| below.starts_with(Path::new(&skip.path)))
+                })
+            })
+        })
+        .collect()
+}
+
 /// What the lockfiles found leave out of the audit, as findings that don't
 /// fail: a Go project with a `vendor/modules.txt` builds from the sources
 /// in that directory, which sluis doesn't read.

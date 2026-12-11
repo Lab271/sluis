@@ -219,6 +219,17 @@ pub struct Policy {
     pub allowed_git: Vec<AllowedGit>,
     /// Owners or repositories that are refused.
     pub denied_git: Vec<DeniedGit>,
+    /// Directories `sluis audit` leaves out, such as test fixtures (#445).
+    pub audit_skips: Vec<AuditSkip>,
+}
+
+/// A directory under the audited root that holds lockfiles the audit
+/// leaves out: test fixtures and spikes whose findings are the point.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuditSkip {
+    /// Relative to the audited root, `/`-separated, no `..`.
+    pub path: String,
+    pub reason: String,
 }
 
 impl Policy {
@@ -287,6 +298,7 @@ impl Default for Policy {
             security_fixes: None,
             allowed_git: Vec::new(),
             denied_git: Vec::new(),
+            audit_skips: Vec::new(),
         }
     }
 }
@@ -299,7 +311,7 @@ pub struct PolicyError {
 }
 
 /// The tables written `[[name]]`, once per entry.
-const LISTS: [&str; 7] = [
+const LISTS: [&str; 8] = [
     "exclude",
     "allow_source",
     "allow_git",
@@ -307,6 +319,7 @@ const LISTS: [&str; 7] = [
     "internal",
     "cut",
     "allow_name",
+    "audit_skip",
 ];
 
 /// Read a policy file. The first problem is the error.
@@ -317,6 +330,7 @@ pub fn parse(text: &str) -> Result<Policy, PolicyError> {
     for table in &tables {
         match (table.name.as_str(), table.array) {
             ("", _) => top(table, &mut policy)?,
+            ("audit_skip", true) => policy.audit_skips.push(audit_skip(table)?),
             (name, true) if LISTS.contains(&name) => entry(name, table, &mut policy)?,
             ("security_fixes", false) => policy.security_fixes = Some(security_fixes(table)?),
             (name, false) if LISTS.contains(&name) => {
@@ -565,6 +579,23 @@ fn denied_git(table: &Table) -> Result<DeniedGit, PolicyError> {
         host: git_host(table)?,
         owner: git_name(table, "owner")?,
         repo,
+        reason: string(table, "reason")?,
+    })
+}
+
+#[mvl::total]
+fn audit_skip(table: &Table) -> Result<AuditSkip, PolicyError> {
+    check_keys(table, &["path", "reason"])?;
+    let path = string(table, "path")?;
+    let path = path.trim_matches('/').to_string();
+    if path.split('/').any(|part| matches!(part, "" | "." | "..")) {
+        return Err(err(
+            table.line,
+            "`path` must be a directory under the audited root, like tests/fixtures",
+        ));
+    }
+    Ok(AuditSkip {
+        path,
         reason: string(table, "reason")?,
     })
 }

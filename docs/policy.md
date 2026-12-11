@@ -330,6 +330,32 @@ repositories, as the tests do:
 git-origin = "/srv/git-origins/"
 ```
 
+## `[[audit_skip]]`: directories the audit leaves out
+
+`sluis audit` finds every lockfile under the directory it is given. A
+repository that keeps lockfiles on purpose where they are not dependencies,
+such as test fixtures that are tampered with to test the audit, or spikes
+locked long ago, lists them here. The audit then neither reads nor counts
+them.
+
+```toml
+[[audit_skip]]
+path = "tests/fixtures"
+reason = "test fixtures, some tampered on purpose"
+```
+
+| Key | Meaning |
+|---|---|
+| `path` | Required. A directory relative to the audited root, `/`-separated, no `..`. It leaves out every lockfile below it, and only there: `crates/x/tests/fixtures` is not `tests/fixtures`. |
+| `reason` | Required. |
+
+Only the audit reads it. The server ignores it, and a lockfile named on the
+command line is audited whatever this says.
+
+A terminal gets the report grouped: failures first, each package once with
+its findings under it, in colour. A pipe, a file or `NO_COLOR` gets the plain
+one-line-per-finding report, which does not change.
+
 ## Example
 
 See `tests/fixtures/policy/sluis-policy.toml`.
