@@ -602,16 +602,21 @@ pub fn spawn_web(
                         let done = sluis_core::web::admin_write(admin, r, who, now);
                         // The path only: never the form or the query.
                         let path = r.head.path.split('?').next().unwrap_or_default();
-                        oplog::emit_security(
-                            Level::Info,
-                            Layer::Three,
-                            "admin-write",
-                            &[
-                                ("who", who.to_string()),
-                                ("path", path.to_string()),
-                                ("status", done.status.to_string()),
-                            ],
-                        );
+                        let mut fields = vec![
+                            ("who", who.to_string()),
+                            ("path", path.to_string()),
+                            ("status", done.status.to_string()),
+                        ];
+                        // A refusal says why in its plain-text body
+                        // (`sluis: <why>`); an HTML page is not a reason.
+                        if done.status >= 400 {
+                            if let Some(why) =
+                                String::from_utf8_lossy(&done.body).strip_prefix("sluis: ")
+                            {
+                                fields.push(("why", why.trim().to_string()));
+                            }
+                        }
+                        oplog::emit_security(Level::Info, Layer::Three, "admin-write", &fields);
                         done
                     }
                     _ => answer(r.head.clone()),
