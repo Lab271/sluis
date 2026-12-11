@@ -186,7 +186,12 @@ tracked in #318). Every form needs a reason. A change:
   with you as the approver.
 
 If the server cannot write the policy file, the policy part of the pages is
-read-only and `sluis admin` remains.
+read-only and `sluis admin` remains. A save writes a temp file next to the
+policy and renames it over, so the policy's **directory** must be writable by
+the server, not only the file: the page tries to make a file there, and a
+`:ro` bind mount (`-v /etc/sluis:/config/sluis:ro`) reads as read-only. Mount
+the directory read-write for the web to write the policy. A refused write
+logs its reason: the `admin-write` line carries `why=`.
 
 ## The health check
 

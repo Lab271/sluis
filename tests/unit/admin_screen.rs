@@ -456,6 +456,27 @@ fn the_rules_page_carries_forms_only_for_a_session_and_a_writable_file() {
 }
 
 #[test]
+fn a_policy_file_in_a_directory_that_takes_no_new_file_is_read_only_not_a_500() {
+    use std::os::unix::fs::PermissionsExt;
+    let (dir, admin, path) = with_file("");
+    // A `:ro` bind mount: the file's own mode bits are writable, the
+    // directory takes no new file (the write is a temp file and a rename).
+    ok(std::fs::set_permissions(
+        dir.path(),
+        std::fs::Permissions::from_mode(0o555),
+    ));
+    let page = body(&with_session(&admin, "/admin"));
+    let status = post(&admin, "/admin/policy", &exclude_form(&path, "")).status;
+    ok(std::fs::set_permissions(
+        dir.path(),
+        std::fs::Permissions::from_mode(0o755),
+    ));
+    assert!(page.contains("Read-only"), "{page}");
+    assert!(!page.contains("name=\"form\""), "{page}");
+    assert_eq!(status, 403);
+}
+
+#[test]
 fn a_version_is_recalled_from_its_explain_page_and_recorded() {
     let (_dir, admin) = fixture(Policy::default());
     let page = body(&with_session(

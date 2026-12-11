@@ -14,5 +14,9 @@ directory, or the bucket when `blob-store` is set), and on a client machine
 | Verify or rescan records | No | `sluis server verify\|rescan` | Same |
 | From a client laptop | Yes | Not applicable | Not applicable |
 
+The web writes the policy only where the server can create files in the
+policy's directory (a `:ro` mount makes the Rules page read-only; see
+`docs/web.md`).
+
 A remote admin API for the CLI is not built on purpose; the web is the remote
 write path (ADR-0027), and roles are tracked in #318.

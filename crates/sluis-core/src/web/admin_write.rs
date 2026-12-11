@@ -61,18 +61,40 @@ fn read_text(path: &Path) -> Result<String, String> {
     }
 }
 
-/// Whether the server can write the file: it, or its directory if it is yet
-/// to be made, is not read-only.
+/// Whether the server can write the file. The write is a temp file next to it
+/// and a rename, so the directory must take a new file (mode bits lie on a
+/// `:ro` bind mount: only trying says), and the file itself must not be
+/// read-only.
 #[mvl::partial]
 #[mvl::effect(Fs)]
 fn writable(path: &Path) -> bool {
-    let open = |p: &Path| std::fs::metadata(p).map(|m| !m.permissions().readonly());
-    match open(path) {
-        Ok(ok) => ok,
-        Err(_) => path
-            .parent()
-            .filter(|d| !d.as_os_str().is_empty())
-            .is_none_or(|d| open(d).unwrap_or(false)),
+    let file_ok = std::fs::metadata(path).map_or(true, |m| !m.permissions().readonly());
+    let dir = path
+        .parent()
+        .filter(|d| !d.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    file_ok && dir_takes_files(dir)
+}
+
+/// Whether a new file can be made in `dir`: make a throwaway one and remove it.
+#[mvl::partial]
+#[mvl::effect(Fs)]
+fn dir_takes_files(dir: &Path) -> bool {
+    let probe = dir.join(format!(".sluis-write-probe-{}", std::process::id()));
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(&probe)
+    {
+        Ok(_) => {
+            // Best effort: a leftover probe is empty and hidden.
+            match std::fs::remove_file(&probe) {
+                Ok(()) | Err(_) => {}
+            }
+            true
+        }
+        Err(_) => false,
     }
 }
 
