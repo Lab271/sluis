@@ -25,11 +25,19 @@ Pinning and lockfiles don't protect you from something that was already bad when
 
 ## What sluis promises
 
-1. **Compromised packages don't get in.** They are held in quarantine until they're old enough and verified. Recalled versions are pulled back from every cache, and every lockfile that pins one fails the audit.
-2. **Builds keep working when upstream doesn't.** What you use is kept, and there's an offline mode and a kill switch per registry.
-3. **Developers barely notice.** Native protocols, your usual `cargo`, `npm`, `uv` and `go` commands, and no rewritten lockfiles. (Python's lockfile names sluis's fixed loopback address, ADR-0014; Go's `go.sum` stays portable.)
+sluis does five things. Everything else is secondary.
+
+1. **It serves your packages.** A proxy for the native tools: your usual `cargo`, `npm`, `uv` and `go` commands, and no rewritten lockfiles. (Python's lockfile names sluis's fixed loopback address, ADR-0014; Go's `go.sum` stays portable.)
+2. **It keeps them on your premises.** A cache on your own servers, so builds keep working when an upstream doesn't.
+3. **It quarantines what's compromised.** Evaluation is explicit, and the delay is the primary mechanism: "latest" resolves to the newest version at least *N* days old. Advisories, the security baseline and the typosquat check decide when a version is quarantined for good. A recall pulls it back from every cache, and every lockfile that pins it fails the audit.
+4. **Only vetted machines get it.** A local proxy over mTLS, enrolled with a registration token. A quarantine destroys the bytes on the machine too.
+5. **One portal runs it.** User management, statistics (packages found, installed, quarantined) and per-user information. SSO comes last.
+
+*Secondary:* the typosquat scoring, the audit and lockfile scanning, the MCP advisor, SBOM output, the kill switch per upstream, offline mode and the policy rule backlog. They are useful, but they are not what sluis is for.
 
 ## How it works
+
+The five core features above run on the three layers below. The rest of this section is secondary.
 
 ![sluis overview: registries and your own GitHub projects feed the sluis server, which quarantines and releases packages into two stores; the proxy on your machine, with the sluis-bar menu bar icon, pulls over mTLS into a local cache and serves cargo. Below: the Homebrew install and the one-time invitation that becomes a 7-day mTLS certificate.](docs/overview.svg)
 

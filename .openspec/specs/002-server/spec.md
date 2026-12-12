@@ -212,15 +212,15 @@ Layer 1 SHALL allow the security team to cut an upstream per registry, per host 
 
 **Tests:** `tests/integration/killswitch.rs::all_upstreams_cut`, `tests/integration/pypi.rs::the_exit_drill_installs_with_the_index_cut`, `tests/integration/go.rs::the_exit_drill_builds_with_the_proxy_cut`
 
-### Requirement 9: Break glass [SHOULD]
+### Requirement 9: Exception path [SHOULD]
 
-The gate SHOULD support an expedite request that, after approval by the security team, releases one artifact version before its delay has passed. Every other gate SHALL still apply, and the decision SHALL be logged. Not built. What exists is narrower: the exception that lifts a `blocked` version with one named approver and a reason (`sluis server release --exception-approved-by`, spec 005 Req 9); early release of a quarantined version and the second approver are planned.
+The delay is the primary quarantine (ADR-0003). The gate SHOULD support two secondary exceptions, each with one named approver and a reason, each writing a `decisions` log entry, and neither skipping integrity or advisories: (a) early release, which releases a quarantined version before its delay has passed; (b) the breaking class, which lets a blocked version through. Every other gate SHALL still apply. The breaking class is named but not yet defined; its definition is open. What exists is the exception that lifts a `blocked` version with one named approver and a reason (`sluis server release --exception-approved-by`, spec 005 Req 9). Early release, the breaking class and the second approver are planned.
 
 **Implementation:** (planned)
 
-#### Scenario: expedite still checks integrity
+#### Scenario: an early release still checks integrity
 
-- GIVEN an approved expedite for a version with a hash mismatch
+- GIVEN an approved early release for a version with a hash mismatch
 - WHEN a downstream requests it
 - THEN the gate still refuses it
 

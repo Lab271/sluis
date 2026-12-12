@@ -13,7 +13,7 @@ Rust (cargo) and JavaScript (npm) go first, together: Rust because its protocol 
 | **M1: Local, for Rust and JavaScript** | E1 Straight through, E2 Cache, universal hashes and offline, E2b Standalone audit | **MVP 1** cargo and npm through sluis · **MVP 2** cached, verified, offline · **MVP 2b** every CI job audits its lockfile |
 | **M2: The gate, for Rust and JavaScript** | E3 Quarantine core, E4 Protection and audit | **MVP 3** the gate verifies and keeps · **MVP 4** compromised versions stay out, on laptops and in CI |
 | **M3: More languages** | E5 Python, E6 Go | **MVP 5** four languages protected |
-| **M4: Shared** | E7 Control plane, machine side, E8 Shared server, E7b Management, E9 Human access and SSO | **MVP 6** one server for the organization, on its own network · **MVP 7** public, with SSO |
+| **M4: Shared** | E7 Control plane, machine side, E8 Shared server, E7b Management, E9 Human access, users and statistics, SSO last | **MVP 6** one server for the organization, on its own network · **MVP 7** public, with SSO |
 | **M5: Added value** | E10 Facts and SBOM, E11 CI/CD proxy, E12 LLM regeneration advisor, E13 Containers (OCI) | **MVP 8** every team and CI job behind sluis · **MVP 9** sluis advises what to regenerate · **MVP 10** containers through sluis |
 
 ## Topology from day one
@@ -187,18 +187,19 @@ The rest of the control plane from E7, once a shared server exists to manage. Un
 2. **The security team's workplace:** quarantine (what's waiting, why, until when), incidents (recalls, integrity failures, affected machines and builds, the blast radius), exclusions, the kill switch, **break-glass approvals with a second approver**, audit-log search, reports.
 3. **Notifications.** A recall or a new advisory that affects a team reaches it by webhook, mail or chat.
 
-### E9: Human access and SSO
+### E9: Human access, users and statistics; SSO last
 
-Human access to the control plane over the network, in the cascade of ADR-0008: each level includes the ones below, and the configuration files from E7 stay the fallback.
+Human access to the control plane over the network, in the cascade of ADR-0008: each level includes the ones below, and the configuration files from E7 stay the fallback. Re-scoped by #259: the portal's user management, per-user information and statistics come first, and SSO comes last.
 
 *Stories:*
 
-1. **Level 1: private human access.** Bound to loopback or a private network, reached over an SSH tunnel or VPN; machine calls stay reachable.
+1. **Private human access** (level 1). Bound to loopback or a private network, reached over an SSH tunnel or VPN; machine calls stay reachable.
 2. **Browser hardening** for the web interface: sessions, CSRF protection, strict security headers (CSP, HSTS). The CLI uses bearer tokens, never cookies.
-3. **Level 2: local accounts.** Username and password (PBKDF2 from ring), a one-time code (TOTP) required for admin roles, rate limiting and lockout; accounts and roles in the configuration files.
-4. **Level 3: Okta SSO through OIDC.** Authorization code flow with PKCE in the browser, device flow for `sluis login` and `sluis admin`; OIDC discovery and JWT validation with ring and the in-tree JSON parser. Other identity providers follow the same standard.
-5. **Roles from Okta groups**, and **enrollment through Okta**: `sluis login` issues the short-lived client certificate after the device flow; offboarding in Okta stops renewal.
-6. **Security review of the human surface**, per access level, before it's exposed beyond a private network.
+3. **User management.** Accounts and roles in the portal (level 2): username and password (PBKDF2 from ring), a one-time code (TOTP) required for admin roles, rate limiting and lockout. The configuration files stay the fallback.
+4. **Per-user information and statistics** in the portal: packages found, installed and quarantined, and what each user has been served or refused, from the log tables.
+5. **Security review of the human surface**, per access level, before it's exposed beyond a private network.
+6. **Okta SSO through OIDC** (level 3, last). Authorization code flow with PKCE in the browser, device flow for `sluis login` and `sluis admin`; OIDC discovery and JWT validation with ring and the in-tree JSON parser. Other identity providers follow the same standard. (The sign-in is built, ADR-0025; this story keeps the wider scope.)
+7. **Roles from Okta groups**, and **enrollment through Okta**, last: `sluis login` issues the short-lived client certificate after the device flow; offboarding in Okta stops renewal.
 
 > **MVP 7: public, with SSO.** Any developer reaches the server without a VPN, enrolled through Okta; the security team works through SSO, with local accounts, private access and the configuration files as fallbacks.
 > *Value signal:* developers enrolled through SSO; time from joining to a first resolve through sluis.

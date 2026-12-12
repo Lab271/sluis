@@ -1,6 +1,6 @@
 # 0003: Three layers: upstream, gate (quarantine), downstream
 
-**Status:** Accepted · **Date:** 2026-09-26 · **See also:** `.openspec/state-model.md` (the states and transitions together, checked with Z3)
+**Status:** Accepted · **Date:** 2026-09-26 · **Amended:** #259 (the delay is the primary quarantine; the quarantine states) · **See also:** `.openspec/state-model.md` (the states and transitions together, checked with Z3)
 
 ## Context
 
@@ -25,7 +25,8 @@ fetched ──▶ QUARANTINED ──(integrity ✓, delay expired, no advisory)�
                                           └──▶ BLOCKED (malware, exclusion)
 ```
 
-- The **delay rule is the quarantine period**. Break glass is early release (skips the delay, never integrity or advisories).
+- The **delay is the primary quarantine mechanism**: "latest" resolves to the newest version at least *N* days old. Advisories, the security baseline and the typosquat check are how a version is quarantined for good. Break glass (secondary, spec 002 Req 9) is early release: it skips the delay, never integrity or advisories.
+- **Quarantine states.** `recalled` is reversible (released ⇄ recalled). `blocked` is permanent: once a version is blocked it never goes back, except through the secondary exception path (early release, or the breaking class), each with one named approver and a log entry. The breaking class is named here but not yet defined; its definition is open.
 - **Re-validation is a recall**: rescans move a released artifact back to quarantine or to blocked.
 - Layer 2 computes **facts once** per artifact version (hashes, advisories, typosquat score, install-time code, project health, publish time, licence), stores them as signed records, and enforces the **security baseline**, which the security team owns.
 - Metadata served downward is **a view of the released set**: index files, packuments and simple API pages are built from released versions only. That's how the delay rule works for clients that pick "latest" themselves (spike 001, finding 2).

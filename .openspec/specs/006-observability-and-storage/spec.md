@@ -368,3 +368,17 @@ sluis SHALL issue and revoke client certificates, and write the CA's CRL, in-tre
 sluis SHALL back up and restore its state (the sidecars, the keys, the log tables and the snapshots) with one command, with a restore that checks every sidecar's signature (spec 002, Requirement 19). Today an operator copies the state directory by hand; the logs are db-core tables, not JSON-lines files.
 
 **Implementation:** (planned)
+
+### Requirement 13: Log classes and shipping [MUST]
+
+Each operational line SHALL belong to one class: `security` when it carries `class=security` (a sign-in, an admin change, an enrollment), `app` otherwise. The security class SHALL be the only one sent to MDR. Every host SHALL ship both classes from the journal to the Grafana store, one store per class and per cloud, with the labels `service_name=sluis`, `component`, `log_class`, `deployment_environment` and `cloud_provider`, and `request_id` as structured metadata. The shipped stores SHALL keep `app` for 90 days and `security` for 180 days hot, with MDR keeping `security` for a year. The log tables SHALL NOT be shipped (ADR-0023, ADR-0035). Today the class marker exists in code; the shipping, the labels and the MDR connection do not (planned).
+
+**Implementation:** `crates/sluis-core/src/oplog.rs::emit_security` (planned: the collector and its labels)
+
+#### Scenario: a security line is marked and kept apart from the app class
+
+- GIVEN a sign-in and an operational `fetch` line on the same host
+- WHEN the lines are read
+- THEN the sign-in carries `class=security` and the fetch does not; the shipping of the two classes is planned
+
+**Tests:** (planned)

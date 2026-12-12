@@ -8,11 +8,15 @@ March 2026 showed the pattern at scale: five credential-stealing attacks in twel
 
 ## What sluis is
 
-sluis is a **sovereign software supply chain proxy**, and it is **a developer tool first**. It makes three promises:
+sluis is a **sovereign software supply chain proxy**, and it is **a developer tool first**. Its core is five things (#259):
 
-1. **Compromised packages don't get in.** Integrity is verified, new versions wait before they're let through, and known malware and excluded packages are refused.
-2. **Builds keep working when upstream doesn't.** What a build has used is kept, each upstream can be cut, and a laptop builds offline.
-3. **Developers barely notice.** The native tools stay as they are, configured by `sluis setup` and restored by `sluis setup --undo`.
+1. **It serves your packages.** A proxy for the native tools, which stay as they are, configured by `sluis setup` and restored by `sluis setup --undo`.
+2. **It keeps them on your premises.** A cache on your own servers, so builds keep working when an upstream doesn't.
+3. **It quarantines what's compromised.** Evaluation is explicit, and the delay is the primary mechanism: new versions wait before they're let through. Advisories, the security baseline and the typosquat check decide when a version is quarantined for good; integrity is verified, and known malware and excluded packages are refused.
+4. **Only vetted machines get it.** A local proxy over mTLS, enrolled with a registration token. A quarantine destroys the bytes on the machine too.
+5. **One portal runs it.** User management, statistics and per-user information. SSO comes last.
+
+*Secondary:* typosquat scoring, audit and lockfile scanning, the MCP advisor, SBOM output, the kill switch per upstream, offline mode and the policy rule backlog.
 
 **Why the developer comes first: hashes and pinning.** A developer resolves through sluis, and the lockfile records each artifact's hash. Every later install, in CI or on a colleague's machine, gets exactly those bytes, whichever registry they come from: the package manager checks them against the lockfile. (For Python, keeping lockfiles portable while resolving through sluis is still an open design question, see spike 004.) So protecting the moment of resolution protects everything downstream of it. CI is then covered by **auditing its lockfiles** rather than proxying its downloads, and a shared server, a CI proxy, LLM advice and containers are value added on top.
 
