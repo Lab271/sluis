@@ -76,6 +76,19 @@ impl ServedLog {
 #[mvl::partial]
 #[mvl::effect(Fs)]
 pub fn record_download(log: &Log, peer: &Peer, id: &Id, sluis_sha256: &Sha256) {
+    record_download_of(
+        log,
+        peer,
+        &artifact_url(id.0, &id.1, &id.2, id.3.as_deref()),
+        sluis_sha256,
+    );
+}
+
+/// [`record_download`] for an artifact named by its package URL: a git
+/// commit has no registry [`Id`] (ADR-0032).
+#[mvl::partial]
+#[mvl::effect(Fs)]
+pub fn record_download_of(log: &Log, peer: &Peer, purl: &str, sluis_sha256: &Sha256) {
     let text = |s: &str| Value::String(s.to_string());
     let fields = vec![
         ("event".to_string(), text("downloaded")),
@@ -89,11 +102,40 @@ pub fn record_download(log: &Log, peer: &Peer, id: &Id, sluis_sha256: &Sha256) {
             "cert-serial".to_string(),
             peer.serial.as_deref().map_or(Value::Null, text),
         ),
-        (
-            "purl".to_string(),
-            text(&artifact_url(id.0, &id.1, &id.2, id.3.as_deref())),
-        ),
+        ("purl".to_string(), text(purl)),
         ("sluis-sha256".to_string(), text(sluis_sha256.hex())),
+    ];
+    match log.append(fields) {
+        Ok(()) | Err(_) => {}
+    }
+}
+
+/// Record in the `decisions` log what the gate answered a git request:
+/// `verdict` is `served`, `refused` or `error`, `commits` the commits the
+/// client asked for (a fetch names them; an advertisement names none).
+#[mvl::partial]
+#[mvl::effect(Fs)]
+pub fn record_git_decision(
+    log: &Log,
+    peer: &Peer,
+    repo: &str,
+    call: &str,
+    verdict: &str,
+    status: u16,
+    commits: &[String],
+) {
+    let text = |s: &str| Value::String(s.to_string());
+    let fields = vec![
+        ("event".to_string(), text("git")),
+        ("who".to_string(), text(&peer.who())),
+        ("repo".to_string(), text(repo)),
+        ("call".to_string(), text(call)),
+        ("verdict".to_string(), text(verdict)),
+        ("status".to_string(), Value::Number(f64::from(status))),
+        (
+            "commits".to_string(),
+            Value::Array(commits.iter().map(|c| text(c)).collect()),
+        ),
     ];
     match log.append(fields) {
         Ok(()) | Err(_) => {}

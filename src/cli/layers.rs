@@ -265,6 +265,7 @@ pub fn spawn_layers_1_and_2(
         released_blob_store,
     )?;
     let downloads = std::sync::Arc::clone(&logs.downloads);
+    let decisions = std::sync::Arc::clone(&logs.decisions);
     let upstream = upstream
         .with_mirror(mirror)
         .with_policy(std::sync::Arc::clone(&policy))
@@ -334,9 +335,11 @@ pub fn spawn_layers_1_and_2(
                 let path = req.head.path.clone();
                 let is_head = req.head.method == "HEAD";
                 let peer = req.peer.clone();
+                let wanted = sluis_core::gitmirror::wanted_commits(&req.body);
                 let response = gate.handle_request(req);
                 if !is_head {
                     record_download(&downloads, &peer, &path, &response);
+                    record_git(&decisions, &downloads, &peer, &path, &wanted, &response);
                 }
                 oplog::emit(
                     Level::Info,
@@ -1111,6 +1114,50 @@ fn record_download(
     };
     let hash = sluis_core::hash::Sha256::of(&response.body);
     sluis_core::servedlog::record_download(downloads, peer, &id, &hash);
+}
+
+/// Note a git request in `decisions`, and in `downloads` the commits a `200`
+/// fetch handed out (ADR-0032). The pack's hash stands for each commit it
+/// was asked for.
+#[mvl::partial]
+#[mvl::effect(Fs)]
+fn record_git(
+    decisions: &sluis_core::logs::Log,
+    downloads: &sluis_core::logs::Log,
+    peer: &sluis_core::http::server::Peer,
+    path: &str,
+    wanted: &[String],
+    response: &sluis_core::http::response::Response,
+) {
+    use sluis_core::gitmirror::{GitCall, hands_out_pack, purl, route};
+    let Some((repo, call)) = route(path) else {
+        return;
+    };
+    let (call_name, commits) = match call {
+        GitCall::Advertise => ("advertise", &[][..]),
+        GitCall::UploadPack => ("fetch", wanted),
+    };
+    let verdict = match response.status {
+        200 => "served",
+        403 => "refused",
+        _ => "error",
+    };
+    let named = format!("{}/{}/{}", repo.host, repo.owner, repo.repo);
+    sluis_core::servedlog::record_git_decision(
+        decisions,
+        peer,
+        &named,
+        call_name,
+        verdict,
+        response.status,
+        commits,
+    );
+    if hands_out_pack(response.status, call) {
+        let hash = sluis_core::hash::Sha256::of(&response.body);
+        for commit in commits {
+            sluis_core::servedlog::record_download_of(downloads, peer, &purl(&repo, commit), &hash);
+        }
+    }
 }
 
 /// Who a downstream's log lines are for: the local user.

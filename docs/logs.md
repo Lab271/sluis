@@ -5,7 +5,7 @@ Every sluis log is a db-core column table (ADR-0023), written by the process tha
 | Table | Where | One row is | Durable |
 |---|---|---|---|
 | `upstream` | server, `sluis dev` | one fetch from a registry | synced once a second |
-| `decisions` | server, `sluis dev`, `sluis server release`… | one change of state, a reload, an incident | fsynced per event |
+| `decisions` | server, `sluis dev`, `sluis server release`… | one change of state, a reload, an incident, a git request | fsynced per event |
 | `downloads` | server (the gate) | one artifact handed to a downstream, and to whom | fsynced per event |
 | `served` | proxy, `sluis dev` | one artifact handed to a package manager | synced once a second |
 
@@ -25,6 +25,12 @@ The gate writes one `downloads` row for each artifact it answers with `200`:
 | `sluis-sha256` | the hash of the bytes handed out |
 
 A `HEAD`, an index or metadata answer and a refusal log nothing. A proxy keeps its own `served` table on its machine; nothing is uploaded to the server. `sluis sbom check` and the statistics page count users from `downloads`.
+
+### Git fetches
+
+A git fetch (ADR-0032) writes a `downloads` row for each commit it asks for, once the pack is served: `purl` is `pkg:github/OWNER/REPO@COMMIT` (another host: `pkg:generic/REPO@COMMIT?vcs_url=git%2Bhttps://HOST/OWNER/REPO@COMMIT`), so `sluis sbom check` counts its users like any package. The pack's hash stands in `sluis-sha256`. An advertisement (`GET info/refs`) and a refusal write no `downloads` row.
+
+Every git request, refused ones included, writes a `decisions` row with `event=git`: `repo`, `call` (`advertise` or `fetch`), `verdict` (`served`, `refused` or `error`), `status`, `who` and the `commits` a fetch asked for.
 
 ## Columns
 

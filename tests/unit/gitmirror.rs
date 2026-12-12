@@ -1,7 +1,7 @@
 //! The git mirror (ADR-0032): mirror a local repository, advertise its refs
 //! and answer a fetch with a pack, all through the `git` binary.
 
-use sluis_core::gitmirror::{GitError, GitMirror};
+use sluis_core::gitmirror::{GitError, GitMirror, purl, wanted_commits};
 use sluis_core::policy::git::{GitRepo, normalize};
 use std::path::Path;
 use std::process::Command;
@@ -124,4 +124,50 @@ fn what_git_refuses_is_an_error_not_a_panic() {
     // Nothing is mirrored, so nothing is advertised.
     assert!(mirror.advertise(&repo).is_err());
     std::fs::remove_dir_all(&root).ok();
+}
+
+fn pkt(text: &str) -> Vec<u8> {
+    let mut out = format!("{:04x}", text.len().saturating_add(4)).into_bytes();
+    out.extend_from_slice(text.as_bytes());
+    out
+}
+
+#[test]
+fn wants_are_read_once_each() {
+    let a = "a".repeat(40);
+    let b = "b".repeat(40);
+    let mut body = pkt(&format!("want {a} multi_ack side-band-64k\n"));
+    body.extend(pkt(&format!("want {b}\n")));
+    body.extend(pkt(&format!("want {a}\n")));
+    body.extend(b"0000");
+    body.extend(pkt(&format!("have {b}\n")));
+    body.extend(pkt("done\n"));
+    assert_eq!(wanted_commits(&body), vec![a, b]);
+}
+
+#[test]
+fn a_body_that_is_not_pkt_lines_has_no_wants() {
+    assert!(wanted_commits(b"").is_empty());
+    assert!(wanted_commits(b"zzzzwant").is_empty());
+    assert!(wanted_commits(b"ffff").is_empty());
+    assert!(wanted_commits(&pkt("want nothex\n")).is_empty());
+}
+
+#[test]
+fn a_commit_is_named_as_the_sbom_names_it() {
+    let github = normalize("https://GitHub.com/Lab271/Sluis.git");
+    let other = normalize("https://codeberg.org/o/r");
+    let (Some(github), Some(other)) = (github, other) else {
+        unreachable!("both normalise")
+    };
+    assert_eq!(purl(&github, "abc"), "pkg:github/lab271/sluis@abc");
+    assert!(purl(&other, "abc").contains("vcs_url=git%2Bhttps://codeberg.org/o/r@abc"));
+}
+
+#[test]
+fn only_a_served_fetch_hands_out_a_pack() {
+    use sluis_core::gitmirror::{GitCall, hands_out_pack};
+    assert!(hands_out_pack(200, GitCall::UploadPack));
+    assert!(!hands_out_pack(200, GitCall::Advertise));
+    assert!(!hands_out_pack(403, GitCall::UploadPack));
 }
