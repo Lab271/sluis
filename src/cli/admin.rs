@@ -35,10 +35,13 @@ commands:
              allow a package from outside the registry, SOURCE as the lockfile records it
   unallow-source NAME SOURCE
   allowed-sources list the allowed sources
-  allow-git OWNER [--host HOST] --reason TEXT
-             serve a cargo git owner's repositories without a prompt (host default github.com)
-  unallow-git OWNER [--host HOST]
-  allowed-git list the allowed git owners
+  allow-git OWNER [--repo NAME] [--host HOST] --reason TEXT
+             serve a cargo git owner's repositories without a prompt, or release one
+             quarantined repository (host default github.com)
+  unallow-git OWNER [--repo NAME] [--host HOST]
+             take an owner, or a released repository, off again
+  allowed-git list the allowed git owners and released repositories
+  pending-git list the git repositories held in quarantine, waiting for a release
   deny-git OWNER [--repo NAME] [--host HOST] --reason TEXT
              refuse a git owner, or one repository of it, whatever the allow-list says
   undeny-git OWNER [--repo NAME] [--host HOST]
@@ -146,6 +149,7 @@ fn run_git_action(action: &str, parsed: &Args) -> Result<(), (String, i32)> {
         "allow-git" => allow_git(parsed),
         "unallow-git" => unallow_git(parsed),
         "allowed-git" => allowed_git(parsed),
+        "pending-git" => pending_git(parsed),
         "deny-git" => deny_git(parsed),
         "undeny-git" => undeny_git(parsed),
         "denied-git" => denied_git(parsed),
@@ -409,19 +413,23 @@ fn git_owner(args: &Args, usage: &str) -> Result<(String, String), (String, i32)
 #[mvl::partial]
 #[mvl::effect(Console, Fs)]
 fn allow_git(args: &Args) -> Result<(), (String, i32)> {
-    let (host, owner) = git_owner(args, "allow-git OWNER [--host HOST] --reason TEXT")?;
+    let (host, owner) = git_owner(
+        args,
+        "allow-git OWNER [--repo NAME] [--host HOST] --reason TEXT",
+    )?;
     let reason = reason(args)?;
     let (path, text) = read_policy(args)?;
     let allowed = AllowedGit {
         host,
         owner,
+        repo: args.repo.clone(),
         reason,
     };
     let edited = add_allowed_git(&text, &allowed).map_err(|e| (e, 1))?;
     write_policy(&path, &edited)?;
     println!(
         "allowed {} in {}",
-        git_words(&allowed.host, &allowed.owner, None),
+        git_words(&allowed.host, &allowed.owner, allowed.repo.as_deref()),
         path.display()
     );
     Ok(())
@@ -430,13 +438,14 @@ fn allow_git(args: &Args) -> Result<(), (String, i32)> {
 #[mvl::partial]
 #[mvl::effect(Console, Fs)]
 fn unallow_git(args: &Args) -> Result<(), (String, i32)> {
-    let (host, owner) = git_owner(args, "unallow-git OWNER [--host HOST]")?;
+    let (host, owner) = git_owner(args, "unallow-git OWNER [--repo NAME] [--host HOST]")?;
     let (path, text) = read_policy(args)?;
-    let edited = remove_allowed_git(&text, &host, &owner).map_err(|e| (e, 1))?;
+    let edited =
+        remove_allowed_git(&text, &host, &owner, args.repo.as_deref()).map_err(|e| (e, 1))?;
     write_policy(&path, &edited)?;
     println!(
         "{} is no longer allowed in {}",
-        git_words(&host, &owner, None),
+        git_words(&host, &owner, args.repo.as_deref()),
         path.display()
     );
     Ok(())
@@ -450,7 +459,30 @@ fn allowed_git(args: &Args) -> Result<(), (String, i32)> {
         println!("no allowed git owners");
     }
     for a in &policy.allowed_git {
-        println!("{}: {}", git_words(&a.host, &a.owner, None), a.reason);
+        println!(
+            "{}: {}",
+            git_words(&a.host, &a.owner, a.repo.as_deref()),
+            a.reason
+        );
+    }
+    Ok(())
+}
+
+/// The repositories held in quarantine that are still waiting: asked for,
+/// neither released nor denied since.
+#[mvl::partial]
+#[mvl::effect(Console, Fs)]
+fn pending_git(args: &Args) -> Result<(), (String, i32)> {
+    let policy = read_parsed(args)?;
+    let root = sluis_core::dirs::data_dir()
+        .ok_or_else(|| ("$HOME is not set; no place for the mirror".to_string(), 1))?
+        .join("git");
+    let held = sluis_core::gitmirror::GitMirror::new(root).pending_held(&policy);
+    if held.is_empty() {
+        println!("no git repositories held in quarantine");
+    }
+    for r in &held {
+        println!("{}", git_words(&r.host, &r.owner, Some(&r.repo)));
     }
     Ok(())
 }

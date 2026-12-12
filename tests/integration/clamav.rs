@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 
 /// What the fake `clamd` answers.
 #[derive(Clone, Copy)]
-enum Mode {
+pub(crate) enum Mode {
     Clean,
     Found,
     /// Closes the connection without an answer.
@@ -23,14 +23,14 @@ enum Mode {
 }
 
 /// A loopback `clamd` and the artifacts streamed to it.
-struct FakeClamd {
-    address: String,
+pub(crate) struct FakeClamd {
+    pub(crate) address: String,
     mode: Arc<Mutex<Mode>>,
     scanned: Arc<Mutex<Vec<Vec<u8>>>>,
 }
 
 impl FakeClamd {
-    fn start(mode: Mode) -> FakeClamd {
+    pub(crate) fn start(mode: Mode) -> FakeClamd {
         let listener = ok(TcpListener::bind("127.0.0.1:0"));
         let address = ok(listener.local_addr()).to_string();
         let mode = Arc::new(Mutex::new(mode));
@@ -79,13 +79,13 @@ impl FakeClamd {
         }
     }
 
-    fn set(&self, mode: Mode) {
+    pub(crate) fn set(&self, mode: Mode) {
         if let Ok(mut m) = self.mode.lock() {
             *m = mode;
         }
     }
 
-    fn scanned(&self) -> Vec<Vec<u8>> {
+    pub(crate) fn scanned(&self) -> Vec<Vec<u8>> {
         self.scanned.lock().map(|s| s.clone()).unwrap_or_default()
     }
 }

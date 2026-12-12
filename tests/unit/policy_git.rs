@@ -151,3 +151,31 @@ fn the_git_tables_reject_mistakes_with_their_line() {
         assert!(policy::parse(text).is_err(), "{text}");
     }
 }
+
+#[test]
+fn a_released_repository_is_served_alone_and_a_deny_still_wins() {
+    let p = match policy::parse(
+        "[[allow_git]]\nowner = \"Stranger\"\nrepo = \"Tool.git\"\nreason = \"checked\"\n\
+         [[allow_git]]\nowner = \"both\"\nrepo = \"x\"\nreason = \"checked\"\n\
+         [[deny_git]]\nowner = \"both\"\nrepo = \"x\"\nreason = \"bad\"\n",
+    ) {
+        Ok(p) => p,
+        Err(e) => unreachable!("{e:?}"),
+    };
+    for url in [
+        "https://github.com/stranger/tool",
+        "git+https://GitHub.com/STRANGER/Tool.git?rev=1#abc",
+    ] {
+        assert_eq!(p.git_verdict(url), allow("checked"), "{url}");
+    }
+    assert_eq!(
+        p.git_verdict("https://github.com/stranger/other"),
+        GitVerdict::Quarantine
+    );
+    assert_eq!(
+        p.git_verdict("https://github.com/both/x"),
+        GitVerdict::Deny {
+            reason: "bad".to_string()
+        }
+    );
+}

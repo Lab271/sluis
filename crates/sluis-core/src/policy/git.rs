@@ -12,11 +12,14 @@ pub struct GitRepo {
     pub repo: String,
 }
 
-/// An owner whose repositories are served without a prompt.
+/// An owner whose repositories are served without a prompt, or one
+/// repository of it that an administrator released from quarantine.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AllowedGit {
     pub host: String,
     pub owner: String,
+    /// `None`: every repository of the owner.
+    pub repo: Option<String>,
     pub reason: String,
 }
 
@@ -85,14 +88,25 @@ pub fn verdict(allowed: &[AllowedGit], denied: &[DeniedGit], url: &str) -> GitVe
             reason: d.reason.clone(),
         };
     }
-    match allowed
-        .iter()
-        .find(|a| a.host == repo.host && a.owner == repo.owner)
-    {
+    match allowed.iter().find(|a| allows(a, &repo)) {
         Some(a) => GitVerdict::Allow {
             reason: a.reason.clone(),
         },
         None => GitVerdict::Quarantine,
+    }
+}
+
+#[mvl::total]
+fn allows(a: &AllowedGit, repo: &GitRepo) -> bool {
+    if a.host != repo.host {
+        return false;
+    }
+    if a.owner != repo.owner {
+        return false;
+    }
+    match &a.repo {
+        Some(name) => *name == repo.repo,
+        None => true,
     }
 }
 

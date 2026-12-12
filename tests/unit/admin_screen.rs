@@ -70,6 +70,7 @@ fn fixture(policy: Policy) -> (TempDir, Admin) {
         secure: false,
         scanner: None,
         fetcher: None,
+        git: None,
     };
     (dir, admin)
 }

@@ -319,7 +319,13 @@ pub fn spawn_layers_1_and_2(
         .with_advisories(advisories)
         .with_downloads(std::sync::Arc::clone(&downloads))
         .with_git(
-            sluis_core::gitmirror::GitMirror::new(book.root().join("git")),
+            {
+                let mirror = sluis_core::gitmirror::GitMirror::new(book.root().join("git"));
+                match &scanner {
+                    Some(clamd) => mirror.with_scanner(clamd.clone()),
+                    None => mirror,
+                }
+            },
             git_origin.unwrap_or("https://"),
         );
     let gate = match scanner {
@@ -557,6 +563,9 @@ pub fn spawn_web(
         secure: sso.as_ref().is_some_and(|s| s.config().secure()),
         scanner: sources.scanner.clone(),
         fetcher: sources.fetcher.clone(),
+        git: Some(sluis_core::gitmirror::GitMirror::new(
+            sources.book.root().join("git"),
+        )),
     });
     let writer = admin.clone();
     let cache = sluis_core::web::cache_over(sources);
