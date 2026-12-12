@@ -1,12 +1,14 @@
 # Logging
 
+Status: **decided** (ADR-0035, 2026-12-12, #325). Two log classes, one taxonomy, so one Grafana reads every sluis deployment and MDR receives the security class. It follows FRANK's decision for its test environment, with the differences listed in ADR-0035.
+
 sluis keeps three kinds of record, each in its own place.
 
-| Kind | What | Where |
-|---|---|---|
-| Transactions | decisions, downloads, upstream fetches, served artifacts | the log tables ([logs.md](logs.md)) |
-| Application | operational lines of the three layers, Caddy, the OS and podman | the application log stream |
-| Security | sign-in, sign-out, admin changes, enrollment, Caddy's access log, sudo/PAM/auditd | the security log stream |
+| Record | Holds | Where | Shipped |
+|---|---|---|---|
+| Transactions | decisions, downloads, upstream fetches, served artifacts | the log tables ([logs.md](logs.md)) | no: they stay on the host (ADR-0023) |
+| `app` | operational lines of the three layers, Caddy, the OS, podman | the journal, then Grafana | yes, to Grafana |
+| `security` | sign-in, sign-out, admin changes, enrollment, refusals, Caddy's access log, sudo/PAM/auditd | the journal, then MDR | yes, to MDR (and Grafana) |
 
 ## Operational lines
 
@@ -37,9 +39,55 @@ These lines never hold a query string, an authorization code, a state, a
 cookie, a token or a form body. The reason an admin gave, and the hashes before
 and after, are in the `decisions` log, not in the line.
 
+## Labels and fields
+
+Labels say where a line comes from and what class it is: few, fixed values. What varies per request stays a field in the line.
+
+| Label | Values | Note |
+|---|---|---|
+| `service_name` | `sluis` | OpenTelemetry `service.name` |
+| `component` | `sluis`, `caddy`, `host`, `podman` | `sluis` covers all three layers; the `layer` field tells them apart |
+| `log_class` | `app`, `security` | see Records above |
+| `deployment_environment` | the deployment's name, for example `test` or `production` | OpenTelemetry `deployment.environment.name` |
+| `cloud_provider` | `stackit`, `aws`, `local` | OpenTelemetry `cloud.provider` |
+
+`request_id` goes along as Loki structured metadata, so one request is followed across Caddy and the layers without parsing the line.
+
+## Retention
+
+| Class | Hot (searchable) | Cold | Note |
+|---|---|---|---|
+| `app` | 90 days, Grafana | none | the Best Practice's 90 days for application and OS logs |
+| `security` | 180 days, Grafana | MDR keeps 365 days | 180 is the STACKIT Logs maximum; CloudWatch keeps 365 |
+| Transaction tables | `log-retention-days` (30) on the host | none | not shipped; covered by the backup of spec 006, Req 12 (planned) |
+
+## Sources
+
+| Source | `component` | `log_class` | Selector | Status |
+|---|---|---|---|---|
+| sluis operational lines | `sluis` | `app` | the sluis units' journal | planned |
+| sluis security events | `sluis` | `security` | the same, `class=security` | planned |
+| Caddy, all lines | `caddy` | `app` | `_SYSTEMD_UNIT=caddy.service` | planned |
+| Caddy access lines | `caddy` | `security` (a copy) | the same | planned |
+| systemd, kernel, apt, cron, podman | `host`, `podman` | `app` | the rest of the journal, `PRIORITY<=6` | planned |
+| sudo, PAM, user and group changes | `host` | `security` | auth and authpriv facilities | planned |
+| auditd | `host` | `security` | `/var/log/audit/audit.log` | planned |
+| Transaction tables | | not shipped | | decided |
+| Laptop `sluis-bar` text log | | not shipped | launchd file | decided |
+
+"Planned" means the source is decided and the shipper that reads it is not in the repository yet.
+
 ## Shipping
 
-Ship the two streams to two destinations, because retention is usually set per
-destination: the application stream for operations, the security stream for
-audit. A log shipper that reads the journal (Fluent Bit, Vector, or the like)
-can split them on `class=security`.
+One collector (Fluent Bit or the like) on each host reads the journal and
+routes by `log_class`: `app` to the Grafana store, `security` to MDR as well.
+Each store is one per class and per cloud. The collector reads text lines only;
+it never reads the log tables, which stay the record on the host.
+
+## MDR scope
+
+The `security` class above is the candidate scope for MDR. It has not yet been
+checked line by line against MDR's Linux list, and the trust domain (a separate
+project or account from the deployment's) is not yet in place. Until both are
+done, the class is an accepted risk for the test environment, as FRANK records
+it; the decision for production is open.

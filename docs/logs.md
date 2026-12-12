@@ -1,6 +1,6 @@
 # Logs
 
-Every sluis log is a db-core column table (ADR-0023), written by the process that logs. There are no JSON-lines files any more.
+Every sluis log is a db-core column table (ADR-0023), written by the process that logs. There are no JSON-lines files any more. These tables are not shipped to Grafana or MDR: the operational and security lines are, see [logging.md](logging.md) (ADR-0035).
 
 | Table | Where | One row is | Durable |
 |---|---|---|---|

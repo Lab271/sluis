@@ -1,6 +1,6 @@
 # 0018: Structured operational logging with a request id across the layers
 
-**Status:** Accepted · **Date:** 2026-11-27
+**Status:** Accepted · **Date:** 2026-11-27 · Item 10 and the shipping of the classes amended by ADR-0035
 
 ## Context
 

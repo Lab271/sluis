@@ -1,6 +1,6 @@
 # 0023: Logs are db-core tables, local or in S3
 
-**Status:** Accepted · **Date:** 2026-11-27
+**Status:** Accepted · **Date:** 2026-11-27 · The consequence "nothing extra runs next to the server" amended by ADR-0035 (a journal collector; the tables are still not shipped)
 
 ## Context
 
