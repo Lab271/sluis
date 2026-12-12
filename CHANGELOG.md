@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.69.1] - 2026-12-12
+
+### Changed
+- The delay is the primary quarantine (ADR-0003 amended). Spec 002 Req 9 is now the secondary exception path (early release, breaking class). The README and vision lead with the five core features.
+- Log classes: `app` goes to Grafana, `security` to MDR; the db-core tables stay the record and are not shipped (ADR-0035, `docs/logging.md`).
+
 ## [0.69.0] - 2026-12-12
 
 ### Added
