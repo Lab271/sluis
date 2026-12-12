@@ -893,3 +893,120 @@ fn mcdc__policy_git_name_0bb205bc__v2_a_leading_dot() {
 fn mcdc__policy_git_name_0bb205bc__v3_a_plain_name() {
     assert!(sluis_core::policy::parse("[[allow_git]]\nowner = \"a\"\nreason = \"r\"\n").is_ok());
 }
+
+// == mcp_advise_candidates_7b4b9c0a: risk > 0 || transitive >= 5 ============
+// == mcp_advise_reasons_81ae40f8: let Some(k) = known && state is blocked/recalled ==
+
+use super::mcp::{
+    answer, call, cargo_lock, clean_proxy, field, list, project, small_blocked_proxy, with_proxy,
+};
+
+/// A proxy that holds `big` as released by the server (a known record,
+/// no advisories): it has a record, but its risk is still zero.
+fn big_released_proxy(path: &str) -> Result<Vec<u8>, String> {
+    Ok(answer(path, |purl| {
+        if purl.contains("/big@") {
+            "{\"known\":{\"state\":\"released\",\"reason\":\"policy\",\"first_seen\":0,\"advisories_then\":[],\"files\":1},\"advisories_now\":[]}".to_string()
+        } else {
+            "{\"advisories_now\":[]}".to_string()
+        }
+    }))
+}
+
+/// The names of the components `regeneration_candidates` ranks.
+fn candidate_names(path: &str, fetch: sluis_core::mcp::review::Fetch) -> Vec<String> {
+    let dir = project(path, &[("Cargo.lock", cargo_lock())]);
+    let (is_error, doc) = call(&with_proxy(&dir, fetch), "regeneration_candidates", "{}");
+    assert!(!is_error);
+    list(field(&doc, "candidates"))
+        .iter()
+        .filter_map(|c| field(c, "name").as_str().map(str::to_string))
+        .collect()
+}
+
+/// The reasons `regeneration_candidates` gives for `name`, if it is ranked.
+fn reasons_of(path: &str, fetch: sluis_core::mcp::review::Fetch, name: &str) -> Vec<String> {
+    let dir = project(path, &[("Cargo.lock", cargo_lock())]);
+    let (_, doc) = call(&with_proxy(&dir, fetch), "regeneration_candidates", "{}");
+    list(field(&doc, "candidates"))
+        .iter()
+        .find(|c| field(c, "name").as_str() == Some(name))
+        .map(|c| {
+            list(field(c, "reasons"))
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__mcp_advise_candidates_7b4b9c0a__v1_risk_without_size() {
+    // risk > 0 holds; the component pulls in fewer than five others.
+    let names = candidate_names("mcdc-guard-v1", small_blocked_proxy);
+    assert!(names.iter().any(|n| n == "small"));
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__mcp_advise_candidates_7b4b9c0a__v2_no_risk_but_large() {
+    // risk is zero; the component pulls in five others, so it is still ranked.
+    let names = candidate_names("mcdc-guard-v2", clean_proxy);
+    assert!(names.iter().any(|n| n == "big"));
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__mcp_advise_candidates_7b4b9c0a__v3_no_risk_and_small() {
+    // risk is zero and the component is small: not ranked.
+    let names = candidate_names("mcdc-guard-v3", clean_proxy);
+    assert!(!names.iter().any(|n| n == "small"));
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__mcp_advise_reasons_81ae40f8__v1_no_server_record() {
+    // known is None: no state reason is given.
+    let reasons = reasons_of("mcdc-reasons-v1", clean_proxy, "big");
+    assert!(!reasons.iter().any(|r| r.contains("the server holds")));
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__mcp_advise_reasons_81ae40f8__v2_server_holds_blocked() {
+    // known is Some and the state is blocked: the reason is given.
+    let reasons = reasons_of("mcdc-reasons-v2", small_blocked_proxy, "small");
+    assert!(
+        reasons
+            .iter()
+            .any(|r| r == "the server holds this version as blocked")
+    );
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__mcp_advise_reasons_81ae40f8__v3_server_record_not_blocked() {
+    // known is Some but the state is released: no state reason.
+    let reasons = reasons_of("mcdc-reasons-v3", big_released_proxy, "big");
+    assert!(!reasons.iter().any(|r| r.contains("the server holds")));
+}

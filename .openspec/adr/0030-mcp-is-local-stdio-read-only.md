@@ -20,3 +20,9 @@ ADR-0009 describes an advisor that tells a coding agent which dependencies to re
 - No new credential, port or TLS surface to run or review.
 - The answer still goes to whichever model the client uses, and a dependency list reveals a technology stack. ADR-0009's data classification covers the tool outputs, and a project can switch MCP off.
 - Nothing is shared between users: each answers from their own machine's view.
+
+## Amendment (#423): the facts come from the server
+
+The facts about a package (its state, the advisories that apply now, and the users it was served to) come from the server, not from the local advisory database. `sluis mcp` asks the local proxy on 7271 for the server's review (`/-/sluis/review`, with the per-user token), and the proxy relays that route as it is. The local files still give the components; the advisory database is no longer read.
+
+A fact that cannot be had (the proxy is not running, the answer is refused, or the server gives no review of a package) is unknown: `risk_score` is `null` and the reason is stated. It is never 0. Packages not from a public registry are not sent and are unknown.

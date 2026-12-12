@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.68.5] - 2026-12-12
+
+### Fixed
+- `sluis mcp` asks the server through the local proxy for each package's state and advisories, and reports unknown facts as unknown, never as risk 0 (#423).
+
 ## [0.68.4] - 2026-12-11
 
 ### Fixed

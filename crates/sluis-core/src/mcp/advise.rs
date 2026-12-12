@@ -7,10 +7,12 @@
 //! put instructions into the agent's context.
 
 use super::graph::{Component, Graph};
+use super::review::Found;
 use crate::json::Value;
 use crate::osv::Advisory;
-use crate::osv::db::Advisories;
 use crate::policy::Severity;
+use crate::record::State;
+use crate::review::{Assessment, Now};
 
 /// How much of a project `sluis mcp` shows (ADR-0009's data classification).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,55 +60,74 @@ pub fn classification(config: Option<&str>) -> Classification {
 struct Facts {
     transitive: usize,
     dependents: usize,
-    /// None: no advisory data on this machine.
-    advisories: Option<Vec<Advisory>>,
+    /// What the server said of it, or why it could not be asked.
+    found: Found,
+}
+
+/// Malware weighs most, then severity; unlabelled counts as low.
+#[mvl::total]
+fn points(a: &Advisory) -> usize {
+    if a.id.starts_with("MAL-") {
+        50
+    } else {
+        match a.severity {
+            Some(Severity::Critical) => 5,
+            Some(Severity::High) => 3,
+            Some(Severity::Medium) => 2,
+            Some(Severity::Low) | None => 1,
+        }
+    }
 }
 
 impl Facts {
-    /// Malware weighs most, then severity; unlabelled counts as low.
+    /// None when the facts do not say: a risk of 0 would be a claim. A state
+    /// the server holds as blocked or recalled counts even when the current
+    /// advisories are unknown; then it is a floor, not a full score.
     #[mvl::total]
-    fn risk(&self) -> usize {
-        self.advisories.iter().flatten().fold(0usize, |sum, a| {
-            let points = if a.id.starts_with("MAL-") {
-                50
-            } else {
-                match a.severity {
-                    Some(Severity::Critical) => 5,
-                    Some(Severity::High) => 3,
-                    Some(Severity::Medium) => 2,
-                    Some(Severity::Low) | None => 1,
-                }
-            };
-            sum.saturating_add(points)
-        })
+    fn risk(&self) -> Option<usize> {
+        let Found::Answer(a) = &self.found else {
+            return None;
+        };
+        let state = match a.known.as_ref().map(|k| k.state) {
+            Some(State::Blocked | State::Recalled) => 50,
+            _ => 0,
+        };
+        match &a.now {
+            Some(Now::Checked(list)) => Some(
+                list.iter()
+                    .fold(state, |sum, adv| sum.saturating_add(points(adv))),
+            ),
+            _ => (state > 0).then_some(state),
+        }
     }
 
     /// Candidates rank by risk first, then by the tree they would remove.
     #[mvl::total]
-    fn score(&self) -> usize {
-        self.risk()
-            .saturating_mul(10)
+    fn score(&self, risk: usize) -> usize {
+        risk.saturating_mul(10)
             .saturating_add(self.transitive)
             .saturating_add(self.dependents)
+    }
+
+    /// How many users the server served this version to, if it knows.
+    #[mvl::total]
+    fn users(&self) -> Option<usize> {
+        match &self.found {
+            Found::Answer(a) => Some(a.users),
+            Found::Unknown(_) => None,
+        }
     }
 }
 
 #[mvl::partial]
-fn facts(graph: &Graph, index: usize, osv: Option<&Advisories>) -> Facts {
-    let advisories = osv.and_then(|db| {
-        let c = graph.components.get(index)?;
-        if c.non_registry {
-            return None;
-        }
-        let found = db
-            .affecting(c.registry, &c.name, std::slice::from_ref(&c.version))
-            .ok()?;
-        found.into_iter().next()
-    });
+fn facts(graph: &Graph, index: usize, found: &[Found]) -> Facts {
     Facts {
         transitive: graph.transitive(index),
         dependents: graph.dependents(index),
-        advisories,
+        found: found
+            .get(index)
+            .cloned()
+            .unwrap_or_else(|| Found::Unknown("no review for this component".to_string())),
     }
 }
 
@@ -154,6 +175,31 @@ fn advisory(a: &Advisory) -> Value {
     ])
 }
 
+/// The state the server holds a version in, or why there is none.
+#[mvl::total]
+fn state_label(found: &Found) -> String {
+    match found {
+        Found::Unknown(_) => "unknown".to_string(),
+        Found::Answer(a) => match &a.known {
+            Some(k) => k.state.name().to_string(),
+            None => "no record on the server".to_string(),
+        },
+    }
+}
+
+/// The advisories that apply now, or unknown: an empty list would claim
+/// there are none.
+#[mvl::partial]
+fn advisories_value(found: &Found) -> Value {
+    match found {
+        Found::Unknown(why) => text(&format!("unknown: {why}")),
+        Found::Answer(a) => match &a.now {
+            Some(Now::Checked(list)) => Value::Array(list.iter().map(advisory).collect()),
+            _ => text("unknown: the server has no current advisory data for this package"),
+        },
+    }
+}
+
 /// What the classification lets through: the components shown, and how many
 /// are withheld.
 #[mvl::total]
@@ -183,16 +229,10 @@ fn component(c: &Component, f: &Facts) -> Value {
         ("from_registry", Value::Bool(!c.non_registry)),
         ("transitive_components", count(f.transitive)),
         ("dependents", count(f.dependents)),
-        ("risk_score", count(f.risk())),
-        (
-            "advisories",
-            match &f.advisories {
-                Some(list) => Value::Array(list.iter().map(advisory).collect()),
-                None => {
-                    text("unavailable: no advisory data on this machine (sluis audit update-db)")
-                }
-            },
-        ),
+        ("risk_score", f.risk().map_or(Value::Null, count)),
+        ("state", text(&state_label(&f.found))),
+        ("users", f.users().map_or(Value::Null, count)),
+        ("advisories", advisories_value(&f.found)),
         (
             "facts_not_yet_available",
             Value::Array(
@@ -213,7 +253,7 @@ fn component(c: &Component, f: &Facts) -> Value {
 
 /// The `dependency_graph` tool: every shown component with its facts.
 #[mvl::partial]
-pub fn components(graph: &Graph, level: Classification, osv: Option<&Advisories>) -> Value {
+pub fn components(graph: &Graph, level: Classification, found: &[Found]) -> Value {
     let (shown, withheld) = visible(graph, level);
     let list = shown
         .iter()
@@ -221,7 +261,7 @@ pub fn components(graph: &Graph, level: Classification, osv: Option<&Advisories>
             graph
                 .components
                 .get(*i)
-                .map(|c| component(c, &facts(graph, *i, osv)))
+                .map(|c| component(c, &facts(graph, *i, found)))
         })
         .collect();
     object(vec![
@@ -238,18 +278,25 @@ const TOP: usize = 20;
 /// the tree they pull in, each with its reasons from the facts. Whether a
 /// small part of the component is used is for the agent to find in the code.
 #[mvl::partial]
-pub fn candidates(graph: &Graph, level: Classification, osv: Option<&Advisories>) -> Value {
+pub fn candidates(graph: &Graph, level: Classification, found: &[Found]) -> Value {
     let (shown, withheld) = visible(graph, level);
     let any_direct = shown
         .iter()
         .any(|i| graph.components.get(*i).is_some_and(|c| c.direct));
-    let mut ranked: Vec<(usize, usize, Facts)> = shown
+    let mut unknown = 0usize;
+    let mut ranked: Vec<(usize, usize, Facts)> = Vec::new();
+    for i in shown
         .iter()
         .filter(|i| !any_direct || graph.components.get(**i).is_some_and(|c| c.direct))
-        .map(|i| (*i, facts(graph, *i, osv)))
-        .filter(|(_, f)| f.risk() > 0 || f.transitive >= 5)
-        .map(|(i, f)| (f.score(), i, f))
-        .collect();
+    {
+        let f = facts(graph, *i, found);
+        match f.risk() {
+            // Not ranked: a score from facts that are missing would be a claim.
+            None => unknown = unknown.saturating_add(1),
+            Some(risk) if risk > 0 || f.transitive >= 5 => ranked.push((f.score(risk), *i, f)),
+            Some(_) => {}
+        }
+    }
     ranked.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
     let list = ranked
         .iter()
@@ -274,6 +321,7 @@ pub fn candidates(graph: &Graph, level: Classification, osv: Option<&Advisories>
     object(vec![
         ("candidates", Value::Array(list)),
         ("withheld_by_classification", count(withheld)),
+        ("not_ranked_for_unknown_facts", count(unknown)),
         (
             "for_the_agent",
             text(
@@ -286,31 +334,42 @@ pub fn candidates(graph: &Graph, level: Classification, osv: Option<&Advisories>
 #[mvl::total]
 fn reasons(f: &Facts) -> Vec<String> {
     let mut out = Vec::new();
-    let malware = f
-        .advisories
-        .iter()
-        .flatten()
-        .filter(|a| a.id.starts_with("MAL-"))
-        .count();
+    let listed: &[Advisory] = match &f.found {
+        Found::Answer(Assessment {
+            now: Some(Now::Checked(list)),
+            ..
+        }) => list.as_slice(),
+        _ => &[],
+    };
+    let malware = listed.iter().filter(|a| a.id.starts_with("MAL-")).count();
     if malware > 0 {
         out.push(format!("{malware} malware report(s) name this version"));
     }
-    let known = f
-        .advisories
-        .as_ref()
-        .map_or(0, Vec::len)
-        .saturating_sub(malware);
+    let known = listed.len().saturating_sub(malware);
     if known > 0 {
         out.push(format!("{known} advisory(ies) affect this version"));
+    }
+    match &f.found {
+        Found::Unknown(why) => out.push(format!("facts unknown: {why}")),
+        Found::Answer(a) => {
+            if let Some(k) = &a.known
+                && matches!(k.state, State::Blocked | State::Recalled)
+            {
+                out.push(format!(
+                    "the server holds this version as {}",
+                    k.state.name()
+                ));
+            }
+            if !matches!(a.now, Some(Now::Checked(_))) {
+                out.push("the server has no current advisory data for this package".to_string());
+            }
+        }
     }
     if f.transitive >= 5 {
         out.push(format!("pulls in {} other components", f.transitive));
     }
     if f.dependents > 1 {
         out.push(format!("{} components depend on it", f.dependents));
-    }
-    if f.advisories.is_none() {
-        out.push("advisory data is not available on this machine".to_string());
     }
     out
 }
@@ -322,7 +381,7 @@ fn reasons(f: &Facts) -> Vec<String> {
 pub fn ticket(
     graph: &Graph,
     level: Classification,
-    osv: Option<&Advisories>,
+    found: &[Found],
     name: &str,
     surface: &str,
 ) -> Result<Value, String> {
@@ -333,7 +392,7 @@ pub fn ticket(
         .find(|i| graph.components.get(*i).is_some_and(|c| c.name == name))
         .ok_or_else(|| "no such component in this project".to_string())?;
     let c = graph.components.get(index).ok_or("no such component")?;
-    let f = facts(graph, index, osv);
+    let f = facts(graph, index, found);
     let (n, v) = (
         safe(&c.name).ok_or("component name is not a plain identifier")?,
         safe(&c.version).unwrap_or_else(|| "(withheld)".to_string()),

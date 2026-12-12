@@ -33,6 +33,7 @@ use crate::registry::Registry;
 use crate::registry::cargo;
 use crate::registry::go;
 use crate::registry::pypi;
+use crate::review;
 use crate::servedlog::ServedLog;
 use crate::store::{PutError, Store};
 use crate::verified::{VerifiedBytes, into_served, verify_artifact};
@@ -401,7 +402,7 @@ impl Downstream {
             versions.join(",")
         );
         let response = self.through_gate(
-            Registry::Npm,
+            Some(Registry::Npm),
             &path,
             &forward_headers_as(&RequestHead::get(&path), self.protocol),
         );
@@ -514,6 +515,12 @@ impl Downstream {
         if let Err(refusal) = require_read(&request) {
             return refusal;
         }
+        // The server's review of packages (ADR-0030) is relayed as it is: it
+        // is not a registry path, but `sluis mcp` asks for it through here.
+        if request.path.starts_with(review::REVIEW_PATH) {
+            let headers = forward_headers_as(&request, self.protocol);
+            return self.through_gate(None, &request.path, &headers);
+        }
         let Some((registry, rest)) = Registry::from_path(&request.path) else {
             let prefixes: Vec<String> = Registry::ALL
                 .iter()
@@ -566,7 +573,7 @@ impl Downstream {
     #[mvl::partial]
     fn metadata(&self, registry: Registry, rest: &str, request: &RequestHead) -> Response {
         let mut response = self.through_gate(
-            registry,
+            Some(registry),
             &request.path,
             &forward_headers_as(request, self.protocol),
         );
@@ -687,7 +694,7 @@ impl Downstream {
         let mut store_error: Option<String> = None;
         let expected = self.references.expected(key, |path| {
             let metadata = self.through_gate(
-                registry,
+                Some(registry),
                 path,
                 &forward_headers_as(&RequestHead::get(path), self.protocol),
             );
@@ -763,7 +770,7 @@ impl Downstream {
         request: &RequestHead,
     ) -> Result<(VerifiedBytes, Option<NativeHash>), Response> {
         let response = self.through_gate(
-            registry,
+            Some(registry),
             &request.path,
             &forward_headers_as(request, self.protocol),
         );
@@ -785,7 +792,7 @@ impl Downstream {
     #[mvl::partial]
     fn through_gate(
         &self,
-        registry: Registry,
+        registry: Option<Registry>,
         path: &str,
         headers: &[(String, String)],
     ) -> Response {
@@ -811,7 +818,7 @@ impl Downstream {
                 &format!("{}:{}", self.gate.host, self.gate.port),
                 &e,
             )
-            .into_response_for(Some(registry)),
+            .into_response_for(registry),
         }
     }
 }

@@ -1,15 +1,16 @@
 //! `sluis mcp`: a local, read-only MCP server over stdio (ADR-0009, ADR-0030).
 //! The coding agent spawns it as a child process; it speaks JSON-RPC, one
-//! message per line, and answers from the project's lockfiles and the local
-//! advisory data. It opens no socket and writes no file: the only effect it
-//! declares is `Fs` (reading).
+//! message per line. It answers from the project's lockfiles, and takes the
+//! facts about each package (its state, advisories now, users) from the
+//! server, asked through the local proxy. It writes no file and opens no
+//! socket of its own: its effects are `Fs` (reading) and `Net` (the proxy).
 
 pub mod advise;
 pub mod graph;
+pub mod review;
 
 use crate::audit::lockfiles::{discover, read};
 use crate::json::{self, Value};
-use crate::osv::db::Advisories;
 use std::path::PathBuf;
 
 /// What the server runs with.
@@ -20,8 +21,8 @@ pub struct Context {
     pub enrolled: bool,
     /// The project asked about when a call names none.
     pub project: PathBuf,
-    /// The local advisory data, if there is any.
-    pub advisories: Option<Advisories>,
+    /// Asks the local proxy for the server's answers.
+    pub fetch: review::Fetch,
 }
 
 const PROTOCOL: &str = "2024-11-05";
@@ -96,7 +97,7 @@ fn schema(kind: &str, about: &str) -> Value {
 
 /// Answer one line of input: the reply line, or none for a notification.
 #[mvl::partial]
-#[mvl::effect(Fs)]
+#[mvl::effect(Fs, Net)]
 pub fn handle(ctx: &Context, line: &str) -> Option<String> {
     let request = match json::parse(line.as_bytes()) {
         Ok(v) => v,
@@ -174,13 +175,13 @@ fn outcome(answer: Result<Value, String>) -> Value {
 }
 
 #[mvl::partial]
-#[mvl::effect(Fs)]
+#[mvl::effect(Fs, Net)]
 fn call(ctx: &Context, params: Option<&Value>) -> Value {
     outcome(run(ctx, params))
 }
 
 #[mvl::partial]
-#[mvl::effect(Fs)]
+#[mvl::effect(Fs, Net)]
 fn run(ctx: &Context, params: Option<&Value>) -> Result<Value, String> {
     if !ctx.enrolled {
         return Err("this machine is not enrolled in sluis: run `sluis login`".to_string());
@@ -214,17 +215,17 @@ fn run(ctx: &Context, params: Option<&Value>) -> Result<Value, String> {
     }
     let flat = read(&found)?;
     let graph = graph::build(&found, &flat)?;
-    let osv = ctx.advisories.as_ref();
+    let facts = review::found_for(&graph, ctx.fetch);
     match tool {
-        "dependency_graph" => Ok(advise::components(&graph, level, osv)),
-        "regeneration_candidates" => Ok(advise::candidates(&graph, level, osv)),
+        "dependency_graph" => Ok(advise::components(&graph, level, &facts)),
+        "regeneration_candidates" => Ok(advise::candidates(&graph, level, &facts)),
         "regeneration_ticket" => {
             let surface: String = arg("surface")
                 .unwrap_or("(the agent did not say)")
                 .chars()
                 .take(2000)
                 .collect();
-            advise::ticket(&graph, level, osv, arg("name").unwrap_or(""), &surface)
+            advise::ticket(&graph, level, &facts, arg("name").unwrap_or(""), &surface)
         }
         _ => Err("unknown tool".to_string()),
     }
