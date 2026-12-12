@@ -4,7 +4,7 @@
 //! before anything is cloned.
 
 use crate::dev::{TEST_TOKEN, ok, unique};
-use crate::record::{Stack, data};
+use crate::record::{Stack, data, decisions, field, log_events};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -134,6 +134,57 @@ fn an_unknown_owner_is_refused_and_never_cloned() {
     assert!(said.contains("403") || said.contains("allow-git"), "{said}");
     assert!(!data(&stack.xdg).join("git/github.com/stranger").exists());
     assert!(!into.exists());
+}
+
+#[test]
+fn a_fetch_is_recorded_in_decisions_and_downloads() {
+    let (stack, root) = start("git-records");
+    let proxy = stack.proxy(0);
+    let into = root.join("clone-acme");
+    assert!(clone(proxy.port, "acme/tool", &into).status.success());
+    let head = String::from_utf8_lossy(&git(&into, &["rev-parse", "HEAD"]).stdout)
+        .trim()
+        .to_string();
+
+    let served: Vec<_> = decisions(&stack.xdg)
+        .into_iter()
+        .filter(|l| field(l, "event") == "git" && field(l, "call") == "fetch")
+        .collect();
+    assert_eq!(served.len(), 1, "one fetch in decisions");
+    for line in &served {
+        assert_eq!(field(line, "repo"), "github.com/acme/tool");
+        assert_eq!(field(line, "verdict"), "served");
+        assert!(format!("{line:?}").contains(&head));
+    }
+
+    let purl = format!("pkg:github/acme/tool@{head}");
+    let downloaded: Vec<_> = log_events(&stack.xdg.root, "downloads")
+        .into_iter()
+        .filter(|l| field(l, "purl") == purl)
+        .collect();
+    assert_eq!(downloaded.len(), 1, "one download of {purl}");
+    assert!(downloaded.iter().all(|l| !field(l, "who").is_empty()));
+}
+
+#[test]
+fn a_refused_git_request_is_in_decisions_and_not_in_downloads() {
+    let (stack, root) = start("git-records-refused");
+    let proxy = stack.proxy(0);
+    assert!(
+        !clone(proxy.port, "stranger/tool", &root.join("c"))
+            .status
+            .success()
+    );
+    let refused = decisions(&stack.xdg)
+        .into_iter()
+        .filter(|l| field(l, "event") == "git" && field(l, "verdict") == "refused")
+        .count();
+    assert!(refused >= 1);
+    assert!(
+        log_events(&stack.xdg.root, "downloads")
+            .iter()
+            .all(|l| !field(l, "purl").contains("stranger"))
+    );
 }
 
 /// A project that depends on `owner/tool` by git; cargo is pointed at the
