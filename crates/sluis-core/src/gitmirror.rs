@@ -348,6 +348,13 @@ pub fn wanted_commits(body: &[u8]) -> Vec<String> {
     found
 }
 
+/// Whether an answer hands a pack out, so each commit it was asked for is a
+/// download: a `200` to a fetch, not to an advertisement.
+#[mvl::total]
+pub fn hands_out_pack(status: u16, call: GitCall) -> bool {
+    status == 200 && call == GitCall::UploadPack
+}
+
 /// The package URL of a commit of `repo`, as the SBOM names it
 /// (`pkg:github/OWNER/REPO@COMMIT`); another host is named by its
 /// `vcs_url`, the way `sluis sbom check` reads it.

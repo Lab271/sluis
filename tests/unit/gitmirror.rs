@@ -163,3 +163,11 @@ fn a_commit_is_named_as_the_sbom_names_it() {
     assert_eq!(purl(&github, "abc"), "pkg:github/lab271/sluis@abc");
     assert!(purl(&other, "abc").contains("vcs_url=git%2Bhttps://codeberg.org/o/r@abc"));
 }
+
+#[test]
+fn only_a_served_fetch_hands_out_a_pack() {
+    use sluis_core::gitmirror::{GitCall, hands_out_pack};
+    assert!(hands_out_pack(200, GitCall::UploadPack));
+    assert!(!hands_out_pack(200, GitCall::Advertise));
+    assert!(!hands_out_pack(403, GitCall::UploadPack));
+}

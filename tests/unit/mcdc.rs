@@ -1010,3 +1010,46 @@ fn mcdc__mcp_advise_reasons_81ae40f8__v3_server_record_not_blocked() {
     let reasons = reasons_of("mcdc-reasons-v3", big_released_proxy, "big");
     assert!(!reasons.iter().any(|r| r.contains("the server holds")));
 }
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__gitmirror_wanted_commits_95ab56d8__v1_a_new_want() {
+    let line = |t: &str| format!("{:04x}{t}", t.len().saturating_add(4));
+    let a = "a".repeat(40);
+    assert_eq!(
+        sluis_core::gitmirror::wanted_commits(line(&format!("want {a}\n")).as_bytes()),
+        vec![a]
+    );
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__gitmirror_wanted_commits_95ab56d8__v2_a_want_already_seen() {
+    let line = |t: &str| format!("{:04x}{t}", t.len().saturating_add(4));
+    let a = "a".repeat(40);
+    let body = format!(
+        "{}{}",
+        line(&format!("want {a}\n")),
+        line(&format!("want {a}\n"))
+    );
+    assert_eq!(
+        sluis_core::gitmirror::wanted_commits(body.as_bytes()),
+        vec![a]
+    );
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__gitmirror_wanted_commits_95ab56d8__v3_not_a_want() {
+    let line = |t: &str| format!("{:04x}{t}", t.len().saturating_add(4));
+    assert!(sluis_core::gitmirror::wanted_commits(line("done\n").as_bytes()).is_empty());
+}

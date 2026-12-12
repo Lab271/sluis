@@ -1129,7 +1129,7 @@ fn record_git(
     wanted: &[String],
     response: &sluis_core::http::response::Response,
 ) {
-    use sluis_core::gitmirror::{GitCall, purl, route};
+    use sluis_core::gitmirror::{GitCall, hands_out_pack, purl, route};
     let Some((repo, call)) = route(path) else {
         return;
     };
@@ -1152,7 +1152,7 @@ fn record_git(
         response.status,
         commits,
     );
-    if response.status == 200 && call == GitCall::UploadPack {
+    if hands_out_pack(response.status, call) {
         let hash = sluis_core::hash::Sha256::of(&response.body);
         for commit in commits {
             sluis_core::servedlog::record_download_of(downloads, peer, &purl(&repo, commit), &hash);

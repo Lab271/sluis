@@ -4632,7 +4632,7 @@
   {
     "id": "gitmirror_purl_35f95027",
     "file": "crates/sluis-core/src/gitmirror.rs",
-    "line": 356,
+    "line": 363,
     "decision": "repo.host == \"github.com\"",
     "conditions": 1,
     "vectors_required": 2,
@@ -19390,12 +19390,12 @@
     "wildcard_risk": true
   },
   {
-    "id": "cli_layers_record_git_20356c38",
+    "id": "cli_layers_record_git_00228031",
     "file": "src/cli/layers.rs",
     "line": 1155,
-    "decision": "response.status == 200 && call == GitCall::UploadPack",
-    "conditions": 2,
-    "vectors_required": 3,
+    "decision": "hands_out_pack(response.status, call)",
+    "conditions": 1,
+    "vectors_required": 2,
     "compiler_void": false,
     "wildcard_risk": false
   },
