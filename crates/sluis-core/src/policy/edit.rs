@@ -159,17 +159,27 @@ fn source_position(policy: &Policy, name: &str, source: &str) -> Option<usize> {
 #[mvl::total]
 pub fn add_allowed_git(text: &str, allowed: &AllowedGit) -> Result<String, String> {
     let policy = parse(text).map_err(|e| format!("line {}: {}", e.line, e.what))?;
-    if git_allow_position(&policy, &allowed.host, &allowed.owner).is_some() {
+    if git_allow_position(
+        &policy,
+        &allowed.host,
+        &allowed.owner,
+        allowed.repo.as_deref(),
+    )
+    .is_some()
+    {
         return Err(format!(
-            "{}/{} is already allowed",
-            allowed.host, allowed.owner
+            "{} is already allowed",
+            git_words(&allowed.host, &allowed.owner, allowed.repo.as_deref())
         ));
     }
-    let fields = [
+    let mut fields = vec![
         ("host", quote(&allowed.host)),
         ("owner", quote(&allowed.owner)),
-        ("reason", quote(&allowed.reason)),
     ];
+    if let Some(repo) = &allowed.repo {
+        fields.push(("repo", quote(repo)));
+    }
+    fields.push(("reason", quote(&allowed.reason)));
     let out = append_table(text, "allow_git", &fields);
     let check = parse(&out).map_err(|e| format!("line {}: {}", e.line, e.what))?;
     if !check.allowed_git.contains(allowed) {
@@ -178,22 +188,32 @@ pub fn add_allowed_git(text: &str, allowed: &AllowedGit) -> Result<String, Strin
     Ok(out)
 }
 
-/// `text` without the `[[allow_git]]` table for `owner` on `host`. Refused
+/// `text` without the `[[allow_git]]` table for `owner` (or one `repo`) on `host`. Refused
 /// if there is no such table.
 #[mvl::total]
-pub fn remove_allowed_git(text: &str, host: &str, owner: &str) -> Result<String, String> {
+pub fn remove_allowed_git(
+    text: &str,
+    host: &str,
+    owner: &str,
+    repo: Option<&str>,
+) -> Result<String, String> {
     let policy = parse(text).map_err(|e| format!("line {}: {}", e.line, e.what))?;
-    let index = git_allow_position(&policy, host, owner)
-        .ok_or_else(|| format!("{host}/{owner} is not an allowed git owner"))?;
+    let index = git_allow_position(&policy, host, owner, repo)
+        .ok_or_else(|| format!("{} is not allowed", git_words(host, owner, repo)))?;
     remove_table(text, "allow_git", index)
 }
 
 #[mvl::total]
-fn git_allow_position(policy: &Policy, host: &str, owner: &str) -> Option<usize> {
+fn git_allow_position(
+    policy: &Policy,
+    host: &str,
+    owner: &str,
+    repo: Option<&str>,
+) -> Option<usize> {
     policy
         .allowed_git
         .iter()
-        .position(|a| a.host == host && a.owner == owner)
+        .position(|a| a.host == host && a.owner == owner && a.repo.as_deref() == repo)
 }
 
 /// `text` with `denied` appended as a `[[deny_git]]` table. Refused if that

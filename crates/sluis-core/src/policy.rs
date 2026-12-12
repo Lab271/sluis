@@ -556,10 +556,19 @@ fn git_name(table: &Table, key: &str) -> Result<String, PolicyError> {
 
 #[mvl::total]
 fn allowed_git(table: &Table) -> Result<AllowedGit, PolicyError> {
-    check_keys(table, &["host", "owner", "reason"])?;
+    check_keys(table, &["host", "owner", "repo", "reason"])?;
+    let repo = match optional_string(table, "repo")? {
+        Some(_) => Some(
+            git_name(table, "repo")?
+                .trim_end_matches(".git")
+                .to_string(),
+        ),
+        None => None,
+    };
     Ok(AllowedGit {
         host: git_host(table)?,
         owner: git_name(table, "owner")?,
+        repo,
         reason: string(table, "reason")?,
     })
 }

@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- Unknown git repositories are quarantined per repository: the attempt is recorded as pending, answered `403` with how to release it, and never cloned. `sluis admin allow-git OWNER --repo NAME` (or the admin page) releases one repository; `unallow-git` revokes it; `pending-git` lists what waits; a deny still wins (#456).
+
 ## [0.69.1] - 2026-12-12
 
 ### Changed

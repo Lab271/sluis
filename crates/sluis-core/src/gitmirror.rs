@@ -5,6 +5,7 @@
 //! checks the policy's verdict first, and only a normalised [`GitRepo`] names
 //! a directory, so no request text ever becomes a path.
 
+use crate::clamd::{Clamd, Scan};
 use crate::fsutil::create_private_dir;
 use crate::http::request::RequestHead;
 use crate::http::response::Response;
@@ -67,12 +68,77 @@ pub enum GitError {
 #[derive(Debug, Clone)]
 pub struct GitMirror {
     root: PathBuf,
+    /// The `clamd` each mirrored tree is scanned by (#457); `None` is no scan.
+    scanner: Option<Clamd>,
+}
+
+/// What the malware scan says of a mirror's head.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Vetted {
+    /// Scanned clean (now, or at this same head before), or not scanned.
+    Clean,
+    /// A signature matched this repository; it stays blocked.
+    Blocked(String),
+    /// The scan gave no answer, so nothing is served.
+    Held(String),
 }
 
 impl GitMirror {
     #[mvl::total]
     pub fn new(root: PathBuf) -> GitMirror {
-        GitMirror { root }
+        GitMirror {
+            root,
+            scanner: None,
+        }
+    }
+
+    /// The same mirrors, each tree scanned by `scanner` before it is served.
+    #[mvl::total]
+    pub fn with_scanner(self, scanner: Clamd) -> GitMirror {
+        GitMirror {
+            scanner: Some(scanner),
+            ..self
+        }
+    }
+
+    /// The scan's verdict on the head of `repo`'s mirror. A detection is kept
+    /// on disk and blocks the repository for good; a clean head is kept, so
+    /// an unchanged head is not scanned again; no answer from `clamd` is not
+    /// kept, so the next request scans again.
+    #[mvl::partial]
+    #[mvl::effect(Fs, Net)]
+    pub fn vet(&self, repo: &GitRepo) -> Vetted {
+        let Some(scanner) = &self.scanner else {
+            return Vetted::Clean;
+        };
+        let dir = self.dir(repo);
+        let blocked = dir.join("sluis-blocked");
+        if let Ok(signature) = std::fs::read_to_string(&blocked) {
+            return Vetted::Blocked(signature.trim().to_string());
+        }
+        let head = match run(&dir, &["rev-parse", "HEAD"]) {
+            Ok(out) => String::from_utf8_lossy(&out).trim().to_string(),
+            Err(e) => return Vetted::Held(format!("{e:?}")),
+        };
+        let scanned = dir.join("sluis-scanned");
+        if std::fs::read_to_string(&scanned).is_ok_and(|s| s.trim() == head) {
+            return Vetted::Clean;
+        }
+        let tree = match run(&dir, &["archive", "--format=tar", "HEAD"]) {
+            Ok(tree) => tree,
+            Err(e) => return Vetted::Held(format!("{e:?}")),
+        };
+        match scanner.scan(&tree) {
+            Ok(Scan::Clean) => match std::fs::write(&scanned, &head) {
+                Ok(()) => Vetted::Clean,
+                Err(e) => Vetted::Held(e.to_string()),
+            },
+            Ok(Scan::Found(signature)) => match std::fs::write(&blocked, &signature) {
+                Ok(()) => Vetted::Blocked(signature),
+                Err(e) => Vetted::Held(e.to_string()),
+            },
+            Err(e) => Vetted::Held(e.to_string()),
+        }
     }
 
     /// Where `repo` is mirrored: a path built from its normalised names.
@@ -109,6 +175,56 @@ impl GitMirror {
             &["clone", "--mirror", "--quiet", "--", origin, &target],
         )
         .map(|_| ())
+    }
+
+    /// Where the held-back attempts are kept: one `host/owner/repo` per line.
+    #[mvl::total]
+    fn pending_file(&self) -> PathBuf {
+        self.root.join("pending.txt")
+    }
+
+    /// Note that `repo` was asked for while in quarantine. Once only: URL
+    /// variants of one repository are the same line.
+    #[mvl::partial]
+    #[mvl::effect(Fs)]
+    pub fn note_pending(&self, repo: &GitRepo) -> Result<(), GitError> {
+        let line = format!("{}/{}/{}", repo.host, repo.owner, repo.repo);
+        if self.pending().contains(repo) {
+            return Ok(());
+        }
+        create_private_dir(&self.root).map_err(|e| GitError::Io(e.to_string()))?;
+        let mut file = std::fs::OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(self.pending_file())
+            .map_err(|e| GitError::Io(e.to_string()))?;
+        writeln!(file, "{line}").map_err(|e| GitError::Io(e.to_string()))
+    }
+
+    /// The repositories asked for while in quarantine, oldest first. Those
+    /// since released or denied are still listed: the policy says which are
+    /// still held.
+    #[mvl::partial]
+    #[mvl::effect(Fs)]
+    pub fn pending(&self) -> Vec<GitRepo> {
+        let text = std::fs::read_to_string(self.pending_file()).unwrap_or_default();
+        text.lines()
+            .filter_map(|line| crate::policy::git::normalize(&format!("https://{line}")))
+            .collect()
+    }
+
+    /// The pending repositories the `policy` still holds: not released, not
+    /// denied since.
+    #[mvl::partial]
+    #[mvl::effect(Fs)]
+    pub fn pending_held(&self, policy: &Policy) -> Vec<GitRepo> {
+        self.pending()
+            .into_iter()
+            .filter(|r| {
+                let url = format!("https://{}/{}/{}", r.host, r.owner, r.repo);
+                policy.git_verdict(&url) == GitVerdict::Quarantine
+            })
+            .collect()
     }
 
     /// The ref advertisement for `service` (`git-upload-pack`), as the body
@@ -160,13 +276,23 @@ impl GitMirror {
                 "git-denied",
                 format!("sluis: {named} is denied: {reason}\n"),
             ),
-            GitVerdict::Quarantine => (
-                "git-quarantined",
-                format!(
-                    "sluis: {named} is not on the git allow-list, so it is not fetched; an administrator can allow its owner with `sluis admin allow-git {}`\n",
-                    repo.owner
-                ),
-            ),
+            GitVerdict::Quarantine => {
+                if let Err(e) = self.note_pending(&repo) {
+                    oplog::emit(
+                        Level::Error,
+                        Layer::Two,
+                        "git-error",
+                        &[("repo", named.clone()), ("detail", format!("{e:?}"))],
+                    );
+                }
+                (
+                    "git-quarantined",
+                    format!(
+                        "sluis: {named} is held in quarantine and is not fetched; an administrator can release it with `sluis admin allow-git {} --repo {} --reason TEXT` (or allow the whole owner without --repo)\n",
+                        repo.owner, repo.repo
+                    ),
+                )
+            }
         };
         oplog::emit_security(
             Level::Warn,
@@ -190,18 +316,35 @@ impl GitMirror {
         body: &[u8],
     ) -> Response {
         let (result, kind) = match call {
-            GitCall::Advertise => (
-                self.sync(repo, &format!("{origin}{named}"))
-                    .and_then(|()| self.advertise(repo)),
-                "advertisement",
-            ),
+            GitCall::Advertise => {
+                // A repository found to hold malware is not fetched again.
+                if let Vetted::Blocked(signature) = self.vet(repo) {
+                    return Self::scan_refusal(named, &Vetted::Blocked(signature));
+                }
+                let synced = self.sync(repo, &format!("{origin}{named}"));
+                if let Err(e) = synced {
+                    (Err(e), "advertisement")
+                } else {
+                    let vetted = self.vet(repo);
+                    if vetted != Vetted::Clean {
+                        return Self::scan_refusal(named, &vetted);
+                    }
+                    (self.advertise(repo), "advertisement")
+                }
+            }
             GitCall::UploadPack if !self.has(repo) => {
                 return Refusal::not_found(format!(
                     "sluis: {named} is not mirrored yet; fetch its refs first\n"
                 ))
                 .into_response();
             }
-            GitCall::UploadPack => (self.upload_pack(repo, body), "result"),
+            GitCall::UploadPack => {
+                let vetted = self.vet(repo);
+                if vetted != Vetted::Clean {
+                    return Self::scan_refusal(named, &vetted);
+                }
+                (self.upload_pack(repo, body), "result")
+            }
         };
         match result {
             Ok(bytes) => {
@@ -238,6 +381,33 @@ impl GitMirror {
                 )
             }
         }
+    }
+
+    /// The `403` for a repository the scan blocked or could not clear, with
+    /// its security event.
+    #[mvl::partial]
+    #[mvl::effect(Console, Clock)]
+    fn scan_refusal(named: &str, vetted: &Vetted) -> Response {
+        let (event, state, why) = match vetted {
+            Vetted::Blocked(signature) => (
+                "git-blocked",
+                "blocked",
+                format!("ClamAV found {signature}"),
+            ),
+            Vetted::Held(why) => (
+                "git-held",
+                "held",
+                format!("the malware scan gave no answer ({why})"),
+            ),
+            Vetted::Clean => ("git-clean", "clean", String::new()),
+        };
+        oplog::emit_security(
+            Level::Warn,
+            Layer::Two,
+            event,
+            &[("repo", named.to_string()), ("detail", why.clone())],
+        );
+        Refusal::withheld("sluis git", named, state, &why).into_response()
     }
 
     /// The answer to a fetch: `request` is the body of

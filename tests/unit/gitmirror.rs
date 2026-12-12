@@ -171,3 +171,26 @@ fn only_a_served_fetch_hands_out_a_pack() {
     assert!(!hands_out_pack(200, GitCall::Advertise));
     assert!(!hands_out_pack(403, GitCall::UploadPack));
 }
+
+#[test]
+fn pending_attempts_are_noted_once_per_repository() {
+    let dir = std::env::temp_dir().join(format!("sluis-pending-{}", std::process::id()));
+    std::fs::remove_dir_all(&dir).ok();
+    let mirror = GitMirror::new(dir.join("git"));
+    let repo = |url: &str| ok(normalize(url).ok_or("not a repo"));
+    assert!(mirror.pending().is_empty());
+    for url in [
+        "https://github.com/Stranger/Tool.git",
+        "https://github.com/stranger/tool",
+        "https://github.com/stranger/other",
+    ] {
+        ok(mirror.note_pending(&repo(url)));
+    }
+    let held = mirror.pending();
+    assert_eq!(held.len(), 2, "{held:?}");
+    assert_eq!(
+        held.first(),
+        Some(&repo("https://github.com/stranger/tool"))
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
