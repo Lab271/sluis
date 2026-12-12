@@ -265,13 +265,14 @@ fn git_owners_are_added_and_removed_keeping_the_rest() {
     let allowed = AllowedGit {
         host: "github.com".to_string(),
         owner: "mvl-lang".to_string(),
+        repo: None,
         reason: "ours".to_string(),
     };
     let text = ok(add_allowed_git("# kept\ndelay_days = 5\n", &allowed));
     assert!(text.starts_with("# kept\ndelay_days = 5\n"), "{text}");
     assert_eq!(ok(policy::parse(&text)).allowed_git, vec![allowed.clone()]);
     assert!(err(add_allowed_git(&text, &allowed)).contains("already allowed"));
-    assert!(err(remove_allowed_git(&text, "github.com", "other")).contains("not an allowed"));
+    assert!(err(remove_allowed_git(&text, "github.com", "other", None)).contains("not allowed"));
 
     let whole = DeniedGit {
         host: "github.com".to_string(),
@@ -291,6 +292,6 @@ fn git_owners_are_added_and_removed_keeping_the_rest() {
     let text = ok(remove_denied_git(&text, "github.com", "evil", Some("repo")));
     assert_eq!(ok(policy::parse(&text)).denied_git, vec![whole]);
     let text = ok(remove_denied_git(&text, "github.com", "evil", None));
-    let text = ok(remove_allowed_git(&text, "github.com", "mvl-lang"));
+    let text = ok(remove_allowed_git(&text, "github.com", "mvl-lang", None));
     assert_eq!(text, "# kept\ndelay_days = 5\n");
 }

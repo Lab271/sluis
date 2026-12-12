@@ -190,7 +190,10 @@ pub fn git_forms(c: &Controls) -> (String, String) {
     (
         post(
             "allow-git",
-            &format!("{host} <input name=\"owner\" placeholder=\"owner\" required>"),
+            &format!(
+                "{host} <input name=\"owner\" placeholder=\"owner\" required> \
+<input name=\"repo\" placeholder=\"repo (blank: whole owner)\">"
+            ),
         ),
         post(
             "deny-git",
@@ -200,6 +203,13 @@ pub fn git_forms(c: &Controls) -> (String, String) {
             ),
         ),
     )
+}
+
+/// The Release button of one quarantined git repository: the reason typed,
+/// the repository's names hidden.
+#[mvl::total]
+pub fn release_git_form(c: &Controls, fields: &[(&str, &str)]) -> String {
+    row_form(c, "allow-git", fields, "Release", "")
 }
 
 /// The remove button of one row: its fields are hidden, the reason typed.
@@ -569,11 +579,12 @@ fn git_edit(
             let allowed = AllowedGit {
                 host,
                 owner,
+                repo,
                 reason: reason.to_string(),
             };
             edit::add_allowed_git(text, &allowed).map(|t| (t, format!("allow-git {words}")))
         }
-        "unallow-git" => edit::remove_allowed_git(text, &host, &owner)
+        "unallow-git" => edit::remove_allowed_git(text, &host, &owner, repo.as_deref())
             .map(|t| (t, format!("unallow-git {words}"))),
         "deny-git" => {
             let denied = DeniedGit {

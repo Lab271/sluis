@@ -111,6 +111,56 @@ impl GitMirror {
         .map(|_| ())
     }
 
+    /// Where the held-back attempts are kept: one `host/owner/repo` per line.
+    #[mvl::total]
+    fn pending_file(&self) -> PathBuf {
+        self.root.join("pending.txt")
+    }
+
+    /// Note that `repo` was asked for while in quarantine. Once only: URL
+    /// variants of one repository are the same line.
+    #[mvl::partial]
+    #[mvl::effect(Fs)]
+    pub fn note_pending(&self, repo: &GitRepo) -> Result<(), GitError> {
+        let line = format!("{}/{}/{}", repo.host, repo.owner, repo.repo);
+        if self.pending().contains(repo) {
+            return Ok(());
+        }
+        create_private_dir(&self.root).map_err(|e| GitError::Io(e.to_string()))?;
+        let mut file = std::fs::OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(self.pending_file())
+            .map_err(|e| GitError::Io(e.to_string()))?;
+        writeln!(file, "{line}").map_err(|e| GitError::Io(e.to_string()))
+    }
+
+    /// The repositories asked for while in quarantine, oldest first. Those
+    /// since released or denied are still listed: the policy says which are
+    /// still held.
+    #[mvl::partial]
+    #[mvl::effect(Fs)]
+    pub fn pending(&self) -> Vec<GitRepo> {
+        let text = std::fs::read_to_string(self.pending_file()).unwrap_or_default();
+        text.lines()
+            .filter_map(|line| crate::policy::git::normalize(&format!("https://{line}")))
+            .collect()
+    }
+
+    /// The pending repositories the `policy` still holds: not released, not
+    /// denied since.
+    #[mvl::partial]
+    #[mvl::effect(Fs)]
+    pub fn pending_held(&self, policy: &Policy) -> Vec<GitRepo> {
+        self.pending()
+            .into_iter()
+            .filter(|r| {
+                let url = format!("https://{}/{}/{}", r.host, r.owner, r.repo);
+                policy.git_verdict(&url) == GitVerdict::Quarantine
+            })
+            .collect()
+    }
+
     /// The ref advertisement for `service` (`git-upload-pack`), as the body
     /// of `GET …/info/refs?service=…`.
     #[mvl::partial]
@@ -160,13 +210,23 @@ impl GitMirror {
                 "git-denied",
                 format!("sluis: {named} is denied: {reason}\n"),
             ),
-            GitVerdict::Quarantine => (
-                "git-quarantined",
-                format!(
-                    "sluis: {named} is not on the git allow-list, so it is not fetched; an administrator can allow its owner with `sluis admin allow-git {}`\n",
-                    repo.owner
-                ),
-            ),
+            GitVerdict::Quarantine => {
+                if let Err(e) = self.note_pending(&repo) {
+                    oplog::emit(
+                        Level::Error,
+                        Layer::Two,
+                        "git-error",
+                        &[("repo", named.clone()), ("detail", format!("{e:?}"))],
+                    );
+                }
+                (
+                    "git-quarantined",
+                    format!(
+                        "sluis: {named} is held in quarantine and is not fetched; an administrator can release it with `sluis admin allow-git {} --repo {} --reason TEXT` (or allow the whole owner without --repo)\n",
+                        repo.owner, repo.repo
+                    ),
+                )
+            }
         };
         oplog::emit_security(
             Level::Warn,

@@ -260,3 +260,76 @@ fn cargo_cannot_fetch_a_git_dependency_of_an_unknown_owner() {
     assert!(said.contains("403") || said.contains("allow-git"), "{said}");
     assert!(!data(&stack.xdg).join("git/github.com/stranger").exists());
 }
+
+fn policy_of(root: &Path) -> PathBuf {
+    root.join("policy.toml")
+}
+
+fn set_policy(root: &Path, extra: &str) {
+    ok(fs::write(
+        policy_of(root),
+        format!("[[allow_git]]\nowner = \"acme\"\nreason = \"ours\"\n{extra}"),
+    ));
+    // The policy is re-read when its modified time moves.
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+}
+
+#[test]
+fn a_quarantined_repository_is_pending_and_a_release_lets_one_clone_through() {
+    let (stack, root) = start("git-release");
+    let proxy = stack.proxy(0);
+    let pending = data(&stack.xdg).join("git/pending.txt");
+
+    // Two spellings of one repository make one pending entry.
+    let first = clone(proxy.port, "stranger/tool", &root.join("c1"));
+    let second = clone(proxy.port, "Stranger/Tool.git", &root.join("c2"));
+    assert!(!first.status.success() && !second.status.success());
+    let said = String::from_utf8_lossy(&first.stderr).to_string();
+    assert!(said.contains("403") || said.contains("--repo"), "{said}");
+    assert_eq!(
+        ok(fs::read_to_string(&pending)),
+        "github.com/stranger/tool\n"
+    );
+    assert!(!data(&stack.xdg).join("git/github.com/stranger").exists());
+
+    // Released by repository: the first fetch afterwards clones it, and a
+    // sibling repository of the owner stays held.
+    set_policy(
+        &root,
+        "[[allow_git]]\nowner = \"stranger\"\nrepo = \"tool\"\nreason = \"checked\"\n",
+    );
+    let into = root.join("c3");
+    let out = clone(proxy.port, "STRANGER/tool.git", &into);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        data(&stack.xdg)
+            .join("git/github.com/stranger/tool.git")
+            .is_dir()
+    );
+    let sibling = clone(proxy.port, "stranger/other", &root.join("c4"));
+    assert!(!sibling.status.success());
+
+    // A deny-list entry wins over the release.
+    set_policy(
+        &root,
+        "[[allow_git]]\nowner = \"stranger\"\nrepo = \"tool\"\nreason = \"checked\"\n\
+         [[deny_git]]\nowner = \"stranger\"\nrepo = \"tool\"\nreason = \"bad\"\n",
+    );
+    assert!(
+        !clone(proxy.port, "stranger/tool", &root.join("c5"))
+            .status
+            .success()
+    );
+
+    // And revoking the release holds it again.
+    set_policy(&root, "");
+    assert!(
+        !clone(proxy.port, "stranger/tool", &root.join("c6"))
+            .status
+            .success()
+    );
+}

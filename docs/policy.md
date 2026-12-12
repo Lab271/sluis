@@ -201,6 +201,9 @@ sluis admin allowed-sources
 
 sluis admin allow-git Lab271 --reason "our own repositories"
 sluis admin deny-git evil --repo tool --reason "known bad"
+sluis admin pending-git                                         # repositories held in quarantine
+sluis admin allow-git stranger --repo tool --reason "reviewed"  # release one repository
+sluis admin unallow-git stranger --repo tool                    # revoke that release
 sluis admin unallow-git Lab271
 sluis admin undeny-git evil --repo tool
 sluis admin allowed-git
@@ -291,14 +294,29 @@ userinfo, a port, another scheme or a different path depth is denied.
 | Table | Key | Value |
 |---|---|---|
 | `[[allow_git]]` | `owner` | Required. A repository owner, served without a prompt. |
+| | `repo` | Optional. Release one repository of the owner from quarantine; without it, all of them. |
 | | `host` | Optional. A bare host name, default `github.com`. |
-| | `reason` | Required. Why the owner is trusted. |
+| | `reason` | Required. Why the owner or repository is trusted. |
 | `[[deny_git]]` | `owner` | Required. The owner to refuse. |
 | | `repo` | Optional. One repository of the owner; without it, all of them. |
 | | `host`, `reason` | As above. |
 
-A deny wins over an allow. An owner on neither list is quarantined until an
-administrator releases it. No policy means every git source is quarantined.
+A deny wins over an allow. A repository whose owner is on neither list is
+quarantined until an administrator releases it. No policy means every git
+source is quarantined.
+
+**Quarantine and release (#456).** Quarantine holds the request, not contents:
+an unknown repository is never cloned. Its first attempt is written to
+`<data>/git/pending.txt` (once per repository, whatever the URL spelling) and
+answered `403` with the command that releases it. `sluis admin pending-git`
+and the "Git repositories in quarantine" table of the admin page list what is
+waiting. A release is an `[[allow_git]]` entry with a `repo`
+(`sluis admin allow-git OWNER --repo NAME --reason TEXT`, or the Release
+button); the first fetch afterwards clones it. Removing that entry
+(`unallow-git OWNER --repo NAME`, or Remove) holds the repository again, and a
+`[[deny_git]]` entry wins over a release. Attempts are logged as
+`class=security` (`git-quarantined`, `git-denied`); releases and revocations
+are policy edits, recorded in the admin audit log.
 
 ### Pointing cargo at it
 

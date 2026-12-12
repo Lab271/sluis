@@ -42,6 +42,9 @@ pub struct Admin {
     pub scanner: Option<String>,
     /// Fetches a version through the gate (#387); `None` where it can't.
     pub fetcher: Option<super::Fetcher>,
+    /// The git mirror, whose quarantined attempts the page lists (#456);
+    /// `None` where git is not served.
+    pub git: Option<crate::gitmirror::GitMirror>,
 }
 
 /// The facts the gate would judge `record` on today: what the record keeps
@@ -479,12 +482,28 @@ fn git_sections(policy: &Policy, controls: Option<&Controls>) -> String {
     let allowed: Vec<Vec<String>> = policy
         .allowed_git
         .iter()
-        .map(|a| vec![a.host.clone(), a.owner.clone(), a.reason.clone()])
+        .map(|a| {
+            vec![
+                a.host.clone(),
+                a.owner.clone(),
+                a.repo.clone().unwrap_or_else(|| "every repository".into()),
+                a.reason.clone(),
+            ]
+        })
         .collect();
     let allow_actions: Vec<String> = policy
         .allowed_git
         .iter()
-        .map(|a| removal("unallow-git", &[("host", &a.host), ("owner", &a.owner)]))
+        .map(|a| {
+            removal(
+                "unallow-git",
+                &[
+                    ("host", &a.host),
+                    ("owner", &a.owner),
+                    ("repo", a.repo.as_deref().unwrap_or("")),
+                ],
+            )
+        })
         .collect();
     let denied: Vec<Vec<String>> = policy
         .denied_git
@@ -516,11 +535,15 @@ fn git_sections(policy: &Policy, controls: Option<&Controls>) -> String {
         "{}{}{add_allow}{}{}{add_deny}",
         section(
             "allowed-git",
-            "Allowed git owners",
-            "Owners whose cargo git repositories are served without a prompt.",
+            "Allowed git owners and released repositories",
+            "Owners whose cargo git repositories are served without a prompt, and single repositories released from quarantine.",
             GIT_HELP
         ),
-        table_with(&["host", "owner", "reason"], &allowed, &allow_actions),
+        table_with(
+            &["host", "owner", "repo", "reason"],
+            &allowed,
+            &allow_actions
+        ),
         section(
             "denied-git",
             "Denied git owners and repositories",
@@ -528,6 +551,40 @@ fn git_sections(policy: &Policy, controls: Option<&Controls>) -> String {
             GIT_HELP
         ),
         table_with(&["host", "owner", "repo", "reason"], &denied, &deny_actions),
+    )
+}
+
+/// The git repositories held in quarantine (#456), each with a Release
+/// button: it adds the repository to the allow-list on its own.
+#[mvl::total]
+fn pending_git_section(
+    held: &[crate::policy::git::GitRepo],
+    controls: Option<&Controls>,
+) -> String {
+    let rows: Vec<Vec<String>> = held
+        .iter()
+        .map(|r| vec![r.host.clone(), r.owner.clone(), r.repo.clone()])
+        .collect();
+    let actions: Vec<String> = held
+        .iter()
+        .map(|r| {
+            controls.map_or(String::new(), |c| {
+                w::release_git_form(
+                    c,
+                    &[("host", &r.host), ("owner", &r.owner), ("repo", &r.repo)],
+                )
+            })
+        })
+        .collect();
+    format!(
+        "{}{}",
+        section(
+            "pending-git",
+            "Git repositories in quarantine",
+            "Asked for, not yet released: nothing of them is fetched. Release one repository, or allow its owner above.",
+            GIT_HELP
+        ),
+        table_with(&["host", "owner", "repo"], &rows, &actions),
     )
 }
 
@@ -568,11 +625,14 @@ pub fn rules_response(
 ) -> Response {
     let policy = a.policy.in_force();
     let controls = w::controls(a, session);
-    html(
-        status,
-        "sluis: admin",
-        &rules_html(&policy, controls.as_ref(), notice, a.scanner.as_deref()),
-    )
+    let mut body = rules_html(&policy, controls.as_ref(), notice, a.scanner.as_deref());
+    if let Some(git) = &a.git {
+        body.push_str(&pending_git_section(
+            &git.pending_held(&policy),
+            controls.as_ref(),
+        ));
+    }
+    html(status, "sluis: admin", &body)
 }
 
 /// The answer to `path` if it is an admin screen. `session` is the
