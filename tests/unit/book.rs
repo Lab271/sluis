@@ -11,6 +11,7 @@ use sluis_core::logs::{Log, SyncPolicy};
 use sluis_core::mirror::{Entry, Kind, Mirror};
 use sluis_core::model::NativeHash;
 use sluis_core::osv::db::{self, Advisories};
+use sluis_core::policy::{Exclusion, Policy};
 use sluis_core::record::{Record, State};
 use sluis_core::registry::Registry;
 use std::fs;
@@ -581,8 +582,13 @@ fn a_block_is_permanent_except_through_the_exception_path() {
     // Blocking again is no change of state.
     ok(book.set_state(&clear("1.0.0"), State::Blocked, "still blocked"));
     // The exception path lifts it, and says who approved it.
-    let released =
-        ok(book.release_exception(&clear("1.0.0"), "ilja", "vendor fix verified", &advisories));
+    let released = ok(book.release_exception(
+        &clear("1.0.0"),
+        "ilja",
+        "vendor fix verified",
+        &advisories,
+        &Policy::default(),
+    ));
     assert_eq!(released.state, State::Released);
     assert_eq!(
         released.reason,
@@ -624,7 +630,13 @@ fn an_exception_needs_the_bytes_too() {
         "blocked by an administrator",
     ));
     assert!(matches!(
-        book.release_exception(&clear("2.0.0"), "ilja", "x", &advisories),
+        book.release_exception(
+            &clear("2.0.0"),
+            "ilja",
+            "x",
+            &advisories,
+            &Policy::default()
+        ),
         Err(ChangeError::NoBytes)
     ));
 }
@@ -638,11 +650,46 @@ fn an_exception_is_refused_while_an_advisory_affects_the_version() {
     ok(book.write(&id("1.0.0"), draft("1.0.0", State::Quarantined, Some(b"x"))));
     ok(book.set_state(&id("1.0.0"), State::Blocked, "blocked by an administrator"));
     assert!(matches!(
-        book.release_exception(&id("1.0.0"), "ilja", "x", &advisories),
+        book.release_exception(&id("1.0.0"), "ilja", "x", &advisories, &Policy::default()),
         Err(ChangeError::Advisories(_))
     ));
     assert_eq!(
         book.record(&id("1.0.0")).map(|r| r.state),
+        Some(State::Blocked)
+    );
+}
+
+#[test]
+fn an_exception_is_refused_while_an_exclusion_covers_the_version() {
+    let f = Fixture::new("book-exception-excluded");
+    keep(&f, b"x");
+    let (book, _) = f.open();
+    let (_adv_dir, advisories) = advisory_data();
+    ok(book.write(
+        &clear("1.0.0"),
+        draft("1.0.0", State::Quarantined, Some(b"x")),
+    ));
+    ok(book.set_state(
+        &clear("1.0.0"),
+        State::Blocked,
+        "blocked by an administrator",
+    ));
+    let policy = Policy {
+        exclusions: vec![Exclusion {
+            registry: Registry::Cargo,
+            name: "other".to_string(),
+            versions: None,
+            reason: "compromised upstream".to_string(),
+            date: "2026-11-02".to_string(),
+        }],
+        ..Policy::default()
+    };
+    assert!(matches!(
+        book.release_exception(&clear("1.0.0"), "ilja", "x", &advisories, &policy),
+        Err(ChangeError::Excluded(_))
+    ));
+    assert_eq!(
+        book.record(&clear("1.0.0")).map(|r| r.state),
         Some(State::Blocked)
     );
 }
@@ -659,7 +706,13 @@ fn an_exception_is_refused_while_the_kept_bytes_are_missing() {
         "blocked by an administrator",
     ));
     assert!(matches!(
-        book.release_exception(&clear("3.0.0"), "ilja", "x", &advisories),
+        book.release_exception(
+            &clear("3.0.0"),
+            "ilja",
+            "x",
+            &advisories,
+            &Policy::default()
+        ),
         Err(ChangeError::Integrity(_))
     ));
 }
@@ -678,7 +731,13 @@ fn an_exception_is_refused_when_the_advisory_data_is_missing() {
         "blocked by an administrator",
     ));
     assert!(matches!(
-        book.release_exception(&clear("1.0.0"), "ilja", "x", &advisories),
+        book.release_exception(
+            &clear("1.0.0"),
+            "ilja",
+            "x",
+            &advisories,
+            &Policy::default()
+        ),
         Err(ChangeError::Advisories(_))
     ));
 }

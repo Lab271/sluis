@@ -116,7 +116,14 @@ fn change(action: &str, args: &[String]) -> Result<(), (String, i32)> {
         let changed = match approver {
             Some(approver) => {
                 let advisories = super::layers::open_advisories().map_err(|e| (e, 1))?;
-                book.release_exception(id, approver, reason.unwrap_or(default_reason), &advisories)
+                let policy = super::layers::load_policy(None).map_err(|e| (e, 1))?;
+                book.release_exception(
+                    id,
+                    approver,
+                    reason.unwrap_or(default_reason),
+                    &advisories,
+                    &policy.in_force(),
+                )
             }
             None => book.set_state(id, state, reason.unwrap_or(default_reason)),
         };
@@ -146,7 +153,7 @@ fn refusal(e: ChangeError, purl: &str, package: &str, place: &str) -> (String, i
         ChangeError::Permanent => format!(
             "{package} is blocked, and a block is permanent; the exception path is `sluis server release PACKAGE_URL --exception-approved-by NAME --reason TEXT`"
         ),
-        ChangeError::Integrity(e) | ChangeError::Advisories(e) => {
+        ChangeError::Integrity(e) | ChangeError::Advisories(e) | ChangeError::Excluded(e) => {
             format!("{purl} is not released: {e}")
         }
         ChangeError::Io(e) => format!("cannot write the record: {e}"),

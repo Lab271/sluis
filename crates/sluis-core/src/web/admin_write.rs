@@ -836,7 +836,8 @@ fn state_change(a: &Admin, body: &str, reason: &str, who: &str, now: i64) -> Res
         // `sluis server release`; the baseline's own block is lifted plainly.
         let blocked = a.book.record(id).is_some_and(|r| r.permanent());
         let changed = if target == State::Released && blocked {
-            a.book.release_exception(id, who, reason, &a.advisories)
+            a.book
+                .release_exception(id, who, reason, &a.advisories, &a.policy.in_force())
         } else {
             a.book.set_state(id, target, &by)
         };
@@ -869,7 +870,7 @@ fn why_refused(e: crate::book::ChangeError) -> String {
         ChangeError::Permanent => {
             "a block is lifted only by releasing it with a reason".to_string()
         }
-        ChangeError::Integrity(e) | ChangeError::Advisories(e) => {
+        ChangeError::Integrity(e) | ChangeError::Advisories(e) | ChangeError::Excluded(e) => {
             format!("the exception does not release it: {e}")
         }
         ChangeError::Io(e) => e.to_string(),

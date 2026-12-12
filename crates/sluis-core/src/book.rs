@@ -23,6 +23,7 @@ use crate::logs::Log;
 use crate::mirror::Mirror;
 use crate::model::NativeHash;
 use crate::osv::db::Advisories;
+use crate::policy::Policy;
 use crate::record::{BY_ADMIN, ReadError, Record, State, artifact_url};
 use crate::registry::Registry;
 use crate::verified::ReleasePermit;
@@ -90,6 +91,9 @@ pub enum ChangeError {
     /// An exception can't release it: an advisory still affects it, or the
     /// advisory data cannot be read to tell.
     Advisories(String),
+    /// An exception can't release it: the policy's exclusion list still
+    /// covers the version.
+    Excluded(String),
     /// The change couldn't be written.
     Io(io::Error),
 }
@@ -836,9 +840,10 @@ impl Book {
         approver: &str,
         reason: &str,
         advisories: &Advisories,
+        policy: &Policy,
     ) -> Result<Record, ChangeError> {
         let record = self.record(id).ok_or(ChangeError::Unknown)?;
-        self.clear_for_exception(&record, advisories)?;
+        self.clear_for_exception(&record, advisories, policy)?;
         let reason = format!("exception approved by {approver}: {reason}");
         self.change_state(id, State::Released, &reason, true)
     }
@@ -851,7 +856,18 @@ impl Book {
         &self,
         record: &Record,
         advisories: &Advisories,
+        policy: &Policy,
     ) -> Result<(), ChangeError> {
+        if let Some(excluded) = policy
+            .exclusions
+            .iter()
+            .find(|e| e.covers(record.registry, &record.package, &record.version))
+        {
+            return Err(ChangeError::Excluded(format!(
+                "on the exclusion list since {}: {}",
+                excluded.date, excluded.reason
+            )));
+        }
         if let Some(expected) = &record.sluis_sha256 {
             match self.blob(record.registry, expected) {
                 Ok(Some(bytes)) if Sha256::of(&bytes) == *expected => {}

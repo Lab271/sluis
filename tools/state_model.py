@@ -19,8 +19,8 @@ Two variants of the proxy are modelled:
           hash mismatch, a stale snapshot still serves the cache, `sluis server
           release` lifts quarantined and recalled artifacts with no approver and
           no re-check; an administrator's block is permanent and leaves only by
-          `EXCEPTION`, which needs an approver and re-checks integrity and
-          advisories (not policy exclusions). State
+          `EXCEPTION`, which needs an approver and re-checks integrity,
+          advisories and policy exclusions. State
           `blocked` stands for an administrator's block: a policy-made block is
           not separated here)
 and a set of mutations of `target`, each breaking one rule. The run fails
@@ -49,7 +49,7 @@ ACTIONS = [
 ]
 INVARIANTS = {
     "INV-1": "a served artifact is released, or left released at most M ticks ago",
-    "INV-2": "blocked reaches released only by EXCEPTION, with an approver, checked",
+    "INV-2": "blocked reaches released only by EXCEPTION, with an approver, integrity, advisories and exclusions checked",
     "INV-3": "nothing is served without knowledge of the server at most M ticks old",
     "INV-4": "every release passes integrity and advisories",
     "INV-6": "learning an artifact isn't released leaves no bytes",
@@ -88,7 +88,8 @@ class Model:
     @staticmethod
     def _event(i):
         return dict(ev=Int(f"ev{i}"), appr=Bool(f"appr{i}"), integ=Bool(f"integ{i}"),
-                    adv=Bool(f"adv{i}"), delay=Bool(f"delay{i}"))
+                    adv=Bool(f"adv{i}"), delay=Bool(f"delay{i}"),
+                    excl=Bool(f"excl{i}"))  # the exclusion list covers the version
 
     def served(self, x):
         if self.today:
@@ -103,6 +104,8 @@ class Model:
         checks = And(e["integ"], e["adv"])
         early_checks = BoolVal(True) if "early-skips-checks" in self.mut else checks
         approver = BoolVal(True) if "exception-no-approver" in self.mut else e["appr"]
+        # EXCEPTION refuses a version the exclusion list still covers (#280)
+        exc_ok = checks if "exception-ignores-exclusion" in self.mut else And(checks, Not(e["excl"]))
         destroys = not self.today and "no-destroy" not in self.mut
         new_ok = (BoolVal(True) if self.mut & {"no-staleness", "fetch-ignores-staleness"}
                   else And(x["have"], x["age"] <= N))
@@ -125,7 +128,7 @@ class Model:
             act("RECALL", x["S"] == R, S=RC),
             act("UNRECALL", And(t, x["S"] == RC, checks), S=R),
             act("BLOCK", Or(x["S"] == Q, x["S"] == R, x["S"] == RC), S=B),
-            act("EXCEPTION", And(x["S"] == B, approver, checks), S=R),
+            act("EXCEPTION", And(x["S"] == B, approver, exc_ok), S=R),
             # today: an administrator's block is refused, so only Q and RC are lifted
             act("ADMIN_RELEASE", And(self.today, Or(x["S"] == Q, x["S"] == RC)), S=R),
             act("RESTORE", BoolVal(True), S=U),
@@ -147,7 +150,8 @@ class Model:
                 s.append(And(self.served(y), y["S"] != R, y["wage"] > M))
             elif inv == "INV-2":
                 s.append(And(x["S"] == B, y["S"] == R,
-                             Not(And(ev["ev"] == A["EXCEPTION"], ev["appr"], ev["integ"], ev["adv"]))))
+                             Not(And(ev["ev"] == A["EXCEPTION"], ev["appr"], ev["integ"], ev["adv"],
+                                     Not(ev["excl"])))))
             elif inv == "INV-3":
                 s.append(And(self.served(y), Not(And(y["have"], y["age"] <= M))))
             elif inv == "INV-4":
@@ -191,6 +195,7 @@ EXPECT = {
     "mutation no-destroy": PROVED | {"INV-6": sat},
     "mutation early-skips-checks": PROVED | {"INV-4": sat},
     "mutation exception-no-approver": PROVED | {"INV-2": sat},
+    "mutation exception-ignores-exclusion": PROVED | {"INV-2": sat},
 }
 
 
