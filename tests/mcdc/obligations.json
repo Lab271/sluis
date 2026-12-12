@@ -4502,7 +4502,7 @@
   {
     "id": "gitmirror_route_68254809",
     "file": "crates/sluis-core/src/gitmirror.rs",
-    "line": 38,
+    "line": 39,
     "decision": "match rest.split_once('?') {\n        Some((rest, query)) => (rest, Some(query)),\n        None => (rest, None),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -4512,7 +4512,7 @@
   {
     "id": "gitmirror_route_3720a317",
     "file": "crates/sluis-core/src/gitmirror.rs",
-    "line": 46,
+    "line": 47,
     "decision": "match (tail, query) {\n        ([\"info\", \"refs\"], Some(\"service=git-upload-pack\")) => GitCall::Advertise,\n        ([\"git-upload-pack\"], None) => GitCall::UploadPack,\n        _ => return None,\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -4520,9 +4520,79 @@
     "wildcard_risk": true
   },
   {
+    "id": "gitmirror_vet_b05d8e36",
+    "file": "crates/sluis-core/src/gitmirror.rs",
+    "line": 116,
+    "decision": "let Ok(signature) = std::fs::read_to_string(&blocked)",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "gitmirror_vet_e48d0f3d",
+    "file": "crates/sluis-core/src/gitmirror.rs",
+    "line": 119,
+    "decision": "match run(&dir, &[\"rev-parse\", \"HEAD\"]) {\n            Ok(out) => String::from_utf8_lossy(&out).trim().to_string(),\n            Err(e) => return Vetted::Held(format!(\"{e:?}\")),\n        }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "gitmirror_vet_aef816f0",
+    "file": "crates/sluis-core/src/gitmirror.rs",
+    "line": 124,
+    "decision": "std::fs::read_to_string(&scanned).is_ok_and(|s| s.trim() == head)",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "gitmirror_vet_d0d5db89",
+    "file": "crates/sluis-core/src/gitmirror.rs",
+    "line": 127,
+    "decision": "match run(&dir, &[\"archive\", \"--format=tar\", \"HEAD\"]) {\n            Ok(tree) => tree,\n            Err(e) => return Vetted::Held(format!(\"{e:?}\")),\n        }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "gitmirror_vet_032ad79f",
+    "file": "crates/sluis-core/src/gitmirror.rs",
+    "line": 131,
+    "decision": "match scanner.scan(&tree) {\n            Ok(Scan::Clean) => match std::fs::write(&scanned, &head) {\n                Ok(()) => Vetted::Clean,\n                Err(e) => Vetted::Held(e.to_string()),\n            },\n            Ok(Scan::Found(signature)) => match std::fs::write(&blocked, &signature) {\n                Ok(()) => Vetted::Blocked(signature),\n                Err(e) => Vetted::Held(e.to_string()),\n            },\n            Err(e) => Vetted::Held(e.to_string()),\n        }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "gitmirror_vet_7ac7f371",
+    "file": "crates/sluis-core/src/gitmirror.rs",
+    "line": 132,
+    "decision": "match std::fs::write(&scanned, &head) {\n                Ok(()) => Vetted::Clean,\n                Err(e) => Vetted::Held(e.to_string()),\n            }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "gitmirror_vet_69610ed9",
+    "file": "crates/sluis-core/src/gitmirror.rs",
+    "line": 136,
+    "decision": "match std::fs::write(&blocked, &signature) {\n                Ok(()) => Vetted::Blocked(signature),\n                Err(e) => Vetted::Held(e.to_string()),\n            }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
     "id": "gitmirror_sync_d5609c1d",
     "file": "crates/sluis-core/src/gitmirror.rs",
-    "line": 100,
+    "line": 166,
     "decision": "self.has(repo)",
     "conditions": 1,
     "vectors_required": 2,
@@ -4532,7 +4602,7 @@
   {
     "id": "gitmirror_sync_e27ff5bd",
     "file": "crates/sluis-core/src/gitmirror.rs",
-    "line": 103,
+    "line": 169,
     "decision": "let Some(parent) = dir.parent()",
     "conditions": 1,
     "vectors_required": 2,
@@ -4542,7 +4612,7 @@
   {
     "id": "gitmirror_note_pending_28d78a8f",
     "file": "crates/sluis-core/src/gitmirror.rs",
-    "line": 126,
+    "line": 192,
     "decision": "self.pending().contains(repo)",
     "conditions": 1,
     "vectors_required": 2,
@@ -4552,7 +4622,7 @@
   {
     "id": "gitmirror_answer_bc9770f8",
     "file": "crates/sluis-core/src/gitmirror.rs",
-    "line": 198,
+    "line": 264,
     "decision": "!right_method",
     "conditions": 1,
     "vectors_required": 2,
@@ -4562,7 +4632,7 @@
   {
     "id": "gitmirror_answer_6d99e5de",
     "file": "crates/sluis-core/src/gitmirror.rs",
-    "line": 207,
+    "line": 273,
     "decision": "match policy.git_verdict(&format!(\"https://{named}\")) {\n            GitVerdict::Allow { .. } => return Some(self.serve(&repo, call, origin, &named, body)),\n            GitVerdict::Deny { reason } => (\n                \"git-denied\",\n                format!(\"sluis: {named} is denied: {reason}\\n\"),\n            ),\n            GitVerdict::Quarantine => {\n                if let Err(e) = self.note_pending(&repo) {\n                    oplog::emit(\n                        Level::Error,\n                        Layer::Two,\n                        \"git-error\",\n                        &[(\"repo\", named.clone()), (\"detail\", format!(\"{e:?}\"))],\n                    );\n                }\n                (\n                    \"git-quarantined\",\n                    format!(\n                        \"sluis: {named} is held in quarantine and is not fetched; an administrator can release it with `sluis admin allow-git {} --repo {} --reason TEXT` (or allow the whole owner without --repo)\\n\",\n                        repo.owner, repo.repo\n                    ),\n                )\n            }\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -4572,7 +4642,7 @@
   {
     "id": "gitmirror_answer_5795605e",
     "file": "crates/sluis-core/src/gitmirror.rs",
-    "line": 214,
+    "line": 280,
     "decision": "let Err(e) = self.note_pending(&repo)",
     "conditions": 1,
     "vectors_required": 2,
@@ -4580,10 +4650,10 @@
     "wildcard_risk": false
   },
   {
-    "id": "gitmirror_serve_4105afd3",
+    "id": "gitmirror_serve_bceac071",
     "file": "crates/sluis-core/src/gitmirror.rs",
-    "line": 252,
-    "decision": "match call {\n            GitCall::Advertise => (\n                self.sync(repo, &format!(\"{origin}{named}\"))\n                    .and_then(|()| self.advertise(repo)),\n                \"advertisement\",\n            ),\n            GitCall::UploadPack if !self.has(repo) => {\n                return Refusal::not_found(format!(\n                    \"sluis: {named} is not mirrored yet; fetch its refs first\\n\"\n                ))\n                .into_response();\n            }\n            GitCall::UploadPack => (self.upload_pack(repo, body), \"result\"),\n        }",
+    "line": 318,
+    "decision": "match call {\n            GitCall::Advertise => {\n                // A repository found to hold malware is not fetched again.\n                if let Vetted::Blocked(signature) = self.vet(repo) {\n                    return Self::scan_refusal(named, &Vetted::Blocked(signature));\n                }\n                let synced = self.sync(repo, &format!(\"{origin}{named}\"));\n                if let Err(e) = synced {\n                    (Err(e), \"advertisement\")\n                } else {\n                    let vetted = self.vet(repo);\n                    if vetted != Vetted::Clean {\n                        return Self::scan_refusal(named, &vetted);\n                    }\n                    (self.advertise(repo), \"advertisement\")\n                }\n            }\n            GitCall::UploadPack if !self.has(repo) => {\n                return Refusal::not_found(format!(\n                    \"sluis: {named} is not mirrored yet; fetch its refs first\\n\"\n                ))\n                .into_response();\n            }\n            GitCall::UploadPack => {\n                let vetted = self.vet(repo);\n                if vetted != Vetted::Clean {\n                    return Self::scan_refusal(named, &vetted);\n                }\n                (self.upload_pack(repo, body), \"result\")\n            }\n        }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
@@ -4592,8 +4662,48 @@
   {
     "id": "gitmirror_serve_2519f220",
     "file": "crates/sluis-core/src/gitmirror.rs",
-    "line": 258,
+    "line": 335,
     "decision": "!self.has(repo)",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "gitmirror_serve_ee117dc8",
+    "file": "crates/sluis-core/src/gitmirror.rs",
+    "line": 321,
+    "decision": "let Vetted::Blocked(signature) = self.vet(repo)",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "gitmirror_serve_5afd357f",
+    "file": "crates/sluis-core/src/gitmirror.rs",
+    "line": 325,
+    "decision": "let Err(e) = synced",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "gitmirror_serve_53fc44de",
+    "file": "crates/sluis-core/src/gitmirror.rs",
+    "line": 329,
+    "decision": "vetted != Vetted::Clean",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "gitmirror_serve_53fc44de_2",
+    "file": "crates/sluis-core/src/gitmirror.rs",
+    "line": 343,
+    "decision": "vetted != Vetted::Clean",
     "conditions": 1,
     "vectors_required": 2,
     "compiler_void": false,
@@ -4602,8 +4712,18 @@
   {
     "id": "gitmirror_serve_1e73fd7f",
     "file": "crates/sluis-core/src/gitmirror.rs",
-    "line": 266,
+    "line": 349,
     "decision": "match result {\n            Ok(bytes) => {\n                oplog::emit(\n                    Level::Info,\n                    Layer::Two,\n                    \"git\",\n                    &[(\"repo\", named.to_string()), (\"call\", kind.to_string())],\n                );\n                Response {\n                    status: 200,\n                    reason: \"OK\".to_string(),\n                    headers: vec![\n                        (\n                            \"Content-Type\".to_string(),\n                            format!(\"application/x-git-upload-pack-{kind}\"),\n                        ),\n                        (\"Cache-Control\".to_string(), \"no-cache\".to_string()),\n                    ],\n                    body: bytes,\n                }\n            }\n            Err(e) => {\n                oplog::emit(\n                    Level::Error,\n                    Layer::Two,\n                    \"git-error\",\n                    &[(\"repo\", named.to_string()), (\"detail\", format!(\"{e:?}\"))],\n                );\n                text(\n                    502,\n                    \"Bad Gateway\",\n                    &format!(\"sluis: cannot serve {named} from its mirror\\n\"),\n                )\n            }\n        }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "gitmirror_scan_refusal_1009e3f0",
+    "file": "crates/sluis-core/src/gitmirror.rs",
+    "line": 391,
+    "decision": "match vetted {\n            Vetted::Blocked(signature) => (\n                \"git-blocked\",\n                \"blocked\",\n                format!(\"ClamAV found {signature}\"),\n            ),\n            Vetted::Held(why) => (\n                \"git-held\",\n                \"held\",\n                format!(\"the malware scan gave no answer ({why})\"),\n            ),\n            Vetted::Clean => (\"git-clean\", \"clean\", String::new()),\n        }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
@@ -4612,7 +4732,7 @@
   {
     "id": "gitmirror_pipe_db6de8ce",
     "file": "crates/sluis-core/src/gitmirror.rs",
-    "line": 356,
+    "line": 466,
     "decision": "let Some(mut stdin) = child.stdin.take()",
     "conditions": 1,
     "vectors_required": 2,
@@ -4622,7 +4742,7 @@
   {
     "id": "gitmirror_pipe_2f91c6ce",
     "file": "crates/sluis-core/src/gitmirror.rs",
-    "line": 363,
+    "line": 473,
     "decision": "out.status.success()",
     "conditions": 1,
     "vectors_required": 2,
@@ -4632,7 +4752,7 @@
   {
     "id": "gitmirror_wanted_commits_93a51796",
     "file": "crates/sluis-core/src/gitmirror.rs",
-    "line": 380,
+    "line": 490,
     "decision": "left >= 4",
     "conditions": 1,
     "vectors_required": 2,
@@ -4642,7 +4762,7 @@
   {
     "id": "gitmirror_wanted_commits_95ab56d8",
     "file": "crates/sluis-core/src/gitmirror.rs",
-    "line": 401,
+    "line": 511,
     "decision": "let Some(name) = name\n            && !found.contains(&name)",
     "conditions": 2,
     "vectors_required": 3,
@@ -4652,7 +4772,7 @@
   {
     "id": "gitmirror_purl_35f95027",
     "file": "crates/sluis-core/src/gitmirror.rs",
-    "line": 423,
+    "line": 533,
     "decision": "repo.host == \"github.com\"",
     "conditions": 1,
     "vectors_required": 2,
@@ -19070,9 +19190,19 @@
     "wildcard_risk": false
   },
   {
+    "id": "cli_layers_spawn_layers_1_and_2_c5917c04",
+    "file": "src/cli/layers.rs",
+    "line": 324,
+    "decision": "match &scanner {\n                    Some(clamd) => mirror.with_scanner(clamd.clone()),\n                    None => mirror,\n                }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
     "id": "cli_layers_spawn_layers_1_and_2_01f3b1cf",
     "file": "src/cli/layers.rs",
-    "line": 325,
+    "line": 331,
     "decision": "match scanner {\n        Some(scanner) => gate.with_scanner(scanner),\n        None => gate,\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -19082,7 +19212,7 @@
   {
     "id": "cli_layers_spawn_layers_1_and_2_3944db8c",
     "file": "src/cli/layers.rs",
-    "line": 340,
+    "line": 346,
     "decision": "!is_head",
     "conditions": 1,
     "vectors_required": 2,
@@ -19092,7 +19222,7 @@
   {
     "id": "cli_layers_spawn_layers_1_and_2_705639a9",
     "file": "src/cli/layers.rs",
-    "line": 350,
+    "line": 356,
     "decision": "let Some(incident) = response.header(INCIDENT_HEADER)",
     "conditions": 1,
     "vectors_required": 2,
@@ -19102,7 +19232,7 @@
   {
     "id": "cli_layers_serve_server_listener_622d494f",
     "file": "src/cli/layers.rs",
-    "line": 381,
+    "line": 387,
     "decision": "let Some(tls) = tls",
     "conditions": 1,
     "vectors_required": 2,
@@ -19112,7 +19242,7 @@
   {
     "id": "cli_layers_serve_server_listener_9eb56009",
     "file": "src/cli/layers.rs",
-    "line": 385,
+    "line": 391,
     "decision": "match guard.check(&req.head, None) {\n        Ok(()) => handler(req),\n        Err(refusal) => refusal,\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -19122,7 +19252,7 @@
   {
     "id": "cli_layers_note_tls_0d7a6722",
     "file": "src/cli/layers.rs",
-    "line": 396,
+    "line": 402,
     "decision": "match note {\n        TlsNote::Files(Refresh::Unchanged) => {}\n        TlsNote::Files(Refresh::Loaded) => {\n            oplog::emit(Level::Info, Layer::Server, \"tls-reloaded\", &[])\n        }\n        TlsNote::Files(Refresh::Refused(why)) => oplog::emit(\n            Level::Error,\n            Layer::Server,\n            \"tls-change-refused\",\n            &[\n                (\"detail\", why),\n                (\"note\", \"the configuration in force stays\".to_string()),\n            ],\n        ),\n        TlsNote::Handshake {\n            peer,\n            reason,\n            left_out,\n        } => oplog::emit(\n            Level::Warn,\n            Layer::Server,\n            \"tls-refused\",\n            &[\n                (\"peer\", peer.to_string()),\n                (\"reason\", reason.to_string()),\n                (\"more-since-last-report\", left_out.to_string()),\n            ],\n        ),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -19132,7 +19262,7 @@
   {
     "id": "cli_layers_take_metrics_80d77afd",
     "file": "src/cli/layers.rs",
-    "line": 472,
+    "line": 478,
     "decision": "match (at, &value) {\n        (Some(i), Some(_)) => args\n            .iter()\n            .enumerate()\n            .filter(|(n, _)| *n != i && *n != i.saturating_add(1))\n            .map(|(_, a)| a.clone())\n            .collect(),\n        _ => args.to_vec(),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -19142,7 +19272,7 @@
   {
     "id": "cli_layers_parse_loopback_2f2cea1d",
     "file": "src/cli/layers.rs",
-    "line": 492,
+    "line": 498,
     "decision": "![\"127.0.0.1\", \"localhost\"].contains(&host)",
     "conditions": 1,
     "vectors_required": 2,
@@ -19152,7 +19282,7 @@
   {
     "id": "cli_layers_spawn_web_07ee26f2",
     "file": "src/cli/layers.rs",
-    "line": 531,
+    "line": 537,
     "decision": "let Some(log) = &sources.served",
     "conditions": 1,
     "vectors_required": 2,
@@ -19162,7 +19292,7 @@
   {
     "id": "cli_layers_spawn_web_5d8b3183",
     "file": "src/cli/layers.rs",
-    "line": 538,
+    "line": 544,
     "decision": "let Some(log) = &sources.upstream",
     "conditions": 1,
     "vectors_required": 2,
@@ -19172,7 +19302,7 @@
   {
     "id": "cli_layers_spawn_web_07b4fb83",
     "file": "src/cli/layers.rs",
-    "line": 576,
+    "line": 582,
     "decision": "warn_open",
     "conditions": 1,
     "vectors_required": 2,
@@ -19182,7 +19312,7 @@
   {
     "id": "cli_layers_spawn_web_c5279be5",
     "file": "src/cli/layers.rs",
-    "line": 582,
+    "line": 588,
     "decision": "match sso {\n        None => serve(listener, Limits::web(), answer),\n        // The body is read for the admin forms; a POST elsewhere still gets 405.\n        Some(sso) => serve_with(listener, Limits::web(), true, move |req: Request| {\n            // The monitor can't sign in (#358): `/ready` needs the cached\n            // reading, which the guard doesn't hold, so it is answered here,\n            // before it, as `/health` is answered inside it.\n            if sluis_core::web::is_ready_path(&req.head.path) {\n                return answer(req.head.clone());\n            }\n            let note = |why: &str| {\n                oplog::emit_security(\n                    Level::Warn,\n                    Layer::Three,\n                    \"sso-refused\",\n                    &[(\"why\", why.to_string())],\n                );\n            };\n            let now = sluis_core::web::now();\n            let response = sluis_core::web::signin::guard(&sso, &req, now, &note, |r, who| {\n                match (\n                    &writer,\n                    r.head.method.as_str(),\n                    r.head.path.starts_with(\"/admin/\"),\n                ) {\n                    (Some(admin), \"POST\", true) => {\n                        let done = sluis_core::web::admin_write(admin, r, who, now);\n                        // The path only: never the form or the query.\n                        let path = r.head.path.split('?').next().unwrap_or_default();\n                        let mut fields = vec![\n                            (\"who\", who.to_string()),\n                            (\"path\", path.to_string()),\n                            (\"status\", done.status.to_string()),\n                        ];\n                        // A refusal says why in its plain-text body\n                        // (`sluis: <why>`); an HTML page is not a reason.\n                        if done.status >= 400 {\n                            if let Some(why) =\n                                String::from_utf8_lossy(&done.body).strip_prefix(\"sluis: \")\n                            {\n                                fields.push((\"why\", why.trim().to_string()));\n                            }\n                        }\n                        oplog::emit_security(Level::Info, Layer::Three, \"admin-write\", &fields);\n                        done\n                    }\n                    _ => answer(r.head.clone()),\n                }\n            });\n            if let Some(event) = sluis_core::web::signin::audit_event(\n                &req.head.method,\n                &req.head.path,\n                response.status,\n            ) {\n                oplog::emit_security(Level::Info, Layer::Three, event, &[]);\n            }\n            response\n        }),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -19192,7 +19322,7 @@
   {
     "id": "cli_layers_spawn_web_98f28944",
     "file": "src/cli/layers.rs",
-    "line": 589,
+    "line": 595,
     "decision": "sluis_core::web::is_ready_path(&req.head.path)",
     "conditions": 1,
     "vectors_required": 2,
@@ -19202,7 +19332,7 @@
   {
     "id": "cli_layers_spawn_web_f68bcdaf",
     "file": "src/cli/layers.rs",
-    "line": 602,
+    "line": 608,
     "decision": "match (\n                    &writer,\n                    r.head.method.as_str(),\n                    r.head.path.starts_with(\"/admin/\"),\n                ) {\n                    (Some(admin), \"POST\", true) => {\n                        let done = sluis_core::web::admin_write(admin, r, who, now);\n                        // The path only: never the form or the query.\n                        let path = r.head.path.split('?').next().unwrap_or_default();\n                        let mut fields = vec![\n                            (\"who\", who.to_string()),\n                            (\"path\", path.to_string()),\n                            (\"status\", done.status.to_string()),\n                        ];\n                        // A refusal says why in its plain-text body\n                        // (`sluis: <why>`); an HTML page is not a reason.\n                        if done.status >= 400 {\n                            if let Some(why) =\n                                String::from_utf8_lossy(&done.body).strip_prefix(\"sluis: \")\n                            {\n                                fields.push((\"why\", why.trim().to_string()));\n                            }\n                        }\n                        oplog::emit_security(Level::Info, Layer::Three, \"admin-write\", &fields);\n                        done\n                    }\n                    _ => answer(r.head.clone()),\n                }",
     "conditions": 0,
     "vectors_required": 0,
@@ -19212,7 +19342,7 @@
   {
     "id": "cli_layers_spawn_web_bace9834",
     "file": "src/cli/layers.rs",
-    "line": 618,
+    "line": 624,
     "decision": "done.status >= 400",
     "conditions": 1,
     "vectors_required": 2,
@@ -19222,7 +19352,7 @@
   {
     "id": "cli_layers_spawn_web_6aea63b7",
     "file": "src/cli/layers.rs",
-    "line": 619,
+    "line": 625,
     "decision": "let Some(why) =\n                                String::from_utf8_lossy(&done.body).strip_prefix(\"sluis: \")",
     "conditions": 1,
     "vectors_required": 2,
@@ -19232,7 +19362,7 @@
   {
     "id": "cli_layers_spawn_web_12e276a9",
     "file": "src/cli/layers.rs",
-    "line": 631,
+    "line": 637,
     "decision": "let Some(event) = sluis_core::web::signin::audit_event(\n                &req.head.method,\n                &req.head.path,\n                response.status,\n            )",
     "conditions": 1,
     "vectors_required": 2,
@@ -19242,7 +19372,7 @@
   {
     "id": "cli_layers_open_book_f07c3bf7",
     "file": "src/cli/layers.rs",
-    "line": 665,
+    "line": 671,
     "decision": "match blob_store {\n        Some(location) => sluis_core::objstore::open(location)\n            .and_then(|store| sluis_core::mirror::Mirror::open_with(root.clone(), store))\n            .and_then(|mirror| match released_blob_store {\n                Some(released) => {\n                    sluis_core::objstore::open(released).map(|store| mirror.with_released(store))\n                }\n                None => Ok(mirror),\n            }),\n        None => sluis_core::mirror::Mirror::open(root.clone()),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -19252,7 +19382,7 @@
   {
     "id": "cli_layers_open_book_da9f5327",
     "file": "src/cli/layers.rs",
-    "line": 668,
+    "line": 674,
     "decision": "match released_blob_store {\n                Some(released) => {\n                    sluis_core::objstore::open(released).map(|store| mirror.with_released(store))\n                }\n                None => Ok(mirror),\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -19262,7 +19392,7 @@
   {
     "id": "cli_layers_open_book_3fff63a9",
     "file": "src/cli/layers.rs",
-    "line": 680,
+    "line": 686,
     "decision": "admin",
     "conditions": 1,
     "vectors_required": 2,
@@ -19272,7 +19402,7 @@
   {
     "id": "cli_layers_load_policy_1daad952",
     "file": "src/cli/layers.rs",
-    "line": 714,
+    "line": 720,
     "decision": "match path {\n        Some(path) => (path.to_path_buf(), true),\n        None => (policy_path()?, false),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -19282,7 +19412,7 @@
   {
     "id": "cli_layers_describe_policy_18074b4f",
     "file": "src/cli/layers.rs",
-    "line": 735,
+    "line": 741,
     "decision": "match policy.path() {\n        Some(path) if path.exists() => path.display().to_string(),\n        Some(path) => format!(\"{} (absent: the defaults)\", path.display()),\n        None => \"the defaults\".to_string(),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -19292,7 +19422,7 @@
   {
     "id": "cli_layers_describe_policy_5062c324",
     "file": "src/cli/layers.rs",
-    "line": 736,
+    "line": 742,
     "decision": "path.exists()",
     "conditions": 1,
     "vectors_required": 2,
@@ -19302,7 +19432,7 @@
   {
     "id": "cli_layers_describe_advisories_19da11ad",
     "file": "src/cli/layers.rs",
-    "line": 758,
+    "line": 764,
     "decision": "states.iter().all(|(_, s)| s.is_ok())",
     "conditions": 1,
     "vectors_required": 2,
@@ -19312,7 +19442,7 @@
   {
     "id": "cli_layers_describe_advisories_e37d7095",
     "file": "src/cli/layers.rs",
-    "line": 765,
+    "line": 771,
     "decision": "match s {\n            Ok(days) => format!(\"{} {days}d\", r.name()),\n            Err(why) => format!(\"{} {why}\", r.name()),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -19322,7 +19452,7 @@
   {
     "id": "cli_layers_config_path_555a5ff8",
     "file": "src/cli/layers.rs",
-    "line": 778,
+    "line": 784,
     "decision": "match given {\n        Some(path) => Ok(path.to_path_buf()),\n        None => dirs::config_dir()\n            .map(|d| d.join(\"server.toml\"))\n            .ok_or_else(|| \"$HOME is not set; no place for the configuration\".to_string()),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -19332,7 +19462,7 @@
   {
     "id": "cli_layers_describe_places_9b0cd4ba",
     "file": "src/cli/layers.rs",
-    "line": 796,
+    "line": 802,
     "decision": "match &config {\n        Some(path) if path.exists() => \"\",\n        _ => \" (absent: the defaults)\",\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -19342,7 +19472,7 @@
   {
     "id": "cli_layers_describe_places_5062c324",
     "file": "src/cli/layers.rs",
-    "line": 797,
+    "line": 803,
     "decision": "path.exists()",
     "conditions": 1,
     "vectors_required": 2,
@@ -19352,7 +19482,7 @@
   {
     "id": "cli_layers_load_config_8f81fa26",
     "file": "src/cli/layers.rs",
-    "line": 824,
+    "line": 830,
     "decision": "![given.is_some(), !path.exists()].contains(&false)",
     "conditions": 1,
     "vectors_required": 2,
@@ -19362,7 +19492,7 @@
   {
     "id": "cli_layers_spawn_osv_refresh_746a3ccd",
     "file": "src/cli/layers.rs",
-    "line": 855,
+    "line": 861,
     "decision": "config.osv_refresh_secs == 0",
     "conditions": 1,
     "vectors_required": 2,
@@ -19372,7 +19502,7 @@
   {
     "id": "cli_layers_spawn_osv_refresh_dcfdcc7e",
     "file": "src/cli/layers.rs",
-    "line": 869,
+    "line": 875,
     "decision": "recent",
     "conditions": 1,
     "vectors_required": 2,
@@ -19382,7 +19512,7 @@
   {
     "id": "cli_layers_spawn_osv_refresh_d16f3d62",
     "file": "src/cli/layers.rs",
-    "line": 870,
+    "line": 876,
     "decision": "match advisories.check(registry) {\n                        Ok(()) => continue,\n                        Err(e) => oplog::emit(\n                            Level::Warn,\n                            Layer::Server,\n                            \"advisories-unusable\",\n                            &[\n                                (\"registry\", registry.name().to_string()),\n                                (\"error\", format!(\"{e:?}\")),\n                                (\"note\", \"fetching it again\".to_string()),\n                            ],\n                        ),\n                    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -19392,7 +19522,7 @@
   {
     "id": "cli_layers_spawn_osv_refresh_c82b904f",
     "file": "src/cli/layers.rs",
-    "line": 884,
+    "line": 890,
     "decision": "match db::update(advisories.root(), registry, &bulk_endpoint()) {\n                    Ok(report) => {\n                        oplog::emit(\n                            Level::Info,\n                            Layer::Server,\n                            \"advisories-updated\",\n                            &[\n                                (\"registry\", registry.name().to_string()),\n                                (\"advisories\", report.advisories.to_string()),\n                            ],\n                        );\n                        let scope: Option<Vec<(Registry, String)>> = report\n                            .changed\n                            .map(|names| names.into_iter().map(|n| (registry, n)).collect());\n                        rescan(&book, &advisories, &policy.in_force(), scope.as_deref());\n                    }\n                    Err(e) => {\n                        failed = true;\n                        sluis_core::metrics::inc(\n                            \"sluis_advisory_update_failures_total\",\n                            &[(\"registry\", registry.name())],\n                        );\n                        oplog::emit(\n                            Level::Error,\n                            Layer::Server,\n                            \"advisories-update-failed\",\n                            &[\n                                (\"registry\", registry.name().to_string()),\n                                (\"error\", format!(\"{e:?}\")),\n                                (\"note\", \"the data in force stays\".to_string()),\n                            ],\n                        );\n                    }\n                }",
     "conditions": 0,
     "vectors_required": 0,
@@ -19402,7 +19532,7 @@
   {
     "id": "cli_layers_spawn_osv_refresh_63101db2",
     "file": "src/cli/layers.rs",
-    "line": 921,
+    "line": 927,
     "decision": "failed",
     "conditions": 1,
     "vectors_required": 2,
@@ -19412,7 +19542,7 @@
   {
     "id": "cli_layers_spawn_osv_refresh_63101db2_2",
     "file": "src/cli/layers.rs",
-    "line": 926,
+    "line": 932,
     "decision": "failed",
     "conditions": 1,
     "vectors_required": 2,
@@ -19422,7 +19552,7 @@
   {
     "id": "cli_layers_rescan_32046829",
     "file": "src/cli/layers.rs",
-    "line": 945,
+    "line": 951,
     "decision": "match sluis_core::rescan::run(\n        book,\n        advisories,\n        policy,\n        scope,\n        sluis_core::clock::now_unix(),\n    ) {\n        Ok(report) => {\n            for (purl, reason) in &report.recalled {\n                oplog::emit(\n                    Level::Warn,\n                    Layer::Server,\n                    \"recalled\",\n                    &[(\"purl\", purl.to_string()), (\"reason\", reason.to_string())],\n                );\n            }\n            for purl in &report.lifted {\n                oplog::emit(\n                    Level::Info,\n                    Layer::Server,\n                    \"released-again\",\n                    &[\n                        (\"purl\", purl.to_string()),\n                        (\"reason\", \"its advisory no longer applies\".to_string()),\n                    ],\n                );\n            }\n            for (purl, why) in &report.unchecked {\n                oplog::emit(\n                    Level::Warn,\n                    Layer::Server,\n                    \"rescan-unchecked\",\n                    &[(\"purl\", purl.to_string()), (\"reason\", why.to_string())],\n                );\n            }\n            oplog::emit(\n                Level::Info,\n                Layer::Server,\n                \"rescan\",\n                &[\n                    (\"checked\", report.checked.to_string()),\n                    (\"recalled\", report.recalled.len().to_string()),\n                    (\"released-again\", report.lifted.len().to_string()),\n                ],\n            );\n            Some(report)\n        }\n        Err(e) => {\n            oplog::emit(\n                Level::Error,\n                Layer::Server,\n                \"rescan-failed\",\n                &[(\"error\", e.to_string())],\n            );\n            None\n        }\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -19432,7 +19562,7 @@
   {
     "id": "cli_layers_spawn_reverify_4bcf4b8f",
     "file": "src/cli/layers.rs",
-    "line": 1013,
+    "line": 1019,
     "decision": "config.verify_interval_secs == 0",
     "conditions": 1,
     "vectors_required": 2,
@@ -19442,7 +19572,7 @@
   {
     "id": "cli_layers_spawn_reverify_f83481cb",
     "file": "src/cli/layers.rs",
-    "line": 1019,
+    "line": 1025,
     "decision": "match sluis_core::reverify::run(&book, config.verify_rate_bytes_per_sec) {\n                Ok(report) => {\n                    for (purl, reason) in &report.failed {\n                        oplog::emit(\n                            Level::Error,\n                            Layer::Server,\n                            \"integrity-incident\",\n                            &[(\"purl\", purl.to_string()), (\"detail\", reason.to_string())],\n                        );\n                    }\n                    oplog::emit(\n                        Level::Info,\n                        Layer::Server,\n                        \"reverification\",\n                        &[\n                            (\"checked\", report.checked.to_string()),\n                            (\"failed\", report.failed.len().to_string()),\n                        ],\n                    );\n                }\n                Err(e) => oplog::emit(\n                    Level::Error,\n                    Layer::Server,\n                    \"reverification-failed\",\n                    &[(\"error\", e.to_string())],\n                ),\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -19452,7 +19582,7 @@
   {
     "id": "cli_layers_record_download_db3aba79",
     "file": "src/cli/layers.rs",
-    "line": 1109,
+    "line": 1115,
     "decision": "response.status != 200",
     "conditions": 1,
     "vectors_required": 2,
@@ -19462,7 +19592,7 @@
   {
     "id": "cli_layers_record_git_9e7794d4",
     "file": "src/cli/layers.rs",
-    "line": 1139,
+    "line": 1145,
     "decision": "match call {\n        GitCall::Advertise => (\"advertise\", &[][..]),\n        GitCall::UploadPack => (\"fetch\", wanted),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -19472,7 +19602,7 @@
   {
     "id": "cli_layers_record_git_6dfc3770",
     "file": "src/cli/layers.rs",
-    "line": 1143,
+    "line": 1149,
     "decision": "match response.status {\n        200 => \"served\",\n        403 => \"refused\",\n        _ => \"error\",\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -19482,7 +19612,7 @@
   {
     "id": "cli_layers_record_git_00228031",
     "file": "src/cli/layers.rs",
-    "line": 1158,
+    "line": 1164,
     "decision": "hands_out_pack(response.status, call)",
     "conditions": 1,
     "vectors_required": 2,
@@ -19492,7 +19622,7 @@
   {
     "id": "cli_layers_open_follower_4038ba44",
     "file": "src/cli/layers.rs",
-    "line": 1186,
+    "line": 1192,
     "decision": "in_memory",
     "conditions": 1,
     "vectors_required": 2,
@@ -19502,7 +19632,7 @@
   {
     "id": "cli_layers_spawn_snapshot_follower_15e29790",
     "file": "src/cli/layers.rs",
-    "line": 1224,
+    "line": 1230,
     "decision": "match follow_once(&follower, &gate, tls.as_ref(), &token) {\n                Ok(Some(snapshot)) => {\n                    oplog::emit(\n                        Level::Info,\n                        Layer::Three,\n                        \"snapshot\",\n                        &[\n                            (\"sequence\", snapshot.sequence.to_string()),\n                            (\"withdrawn\", snapshot.withdrawn.len().to_string()),\n                        ],\n                    );\n                    purge(purger.as_ref());\n                    let checked = served\n                        .as_deref()\n                        .map(|log| retro_check(log, &snapshot))\n                        .unwrap_or_default();\n                    for line in checked {\n                        if reported.insert(line.clone()) {\n                            oplog::emit(\n                                Level::Warn,\n                                Layer::Three,\n                                \"retro-check\",\n                                &[(\"detail\", line)],\n                            );\n                        }\n                    }\n                    complaint = None;\n                }\n                Ok(None) => complaint = None,\n                Err(why) => {\n                    if complaint.as_ref() != Some(&why) {\n                        oplog::emit(\n                            Level::Warn,\n                            Layer::Three,\n                            \"snapshot-failed\",\n                            &[(\"reason\", why.clone())],\n                        );\n                        complaint = Some(why);\n                    }\n                }\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -19512,7 +19642,7 @@
   {
     "id": "cli_layers_spawn_snapshot_follower_7864b518",
     "file": "src/cli/layers.rs",
-    "line": 1241,
+    "line": 1247,
     "decision": "reported.insert(line.clone())",
     "conditions": 1,
     "vectors_required": 2,
@@ -19522,7 +19652,7 @@
   {
     "id": "cli_layers_spawn_snapshot_follower_6297b501",
     "file": "src/cli/layers.rs",
-    "line": 1254,
+    "line": 1260,
     "decision": "complaint.as_ref() != Some(&why)",
     "conditions": 1,
     "vectors_required": 2,
@@ -19532,7 +19662,7 @@
   {
     "id": "cli_layers_follow_once_e97a87cd",
     "file": "src/cli/layers.rs",
-    "line": 1314,
+    "line": 1320,
     "decision": "follower.key().is_none()",
     "conditions": 1,
     "vectors_required": 2,
@@ -19542,7 +19672,7 @@
   {
     "id": "cli_layers_follow_once_bc1b4cfc",
     "file": "src/cli/layers.rs",
-    "line": 1316,
+    "line": 1322,
     "decision": "key.status != 200",
     "conditions": 1,
     "vectors_required": 2,
@@ -19552,7 +19682,7 @@
   {
     "id": "cli_layers_follow_once_5259d76e",
     "file": "src/cli/layers.rs",
-    "line": 1331,
+    "line": 1337,
     "decision": "match response.status {\n        304 => {\n            follower.confirm();\n            Ok(None)\n        }\n        200 => match follower.accept(&String::from_utf8_lossy(&response.body)) {\n            Ok(Accepted::Newer(snapshot)) => Ok(Some(snapshot)),\n            Ok(Accepted::Same) => Ok(None),\n            Err(e) => Err(format!(\"REJECTED, the snapshot held stays in force: {e:?}\")),\n        },\n        other => Err(format!(\"the server answered {other} for the snapshot\")),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -19562,7 +19692,7 @@
   {
     "id": "cli_layers_follow_once_9aa87af0",
     "file": "src/cli/layers.rs",
-    "line": 1336,
+    "line": 1342,
     "decision": "match follower.accept(&String::from_utf8_lossy(&response.body)) {\n            Ok(Accepted::Newer(snapshot)) => Ok(Some(snapshot)),\n            Ok(Accepted::Same) => Ok(None),\n            Err(e) => Err(format!(\"REJECTED, the snapshot held stays in force: {e:?}\")),\n        }",
     "conditions": 0,
     "vectors_required": 0,
