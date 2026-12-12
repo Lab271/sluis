@@ -308,3 +308,57 @@ fn pipe(cwd: &Path, args: &[&str], input: &[u8]) -> Result<Vec<u8>, GitError> {
         ))
     }
 }
+
+/// The commits a `POST git-upload-pack` body asks for: the object names on
+/// its `want` lines (pkt-lines, `0032want <40 hex>…`), each once.
+// Partial, not total: the solver cannot show `left` shrinks, though each pass
+// takes at least four bytes.
+#[mvl::partial]
+pub fn wanted_commits(body: &[u8]) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    let mut left = body.len();
+    while left >= 4 {
+        let rest = body
+            .get(body.len().saturating_sub(left)..)
+            .unwrap_or_default();
+        let Some(len) = rest
+            .get(..4)
+            .and_then(|size| std::str::from_utf8(size).ok())
+            .and_then(|hex| usize::from_str_radix(hex, 16).ok())
+        else {
+            break;
+        };
+        // `0000` (flush) and `0001` (delim) carry no data.
+        let name = rest
+            .get(4..len)
+            .map(String::from_utf8_lossy)
+            .and_then(|line| {
+                line.strip_prefix("want ")
+                    .and_then(|l| l.split([' ', '\n']).next())
+                    .filter(|n| n.len() >= 40 && n.bytes().all(|b| b.is_ascii_hexdigit()))
+                    .map(str::to_string)
+            });
+        if let Some(name) = name
+            && !found.contains(&name)
+        {
+            found.push(name);
+        }
+        left = left.saturating_sub(len.max(4));
+    }
+    found
+}
+
+/// The package URL of a commit of `repo`, as the SBOM names it
+/// (`pkg:github/OWNER/REPO@COMMIT`); another host is named by its
+/// `vcs_url`, the way `sluis sbom check` reads it.
+#[mvl::total]
+pub fn purl(repo: &GitRepo, commit: &str) -> String {
+    if repo.host == "github.com" {
+        format!("pkg:github/{}/{}@{commit}", repo.owner, repo.repo)
+    } else {
+        format!(
+            "pkg:generic/{}@{commit}?vcs_url=git%2Bhttps://{}/{}/{}@{commit}",
+            repo.repo, repo.host, repo.owner, repo.repo
+        )
+    }
+}
