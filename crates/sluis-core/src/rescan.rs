@@ -15,6 +15,7 @@ use crate::osv;
 use crate::osv::db::Advisories as AdvisoryData;
 use crate::policy::Policy;
 use crate::policy::baseline::{self, Advisories, Candidate, Verdict};
+use crate::record::Record;
 use crate::record::{BY_POLICY, State};
 use crate::registry::Registry;
 use std::io;
@@ -28,9 +29,24 @@ pub struct Report {
     pub recalled: Vec<(String, String)>,
     /// Released again, their advisory withdrawn: purls.
     pub lifted: Vec<String>,
-    /// Artifacts whose advisories couldn't be read: purl, and why. Nothing is
-    /// changed for them.
+    /// Artifacts whose advisories couldn't be read, or that have no kept
+    /// bytes to check: purl, and why. Nothing is changed for them.
     pub unchecked: Vec<(String, String)>,
+}
+
+/// Whether a record is in the rescan: in `packages` (all when `None`), and
+/// released, or recalled by policy (so the rescan may lift its own recall).
+fn in_rescan_scope(record: &Record, packages: Option<&[(Registry, String)]>) -> bool {
+    let in_scope = packages.is_none_or(|p| {
+        p.iter()
+            .any(|(r, name)| *r == record.registry && *name == record.package)
+    });
+    let rescannable = match record.state {
+        State::Released => true,
+        State::Recalled => record.by_policy(),
+        State::Quarantined | State::Blocked => false,
+    };
+    in_scope && rescannable
 }
 
 /// Rescan the artifacts of `packages` (every artifact when `None`) against
@@ -48,19 +64,16 @@ pub fn run(
     let mut records = book.records();
     records.sort_by(|a, b| (a.package.as_str(), a.version.as_str()).cmp(&(&b.package, &b.version)));
     for record in records {
-        let in_scope = packages.is_none_or(|p| {
-            p.iter()
-                .any(|(r, name)| *r == record.registry && *name == record.package)
-        });
-        // Released ones may be recalled; the rescan's own recalls may be lifted.
-        let rescannable = match record.state {
-            State::Released => true,
-            State::Recalled => record.by_policy(),
-            State::Quarantined | State::Blocked => false,
-        };
-        let (true, true, Some(_)) = (in_scope, rescannable, &record.sluis_sha256) else {
+        if !in_rescan_scope(&record, packages) {
             continue;
-        };
+        }
+        if record.sluis_sha256.is_none() {
+            report.unchecked.push((
+                record.purl(),
+                "no sha256 is recorded, so there are no kept bytes to check".to_string(),
+            ));
+            continue;
+        }
         let id: Id = record.id();
         book.refresh(std::slice::from_ref(&id));
         let Some(record) = book.record(&id) else {
@@ -91,11 +104,11 @@ pub fn run(
             // The delay doesn't recall, so what shortens it doesn't matter.
             fixes: Vec::new(),
             lookalike: None,
-            // Only the advisory rules recall.
+            // Only the advisory and exclusion rules recall.
             install_code: crate::model::InstallCode::default(),
         };
-        // Only the advisory rules recall: the delay and the rest decide at
-        // release, not afterwards.
+        // Only the advisory and exclusion rules recall: the delay and the rest
+        // decide at release, not afterwards.
         let recall = match baseline::judge(policy, &candidate, now) {
             Verdict::Block(held) if held.recalls() => Some(held.reason),
             _ => None,

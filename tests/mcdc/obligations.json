@@ -12650,19 +12650,39 @@
     "wildcard_risk": false
   },
   {
-    "id": "rescan_run_aa03bb38",
+    "id": "rescan_in_rescan_scope_aa03bb38",
     "file": "crates/sluis-core/src/rescan.rs",
-    "line": 56,
-    "decision": "match record.state {\n            State::Released => true,\n            State::Recalled => record.by_policy(),\n            State::Quarantined | State::Blocked => false,\n        }",
+    "line": 44,
+    "decision": "match record.state {\n        State::Released => true,\n        State::Recalled => record.by_policy(),\n        State::Quarantined | State::Blocked => false,\n    }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
     "wildcard_risk": false
   },
   {
-    "id": "rescan_run_33c7db6b",
+    "id": "rescan_run_14cd6f92",
+    "file": "crates/sluis-core/src/rescan.rs",
+    "line": 67,
+    "decision": "!in_rescan_scope(&record, packages)",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "rescan_run_e85168ea",
     "file": "crates/sluis-core/src/rescan.rs",
     "line": 70,
+    "decision": "record.sluis_sha256.is_none()",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "rescan_run_33c7db6b",
+    "file": "crates/sluis-core/src/rescan.rs",
+    "line": 83,
     "decision": "match data.affecting(\n            record.registry,\n            &record.package,\n            std::slice::from_ref(&record.version),\n        ) {\n            Ok(mut found) => found.pop().unwrap_or_default(),\n            Err(e) => {\n                report.unchecked.push((record.purl(), format!(\"{e:?}\")));\n                continue;\n            }\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12672,7 +12692,7 @@
   {
     "id": "rescan_run_939bdeec",
     "file": "crates/sluis-core/src/rescan.rs",
-    "line": 99,
+    "line": 112,
     "decision": "match baseline::judge(policy, &candidate, now) {\n            Verdict::Block(held) if held.recalls() => Some(held.reason),\n            _ => None,\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12682,7 +12702,7 @@
   {
     "id": "rescan_run_99cf115c",
     "file": "crates/sluis-core/src/rescan.rs",
-    "line": 100,
+    "line": 113,
     "decision": "held.recalls()",
     "conditions": 1,
     "vectors_required": 2,
@@ -12692,7 +12712,7 @@
   {
     "id": "rescan_run_76193d34",
     "file": "crates/sluis-core/src/rescan.rs",
-    "line": 103,
+    "line": 116,
     "decision": "match (&recall, record.state) {\n            (Some(why), _) => (State::Recalled, format!(\"{BY_POLICY}{why}\")),\n            (None, State::Recalled) => (\n                State::Released,\n                \"released again: the advisory that recalled it no longer applies\".to_string(),\n            ),\n            (None, _) => (record.state, record.reason.clone()),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12702,7 +12722,7 @@
   {
     "id": "rescan_run_05888ad1",
     "file": "crates/sluis-core/src/rescan.rs",
-    "line": 117,
+    "line": 130,
     "decision": "!unchanged.contains(&false)",
     "conditions": 1,
     "vectors_required": 2,
@@ -12712,7 +12732,7 @@
   {
     "id": "rescan_run_57a4c30c",
     "file": "crates/sluis-core/src/rescan.rs",
-    "line": 134,
+    "line": 147,
     "decision": "book.write(&id, draft).is_err()",
     "conditions": 1,
     "vectors_required": 2,
@@ -12722,7 +12742,7 @@
   {
     "id": "rescan_run_dd886725",
     "file": "crates/sluis-core/src/rescan.rs",
-    "line": 137,
+    "line": 150,
     "decision": "match (state, record.state) {\n            (State::Recalled, State::Released) => report.recalled.push((record.purl(), reason)),\n            (State::Released, State::Recalled) => report.lifted.push(record.purl()),\n            _ => {}\n        }",
     "conditions": 0,
     "vectors_required": 0,

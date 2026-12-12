@@ -13,11 +13,15 @@ printed as a trace).
 
 Two variants of the proxy are modelled:
   target  the design (allow-list snapshot, destroy on withdrawal, fail closed)
-  today   what the code does before #260, read from downstream.rs, store.rs,
-          snapshot.rs and src/cli/records.rs (deny-list snapshot checked before
-          the cache, bytes deleted only on a hash mismatch, a stale snapshot
-          still serves the cache, `sluis server release` lifts any state with
-          no approver and no re-check)
+  today   what the code does at v0.68.5, read from downstream.rs, store.rs,
+          snapshot.rs, src/cli/records.rs and crates/sluis-core/src/book.rs
+          (deny-list snapshot checked before the cache, bytes deleted only on a
+          hash mismatch, a stale snapshot still serves the cache, `sluis server
+          release` lifts quarantined and recalled artifacts with no approver and
+          no re-check; an administrator's block is permanent and leaves only by
+          `EXCEPTION`, which needs an approver and re-checks nothing. State
+          `blocked` stands for an administrator's block: a policy-made block is
+          not separated here)
 and a set of mutations of `target`, each breaking one rule. The run fails
 unless every expectation in EXPECT holds: the target proves everything, the
 baseline and every mutation is caught. A mutation that is not caught means
@@ -106,7 +110,9 @@ class Model:
         wage = If(withdrawn_now, 0, If(ev == A["TICK"], x["wage"] + 1, x["wage"]))
         everything = ["S", "C", "L", "W", "have", "age", "wage"]
 
-        t = not self.today  # EARLY_RELEASE, UNRECALL and EXCEPTION don't exist today
+        t = not self.today  # EARLY_RELEASE and UNRECALL don't exist today
+        # EXCEPTION exists today (#260) but re-checks nothing.
+        exc_checks = BoolVal(True) if self.today else checks
 
         def act(name, guard, **change):
             keep = [n for n in everything if n not in change and n != "wage"]
@@ -120,8 +126,9 @@ class Model:
             act("RECALL", x["S"] == R, S=RC),
             act("UNRECALL", And(t, x["S"] == RC, checks), S=R),
             act("BLOCK", Or(x["S"] == Q, x["S"] == R, x["S"] == RC), S=B),
-            act("EXCEPTION", And(t, x["S"] == B, approver, checks), S=R),
-            act("ADMIN_RELEASE", And(self.today, Or(x["S"] == Q, x["S"] == RC, x["S"] == B)), S=R),
+            act("EXCEPTION", And(x["S"] == B, approver, exc_checks), S=R),
+            # today: an administrator's block is refused, so only Q and RC are lifted
+            act("ADMIN_RELEASE", And(self.today, Or(x["S"] == Q, x["S"] == RC)), S=R),
             act("RESTORE", BoolVal(True), S=U),
             act("RECEIVE", BoolVal(True), have=True, age=0, L=(x["S"] == R),
                 W=Or(x["S"] == RC, x["S"] == B),

@@ -91,11 +91,11 @@ impl Verdict {
 }
 
 impl Held {
-    /// Whether an advisory blocks it, the one kind of block that also
-    /// recalls a version already released (E4-S6).
+    /// Whether a rule that also recalls a version already released (E4-S6):
+    /// an advisory, malware, or an exclusion added after the release.
     #[mvl::total]
     pub fn recalls(&self) -> bool {
-        matches!(self.rule, "malware" | "advisory")
+        matches!(self.rule, "malware" | "advisory" | "excluded")
     }
 
     /// Whether only the delay holds it, so it is released at a known instant.
