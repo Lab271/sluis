@@ -34,3 +34,23 @@ fn an_unenrolled_machine_is_told_to_run_sluis_login() {
     assert!(stdout.contains("\"serverInfo\""), "{stdout}");
     assert!(stdout.contains("sluis login"), "{stdout}");
 }
+
+/// `sluis mcp` asks the server through the local proxy: the proxy relays
+/// the review (ADR-0030), so the answer is the server's, not a 404.
+#[test]
+fn the_proxy_relays_the_review_the_mcp_server_asks_for() {
+    use crate::dev::XdgSandbox;
+    use crate::harness::{body, dev_against, get};
+    use crate::upstream_server::UpstreamServer;
+
+    let server = UpstreamServer::start();
+    let dev = dev_against(&server, XdgSandbox::new("mcp-review-relay"));
+    let path = format!(
+        "{}?purls={}",
+        sluis_core::review::REVIEW_PATH,
+        "pkg%3Anpm%2Fms%402.1.3"
+    );
+    let r = get(dev.port, &path);
+    assert_eq!(r.status, 200, "{}", body(&r));
+    assert!(body(&r).contains("\"pkg:npm/ms@2.1.3\""), "{}", body(&r));
+}

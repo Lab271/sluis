@@ -52,7 +52,63 @@ fn ctx(project: &Path, enrolled: bool) -> Context {
     Context {
         enrolled,
         project: project.to_path_buf(),
-        advisories: None,
+        fetch: clean_proxy,
+    }
+}
+
+/// Undo the percent-encoding `review::encode` puts on each purl.
+fn unescape(text: &str) -> String {
+    let mut out = Vec::new();
+    let mut bytes = text.bytes();
+    while let Some(b) = bytes.next() {
+        if b == b'%' {
+            let hex: String = bytes.by_ref().take(2).map(char::from).collect();
+            out.push(u8::from_str_radix(&hex, 16).unwrap_or(b'?'));
+        } else {
+            out.push(b);
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// A proxy's review answer for the purls a request names, each object made
+/// by `each`.
+fn answer(path: &str, each: fn(&str) -> String) -> Vec<u8> {
+    let query = path.split_once("?purls=").map_or("", |(_, q)| q);
+    let entries: Vec<String> = query
+        .split(',')
+        .map(unescape)
+        .map(|purl| format!("\"{purl}\":{}", each(&purl)))
+        .collect();
+    format!("{{\"purls\":{{{}}}}}", entries.join(",")).into_bytes()
+}
+
+/// A proxy that holds every package as clean: no record, no advisories.
+fn clean_proxy(path: &str) -> Result<Vec<u8>, String> {
+    Ok(answer(path, |_| "{\"advisories_now\":[]}".to_string()))
+}
+
+/// A proxy that holds `small` as blocked by the server.
+fn small_blocked_proxy(path: &str) -> Result<Vec<u8>, String> {
+    Ok(answer(path, |purl| {
+        if purl.contains("/small@") {
+            "{\"known\":{\"state\":\"blocked\",\"reason\":\"policy\",\"first_seen\":0,\"advisories_then\":[],\"files\":1},\"advisories_now\":[]}".to_string()
+        } else {
+            "{\"advisories_now\":[]}".to_string()
+        }
+    }))
+}
+
+/// A proxy that is not running.
+fn no_proxy(_: &str) -> Result<Vec<u8>, String> {
+    Err("cannot reach the local proxy on port 7271 (run `sluis dev`)".to_string())
+}
+
+fn with_proxy(project: &Path, fetch: sluis_core::mcp::review::Fetch) -> Context {
+    Context {
+        enrolled: true,
+        project: project.to_path_buf(),
+        fetch,
     }
 }
 
@@ -265,9 +321,42 @@ fn no_tool_writes() {
 }
 
 #[test]
-fn the_server_makes_no_network_call() {
-    // The module may only read files (`#[mvl::effect(Fs)]`, checked by
-    // `make mvl-check`); and it names no way to reach the network.
+fn a_blocked_package_is_never_risk_zero() {
+    let dir = project("blocked", &[("Cargo.lock", cargo_lock())]);
+    let (is_error, doc) = call(
+        &with_proxy(&dir, small_blocked_proxy),
+        "dependency_graph",
+        "{}",
+    );
+    assert!(!is_error);
+    let small = list(field(&doc, "components"))
+        .iter()
+        .find(|c| field(c, "name").as_str() == Some("small"))
+        .unwrap_or(&Value::Null);
+    assert_eq!(field(small, "state").as_str(), Some("blocked"));
+    assert_eq!(number(field(small, "risk_score")), 50);
+}
+
+#[test]
+fn facts_the_proxy_cannot_give_are_unknown_never_zero() {
+    let dir = project("unknown", &[("Cargo.lock", cargo_lock())]);
+    let c = with_proxy(&dir, no_proxy);
+    let (is_error, doc) = call(&c, "dependency_graph", "{}");
+    assert!(!is_error, "the graph still answers, with what is unknown");
+    for component in list(field(&doc, "components")) {
+        assert_eq!(field(component, "risk_score"), &Value::Null);
+        assert_eq!(field(component, "state").as_str(), Some("unknown"));
+    }
+    let (_, candidates) = call(&c, "regeneration_candidates", "{}");
+    assert!(list(field(&candidates, "candidates")).is_empty());
+    assert!(number(field(&candidates, "not_ranked_for_unknown_facts")) > 0);
+}
+
+#[test]
+fn the_server_is_asked_only_through_the_local_proxy() {
+    // The module opens no socket of its own. Its effects are `Fs` and `Net`
+    // (`#[mvl::effect(Fs, Net)]`, checked by `make mvl-check`); the one
+    // network path is the `Fetch` the binary supplies, which is the proxy.
     for source in [
         include_str!("../../crates/sluis-core/src/mcp.rs"),
         include_str!("../../crates/sluis-core/src/mcp/advise.rs"),
@@ -286,8 +375,6 @@ fn the_server_makes_no_network_call() {
             "UdpSocket",
             "crate::http",
             "upstream",
-            "Effect(Net",
-            "effect(Net",
         ] {
             assert!(!code.contains(needle), "mcp code mentions `{needle}`");
         }
