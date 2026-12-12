@@ -22,6 +22,7 @@ use crate::keys::ServerKey;
 use crate::logs::Log;
 use crate::mirror::Mirror;
 use crate::model::NativeHash;
+use crate::osv::db::Advisories;
 use crate::record::{BY_ADMIN, ReadError, Record, State, artifact_url};
 use crate::registry::Registry;
 use crate::verified::ReleasePermit;
@@ -83,6 +84,12 @@ pub enum ChangeError {
     /// The artifact is blocked, and a block is permanent: it leaves that
     /// state only through [`Book::release_exception`].
     Permanent,
+    /// An exception can't release it: its kept bytes are missing or don't
+    /// hash to their recorded sha256.
+    Integrity(String),
+    /// An exception can't release it: an advisory still affects it, or the
+    /// advisory data cannot be read to tell.
+    Advisories(String),
     /// The change couldn't be written.
     Io(io::Error),
 }
@@ -817,10 +824,10 @@ impl Book {
     }
 
     /// Lift a block, the one way out of it (#260): only with an approver,
-    /// who is recorded in the reason and so in the `decisions` log. It
-    /// releases the kept bytes, nothing more: the gate still checks their
-    /// hash when they are served, and a rescan still recalls them for an
-    /// advisory.
+    /// who is recorded in the reason and so in the `decisions` log. First
+    /// the kept bytes must hash to their recorded sha256, and no advisory
+    /// may still affect the version (spec 002: an exception skips neither).
+    /// A rescan still recalls them for an advisory later.
     #[mvl::partial]
     #[mvl::effect(Fs)]
     pub fn release_exception(
@@ -828,9 +835,57 @@ impl Book {
         id: &Id,
         approver: &str,
         reason: &str,
+        advisories: &Advisories,
     ) -> Result<Record, ChangeError> {
+        let record = self.record(id).ok_or(ChangeError::Unknown)?;
+        self.clear_for_exception(&record, advisories)?;
         let reason = format!("exception approved by {approver}: {reason}");
         self.change_state(id, State::Released, &reason, true)
+    }
+
+    /// What an exception must find before it releases a block: the kept
+    /// bytes intact, and no advisory affecting the version.
+    #[mvl::partial]
+    #[mvl::effect(Fs)]
+    fn clear_for_exception(
+        &self,
+        record: &Record,
+        advisories: &Advisories,
+    ) -> Result<(), ChangeError> {
+        if let Some(expected) = &record.sluis_sha256 {
+            match self.blob(record.registry, expected) {
+                Ok(Some(bytes)) if Sha256::of(&bytes) == *expected => {}
+                Ok(Some(_)) => {
+                    return Err(ChangeError::Integrity(
+                        "the kept bytes do not hash to their recorded sha256".to_string(),
+                    ));
+                }
+                Ok(None) => {
+                    return Err(ChangeError::Integrity(
+                        "the kept bytes are missing".to_string(),
+                    ));
+                }
+                Err(e) => return Err(ChangeError::Integrity(e.to_string())),
+            }
+        }
+        let found = advisories
+            .affecting(
+                record.registry,
+                &record.package,
+                std::slice::from_ref(&record.version),
+            )
+            .map_err(|e| {
+                ChangeError::Advisories(format!("the advisory data cannot be read: {e:?}"))
+            })?;
+        let ids: Vec<String> = found.iter().flatten().map(|a| a.id.clone()).collect();
+        if ids.is_empty() {
+            Ok(())
+        } else {
+            Err(ChangeError::Advisories(format!(
+                "still affected by {}",
+                ids.join(", ")
+            )))
+        }
     }
 
     #[mvl::partial]

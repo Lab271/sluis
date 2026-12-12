@@ -19,7 +19,8 @@ Two variants of the proxy are modelled:
           hash mismatch, a stale snapshot still serves the cache, `sluis server
           release` lifts quarantined and recalled artifacts with no approver and
           no re-check; an administrator's block is permanent and leaves only by
-          `EXCEPTION`, which needs an approver and re-checks nothing. State
+          `EXCEPTION`, which needs an approver and re-checks integrity and
+          advisories (not policy exclusions). State
           `blocked` stands for an administrator's block: a policy-made block is
           not separated here)
 and a set of mutations of `target`, each breaking one rule. The run fails
@@ -111,8 +112,6 @@ class Model:
         everything = ["S", "C", "L", "W", "have", "age", "wage"]
 
         t = not self.today  # EARLY_RELEASE and UNRECALL don't exist today
-        # EXCEPTION exists today (#260) but re-checks nothing.
-        exc_checks = BoolVal(True) if self.today else checks
 
         def act(name, guard, **change):
             keep = [n for n in everything if n not in change and n != "wage"]
@@ -126,7 +125,7 @@ class Model:
             act("RECALL", x["S"] == R, S=RC),
             act("UNRECALL", And(t, x["S"] == RC, checks), S=R),
             act("BLOCK", Or(x["S"] == Q, x["S"] == R, x["S"] == RC), S=B),
-            act("EXCEPTION", And(x["S"] == B, approver, exc_checks), S=R),
+            act("EXCEPTION", And(x["S"] == B, approver, checks), S=R),
             # today: an administrator's block is refused, so only Q and RC are lifted
             act("ADMIN_RELEASE", And(self.today, Or(x["S"] == Q, x["S"] == RC)), S=R),
             act("RESTORE", BoolVal(True), S=U),
@@ -185,7 +184,7 @@ class Model:
 PROVED = {inv: unsat for inv in INVARIANTS if inv != "SANITY"} | {"SANITY": sat}
 EXPECT = {
     "target": PROVED,
-    "today": PROVED | {"INV-1": sat, "INV-2": sat, "INV-3": sat, "INV-4": sat, "INV-6": sat},
+    "today": PROVED | {"INV-1": sat, "INV-3": sat, "INV-4": sat, "INV-6": sat},
     "mutation fetch-ignores-staleness": PROVED | {"INV-7": sat},
     "mutation deny-list": PROVED | {"INV-1": sat},
     "mutation no-staleness": PROVED | {"INV-1": sat, "INV-3": sat, "INV-7": sat},

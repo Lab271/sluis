@@ -836,21 +836,12 @@ fn state_change(a: &Admin, body: &str, reason: &str, who: &str, now: i64) -> Res
         // `sluis server release`; the baseline's own block is lifted plainly.
         let blocked = a.book.record(id).is_some_and(|r| r.permanent());
         let changed = if target == State::Released && blocked {
-            a.book.release_exception(id, who, reason)
+            a.book.release_exception(id, who, reason, &a.advisories)
         } else {
             a.book.set_state(id, target, &by)
         };
         if let Err(e) = changed {
-            let why = match e {
-                crate::book::ChangeError::Unknown => "no record".to_string(),
-                crate::book::ChangeError::NoBytes => {
-                    "no bytes were kept; it is released by being fetched again".to_string()
-                }
-                crate::book::ChangeError::Permanent => {
-                    "a block is lifted only by releasing it with a reason".to_string()
-                }
-                crate::book::ChangeError::Io(e) => e.to_string(),
-            };
+            let why = why_refused(e);
             audit(a, now, who, "failed", &purl, &why, Vec::new()).ok();
             return refuse(
                 409,
@@ -865,4 +856,22 @@ fn state_change(a: &Admin, body: &str, reason: &str, who: &str, now: i64) -> Res
         enc(&version),
         enc(&action)
     ))
+}
+
+/// Why the book refused a change, as the admin page says it.
+fn why_refused(e: crate::book::ChangeError) -> String {
+    use crate::book::ChangeError;
+    match e {
+        ChangeError::Unknown => "no record".to_string(),
+        ChangeError::NoBytes => {
+            "no bytes were kept; it is released by being fetched again".to_string()
+        }
+        ChangeError::Permanent => {
+            "a block is lifted only by releasing it with a reason".to_string()
+        }
+        ChangeError::Integrity(e) | ChangeError::Advisories(e) => {
+            format!("the exception does not release it: {e}")
+        }
+        ChangeError::Io(e) => e.to_string(),
+    }
 }

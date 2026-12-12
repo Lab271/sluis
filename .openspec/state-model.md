@@ -49,7 +49,7 @@ Two variants are modelled. `today` is the code as it stands, read from `downstre
 | Cached artifact the server doesn't know | served | deleted, logged as an anomaly |
 | No answer for more than *N* ticks | refuses uncached artifacts, still serves cached ones, without end | refuses uncached artifacts (*N*); serves cached ones up to *M* ticks, then nothing (D1) |
 | On `RECEIVE` of a withdrawal | bytes stay on disk | bytes and aliases deleted |
-| Leaving `blocked`, `quarantined` or `recalled` for `released` | `ADMIN_RELEASE` for quarantined or recalled, no approver, no re-check; a block leaves only by `EXCEPTION` (approver, log entry) and that re-checks nothing | `UNRECALL` (recalled only) or `EXCEPTION` (blocked; approver, log entry); integrity and advisories re-checked |
+| Leaving `blocked`, `quarantined` or `recalled` for `released` | `ADMIN_RELEASE` for quarantined or recalled, no approver, no re-check; a block leaves only by `EXCEPTION` (approver, log entry), which re-checks integrity and advisories (not policy exclusions) | `UNRECALL` (recalled only) or `EXCEPTION` (blocked; approver, log entry); integrity and advisories re-checked |
 
 `L` is the proxy's *knowledge* that the artifact is released, however it got it. The model doesn't care which mechanism; D2 below says which one the code uses.
 
@@ -60,10 +60,10 @@ Each is a claim about every run of up to `K` = 10 steps, with `N` = 2 ticks (new
 | ID | Claim | target | today |
 |---|---|---|---|
 | `INV-1` | A served artifact is `released`, or left `released` at most `M` ticks ago (the window until the proxy next hears from the server). | proved | **fails**: a `PLANT`ed artifact the server never saw is served; so is one blocked while the proxy has no snapshot |
-| `INV-2` | `blocked` reaches `released` only by `EXCEPTION`, with an approver, integrity and advisories checked. | proved | **fails**: `EXCEPTION` lifts a block with its approver and log entry (#260), but checks neither integrity nor advisories |
+| `INV-2` | `blocked` reaches `released` only by `EXCEPTION`, with an approver, integrity and advisories checked. | proved | holds: `EXCEPTION` lifts a block only with an approver, a log entry, kept bytes that hash to the record's sha256, and no advisory still affecting the version |
 | `INV-3` | Nothing is served, cached or new, without an answer at most `M` ticks old. | proved | **fails**: the cache is served without end |
 | `INV-7` | No new artifact is taken without an answer at most `N` ticks old. | proved | proved |
-| `INV-4` | Every move into `released` passes integrity and advisories, including `EARLY_RELEASE`. | proved | **fails**: `ADMIN_RELEASE` and `EXCEPTION` re-check nothing |
+| `INV-4` | Every move into `released` passes integrity and advisories, including `EARLY_RELEASE`. | proved | **fails** today: `ADMIN_RELEASE` re-checks nothing (`EXCEPTION` does re-check integrity and advisories) |
 | `INV-6` | Hearing that the artifact isn't released leaves no bytes. | proved | **fails**: the bytes stay |
 | `SANITY` | Some run serves an artifact. | reachable | reachable |
 

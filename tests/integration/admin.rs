@@ -211,7 +211,31 @@ fn a_block_is_permanent_and_only_an_approved_exception_lifts_it() {
         ],
     );
     assert_eq!(out.status.code(), Some(2), "{}", text(&out));
-    // With an approver and a reason it lifts the block, and says who.
+    // An advisory still affecting the version refuses the exception.
+    stack.xdg.install_advisories(
+        include_bytes!("../fixtures/osv/gate/crates.io/all.zip"),
+        include_bytes!("../fixtures/osv/npm/all.zip"),
+    );
+    let out = sluis(
+        &stack.xdg,
+        &[
+            "server",
+            "release",
+            CRATE_PURL,
+            "--exception-approved-by",
+            "ilja",
+            "--reason",
+            "vendor fix verified",
+        ],
+    );
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    assert!(text(&out).contains("still affected"), "{}", text(&out));
+    assert_eq!(get(stack.proxy(1).port, CRATE).status, 403);
+    // Without one, the exception lifts the block, and says who.
+    stack.xdg.install_advisories(
+        include_bytes!("../fixtures/osv/crates.io/all.zip"),
+        include_bytes!("../fixtures/osv/npm/all.zip"),
+    );
     let out = sluis(
         &stack.xdg,
         &[

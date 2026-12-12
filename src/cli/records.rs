@@ -115,7 +115,8 @@ fn change(action: &str, args: &[String]) -> Result<(), (String, i32)> {
     for id in &ids {
         let changed = match approver {
             Some(approver) => {
-                book.release_exception(id, approver, reason.unwrap_or(default_reason))
+                let advisories = super::layers::open_advisories().map_err(|e| (e, 1))?;
+                book.release_exception(id, approver, reason.unwrap_or(default_reason), &advisories)
             }
             None => book.set_state(id, state, reason.unwrap_or(default_reason)),
         };
@@ -127,35 +128,30 @@ fn change(action: &str, args: &[String]) -> Result<(), (String, i32)> {
                 record.revision,
                 record.reason
             ),
-            Err(ChangeError::Unknown) => {
-                return Err((
-                    format!(
-                        "the server has no record of {purl} in {place}; an artifact is recorded when it is first fetched"
-                    ),
-                    1,
-                ));
-            }
-            Err(ChangeError::NoBytes) => {
-                return Err((
-                    format!(
-                        "{purl} was refused and no bytes were kept; it is released when it is fetched again and verifies"
-                    ),
-                    1,
-                ));
-            }
-            Err(ChangeError::Permanent) => {
-                return Err((
-                    format!(
-                        "{} is blocked, and a block is permanent; the exception path is `sluis server release PACKAGE_URL --exception-approved-by NAME --reason TEXT`",
-                        id.1
-                    ),
-                    1,
-                ));
-            }
-            Err(ChangeError::Io(e)) => return Err((format!("cannot write the record: {e}"), 1)),
+            Err(e) => return Err(refusal(e, purl, &id.1, &place)),
         }
     }
     Ok(())
+}
+
+/// The message and exit status for a change the book refused.
+fn refusal(e: ChangeError, purl: &str, package: &str, place: &str) -> (String, i32) {
+    let message = match e {
+        ChangeError::Unknown => format!(
+            "the server has no record of {purl} in {place}; an artifact is recorded when it is first fetched"
+        ),
+        ChangeError::NoBytes => format!(
+            "{purl} was refused and no bytes were kept; it is released when it is fetched again and verifies"
+        ),
+        ChangeError::Permanent => format!(
+            "{package} is blocked, and a block is permanent; the exception path is `sluis server release PACKAGE_URL --exception-approved-by NAME --reason TEXT`"
+        ),
+        ChangeError::Integrity(e) | ChangeError::Advisories(e) => {
+            format!("{purl} is not released: {e}")
+        }
+        ChangeError::Io(e) => format!("cannot write the record: {e}"),
+    };
+    (message, 1)
 }
 
 /// Check every stored artifact against the advisory data now, and recall
