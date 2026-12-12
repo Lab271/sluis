@@ -65,6 +65,11 @@ fn origin(root: &Path, owner: &str, repo: &str) {
 }
 
 fn start(tag: &str) -> (Stack, PathBuf) {
+    start_scanned(tag, None)
+}
+
+/// As `start`, with the mirror's trees scanned by the `clamd` at `clamd`.
+fn start_scanned(tag: &str, clamd: Option<&str>) -> (Stack, PathBuf) {
     let root = ok(std::env::temp_dir().canonicalize()).join(unique(tag));
     ok(fs::create_dir_all(&root));
     origin(&root, "acme", "tool");
@@ -77,7 +82,11 @@ fn start(tag: &str) -> (Stack, PathBuf) {
     let config = root.join("server.toml");
     ok(fs::write(
         &config,
-        format!("git-origin = \"{}/\"\n", root.display()),
+        format!(
+            "git-origin = \"{}/\"\n{}",
+            root.display(),
+            clamd.map_or(String::new(), |a| format!("clamd = \"{a}\"\n"))
+        ),
     ));
     let stack = Stack::start_with(
         tag,
@@ -329,6 +338,105 @@ fn a_quarantined_repository_is_pending_and_a_release_lets_one_clone_through() {
     set_policy(&root, "");
     assert!(
         !clone(proxy.port, "stranger/tool", &root.join("c6"))
+            .status
+            .success()
+    );
+}
+
+use crate::clamav::{FakeClamd, Mode};
+
+/// A new commit on the origin of `acme/tool`, so its head moves.
+fn move_head(root: &Path) {
+    let work = root.join("work-acme-tool");
+    ok(fs::write(
+        work.join("src/more.rs"),
+        "pub fn two() -> u8 { 2 }\n",
+    ));
+    for args in [
+        &["add", "."][..],
+        &["commit", "--quiet", "-m", "second"][..],
+        &[
+            "push",
+            "--quiet",
+            root.join("github.com/acme/tool").to_str().unwrap_or(""),
+            "main",
+        ][..],
+    ] {
+        assert!(git(&work, args).status.success(), "{args:?}");
+    }
+}
+
+#[test]
+fn a_clean_tree_is_scanned_once_per_head() {
+    let clamd = FakeClamd::start(Mode::Clean);
+    let (stack, root) = start_scanned("git-scan-clean", Some(&clamd.address));
+    let proxy = stack.proxy(0);
+    assert!(
+        clone(proxy.port, "acme/tool", &root.join("c1"))
+            .status
+            .success()
+    );
+    assert_eq!(clamd.scanned().len(), 1);
+    // The tree that was scanned is the head's `git archive`: a tar.
+    assert!(
+        clamd
+            .scanned()
+            .iter()
+            .all(|t| t.windows(10).any(|w| w == b"Cargo.toml"))
+    );
+    // The same head again is not scanned again.
+    assert!(
+        clone(proxy.port, "acme/tool", &root.join("c2"))
+            .status
+            .success()
+    );
+    assert_eq!(clamd.scanned().len(), 1);
+    // A moved head is.
+    move_head(&root);
+    assert!(
+        clone(proxy.port, "acme/tool", &root.join("c3"))
+            .status
+            .success()
+    );
+    assert_eq!(clamd.scanned().len(), 2);
+}
+
+#[test]
+fn a_detection_blocks_the_repository_for_good() {
+    let clamd = FakeClamd::start(Mode::Found);
+    let (stack, root) = start_scanned("git-scan-found", Some(&clamd.address));
+    let proxy = stack.proxy(0);
+    let out = clone(proxy.port, "acme/tool", &root.join("c1"));
+    assert!(!out.status.success());
+    assert!(!root.join("c1").join("Cargo.toml").exists());
+    // Even a clean answer later does not release it, and nothing is rescanned.
+    clamd.set(Mode::Clean);
+    assert!(
+        !clone(proxy.port, "acme/tool", &root.join("c2"))
+            .status
+            .success()
+    );
+    assert_eq!(clamd.scanned().len(), 1);
+    assert!(
+        data(&stack.xdg)
+            .join("git/github.com/acme/tool.git/sluis-blocked")
+            .is_file()
+    );
+}
+
+#[test]
+fn no_answer_from_clamd_holds_the_fetch_back_and_the_next_one_scans_again() {
+    let clamd = FakeClamd::start(Mode::Silent);
+    let (stack, root) = start_scanned("git-scan-silent", Some(&clamd.address));
+    let proxy = stack.proxy(0);
+    assert!(
+        !clone(proxy.port, "acme/tool", &root.join("c1"))
+            .status
+            .success()
+    );
+    clamd.set(Mode::Clean);
+    assert!(
+        clone(proxy.port, "acme/tool", &root.join("c2"))
             .status
             .success()
     );

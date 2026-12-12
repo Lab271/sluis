@@ -143,6 +143,15 @@ shows `av scanning` yes or no. `clamd` limits a stream to 25 MB by default
 (`StreamMaxLength`); raise it in `clamd.conf` if you serve larger artifacts.
 Run it as a service of its own, not the host's nightly scan. See ADR-0031.
 
+The same `clamd` scans mirrored git repositories (#457). After a sync, the
+head commit's tree (`git archive HEAD`) is scanned; the clean head is kept in
+`<mirror>/sluis-scanned`, so an unchanged head is not scanned again. A
+detection writes `<mirror>/sluis-blocked` and blocks the repository for good
+(`403`, security event `git-blocked`); to lift it, an administrator deletes
+that file. If `clamd` gives no answer, the fetch is held back (`git-held`),
+nothing is recorded, and the next request scans again. The 25 MB stream limit
+above applies to a whole tree.
+
 ## `[security_fixes]`: a fix waits hours, not days
 
 When an advisory is published, the version that fixes it is usually as new
