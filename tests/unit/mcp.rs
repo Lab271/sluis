@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 const REGISTRY: &str = "registry+https://github.com/rust-lang/crates.io-index";
 
-fn project(tag: &str, files: &[(&str, String)]) -> PathBuf {
+pub(crate) fn project(tag: &str, files: &[(&str, String)]) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("sluis-mcp-{tag}-{}", std::process::id()));
     std::fs::remove_dir_all(&dir).unwrap_or_default();
     assert!(std::fs::create_dir_all(&dir).is_ok());
@@ -36,7 +36,7 @@ fn package(name: &str, deps: &[&str], source: bool) -> String {
 }
 
 /// `app` depends on `big` (which pulls in five leaves) and on `small`.
-fn cargo_lock() -> String {
+pub(crate) fn cargo_lock() -> String {
     let leaves = ["l1", "l2", "l3", "l4", "l5"];
     let mut text = String::from("version = 3\n\n");
     text += &package("app", &["big", "small"], false);
@@ -73,7 +73,7 @@ fn unescape(text: &str) -> String {
 
 /// A proxy's review answer for the purls a request names, each object made
 /// by `each`.
-fn answer(path: &str, each: fn(&str) -> String) -> Vec<u8> {
+pub(crate) fn answer(path: &str, each: fn(&str) -> String) -> Vec<u8> {
     let query = path.split_once("?purls=").map_or("", |(_, q)| q);
     let entries: Vec<String> = query
         .split(',')
@@ -84,12 +84,12 @@ fn answer(path: &str, each: fn(&str) -> String) -> Vec<u8> {
 }
 
 /// A proxy that holds every package as clean: no record, no advisories.
-fn clean_proxy(path: &str) -> Result<Vec<u8>, String> {
+pub(crate) fn clean_proxy(path: &str) -> Result<Vec<u8>, String> {
     Ok(answer(path, |_| "{\"advisories_now\":[]}".to_string()))
 }
 
 /// A proxy that holds `small` as blocked by the server.
-fn small_blocked_proxy(path: &str) -> Result<Vec<u8>, String> {
+pub(crate) fn small_blocked_proxy(path: &str) -> Result<Vec<u8>, String> {
     Ok(answer(path, |purl| {
         if purl.contains("/small@") {
             "{\"known\":{\"state\":\"blocked\",\"reason\":\"policy\",\"first_seen\":0,\"advisories_then\":[],\"files\":1},\"advisories_now\":[]}".to_string()
@@ -104,7 +104,7 @@ fn no_proxy(_: &str) -> Result<Vec<u8>, String> {
     Err("cannot reach the local proxy on port 7271 (run `sluis dev`)".to_string())
 }
 
-fn with_proxy(project: &Path, fetch: sluis_core::mcp::review::Fetch) -> Context {
+pub(crate) fn with_proxy(project: &Path, fetch: sluis_core::mcp::review::Fetch) -> Context {
     Context {
         enrolled: true,
         project: project.to_path_buf(),
@@ -112,7 +112,7 @@ fn with_proxy(project: &Path, fetch: sluis_core::mcp::review::Fetch) -> Context 
     }
 }
 
-fn call(ctx: &Context, tool: &str, args: &str) -> (bool, Value) {
+pub(crate) fn call(ctx: &Context, tool: &str, args: &str) -> (bool, Value) {
     let line = format!(
         "{{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{{\"name\":\"{tool}\",\"arguments\":{args}}}}}"
     );
@@ -133,11 +133,11 @@ fn call(ctx: &Context, tool: &str, args: &str) -> (bool, Value) {
     (is_error, parsed)
 }
 
-fn field<'a>(v: &'a Value, key: &str) -> &'a Value {
+pub(crate) fn field<'a>(v: &'a Value, key: &str) -> &'a Value {
     v.get(key).unwrap_or(&Value::Null)
 }
 
-fn list(v: &Value) -> &[Value] {
+pub(crate) fn list(v: &Value) -> &[Value] {
     match v {
         Value::Array(items) => items,
         _ => &[],
