@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.69.0] - 2026-12-12
+
+### Added
+- Git fetches are recorded: every git request in `decisions`, and each commit a served fetch hands out in `downloads`, so `sluis sbom check` counts their users.
+
 ## [0.68.5] - 2026-12-12
 
 ### Fixed
