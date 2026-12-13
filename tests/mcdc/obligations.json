@@ -16922,7 +16922,7 @@
   {
     "id": "web_detail_enc_6d1c55ad",
     "file": "crates/sluis-core/src/web/detail.rs",
-    "line": 42,
+    "line": 46,
     "decision": "match b {\n            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {\n                char::from(b).to_string()\n            }\n            _ => format!(\"%{b:02X}\"),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -16932,7 +16932,7 @@
   {
     "id": "web_detail_from_name_52243b71",
     "file": "crates/sluis-core/src/web/detail.rs",
-    "line": 80,
+    "line": 84,
     "decision": "match name {\n            \"package\" => Some(Sort::Package),\n            \"eco\" => Some(Sort::Ecosystem),\n            \"versions\" => Some(Sort::Versions),\n            \"state\" => Some(Sort::State),\n            \"changed\" => Some(Sort::Changed),\n            _ => None,\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -16942,7 +16942,7 @@
   {
     "id": "web_detail_name_83a7f152",
     "file": "crates/sluis-core/src/web/detail.rs",
-    "line": 93,
+    "line": 97,
     "decision": "match self {\n            Sort::Package => \"package\",\n            Sort::Ecosystem => \"eco\",\n            Sort::Versions => \"versions\",\n            Sort::State => \"state\",\n            Sort::Changed => \"changed\",\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -16952,7 +16952,7 @@
   {
     "id": "web_detail_rank_e416e818",
     "file": "crates/sluis-core/src/web/detail.rs",
-    "line": 120,
+    "line": 124,
     "decision": "match state {\n        State::Released => 0,\n        State::Quarantined => 1,\n        State::Recalled => 2,\n        State::Blocked => 3,\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -16962,7 +16962,7 @@
   {
     "id": "web_detail_worse_e8db68e0",
     "file": "crates/sluis-core/src/web/detail.rs",
-    "line": 130,
+    "line": 134,
     "decision": "rank(b) > rank(a)",
     "conditions": 1,
     "vectors_required": 2,
@@ -16972,7 +16972,7 @@
   {
     "id": "web_detail_sort_rows_7c9e70d0",
     "file": "crates/sluis-core/src/web/detail.rs",
-    "line": 208,
+    "line": 212,
     "decision": "match by {\n            Sort::Package => a.package.cmp(&b.package),\n            Sort::Ecosystem => a.registry.cmp(b.registry),\n            Sort::Versions => a.versions.cmp(&b.versions),\n            Sort::State => rank(a.worst).cmp(&rank(b.worst)),\n            Sort::Changed => a.latest.cmp(&b.latest),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -16982,7 +16982,7 @@
   {
     "id": "web_detail_sort_rows_e79648e7",
     "file": "crates/sluis-core/src/web/detail.rs",
-    "line": 215,
+    "line": 219,
     "decision": "desc",
     "conditions": 1,
     "vectors_required": 2,
@@ -16992,7 +16992,7 @@
   {
     "id": "web_detail_list_href_32baa02e",
     "file": "crates/sluis-core/src/web/detail.rs",
-    "line": 260,
+    "line": 264,
     "decision": "!value.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -17002,7 +17002,7 @@
   {
     "id": "web_detail_list_html_26e7104a",
     "file": "crates/sluis-core/src/web/detail.rs",
-    "line": 281,
+    "line": 285,
     "decision": "versions",
     "conditions": 1,
     "vectors_required": 2,
@@ -17012,7 +17012,7 @@
   {
     "id": "web_detail_what_label_32baa02e",
     "file": "crates/sluis-core/src/web/detail.rs",
-    "line": 302,
+    "line": 306,
     "decision": "!value.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -17022,7 +17022,7 @@
   {
     "id": "web_detail_what_label_c3899485",
     "file": "crates/sluis-core/src/web/detail.rs",
-    "line": 306,
+    "line": 310,
     "decision": "!v.q.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -17032,7 +17032,7 @@
   {
     "id": "web_detail_what_label_cfa96156",
     "file": "crates/sluis-core/src/web/detail.rs",
-    "line": 309,
+    "line": 313,
     "decision": "parts.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -17042,7 +17042,7 @@
   {
     "id": "web_detail_search_html_b2ea0851",
     "file": "crates/sluis-core/src/web/detail.rs",
-    "line": 325,
+    "line": 329,
     "decision": "v.desc",
     "conditions": 1,
     "vectors_required": 2,
@@ -17052,7 +17052,7 @@
   {
     "id": "web_detail_header_html_14b2f9ef",
     "file": "crates/sluis-core/src/web/detail.rs",
-    "line": 346,
+    "line": 350,
     "decision": "v.by == col",
     "conditions": 1,
     "vectors_required": 2,
@@ -17062,7 +17062,7 @@
   {
     "id": "web_detail_header_html_b2ea0851",
     "file": "crates/sluis-core/src/web/detail.rs",
-    "line": 347,
+    "line": 351,
     "decision": "v.desc",
     "conditions": 1,
     "vectors_required": 2,
@@ -17072,7 +17072,7 @@
   {
     "id": "web_detail_row_html_1d6037a2",
     "file": "crates/sluis-core/src/web/detail.rs",
-    "line": 376,
+    "line": 380,
     "decision": "match &r.version {\n        Some(version) => (\n            format!(\n                \"/artifact?eco={}&amp;package={}&amp;version={}\",\n                enc(r.registry),\n                enc(&r.package),\n                enc(version)\n            ),\n            escape(version),\n        ),\n        None => (\n            format!(\n                \"/artifacts?eco={}&amp;package={}\",\n                enc(r.registry),\n                enc(&r.package)\n            ),\n            r.versions.to_string(),\n        ),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -17082,7 +17082,7 @@
   {
     "id": "web_detail_row_html_6971e43a",
     "file": "crates/sluis-core/src/web/detail.rs",
-    "line": 395,
+    "line": 399,
     "decision": "match (release, &r.version) {\n        (Some(s), Some(version)) => format!(\n            \"<td>{}</td>\",\n            super::admin_write::release_form(s, r.registry, &r.package, version)\n        ),\n        _ => String::new(),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -17092,7 +17092,7 @@
   {
     "id": "web_detail_pager_html_9ca05cd0",
     "file": "crates/sluis-core/src/web/detail.rs",
-    "line": 414,
+    "line": 418,
     "decision": "p.page > 1",
     "conditions": 1,
     "vectors_required": 2,
@@ -17102,7 +17102,7 @@
   {
     "id": "web_detail_pager_html_09093195",
     "file": "crates/sluis-core/src/web/detail.rs",
-    "line": 422,
+    "line": 426,
     "decision": "p.page < p.pages",
     "conditions": 1,
     "vectors_required": 2,
@@ -17112,7 +17112,7 @@
   {
     "id": "web_detail_registry_url_d69dcccd",
     "file": "crates/sluis-core/src/web/detail.rs",
-    "line": 463,
+    "line": 467,
     "decision": "match r.registry {\n        Registry::Cargo => format!(\"https://crates.io/crates/{name}/{version}\"),\n        Registry::Npm => format!(\"https://www.npmjs.com/package/{name}/v/{version}\"),\n        Registry::Pypi => format!(\"https://pypi.org/project/{name}/{version}/\"),\n        Registry::Go => format!(\"https://pkg.go.dev/{name}@{version}\"),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -17122,7 +17122,7 @@
   {
     "id": "web_detail_versions_url_4ccc45d1",
     "file": "crates/sluis-core/src/web/detail.rs",
-    "line": 475,
+    "line": 479,
     "decision": "match r.registry {\n        Registry::Cargo => format!(\"https://crates.io/crates/{name}/versions\"),\n        Registry::Npm => format!(\"https://www.npmjs.com/package/{name}?activeTab=versions\"),\n        Registry::Pypi => format!(\"https://pypi.org/project/{name}/#history\"),\n        Registry::Go => format!(\"https://pkg.go.dev/{name}?tab=versions\"),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -17132,7 +17132,7 @@
   {
     "id": "web_detail_osv_list_url_d2318d66",
     "file": "crates/sluis-core/src/web/detail.rs",
-    "line": 486,
+    "line": 490,
     "decision": "match r.registry {\n        Registry::Cargo => \"crates.io\",\n        Registry::Npm => \"npm\",\n        Registry::Pypi => \"PyPI\",\n        Registry::Go => \"Go\",\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -17142,7 +17142,7 @@
   {
     "id": "web_detail_deps_dev_url_e47aeaf9",
     "file": "crates/sluis-core/src/web/detail.rs",
-    "line": 498,
+    "line": 502,
     "decision": "match r.registry {\n        Registry::Cargo => \"cargo\",\n        Registry::Npm => \"npm\",\n        Registry::Pypi => \"pypi\",\n        Registry::Go => \"go\",\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -17152,7 +17152,7 @@
   {
     "id": "web_detail_versions_html_8aebbaea",
     "file": "crates/sluis-core/src/web/detail.rs",
-    "line": 534,
+    "line": 539,
     "decision": "!order.contains(&r.version.as_str())",
     "conditions": 1,
     "vectors_required": 2,
@@ -17162,7 +17162,7 @@
   {
     "id": "web_detail_versions_html_2362d198",
     "file": "crates/sluis-core/src/web/detail.rs",
-    "line": 547,
+    "line": 552,
     "decision": "!states.contains(&r.state.name())",
     "conditions": 1,
     "vectors_required": 2,
@@ -17172,7 +17172,7 @@
   {
     "id": "web_detail_versions_html_7247abcb",
     "file": "crates/sluis-core/src/web/detail.rs",
-    "line": 551,
+    "line": 556,
     "decision": "!ids.contains(&a.as_str())",
     "conditions": 1,
     "vectors_required": 2,
@@ -17182,7 +17182,7 @@
   {
     "id": "web_detail_versions_html_73d93b62",
     "file": "crates/sluis-core/src/web/detail.rs",
-    "line": 556,
+    "line": 561,
     "decision": "ids.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -17192,7 +17192,7 @@
   {
     "id": "web_detail_versions_html_f9601491",
     "file": "crates/sluis-core/src/web/detail.rs",
-    "line": 564,
+    "line": 569,
     "decision": "first.version == current.version",
     "conditions": 1,
     "vectors_required": 2,
@@ -17202,7 +17202,7 @@
   {
     "id": "web_detail_registry_html_e045691f",
     "file": "crates/sluis-core/src/web/detail.rs",
-    "line": 595,
+    "line": 600,
     "decision": "match asked {\n        None => {\n            return format!(\n                \"{heading}<p class=\\\"note\\\"><a href=\\\"/artifact?eco={}&amp;package={}&amp;version={}&amp;registry=1\\\">check the registry</a> (asks the source registry now; the answer is kept for {} s)</p>\",\n                enc(current.registry.name()),\n                enc(&current.package),\n                enc(&current.version),\n                super::registry_versions::CACHE_SECS\n            );\n        }\n        Some(Err(why)) => {\n            return format!(\n                \"{heading}<p class=\\\"note\\\">the registry could not be reached: {}</p>\",\n                escape(why)\n            );\n        }\n        Some(Ok(listed)) => listed,\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -17212,7 +17212,7 @@
   {
     "id": "web_detail_registry_html_92c364ee",
     "file": "crates/sluis-core/src/web/detail.rs",
-    "line": 627,
+    "line": 632,
     "decision": "match &l.flag {\n                None => \"-\".to_string(),\n                Some(reason) if reason.is_empty() => \"yanked or deprecated\".to_string(),\n                Some(reason) => escape(reason),\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -17222,7 +17222,7 @@
   {
     "id": "web_detail_registry_html_36b8f662",
     "file": "crates/sluis-core/src/web/detail.rs",
-    "line": 629,
+    "line": 634,
     "decision": "reason.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -17232,7 +17232,7 @@
   {
     "id": "web_detail_artifact_html_f82b1029",
     "file": "crates/sluis-core/src/web/detail.rs",
-    "line": 677,
+    "line": 682,
     "decision": "r.advisories.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -17242,7 +17242,7 @@
   {
     "id": "web_detail_artifact_html_e1aa6c49",
     "file": "crates/sluis-core/src/web/detail.rs",
-    "line": 684,
+    "line": 689,
     "decision": "match r.informational.get(id) {\n                        Some(kind) => format!(\"{linked} ({})\", escape(kind)),\n                        None => linked,\n                    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -17252,7 +17252,7 @@
   {
     "id": "web_detail_artifact_html_fbc47f76",
     "file": "crates/sluis-core/src/web/detail.rs",
-    "line": 704,
+    "line": 709,
     "decision": "r.upstream_url.starts_with(\"https://\")",
     "conditions": 1,
     "vectors_required": 2,
@@ -17262,7 +17262,7 @@
   {
     "id": "web_detail_answer_6ef259ff",
     "file": "crates/sluis-core/src/web/detail.rs",
-    "line": 753,
+    "line": 758,
     "decision": "match path {\n        \"/artifacts\" => {\n            let (state, eco, package, q) = (arg(\"state\"), arg(\"eco\"), arg(\"package\"), arg(\"q\"));\n            // \"\" is no filter; anything else must be a name we have.\n            let states = [\"\", \"quarantined\", \"released\", \"recalled\", \"blocked\"];\n            let known = |eco: &str| {\n                Some(eco)\n                    .filter(|e| !e.is_empty())\n                    .is_none_or(|e| Registry::from_name(e).is_some())\n            };\n            match (states.contains(&state.as_str()), known(&eco)) {\n                (true, true) => {}\n                _ => {\n                    return Some(text(\n                        404,\n                        \"Not Found\",\n                        \"sluis: unknown state or ecosystem\\n\",\n                    ));\n                }\n            }\n            // A bad sort, direction, page or size falls back to the default.\n            let by = Sort::from_name(&arg(\"sort\")).unwrap_or(Sort::Changed);\n            let desc = match arg(\"dir\").as_str() {\n                \"asc\" => false,\n                \"desc\" => true,\n                _ => by == Sort::Changed,\n            };\n            let per = number(query, \"per_page\")\n                .unwrap_or(PER_PAGE)\n                .clamp(1, PER_PAGE_MAX);\n            let asked = number(query, \"page\").unwrap_or(1);\n            let mut rows = if versions_mode(&state, &package) {\n                let records = select(d.book.records(), &state, &eco, &package, &q);\n                version_rows(&records)\n            } else {\n                let records = select(d.book.records(), \"\", &eco, \"\", &q);\n                let mut rows = package_rows(&records);\n                rows.retain(|r| state.is_empty() || r.worst.name() == state);\n                rows\n            };\n            sort_rows(&mut rows, by, desc);\n            let total = rows.len();\n            let (page, pages) = page_of(total, asked, per);\n            let skip = page.saturating_sub(1).saturating_mul(per);\n            let shown: Vec<Row> = rows.into_iter().skip(skip).take(per).collect();\n            let view = View {\n                state,\n                eco,\n                package,\n                q,\n                by,\n                desc,\n                per,\n            };\n            let p = Page { page, pages, total };\n            Some(wrap(list_html(&shown, &view, &p, session)))\n        }\n        \"/artifact\" => {\n            let (eco, package, version) = (arg(\"eco\"), arg(\"package\"), arg(\"version\"));\n            let records = d.book.records();\n            let found = records\n                .iter()\n                .find(|r| r.registry.name() == eco && r.package == package && r.version == version);\n            Some(match found {\n                Some(r) => {\n                    let asked = d\n                        .lister\n                        .as_ref()\n                        .filter(|_| !arg(\"registry\").is_empty())\n                        .map(|l| l.list(r.registry, &r.package, super::now()));\n                    let registry = d\n                        .lister\n                        .as_ref()\n                        .map_or_else(String::new, |_| registry_html(&records, r, asked.as_ref()));\n                    // Only a quarantined version is released from here; a block\n                    // or recall keeps its own path on the explain page.\n                    let action = session\n                        .filter(|_| r.state == State::Quarantined)\n                        .map_or_else(String::new, |s| {\n                            super::admin_write::release_form(\n                                s,\n                                r.registry.name(),\n                                &r.package,\n                                &r.version,\n                            )\n                        });\n                    wrap(artifact_html(\n                        r,\n                        &records,\n                        &history(&d.decisions, &r.purl()),\n                        &registry,\n                        &action,\n                    ))\n                }\n                None => text(404, \"Not Found\", \"sluis: no such artifact\\n\"),\n            })\n        }\n        _ => None,\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -17272,7 +17272,7 @@
   {
     "id": "web_detail_answer_2210e270",
     "file": "crates/sluis-core/src/web/detail.rs",
-    "line": 763,
+    "line": 768,
     "decision": "match (states.contains(&state.as_str()), known(&eco)) {\n                (true, true) => {}\n                _ => {\n                    return Some(text(\n                        404,\n                        \"Not Found\",\n                        \"sluis: unknown state or ecosystem\\n\",\n                    ));\n                }\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -17282,7 +17282,7 @@
   {
     "id": "web_detail_answer_56e82a09",
     "file": "crates/sluis-core/src/web/detail.rs",
-    "line": 775,
+    "line": 780,
     "decision": "match arg(\"dir\").as_str() {\n                \"asc\" => false,\n                \"desc\" => true,\n                _ => by == Sort::Changed,\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -17292,7 +17292,7 @@
   {
     "id": "web_detail_answer_e92fa069",
     "file": "crates/sluis-core/src/web/detail.rs",
-    "line": 784,
+    "line": 789,
     "decision": "versions_mode(&state, &package)",
     "conditions": 1,
     "vectors_required": 2,
@@ -17302,7 +17302,7 @@
   {
     "id": "web_detail_answer_c5b4fd51",
     "file": "crates/sluis-core/src/web/detail.rs",
-    "line": 816,
+    "line": 821,
     "decision": "match found {\n                Some(r) => {\n                    let asked = d\n                        .lister\n                        .as_ref()\n                        .filter(|_| !arg(\"registry\").is_empty())\n                        .map(|l| l.list(r.registry, &r.package, super::now()));\n                    let registry = d\n                        .lister\n                        .as_ref()\n                        .map_or_else(String::new, |_| registry_html(&records, r, asked.as_ref()));\n                    // Only a quarantined version is released from here; a block\n                    // or recall keeps its own path on the explain page.\n                    let action = session\n                        .filter(|_| r.state == State::Quarantined)\n                        .map_or_else(String::new, |s| {\n                            super::admin_write::release_form(\n                                s,\n                                r.registry.name(),\n                                &r.package,\n                                &r.version,\n                            )\n                        });\n                    wrap(artifact_html(\n                        r,\n                        &records,\n                        &history(&d.decisions, &r.purl()),\n                        &registry,\n                        &action,\n                    ))\n                }\n                None => text(404, \"Not Found\", \"sluis: no such artifact\\n\"),\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -17312,7 +17312,7 @@
   {
     "id": "web_detail_versions_escape_and_cap_75f0ec8a",
     "file": "crates/sluis-core/src/web/detail.rs",
-    "line": 1136,
+    "line": 1141,
     "decision": "let Some(first) = many.first()",
     "conditions": 1,
     "vectors_required": 2,
