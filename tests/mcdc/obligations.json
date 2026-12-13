@@ -12702,7 +12702,7 @@
   {
     "id": "rescan_in_rescan_scope_aa03bb38",
     "file": "crates/sluis-core/src/rescan.rs",
-    "line": 44,
+    "line": 45,
     "decision": "match record.state {\n        State::Released => true,\n        State::Recalled => record.by_policy(),\n        State::Quarantined | State::Blocked => false,\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12712,7 +12712,7 @@
   {
     "id": "rescan_run_14cd6f92",
     "file": "crates/sluis-core/src/rescan.rs",
-    "line": 67,
+    "line": 68,
     "decision": "!in_rescan_scope(&record, packages)",
     "conditions": 1,
     "vectors_required": 2,
@@ -12722,7 +12722,7 @@
   {
     "id": "rescan_run_e85168ea",
     "file": "crates/sluis-core/src/rescan.rs",
-    "line": 70,
+    "line": 71,
     "decision": "record.sluis_sha256.is_none()",
     "conditions": 1,
     "vectors_required": 2,
@@ -12732,7 +12732,7 @@
   {
     "id": "rescan_run_33c7db6b",
     "file": "crates/sluis-core/src/rescan.rs",
-    "line": 83,
+    "line": 84,
     "decision": "match data.affecting(\n            record.registry,\n            &record.package,\n            std::slice::from_ref(&record.version),\n        ) {\n            Ok(mut found) => found.pop().unwrap_or_default(),\n            Err(e) => {\n                report.unchecked.push((record.purl(), format!(\"{e:?}\")));\n                continue;\n            }\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12742,7 +12742,7 @@
   {
     "id": "rescan_run_939bdeec",
     "file": "crates/sluis-core/src/rescan.rs",
-    "line": 112,
+    "line": 113,
     "decision": "match baseline::judge(policy, &candidate, now) {\n            Verdict::Block(held) if held.recalls() => Some(held.reason),\n            _ => None,\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12752,7 +12752,7 @@
   {
     "id": "rescan_run_99cf115c",
     "file": "crates/sluis-core/src/rescan.rs",
-    "line": 113,
+    "line": 114,
     "decision": "held.recalls()",
     "conditions": 1,
     "vectors_required": 2,
@@ -12762,7 +12762,7 @@
   {
     "id": "rescan_run_76193d34",
     "file": "crates/sluis-core/src/rescan.rs",
-    "line": 116,
+    "line": 117,
     "decision": "match (&recall, record.state) {\n            (Some(why), _) => (State::Recalled, format!(\"{BY_POLICY}{why}\")),\n            (None, State::Recalled) => (\n                State::Released,\n                \"released again: the advisory that recalled it no longer applies\".to_string(),\n            ),\n            (None, _) => (record.state, record.reason.clone()),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12772,7 +12772,7 @@
   {
     "id": "rescan_run_05888ad1",
     "file": "crates/sluis-core/src/rescan.rs",
-    "line": 130,
+    "line": 131,
     "decision": "!unchanged.contains(&false)",
     "conditions": 1,
     "vectors_required": 2,
@@ -12782,7 +12782,7 @@
   {
     "id": "rescan_run_57a4c30c",
     "file": "crates/sluis-core/src/rescan.rs",
-    "line": 147,
+    "line": 148,
     "decision": "book.write(&id, draft).is_err()",
     "conditions": 1,
     "vectors_required": 2,
@@ -12792,7 +12792,7 @@
   {
     "id": "rescan_run_dd886725",
     "file": "crates/sluis-core/src/rescan.rs",
-    "line": 150,
+    "line": 151,
     "decision": "match (state, record.state) {\n            (State::Recalled, State::Released) => report.recalled.push((record.purl(), reason)),\n            (State::Released, State::Recalled) => report.lifted.push(record.purl()),\n            _ => {}\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -16912,7 +16912,7 @@
   {
     "id": "web_admin_write_why_refused_d2887435",
     "file": "crates/sluis-core/src/web/admin_write.rs",
-    "line": 865,
+    "line": 866,
     "decision": "match e {\n        ChangeError::Unknown => \"no record\".to_string(),\n        ChangeError::NoBytes => {\n            \"no bytes were kept; it is released by being fetched again\".to_string()\n        }\n        ChangeError::Permanent => {\n            \"a block is lifted only by releasing it with a reason\".to_string()\n        }\n        ChangeError::Integrity(e) | ChangeError::Advisories(e) | ChangeError::Excluded(e) => {\n            format!(\"the exception does not release it: {e}\")\n        }\n        ChangeError::Io(e) => e.to_string(),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -20962,7 +20962,7 @@
   {
     "id": "cli_records_refusal_691c4721",
     "file": "src/cli/records.rs",
-    "line": 146,
+    "line": 147,
     "decision": "match e {\n        ChangeError::Unknown => format!(\n            \"the server has no record of {purl} in {place}; an artifact is recorded when it is first fetched\"\n        ),\n        ChangeError::NoBytes => format!(\n            \"{purl} was refused and no bytes were kept; it is released when it is fetched again and verifies\"\n        ),\n        ChangeError::Permanent => format!(\n            \"{package} is blocked, and a block is permanent; the exception path is `sluis server release PACKAGE_URL --exception-approved-by NAME --reason TEXT`\"\n        ),\n        ChangeError::Integrity(e) | ChangeError::Advisories(e) | ChangeError::Excluded(e) => {\n            format!(\"{purl} is not released: {e}\")\n        }\n        ChangeError::Io(e) => format!(\"cannot write the record: {e}\"),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -20972,7 +20972,7 @@
   {
     "id": "cli_records_rescan_3257d9f7",
     "file": "src/cli/records.rs",
-    "line": 174,
+    "line": 175,
     "decision": "match (awaiting, arg.as_str()) {\n            (true, value) => {\n                policy_path = Some(std::path::PathBuf::from(value));\n                awaiting = false;\n            }\n            (false, \"--policy\") => awaiting = true,\n            (false, other) => return Err((format!(\"unexpected argument: {other}\"), 2)),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -20982,7 +20982,7 @@
   {
     "id": "cli_records_rescan_6db9c6cd",
     "file": "src/cli/records.rs",
-    "line": 183,
+    "line": 184,
     "decision": "awaiting",
     "conditions": 1,
     "vectors_required": 2,
@@ -20992,7 +20992,7 @@
   {
     "id": "cli_records_verify_7f53fc1f",
     "file": "src/cli/records.rs",
-    "line": 199,
+    "line": 200,
     "decision": "let Some(arg) = rest.first()",
     "conditions": 1,
     "vectors_required": 2,
@@ -21002,7 +21002,7 @@
   {
     "id": "cli_records_take_config_c0dd09a3",
     "file": "src/cli/records.rs",
-    "line": 229,
+    "line": 230,
     "decision": "match (awaiting, arg.as_str()) {\n            (true, value) => {\n                config = Some(std::path::PathBuf::from(value));\n                awaiting = false;\n            }\n            (false, \"--config\") => awaiting = true,\n            (false, other) => rest.push(other.to_string()),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -21012,7 +21012,7 @@
   {
     "id": "cli_records_take_config_3a9f74f6",
     "file": "src/cli/records.rs",
-    "line": 238,
+    "line": 239,
     "decision": "match awaiting {\n        true => Err((\"--config needs a value\".to_string(), 2)),\n        false => Ok((config, rest)),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -21022,7 +21022,7 @@
   {
     "id": "cli_records_book_place_3b140dbf",
     "file": "src/cli/records.rs",
-    "line": 263,
+    "line": 264,
     "decision": "match config.blob_store.as_deref() {\n        Some(bucket) => format!(\"bucket {bucket}\"),\n        None => {\n            dirs::data_dir().map_or_else(|| \"(no $HOME)\".to_string(), |d| d.display().to_string())\n        }\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -21032,7 +21032,7 @@
   {
     "id": "cli_records_refuse_in_client_mode_bab349e8",
     "file": "src/cli/records.rs",
-    "line": 279,
+    "line": 280,
     "decision": "match no_server_config && enrolled {\n        false => Ok(()),\n        true => Err((\n            format!(\n                \"this machine is a client of a server, not the server: its records are not reachable from this CLI, so `{action}` would act on an empty local book. Use the dashboard (/admin, ADR-0027), or run it on the server host (see docs/admin-actions.md)\"\n            ),\n            1,\n        )),\n    }",
     "conditions": 0,
     "vectors_required": 0,
