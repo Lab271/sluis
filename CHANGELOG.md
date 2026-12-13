@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.70.2] - 2026-12-13
+
+### Changed
+- The statistics page and `/stats.json` count packages, not artifacts, and add `packages_by_state` and `packages_by_ecosystem`; the `artifacts_by_*` keys remain for one release.
+
 ## [0.70.1] - 2026-12-13
 
 ### Fixed
