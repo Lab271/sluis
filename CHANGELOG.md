@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.70.1] - 2026-12-13
+
+### Fixed
+- An exclusion added after release recalls the release, like an advisory or malware (#280).
+- A release with no kept sha256 is reported as unchecked, with the reason, instead of being skipped silently (#280).
+- `EXCEPTION` re-checks integrity, advisories and policy exclusions before it lifts a block, in the web admin and the CLI. A refused exception says why (#280).
+
 ## [0.70.0] - 2026-12-12
 
 ### Added

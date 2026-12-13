@@ -771,14 +771,15 @@ mod rules {
     }
 
     #[test]
-    fn only_an_advisory_block_recalls_and_only_the_delay_is_timed() {
+    fn malware_advisory_and_exclusion_recall_and_only_the_delay_is_timed() {
         let held = |rule| Held {
             rule,
             reason: String::new(),
         };
         assert!(held("malware").recalls());
         assert!(held("advisory").recalls());
-        assert!(!held("excluded").recalls());
+        // An exclusion added after the release recalls it (#280).
+        assert!(held("excluded").recalls());
         assert!(!held("advisories").recalls());
         assert!(held("delay").is_delay());
         assert!(!held("typosquat").is_delay());

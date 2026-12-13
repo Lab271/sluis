@@ -13,11 +13,16 @@ printed as a trace).
 
 Two variants of the proxy are modelled:
   target  the design (allow-list snapshot, destroy on withdrawal, fail closed)
-  today   what the code does before #260, read from downstream.rs, store.rs,
-          snapshot.rs and src/cli/records.rs (deny-list snapshot checked before
-          the cache, bytes deleted only on a hash mismatch, a stale snapshot
-          still serves the cache, `sluis server release` lifts any state with
-          no approver and no re-check)
+  today   what the code does at v0.68.5, read from downstream.rs, store.rs,
+          snapshot.rs, src/cli/records.rs and crates/sluis-core/src/book.rs
+          (deny-list snapshot checked before the cache, bytes deleted only on a
+          hash mismatch, a stale snapshot still serves the cache, `sluis server
+          release` lifts quarantined and recalled artifacts with no approver and
+          no re-check; an administrator's block is permanent and leaves only by
+          `EXCEPTION`, which needs an approver and re-checks integrity,
+          advisories and policy exclusions. State
+          `blocked` stands for an administrator's block: a policy-made block is
+          not separated here)
 and a set of mutations of `target`, each breaking one rule. The run fails
 unless every expectation in EXPECT holds: the target proves everything, the
 baseline and every mutation is caught. A mutation that is not caught means
@@ -44,7 +49,7 @@ ACTIONS = [
 ]
 INVARIANTS = {
     "INV-1": "a served artifact is released, or left released at most M ticks ago",
-    "INV-2": "blocked reaches released only by EXCEPTION, with an approver, checked",
+    "INV-2": "blocked reaches released only by EXCEPTION, with an approver, integrity, advisories and exclusions checked",
     "INV-3": "nothing is served without knowledge of the server at most M ticks old",
     "INV-4": "every release passes integrity and advisories",
     "INV-6": "learning an artifact isn't released leaves no bytes",
@@ -83,7 +88,8 @@ class Model:
     @staticmethod
     def _event(i):
         return dict(ev=Int(f"ev{i}"), appr=Bool(f"appr{i}"), integ=Bool(f"integ{i}"),
-                    adv=Bool(f"adv{i}"), delay=Bool(f"delay{i}"))
+                    adv=Bool(f"adv{i}"), delay=Bool(f"delay{i}"),
+                    excl=Bool(f"excl{i}"))  # the exclusion list covers the version
 
     def served(self, x):
         if self.today:
@@ -98,6 +104,8 @@ class Model:
         checks = And(e["integ"], e["adv"])
         early_checks = BoolVal(True) if "early-skips-checks" in self.mut else checks
         approver = BoolVal(True) if "exception-no-approver" in self.mut else e["appr"]
+        # EXCEPTION refuses a version the exclusion list still covers (#280)
+        exc_ok = checks if "exception-ignores-exclusion" in self.mut else And(checks, Not(e["excl"]))
         destroys = not self.today and "no-destroy" not in self.mut
         new_ok = (BoolVal(True) if self.mut & {"no-staleness", "fetch-ignores-staleness"}
                   else And(x["have"], x["age"] <= N))
@@ -106,7 +114,7 @@ class Model:
         wage = If(withdrawn_now, 0, If(ev == A["TICK"], x["wage"] + 1, x["wage"]))
         everything = ["S", "C", "L", "W", "have", "age", "wage"]
 
-        t = not self.today  # EARLY_RELEASE, UNRECALL and EXCEPTION don't exist today
+        t = not self.today  # EARLY_RELEASE and UNRECALL don't exist today
 
         def act(name, guard, **change):
             keep = [n for n in everything if n not in change and n != "wage"]
@@ -120,8 +128,9 @@ class Model:
             act("RECALL", x["S"] == R, S=RC),
             act("UNRECALL", And(t, x["S"] == RC, checks), S=R),
             act("BLOCK", Or(x["S"] == Q, x["S"] == R, x["S"] == RC), S=B),
-            act("EXCEPTION", And(t, x["S"] == B, approver, checks), S=R),
-            act("ADMIN_RELEASE", And(self.today, Or(x["S"] == Q, x["S"] == RC, x["S"] == B)), S=R),
+            act("EXCEPTION", And(x["S"] == B, approver, exc_ok), S=R),
+            # today: an administrator's block is refused, so only Q and RC are lifted
+            act("ADMIN_RELEASE", And(self.today, Or(x["S"] == Q, x["S"] == RC)), S=R),
             act("RESTORE", BoolVal(True), S=U),
             act("RECEIVE", BoolVal(True), have=True, age=0, L=(x["S"] == R),
                 W=Or(x["S"] == RC, x["S"] == B),
@@ -141,7 +150,8 @@ class Model:
                 s.append(And(self.served(y), y["S"] != R, y["wage"] > M))
             elif inv == "INV-2":
                 s.append(And(x["S"] == B, y["S"] == R,
-                             Not(And(ev["ev"] == A["EXCEPTION"], ev["appr"], ev["integ"], ev["adv"]))))
+                             Not(And(ev["ev"] == A["EXCEPTION"], ev["appr"], ev["integ"], ev["adv"],
+                                     Not(ev["excl"])))))
             elif inv == "INV-3":
                 s.append(And(self.served(y), Not(And(y["have"], y["age"] <= M))))
             elif inv == "INV-4":
@@ -178,13 +188,14 @@ class Model:
 PROVED = {inv: unsat for inv in INVARIANTS if inv != "SANITY"} | {"SANITY": sat}
 EXPECT = {
     "target": PROVED,
-    "today": PROVED | {"INV-1": sat, "INV-2": sat, "INV-3": sat, "INV-4": sat, "INV-6": sat},
+    "today": PROVED | {"INV-1": sat, "INV-3": sat, "INV-4": sat, "INV-6": sat},
     "mutation fetch-ignores-staleness": PROVED | {"INV-7": sat},
     "mutation deny-list": PROVED | {"INV-1": sat},
     "mutation no-staleness": PROVED | {"INV-1": sat, "INV-3": sat, "INV-7": sat},
     "mutation no-destroy": PROVED | {"INV-6": sat},
     "mutation early-skips-checks": PROVED | {"INV-4": sat},
     "mutation exception-no-approver": PROVED | {"INV-2": sat},
+    "mutation exception-ignores-exclusion": PROVED | {"INV-2": sat},
 }
 
 

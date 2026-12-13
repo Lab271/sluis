@@ -1,6 +1,6 @@
 # 0021: Bucket layout: a quarantine bucket and a released bucket, ecosystem as prefix
 
-**Status:** Accepted · **Date:** 2026-11-27 · **Issue:** #242 · **Amends:** ADR-0012 choice 1 · **Amended:** 2026-12-03 (third bucket for the logs)
+**Status:** Accepted · **Date:** 2026-11-27 · **Issue:** #242 · **Amends:** ADR-0012 choice 1 · **Amended:** 2026-12-03 (third bucket for the logs), 2026-12-12 (the credential split is not enforced in code yet)
 
 ## Context
 
@@ -29,7 +29,7 @@ The gate is one process that holds the credentials for all ecosystems, so splitt
 | Backup | read | read | no write, no delete |
 | Gate, logs | none | none | `sluis-logs` only: read, write, delete, on a key of its own |
 
-On a managed S3 service these are separate access keys on separate credential groups with bucket-scoped policies; on Garage, separate keys with per-bucket allow flags. While the data plane and the gate are one process (today), the split is enforced by which key each code path uses; it becomes a process boundary when they split (E8-S6).
+On a managed S3 service these are separate access keys on separate credential groups with bucket-scoped policies; on Garage, separate keys with per-bucket allow flags. While the data plane and the gate are one process (today), the split is meant to be enforced by which key each code path uses. **It is not, yet.** `objstore::open` takes its credentials from one environment chain (`Credentials::from_chain`) for both `blob-store` and `released-blob-store`, so the one key reads both buckets, quarantined bytes included. Until the split is a process boundary (E8-S6), the bucket policies are the only control: the data-plane key must be granted `sluis-released` alone, or the two buckets give no protection against that key.
 
 ### Release and recall
 

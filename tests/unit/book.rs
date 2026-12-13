@@ -8,8 +8,10 @@ use sluis_core::book::{Book, ChangeError, Draft, Id, Standing};
 use sluis_core::hash::Sha256;
 use sluis_core::json::Value;
 use sluis_core::logs::{Log, SyncPolicy};
-use sluis_core::mirror::Mirror;
+use sluis_core::mirror::{Entry, Kind, Mirror};
 use sluis_core::model::NativeHash;
+use sluis_core::osv::db::{self, Advisories};
+use sluis_core::policy::{Exclusion, Policy};
 use sluis_core::record::{Record, State};
 use sluis_core::registry::Registry;
 use std::fs;
@@ -30,6 +32,48 @@ fn id(version: &str) -> Id {
         version.to_string(),
         None,
     )
+}
+
+/// A version of `other`, which no advisory in the fixture affects.
+fn clear(version: &str) -> Id {
+    (
+        Registry::Cargo,
+        "other".to_string(),
+        version.to_string(),
+        None,
+    )
+}
+
+/// The fixture's advisories: `cfg-if` 1.0.0 is affected, `other` is not.
+fn advisory_data() -> (TempDir, Advisories) {
+    let dir = TempDir::new("book-exception-advisories");
+    ok(db::install(
+        dir.path(),
+        Registry::Cargo,
+        include_bytes!("../fixtures/osv/gate/crates.io/all.zip"),
+        "",
+    ));
+    let data = Advisories::at(dir.path().to_path_buf());
+    (dir, data)
+}
+
+/// Keep `bytes` as a Cargo artifact's blob, as a fetch does.
+fn keep(f: &Fixture, bytes: &[u8]) {
+    let mirror = ok(Mirror::open(f.dir.path().to_path_buf()));
+    let entry = Entry {
+        body: bytes.to_vec(),
+        content_type: None,
+        etag: None,
+        last_modified: None,
+        upstream_url: None,
+        removed_upstream: None,
+    };
+    ok(mirror.put(
+        Kind::Artifact,
+        Registry::Cargo,
+        "other/other-1.0.0.crate",
+        &entry,
+    ));
 }
 
 fn draft(version: &str, state: State, blob: Option<&[u8]>) -> Draft {
@@ -515,24 +559,36 @@ fn an_untrusted_sidecar_is_kept_and_keeps_its_artifact_held() {
 #[test]
 fn a_block_is_permanent_except_through_the_exception_path() {
     let f = Fixture::new("book-block-permanent");
+    keep(&f, b"x");
     let (book, _) = f.open();
-    ok(book.write(&id("1.0.0"), draft("1.0.0", State::Released, Some(b"x"))));
-    ok(book.set_state(&id("1.0.0"), State::Blocked, "blocked by an administrator"));
+    let (_adv_dir, advisories) = advisory_data();
+    ok(book.write(&clear("1.0.0"), draft("1.0.0", State::Released, Some(b"x"))));
+    ok(book.set_state(
+        &clear("1.0.0"),
+        State::Blocked,
+        "blocked by an administrator",
+    ));
     // No state change leaves a block, not even a release by hand.
     for state in [State::Released, State::Recalled, State::Quarantined] {
         assert!(matches!(
-            book.set_state(&id("1.0.0"), state, "x"),
+            book.set_state(&clear("1.0.0"), state, "x"),
             Err(ChangeError::Permanent)
         ));
     }
     assert_eq!(
-        book.record(&id("1.0.0")).map(|r| r.state),
+        book.record(&clear("1.0.0")).map(|r| r.state),
         Some(State::Blocked)
     );
     // Blocking again is no change of state.
-    ok(book.set_state(&id("1.0.0"), State::Blocked, "still blocked"));
+    ok(book.set_state(&clear("1.0.0"), State::Blocked, "still blocked"));
     // The exception path lifts it, and says who approved it.
-    let released = ok(book.release_exception(&id("1.0.0"), "ilja", "vendor fix verified"));
+    let released = ok(book.release_exception(
+        &clear("1.0.0"),
+        "ilja",
+        "vendor fix verified",
+        &advisories,
+        &Policy::default(),
+    ));
     assert_eq!(released.state, State::Released);
     assert_eq!(
         released.reason,
@@ -566,10 +622,122 @@ fn a_block_the_baseline_made_is_not_permanent() {
 fn an_exception_needs_the_bytes_too() {
     let f = Fixture::new("book-exception-nobytes");
     let (book, _) = f.open();
-    ok(book.write(&id("2.0.0"), draft("2.0.0", State::Quarantined, None)));
-    ok(book.set_state(&id("2.0.0"), State::Blocked, "blocked by an administrator"));
+    let (_adv_dir, advisories) = advisory_data();
+    ok(book.write(&clear("2.0.0"), draft("2.0.0", State::Quarantined, None)));
+    ok(book.set_state(
+        &clear("2.0.0"),
+        State::Blocked,
+        "blocked by an administrator",
+    ));
     assert!(matches!(
-        book.release_exception(&id("2.0.0"), "ilja", "x"),
+        book.release_exception(
+            &clear("2.0.0"),
+            "ilja",
+            "x",
+            &advisories,
+            &Policy::default()
+        ),
         Err(ChangeError::NoBytes)
+    ));
+}
+
+#[test]
+fn an_exception_is_refused_while_an_advisory_affects_the_version() {
+    let f = Fixture::new("book-exception-advisory");
+    keep(&f, b"x");
+    let (book, _) = f.open();
+    let (_adv_dir, advisories) = advisory_data();
+    ok(book.write(&id("1.0.0"), draft("1.0.0", State::Quarantined, Some(b"x"))));
+    ok(book.set_state(&id("1.0.0"), State::Blocked, "blocked by an administrator"));
+    assert!(matches!(
+        book.release_exception(&id("1.0.0"), "ilja", "x", &advisories, &Policy::default()),
+        Err(ChangeError::Advisories(_))
+    ));
+    assert_eq!(
+        book.record(&id("1.0.0")).map(|r| r.state),
+        Some(State::Blocked)
+    );
+}
+
+#[test]
+fn an_exception_is_refused_while_an_exclusion_covers_the_version() {
+    let f = Fixture::new("book-exception-excluded");
+    keep(&f, b"x");
+    let (book, _) = f.open();
+    let (_adv_dir, advisories) = advisory_data();
+    ok(book.write(
+        &clear("1.0.0"),
+        draft("1.0.0", State::Quarantined, Some(b"x")),
+    ));
+    ok(book.set_state(
+        &clear("1.0.0"),
+        State::Blocked,
+        "blocked by an administrator",
+    ));
+    let policy = Policy {
+        exclusions: vec![Exclusion {
+            registry: Registry::Cargo,
+            name: "other".to_string(),
+            versions: None,
+            reason: "compromised upstream".to_string(),
+            date: "2026-11-02".to_string(),
+        }],
+        ..Policy::default()
+    };
+    assert!(matches!(
+        book.release_exception(&clear("1.0.0"), "ilja", "x", &advisories, &policy),
+        Err(ChangeError::Excluded(_))
+    ));
+    assert_eq!(
+        book.record(&clear("1.0.0")).map(|r| r.state),
+        Some(State::Blocked)
+    );
+}
+
+#[test]
+fn an_exception_is_refused_while_the_kept_bytes_are_missing() {
+    let f = Fixture::new("book-exception-missing");
+    let (book, _) = f.open();
+    let (_adv_dir, advisories) = advisory_data();
+    ok(book.write(&clear("3.0.0"), draft("3.0.0", State::Released, Some(b"y"))));
+    ok(book.set_state(
+        &clear("3.0.0"),
+        State::Blocked,
+        "blocked by an administrator",
+    ));
+    assert!(matches!(
+        book.release_exception(
+            &clear("3.0.0"),
+            "ilja",
+            "x",
+            &advisories,
+            &Policy::default()
+        ),
+        Err(ChangeError::Integrity(_))
+    ));
+}
+
+#[test]
+fn an_exception_is_refused_when_the_advisory_data_is_missing() {
+    let f = Fixture::new("book-exception-no-data");
+    keep(&f, b"x");
+    let (book, _) = f.open();
+    let nowhere = TempDir::new("book-exception-no-advisories");
+    let advisories = Advisories::at(nowhere.path().to_path_buf());
+    ok(book.write(&clear("1.0.0"), draft("1.0.0", State::Released, Some(b"x"))));
+    ok(book.set_state(
+        &clear("1.0.0"),
+        State::Blocked,
+        "blocked by an administrator",
+    ));
+    assert!(matches!(
+        book.release_exception(
+            &clear("1.0.0"),
+            "ilja",
+            "x",
+            &advisories,
+            &Policy::default()
+        ),
+        Err(ChangeError::Advisories(_))
     ));
 }

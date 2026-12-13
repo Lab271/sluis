@@ -71,9 +71,9 @@ The facts of a version also carry a licence and a yank note, and four fields no 
 
 - GIVEN a version each rule applies to in turn
 - WHEN it is judged
-- THEN exclusion, malware, threshold advisories, dependency confusion and refused install code Block; unreadable advisories, a look-alike and the delay Hold; and only an advisory block recalls and only the delay has a known release instant
+- THEN exclusion, malware, threshold advisories, dependency confusion and refused install code Block; unreadable advisories, a look-alike and the delay Hold; and only malware, advisory and exclusion blocks recall and only the delay has a known release instant
 
-**Tests:** `tests/unit/baseline.rs::each_rule_rules_on_what_it_is_about_with_its_kind_of_hold`, `tests/unit/baseline.rs::only_an_advisory_block_recalls_and_only_the_delay_is_timed`
+**Tests:** `tests/unit/baseline.rs::each_rule_rules_on_what_it_is_about_with_its_kind_of_hold`, `tests/unit/baseline.rs::malware_advisory_and_exclusion_recall_and_only_the_delay_is_timed`
 
 #### Scenario: the verdict is the same for every client
 
