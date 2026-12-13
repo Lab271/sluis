@@ -1,7 +1,7 @@
 # The statistics page
 
 A read-only page of aggregate numbers, so a first deployment has something to
-look at and a health check. It shows artifacts by state and ecosystem,
+look at and a health check. It shows packages by state and ecosystem,
 artifacts served and refused in the last 24 hours, advisories per ecosystem,
 the policy digest, the last snapshot time and what the kill switch cuts. It
 never shows package names, users or IPs. A figure a mode cannot know is left

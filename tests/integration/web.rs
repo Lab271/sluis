@@ -63,6 +63,7 @@ fn the_server_serves_its_numbers_read_only() {
     assert_eq!(json.status, 200);
     let body = text(&json);
     for key in [
+        "packages_by_state",
         "artifacts_by_state",
         "quarantined",
         "refused_24h",
