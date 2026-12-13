@@ -342,6 +342,12 @@ pub fn to_json(stats: &Stats) -> String {
             "taken".to_string(),
             Value::String(format_rfc3339(stats.taken)),
         ),
+        ("packages_by_state".to_string(), map_json(&stats.by_state)),
+        (
+            "packages_by_ecosystem".to_string(),
+            map_json(&stats.by_ecosystem),
+        ),
+        // The old names, kept for one release (#467).
         ("artifacts_by_state".to_string(), map_json(&stats.by_state)),
         (
             "artifacts_by_ecosystem".to_string(),
@@ -479,12 +485,12 @@ pub fn with_open_notice(mut response: Response) -> Response {
 #[mvl::total]
 pub fn to_html(stats: &Stats) -> String {
     let mut body = String::new();
-    body.push_str("<h2>Artifacts by state</h2><table>");
+    body.push_str("<h2>Packages by state</h2><table>");
     body.push_str(&linked_rows(
         &stats.by_state,
         stats.packages.then_some("state"),
     ));
-    body.push_str("</table><p class=\"note\">A package with versions in several states counts once, under its worst state: blocked, then recalled, then quarantined, then released.</p><h2>Artifacts by ecosystem</h2><table>");
+    body.push_str("</table><p class=\"note\">A package with versions in several states counts once, under its worst state: blocked, then recalled, then quarantined, then released.</p><h2>Packages by ecosystem</h2><table>");
     body.push_str(&linked_rows(
         &stats.by_ecosystem,
         stats.packages.then_some("eco"),
@@ -1214,6 +1220,13 @@ mod tests {
             value.get("served_24h").map(Value::to_json),
             Some("7".to_string())
         );
+        for key in ["packages_by_state", "packages_by_ecosystem"] {
+            assert!(value.get(key).is_some(), "{key}");
+        }
+        let html = String::from_utf8_lossy(&html.body).into_owned();
+        assert!(html.contains("<h2>Packages by state</h2>"));
+        assert!(html.contains("<h2>Packages by ecosystem</h2>"));
+        assert!(!html.contains("Artifacts by"));
     }
 
     #[test]
