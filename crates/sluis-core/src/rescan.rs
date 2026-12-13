@@ -36,6 +36,7 @@ pub struct Report {
 
 /// Whether a record is in the rescan: in `packages` (all when `None`), and
 /// released, or recalled by policy (so the rescan may lift its own recall).
+#[mvl::total]
 fn in_rescan_scope(record: &Record, packages: Option<&[(Registry, String)]>) -> bool {
     let in_scope = packages.is_none_or(|p| {
         p.iter()

@@ -860,6 +860,7 @@ fn state_change(a: &Admin, body: &str, reason: &str, who: &str, now: i64) -> Res
 }
 
 /// Why the book refused a change, as the admin page says it.
+#[mvl::total]
 fn why_refused(e: crate::book::ChangeError) -> String {
     use crate::book::ChangeError;
     match e {

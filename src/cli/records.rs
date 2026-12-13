@@ -142,6 +142,7 @@ fn change(action: &str, args: &[String]) -> Result<(), (String, i32)> {
 }
 
 /// The message and exit status for a change the book refused.
+#[mvl::total]
 fn refusal(e: ChangeError, purl: &str, package: &str, place: &str) -> (String, i32) {
     let message = match e {
         ChangeError::Unknown => format!(
