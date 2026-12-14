@@ -402,11 +402,15 @@ fn rows(map: &BTreeMap<String, u64>) -> String {
 fn linked_rows(map: &BTreeMap<String, u64>, filter: Option<&str>) -> String {
     map.iter()
         .map(|(k, v)| match filter {
-            Some(f) => format!(
-                "<tr><td><a href=\"/artifacts?{f}={}\">{}</a></td><td>{v}</td></tr>",
-                detail::enc(k),
-                escape(k)
-            ),
+            // An ecosystem count covers every state, so its link asks for all.
+            Some(f) => {
+                let all_states = if f == "eco" { "&amp;state=" } else { "" };
+                format!(
+                    "<tr><td><a href=\"/artifacts?{f}={}{all_states}\">{}</a></td><td>{v}</td></tr>",
+                    detail::enc(k),
+                    escape(k)
+                )
+            }
             None => format!("<tr><td>{}</td><td>{v}</td></tr>", escape(k)),
         })
         .collect()

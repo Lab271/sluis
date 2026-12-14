@@ -17,3 +17,9 @@ The dashboard counted one row per package/version record, and `/artifacts` liste
 
 - A state link on the dashboard (`?state=blocked`) lists packages under their worst state, so it matches the dashboard count. The quarantined view lists versions, so its row count differs from the dashboard's package count.
 - The stats JSON keys do not change; their values now count packages.
+
+## State filter (#466)
+
+- **The list filters by state.** `state` is `released`, `quarantined`, `recalled` or `blocked`; a missing `state` means released, and `state=` (empty) means every state. The search form has a state select.
+- **The state is always written** in generated links (list headers, pager, package rows, "all records"), so a bare URL never changes meaning. The overview's ecosystem links pass `state=` so their counts match their lists.
+- **A package counts under its worst state**, so `state=released` lists packages with no version in another state. This matches the overview's "by state" counts; a package with one quarantined version does not appear in the released list.

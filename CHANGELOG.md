@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.71.0] - 2026-12-14
+
+### Added
+- The artifacts list filters by state, with released as the default; ecosystem counts on the dashboard match their lists.
+
 ## [0.70.3] - 2026-12-14
 
 ### Changed

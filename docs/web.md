@@ -83,9 +83,15 @@ ecosystem on the overview links to `GET /artifacts?state=blocked` or
 `?eco=npm`. The overview counts each package once, under its worst state
 (blocked, then recalled, then quarantined, then released). The list has one
 row per package with its version count, worst state and last change; a
-package's row links to `?eco=&package=`, which lists its versions, and each
-version to `GET /artifact?eco=&package=&version=`, which shows its record and
-its history in the `decisions` log.
+package's row links to `?eco=&package=&state=`, which lists its versions, and
+each version to `GET /artifact?eco=&package=&version=`, which shows its record
+and its history in the `decisions` log.
+
+The list filters by `state=released|quarantined|recalled|blocked`. With no
+`state` it shows released; `state=` (empty) shows every state. The search form
+has the state select. A package counts under its worst state, so the released
+list holds only packages with no version in another state. The overview's
+ecosystem links pass `state=` so their counts match their lists.
 
 The list pages with `page` and `per_page` (50 by default, at most 200), sorts
 with `sort=package|eco|versions|state|changed` and `dir=asc|desc`, and searches

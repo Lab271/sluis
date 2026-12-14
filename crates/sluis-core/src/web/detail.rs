@@ -255,8 +255,9 @@ pub struct Page {
 #[mvl::total]
 fn list_href(v: &View, by: Sort, desc: bool, page: usize) -> String {
     let mut parts: Vec<String> = Vec::new();
+    // The state is always written: an absent one would mean released.
+    parts.push(format!("state={}", enc(&v.state)));
     for (key, value) in [
-        ("state", v.state.as_str()),
         ("eco", v.eco.as_str()),
         ("package", v.package.as_str()),
         ("q", v.q.as_str()),
@@ -322,7 +323,6 @@ fn what_label(v: &View) -> String {
 fn search_html(v: &View) -> String {
     let mut hidden = String::new();
     for (name, value) in [
-        ("state", v.state.clone()),
         ("eco", v.eco.clone()),
         ("package", v.package.clone()),
         ("sort", v.by.name().to_string()),
@@ -334,8 +334,22 @@ fn search_html(v: &View) -> String {
             escape(&value)
         ));
     }
+    let options: String = [
+        ("", "all states"),
+        ("released", "released"),
+        ("quarantined", "quarantined"),
+        ("recalled", "recalled"),
+        ("blocked", "blocked"),
+    ]
+    .iter()
+    .map(|(value, label)| {
+        let selected = if v.state == *value { " selected" } else { "" };
+        format!("<option value=\"{value}\"{selected}>{label}</option>")
+    })
+    .collect();
     format!(
         "<form method=\"get\" action=\"/artifacts\">{hidden}\
+         <select name=\"state\">{options}</select> \
          <input type=\"search\" name=\"q\" value=\"{}\" placeholder=\"package name\"> \
          <button type=\"submit\">search</button></form>",
         escape(&v.q)
@@ -389,7 +403,7 @@ fn row_html(r: &Row, release: Option<&str>) -> String {
         ),
         None => (
             format!(
-                "/artifacts?eco={}&amp;package={}",
+                "/artifacts?eco={}&amp;package={}&amp;state=",
                 enc(r.registry),
                 enc(&r.package)
             ),
@@ -580,7 +594,7 @@ pub fn versions_html(all: &[Record], current: &Record) -> String {
         })
         .collect();
     format!(
-        "<h2>Versions in sluis</h2><p class=\"note\"><a href=\"/artifacts?eco={}&amp;package={}\">all records of {}</a></p><table>{rows}</table>",
+        "<h2>Versions in sluis</h2><p class=\"note\"><a href=\"/artifacts?eco={}&amp;package={}&amp;state=\">all records of {}</a></p><table>{rows}</table>",
         enc(current.registry.name()),
         enc(&current.package),
         escape(&current.package)
@@ -757,7 +771,9 @@ pub fn answer(d: &Details, path: &str, query: &str, session: Option<&str>) -> Op
     let arg = |k: &str| param(query, k).unwrap_or_default();
     match path {
         "/artifacts" => {
-            let (state, eco, package, q) = (arg("state"), arg("eco"), arg("package"), arg("q"));
+            // No `state` means released; `state=` (empty) means every state.
+            let state = param(query, "state").unwrap_or_else(|| "released".to_string());
+            let (eco, package, q) = (arg("eco"), arg("package"), arg("q"));
             // "" is no filter; anything else must be a name we have.
             let states = ["", "quarantined", "released", "recalled", "blocked"];
             let known = |eco: &str| {

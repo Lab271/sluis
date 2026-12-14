@@ -150,12 +150,35 @@ fn the_list_filters_by_state_and_ecosystem_and_links_to_the_artifact() {
     assert!(blocked.contains("@scope/pkg") && !blocked.contains("left-pad"));
     // A package row links to its versions, not to one artifact.
     assert!(blocked.contains("/artifacts?eco=npm&amp;package=%40scope%2Fpkg"));
-    let versions = body(&get(Some(&d), "/artifacts?package=%40scope%2Fpkg", None));
+    let versions = body(&get(
+        Some(&d),
+        "/artifacts?package=%40scope%2Fpkg&state=",
+        None,
+    ));
     assert!(versions.contains("/artifact?eco=npm&amp;package=%40scope%2Fpkg&amp;version=1.0.0"));
-    let npm = body(&get(Some(&d), "/artifacts?eco=npm", None));
+    let npm = body(&get(Some(&d), "/artifacts?eco=npm&state=", None));
     assert!(npm.contains("@scope/pkg") && npm.contains("left-pad"));
     let cargo = body(&get(Some(&d), "/artifacts?eco=cargo", None));
     assert!(!cargo.contains("left-pad"));
+}
+
+#[test]
+fn the_list_shows_released_by_default_and_the_empty_state_shows_all() {
+    let (_dir, d) = fixture();
+    // No state parameter: released only, and the select says so.
+    let default = body(&get(Some(&d), "/artifacts", None));
+    assert!(!default.contains("@scope/pkg"));
+    assert!(default.contains("<option value=\"released\" selected>"));
+    // `state=` is every state, and the select shows that too.
+    let all = body(&get(Some(&d), "/artifacts?state=", None));
+    assert!(all.contains("@scope/pkg") && all.contains("left-pad"));
+    assert!(all.contains("<option value=\"\" selected>"));
+    let blocked = body(&get(Some(&d), "/artifacts?state=blocked", None));
+    assert!(blocked.contains("<option value=\"blocked\" selected>"));
+    // The filters survive a search, and a search keeps the chosen state.
+    let searched = body(&get(Some(&d), "/artifacts?state=blocked&q=scope", None));
+    assert!(searched.contains("@scope/pkg"));
+    assert!(searched.contains("<option value=\"blocked\" selected>"));
 }
 
 #[test]
@@ -213,7 +236,7 @@ fn the_dashboard_links_its_rows_only_where_the_details_are() {
         None,
     ));
     assert!(html.contains("href=\"/artifacts?state=blocked\""));
-    assert!(html.contains("href=\"/artifacts?eco=npm\""));
+    assert!(html.contains("href=\"/artifacts?eco=npm&amp;state=\""));
     assert!(!body(&get(None, "/", None)).contains("/artifacts?"));
 }
 
@@ -525,13 +548,13 @@ fn help_is_served_through_the_guard_without_a_session() {
 fn the_list_pages_searches_and_sorts_without_a_500() {
     let (_dir, d) = fixture();
     // Search is case-insensitive and literal; no match is an empty list.
-    assert!(body(&get(Some(&d), "/artifacts?q=LEFT-PAD", None)).contains("left-pad"));
-    let none = body(&get(Some(&d), "/artifacts?q=a.*b", None));
+    assert!(body(&get(Some(&d), "/artifacts?q=LEFT-PAD&state=", None)).contains("left-pad"));
+    let none = body(&get(Some(&d), "/artifacts?q=a.*b&state=", None));
     assert!(none.contains("0 packages"));
     // Unknown sort, direction, page and size fall back; they are not errors.
     let odd = get(
         Some(&d),
-        "/artifacts?sort=bogus&dir=sideways&page=999999&per_page=0",
+        "/artifacts?state=&sort=bogus&dir=sideways&page=999999&per_page=0",
         None,
     );
     assert_eq!(odd.status, 200);
