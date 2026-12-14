@@ -22,6 +22,10 @@ use std::sync::Arc;
 /// The most rows a list shows.
 pub const LIST_MAX: usize = 200;
 
+/// The most versions the "Versions in sluis" section shows; the link to the
+/// package's full list covers the rest.
+pub const VERSIONS_MAX: usize = 5;
+
 /// How many of the newest `decisions` events an artifact page searches.
 pub const HISTORY_EVENTS: usize = 1000;
 
@@ -520,22 +524,23 @@ fn link(url: &str, text: &str) -> String {
 }
 
 /// The other versions of `current`'s package that sluis holds, one row per
-/// version (PyPI keeps a record per file), newest state change first, at
-/// most [`LIST_MAX`]; and the link to the package's full list.
+/// version (PyPI keeps a record per file), newest release first (by
+/// publish date, else first seen; ties by state change), at most
+/// [`VERSIONS_MAX`]; and the link to the package's full list.
 #[mvl::total]
 pub fn versions_html(all: &[Record], current: &Record) -> String {
     let mut same: Vec<&Record> = all
         .iter()
         .filter(|r| r.registry == current.registry && r.package == current.package)
         .collect();
-    same.sort_by_key(|r| std::cmp::Reverse(r.state_at));
+    same.sort_by_key(|r| std::cmp::Reverse((r.published_at.unwrap_or(r.first_seen), r.state_at)));
     let mut order: Vec<&str> = Vec::new();
     for r in &same {
         if !order.contains(&r.version.as_str()) {
             order.push(&r.version);
         }
     }
-    order.truncate(LIST_MAX);
+    order.truncate(VERSIONS_MAX);
     let rows: String = order
         .iter()
         .filter_map(|v| {
@@ -1122,7 +1127,7 @@ mod tests {
         let hostile = record(Registry::Npm, "<b>\"x", &[]);
         let html = versions_html(std::slice::from_ref(&hostile), &hostile);
         assert!(!html.contains("<b>") && html.contains("package=%3Cb%3E%22x"));
-        let many: Vec<Record> = (0..LIST_MAX + 5)
+        let many: Vec<Record> = (0..VERSIONS_MAX + 5)
             .map(|n| {
                 version(
                     record(Registry::Pypi, "idna", &[]),
@@ -1135,7 +1140,8 @@ mod tests {
             .collect();
         if let Some(first) = many.first() {
             let html = versions_html(&many, first);
-            assert_eq!(html.matches("<tr>").count(), LIST_MAX);
+            assert_eq!(html.matches("<tr>").count(), VERSIONS_MAX);
+            assert!(html.contains(">1.9</a>") && !html.contains(">1.4</a>"));
         }
     }
 

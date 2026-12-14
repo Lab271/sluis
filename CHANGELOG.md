@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.70.3] - 2026-12-14
+
+### Changed
+- Artifact pages list the five newest versions of a package, ordered by release date.
+
 ## [0.70.2] - 2026-12-13
 
 ### Changed
