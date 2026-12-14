@@ -792,7 +792,7 @@ fn start(options: &Options, config: ServerConfig) -> Result<(), String> {
         enrollment_note(enrollment.as_ref())
     );
     println!(
-        "  web:      http://{}:{} (statistics page, read-only: put Caddy in front)",
+        "  web:      http://{}:{} (statistics page, read-only: put a proxy in front)",
         web_addr.host, web_addr.port
     );
     announce_metrics(metrics.as_ref().map(|(_, addr)| addr));

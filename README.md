@@ -294,7 +294,7 @@ Also published as a site: <https://lab271.github.io/sluis/>.
 - [Homebrew](docs/homebrew.md): the tap, the macOS service and menu bar icon, upgrade and removal
 - [Enrolling a machine, and cleaning up](docs/enrollment.md), also served at `/help` on the server's web page; [mTLS and the CA](docs/mtls.md)
 - [The policy file](docs/policy.md), [the audit in CI](docs/ci.md), [the audit's JSON](docs/audit-json.md)
-- [The statistics page and its Caddy setup](docs/web.md) (`--web`), [logging](docs/logging.md), [the log tables](docs/logs.md)
+- [The statistics page and its proxy setup](docs/web.md) (`--web`), [logging](docs/logging.md), [the log tables](docs/logs.md)
 - [The local stack](docs/local-stack.md) (`make up`), [container builds](docs/build-image.md) (`sluis-build`, `sluis proxy --no-cache`)
 
 **Design** ([OpenSpec](.openspec/README.md))

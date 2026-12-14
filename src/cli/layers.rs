@@ -451,10 +451,10 @@ pub fn spawn_control_plane(
 
 /// `--web HOST:PORT` (#240): the statistics page is read-only and has no
 /// login of its own, so it listens on loopback only; off-machine access is
-/// Caddy's job.
+/// the proxy's job.
 #[mvl::total]
 pub fn parse_web(value: &str) -> Result<(String, u16), String> {
-    parse_loopback("--web", value, "put Caddy in front for other access")
+    parse_loopback("--web", value, "put a proxy in front for other access")
 }
 
 /// `--metrics HOST:PORT`: the scraper's listener, loopback only (#203).

@@ -26,7 +26,7 @@ sluis never binds ports 80 or 443.
 running on the same machine (for example `--metrics 127.0.0.1:7276`). The flag is off unless given (a fixed default
 port would collide between servers); `ADDR` must be loopback, like `--web`
 (ADR-0022). It carries no token and no sign-in: it is not on the web listener
-and never goes through Caddy, so only a process on the machine reaches it.
+and never goes through a proxy, so only a process on the machine reaches it.
 
 What it holds is what the logs cannot give cheaply. Verdicts, served blobs and
 recalls are in the `decisions`, `served` and `upstream` logs; chart them from
@@ -109,7 +109,7 @@ most 200). It also shows who asked (the certificate name, or the local user) and
 address; a column nobody filled is left out.
 
 `sluis dev` and `sluis server` both have it. On a server the page has no login of its own:
-turn on [Okta sign-in](#okta-sign-in), or restrict it at the network and behind Caddy's login (ADR-0022). The gate's `downloads` log does not record the cache
+turn on [Okta sign-in](#okta-sign-in), or restrict it at the network and behind a proxy login (ADR-0022). The gate's `downloads` log does not record the cache
 or state, so a server would show `-` there.
 
 ## The query screen
@@ -147,7 +147,7 @@ gets 429.
 
 `sluis dev` and `sluis server` both have it. Unlike the served screen it can
 show `who` and addresses, because it shows the raw rows. On a server, anyone
-who can open the page can read them: keep the page behind Caddy's login and
+who can open the page can read them: keep the page behind a proxy login and
 the network unless [Okta sign-in](#okta-sign-in) is on, and until a column policy exists.
 
 ## The admin pages
@@ -212,19 +212,11 @@ there is nothing to protect and a flood costs about what a 404 does. `HEAD`
 returns the headers only; any other method is a 405. It says the process
 answers, not that the data is current (`/stats.json` shows the snapshot time).
 
-Access control, if you want it, belongs at the proxy. Stock Caddy has no rate
-limiting, so use the security group to allow only the monitor's probe
-addresses, or have Caddy require a shared header the monitor sends (the path
-list covers [`/ready`](#the-readiness-check) too):
-
-```
-@health path /health /ready
-handle @health {
-    @no_token not header X-Probe-Token {env.PROBE_TOKEN}
-    respond @no_token 403
-    reverse_proxy 127.0.0.1:7274
-}
-```
+Access control, if you want it, belongs at the proxy, which should also do
+rate limiting. Either use the security group to allow only the monitor's probe
+addresses, or have the proxy require a shared header the monitor sends (the path
+list covers [`/ready`](#the-readiness-check) too): match `/health` and `/ready`,
+refuse requests without the header, and forward the rest to `127.0.0.1:7274`.
 
 ## The readiness check
 
@@ -246,25 +238,22 @@ The answer comes from the same 30-second reading as the statistics page, so a
 flood of probes costs one read per half minute and a store that breaks shows up
 within that time. A reading that could not be taken is not ready.
 
-A `503` from `/ready` is the server speaking. Behind Caddy a stopped sluis
-gives Caddy's own empty `502` or `503`, and the connection limit
+A `503` from `/ready` is the server speaking. Behind a proxy a stopped sluis
+gives the proxy's own empty `502` or `503`, and the connection limit
 answers a plain-text `503` too, so a monitor should match `"status":"not_ready"`
 in the body to tell "sluis says it is not ready" from "nothing is answering".
 
-## Caddy in front of `sluis server`
+## Putting the page behind a proxy
 
-Caddy takes 80 (redirect and ACME HTTP-01) and 443 (Let's Encrypt), and
-proxies to the loopback listener:
-
-```
-sluis.example.com {
-    reverse_proxy 127.0.0.1:7274
-}
-```
+sluis does not terminate TLS or obtain certificates for the page. A load
+balancer or reverse proxy in front takes 443, does the TLS, and forwards to
+the web listener (`--web` on the server's private address, not `0.0.0.0` on a
+public one). The security group should admit only the load balancer's subnet
+to that port.
 
 With Okta sign-in on, every screen needs a session, so 443 can be open to the
 monitor ([the health check](#the-health-check)). Without it, let only the
-administrator's address reach port 443 in the security group. Ports 7272 (data plane, mTLS) and 7273 (control plane) are
+administrator's address reach port 443. Ports 7272 (data plane, mTLS) and 7273 (control plane) are
 sluis's own; see [mtls.md](mtls.md).
 
 ## Limits on the web listener
@@ -301,8 +290,8 @@ connections still fill the listener for 5 s at a time, and the page, `/health`
 and the sign-in all share those 32 slots. A monitor then sees a `503` from the
 listener (plain text, "at its connection limit"), not from the check itself.
 Rate limiting and per-address caps belong at the proxy, as for
-[the health check](#the-health-check); stock Caddy has none, so use the
-security group or a proxy that has them.
+[the health check](#the-health-check); a proxy with none leaves it to the
+security group, so use a proxy that has them.
 
 ## When sign-in is off
 
@@ -317,7 +306,7 @@ loopback only and stays quiet.
 ## Okta sign-in
 
 With the `sso-*` keys in `server.toml`, `sluis server` signs people in with
-Okta (ADR-0025) and Caddy needs no login: it is a plain `reverse_proxy`.
+Okta (ADR-0025), so the proxy needs no login of its own.
 
 ```toml
 sso-issuer = "https://example.okta.com/oauth2/default"
@@ -334,8 +323,8 @@ group in `groups` (anything else is a 403). `POST /sso/logout` ends the session,
 `end_session_endpoint` (Okta does), sends the browser there to end its session
 too; register `<redirect origin>/signed-out` as a sign-out redirect URI with the
 provider.
-Without the keys the page is served as before, so remove Caddy's basic auth in
-the same change that turns SSO on.
+Without the keys the page is served as before, so remove any proxy-side login
+in the same change that turns SSO on.
 
 The sign-in sets two cookies, both `HttpOnly`, `SameSite=Lax` and `Path=/`: the
 session and, for the ten minutes between `/sso/login` and the callback, one that
