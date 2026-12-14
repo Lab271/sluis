@@ -76,7 +76,7 @@ fn the_server_serves_its_numbers_read_only() {
     assert_eq!(request(port, "GET", "/nope").status, 404);
     assert!(request(port, "HEAD", "/").body.is_empty());
     // The server shows the served and query screens too (ADR-0022, amended
-    // by #295): behind Caddy's login and the network, not on the page itself.
+    // by #295): behind the proxy's login and the network, not on the page itself.
     assert_eq!(request(port, "GET", "/served").status, 200);
     assert_eq!(request(port, "GET", "/served.json").status, 200);
     assert_eq!(request(port, "GET", "/query").status, 200);

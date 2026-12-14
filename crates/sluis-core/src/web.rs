@@ -9,7 +9,7 @@
 //! `sluis dev`. The numbers are cached for [`CACHE_SECONDS`], so reading the
 //! logs does not slow a large store.
 //!
-//! The page has no login: on the public server it sits behind Caddy and the
+//! The page has no login: on the public server it sits behind a proxy and the
 //! security group's IP restriction, and `sluis dev` listens on loopback on a
 //! restrained developer machine (ADR-0022).
 
