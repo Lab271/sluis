@@ -5,7 +5,7 @@
 use super::layers::{
     ServerLogs, describe_advisories, describe_places, describe_policy, exit_when_stdin_closes,
     fail, listen, load_config, load_policy, local, local_user, open_advisories, open_follower,
-    open_log, open_token, parse_web, references_path, serve_layer3, spawn_layers_1_and_2,
+    open_log, open_token, parse_dev_web, references_path, serve_layer3, spawn_layers_1_and_2,
     spawn_osv_refresh, spawn_reverify, spawn_snapshot_follower, spawn_web, warn_plaintext,
 };
 use sluis_core::dirs;
@@ -68,7 +68,7 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
             Some("--port") => {
                 options.port = arg.parse().map_err(|_| format!("invalid port: {arg}"))?;
             }
-            Some("--web") => options.web = parse_web(arg)?,
+            Some("--web") => options.web = parse_dev_web(arg)?,
             Some("--policy") => options.policy = Some(std::path::PathBuf::from(arg)),
             Some("--sumdb-key") => options.sumdb_key = Some(arg.clone()),
             Some("--config") => options.config = Some(std::path::PathBuf::from(arg)),
@@ -262,6 +262,7 @@ fn online_downstream(
         },
         None,
         false,
+        sluis_core::forwarded::Trusted::default(),
         None,
     );
     spawn_osv_refresh(

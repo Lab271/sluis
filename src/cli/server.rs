@@ -32,8 +32,12 @@ pub struct Options {
     pub listen: (String, u16),
     /// The address of the control plane (ADR-0008), likewise.
     pub control: (String, u16),
-    /// The statistics page (`--web`), loopback only (#240).
+    /// The statistics page (`--web`): loopback, or a private address behind
+    /// the edge's balancer (#240, #451).
     pub web: (String, u16),
+    /// Ranges whose `X-Forwarded-For` the page believes (`--web-trusted-proxy
+    /// CIDR`, repeatable; #451). Empty: the header is never believed.
+    pub web_trusted: Vec<sluis_core::forwarded::Cidr>,
     /// Registries pointed at another origin (`--upstream cargo=http://...`).
     pub origins: Vec<(Registry, Origin)>,
     /// The policy file (`--policy`); `None` is the default place.
@@ -106,6 +110,7 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
         listen: ("127.0.0.1".to_string(), 7272),
         control: ("127.0.0.1".to_string(), 7273),
         web: ("127.0.0.1".to_string(), 7274),
+        web_trusted: Vec::new(),
         metrics,
         origins: Vec::new(),
         policy: None,
@@ -115,23 +120,16 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
     let mut awaiting: Option<&str> = None;
     for arg in &args {
         match awaiting.take() {
-            Some("--listen") => options.listen = parse_listen("--listen", arg)?,
-            Some("--control") => options.control = parse_listen("--control", arg)?,
-            Some("--web") => options.web = parse_web(arg)?,
-            Some("--policy") => options.policy = Some(std::path::PathBuf::from(arg)),
-            Some("--sumdb-key") => options.sumdb_key = Some(arg.clone()),
-            Some("--config") => options.config = Some(std::path::PathBuf::from(arg)),
-            Some(_) => {
-                let (name, url) = arg
-                    .split_once('=')
-                    .ok_or_else(|| format!("--upstream needs REGISTRY=URL, got {arg}"))?;
-                let registry =
-                    Registry::from_name(name).ok_or_else(|| format!("unknown registry: {name}"))?;
-                options.origins.push((registry, Origin::parse(url)?));
-            }
+            Some(flag) => apply_value(&mut options, flag, arg)?,
             None => match arg.as_str() {
-                flag @ ("--listen" | "--control" | "--web" | "--upstream" | "--policy"
-                | "--sumdb-key" | "--config") => awaiting = Some(flag),
+                flag @ ("--listen"
+                | "--control"
+                | "--web"
+                | "--web-trusted-proxy"
+                | "--upstream"
+                | "--policy"
+                | "--sumdb-key"
+                | "--config") => awaiting = Some(flag),
                 other => return Err(format!("unknown argument for server: {other}")),
             },
         }
@@ -140,6 +138,31 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
         return Err(format!("{flag} needs a value"));
     }
     Ok(options)
+}
+
+/// Store the value `arg` of the value-taking flag `flag` in `options`.
+#[mvl::total]
+fn apply_value(options: &mut Options, flag: &str, arg: &str) -> Result<(), String> {
+    match flag {
+        "--listen" => options.listen = parse_listen("--listen", arg)?,
+        "--control" => options.control = parse_listen("--control", arg)?,
+        "--web" => options.web = parse_web(arg)?,
+        "--web-trusted-proxy" => options
+            .web_trusted
+            .push(sluis_core::forwarded::Cidr::parse(arg)?),
+        "--policy" => options.policy = Some(std::path::PathBuf::from(arg)),
+        "--sumdb-key" => options.sumdb_key = Some(arg.to_string()),
+        "--config" => options.config = Some(std::path::PathBuf::from(arg)),
+        _ => {
+            let (name, url) = arg
+                .split_once('=')
+                .ok_or_else(|| format!("--upstream needs REGISTRY=URL, got {arg}"))?;
+            let registry =
+                Registry::from_name(name).ok_or_else(|| format!("unknown registry: {name}"))?;
+            options.origins.push((registry, Origin::parse(url)?));
+        }
+    }
+    Ok(())
 }
 
 /// Run `sluis server` until the process is stopped. Returns an exit code
@@ -850,6 +873,7 @@ fn start(options: &Options, config: ServerConfig) -> Result<(), String> {
         },
         sso,
         warn_open,
+        sluis_core::forwarded::Trusted::new(options.web_trusted.clone()),
         enrollment.as_ref().map(|e| e.admin.clone()),
     );
     let plane = plane.with_reload(std::sync::Arc::clone(&policy), std::sync::Arc::clone(&book));

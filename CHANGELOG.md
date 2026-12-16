@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.72.0] - 2026-12-16
+
+### Added
+- `sluis server --web-trusted-proxy CIDR` (repeatable): `X-Forwarded-For` from these balancers gives the client's address, which is written as `ip` to the `sso-refused` and `admin-write` security events and never to the app log (#451).
+
+### Changed
+- `sluis server --web` accepts a private IPv4 address (10/8, 172.16/12, 192.168/16) as well as loopback; public and unspecified addresses are still refused, and `sluis dev --web` stays loopback only (#451, ADR-0022).
+
 ## [0.71.0] - 2026-12-14
 
 ### Added

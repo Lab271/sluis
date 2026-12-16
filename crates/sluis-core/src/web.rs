@@ -1273,6 +1273,12 @@ mod tests {
         assert_eq!(answered.status, 200);
         assert!(answered.body.is_empty());
         assert_eq!(handle(RequestHead::get("/x"), &cache, 1_000).status, 404);
+        // #451: the scraper's numbers live on the metrics listener only, never
+        // behind the dashboard's address (the balancer reaches this one).
+        assert_eq!(
+            handle(RequestHead::get("/metrics"), &cache, 1_000).status,
+            404
+        );
     }
 
     #[test]

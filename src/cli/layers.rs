@@ -449,11 +449,32 @@ pub fn spawn_control_plane(
     });
 }
 
-/// `--web HOST:PORT` (#240): the statistics page is read-only and has no
-/// login of its own, so it listens on loopback only; off-machine access is
-/// the proxy's job.
+/// `--web HOST:PORT` on `sluis server` (#240, #451): the statistics page is
+/// read-only and has no login of its own. It listens on loopback, or on a
+/// private IPv4 address the edge's balancer reaches: the private network and
+/// its security group decide who can get there. Never a public address.
 #[mvl::total]
 pub fn parse_web(value: &str) -> Result<(String, u16), String> {
+    let (host, port) = value
+        .rsplit_once(':')
+        .ok_or_else(|| format!("--web needs HOST:PORT, got {value}"))?;
+    let port = port
+        .parse::<u16>()
+        .map_err(|_| format!("invalid port in --web: {value}"))?;
+    let private = host
+        .parse::<std::net::Ipv4Addr>()
+        .is_ok_and(|ip| ip.is_private());
+    if !private && !["127.0.0.1", "localhost"].contains(&host) {
+        return Err(format!(
+            "--web listens on loopback or a private IPv4 address (10/8, 172.16/12, 192.168/16); got {value}"
+        ));
+    }
+    Ok((host.to_string(), port))
+}
+
+/// `--web HOST:PORT` on `sluis dev` (#240): loopback only, as before.
+#[mvl::total]
+pub fn parse_dev_web(value: &str) -> Result<(String, u16), String> {
     parse_loopback("--web", value, "put a proxy in front for other access")
 }
 
@@ -520,7 +541,9 @@ where
 /// Serve the statistics page on `listener`; with `sso`, only to a person who
 /// signed in with Okta (#236), and otherwise to whoever reaches it (the
 /// proxy in front is then the login). With `warn_open` (no sign-in, and not a
-/// loopback dev server) every HTML screen carries a strip saying so.
+/// loopback dev server) every HTML screen carries a strip saying so. `trusted`
+/// names the balancers whose `X-Forwarded-For` gives the client's address
+/// (#451); that address goes to the security events only.
 #[mvl::partial]
 #[mvl::effect(Console, Fs, Clock)]
 pub fn spawn_web(
@@ -528,6 +551,7 @@ pub fn spawn_web(
     sources: sluis_core::web::Sources,
     sso: Option<std::sync::Arc<sluis_core::sso::Sso<sluis_core::sso::Network>>>,
     warn_open: bool,
+    trusted: sluis_core::forwarded::Trusted,
     enrollment: Option<sluis_core::web::EnrollAdmin>,
 ) {
     let served = sources.served.clone().filter(|_| sources.packages);
@@ -595,12 +619,19 @@ pub fn spawn_web(
             if sluis_core::web::is_ready_path(&req.head.path) {
                 return answer(req.head.clone());
             }
+            // The client's address (#451): the security stream only, never the app log.
+            let client = sluis_core::forwarded::client_addr(
+                req.peer.addr.map(|addr| addr.ip()),
+                req.head.header("X-Forwarded-For"),
+                &trusted,
+            )
+            .map_or_else(|| "unknown".to_string(), |ip| ip.to_string());
             let note = |why: &str| {
                 oplog::emit_security(
                     Level::Warn,
                     Layer::Three,
                     "sso-refused",
-                    &[("why", why.to_string())],
+                    &[("why", why.to_string()), ("ip", client.clone())],
                 );
             };
             let now = sluis_core::web::now();
@@ -616,6 +647,7 @@ pub fn spawn_web(
                         let path = r.head.path.split('?').next().unwrap_or_default();
                         let mut fields = vec![
                             ("who", who.to_string()),
+                            ("ip", client.clone()),
                             ("path", path.to_string()),
                             ("status", done.status.to_string()),
                         ];
@@ -1378,4 +1410,69 @@ fn retro_check(
             ))
         })
         .collect()
+}
+
+#[cfg(test)]
+mod web_address_tests {
+    use super::*;
+
+    #[test]
+    #[mvl::partial]
+    fn server_web_accepts_loopback_and_private_ipv4() {
+        assert!(parse_web("127.0.0.1:7274").is_ok());
+        assert!(parse_web("localhost:7274").is_ok());
+        assert!(parse_web("10.20.0.5:7274").is_ok());
+        assert!(parse_web("172.16.0.1:7274").is_ok());
+        assert!(parse_web("192.168.1.9:7274").is_ok());
+    }
+
+    #[test]
+    #[mvl::partial]
+    fn server_web_refuses_public_and_unspecified_addresses() {
+        assert!(parse_web("0.0.0.0:7274").is_err());
+        assert!(parse_web("203.0.113.9:7274").is_err());
+        assert!(parse_web("172.32.0.1:7274").is_err());
+        assert!(parse_web("sluis.internal:7274").is_err());
+        assert!(parse_web("10.20.0.5").is_err());
+    }
+
+    #[test]
+    #[mvl::partial]
+    fn dev_web_stays_loopback_only() {
+        assert!(parse_dev_web("127.0.0.1:7275").is_ok());
+        assert!(parse_dev_web("10.20.0.5:7275").is_err());
+    }
+
+    // MC/DC vectors for `!private && !["127.0.0.1", "localhost"].contains(&host)`
+    // (ADR-0011): v1 is the refusal, v2 flips `private`, v3 flips the named host.
+
+    #[test]
+    #[mvl::partial]
+    #[allow(
+        non_snake_case,
+        reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+    )]
+    fn mcdc__cli_layers_parse_web_308b762b__v1_public_and_unnamed() {
+        assert!(parse_web("203.0.113.9:7274").is_err());
+    }
+
+    #[test]
+    #[mvl::partial]
+    #[allow(
+        non_snake_case,
+        reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+    )]
+    fn mcdc__cli_layers_parse_web_308b762b__v2_private_address() {
+        assert!(parse_web("10.20.0.5:7274").is_ok());
+    }
+
+    #[test]
+    #[mvl::partial]
+    #[allow(
+        non_snake_case,
+        reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+    )]
+    fn mcdc__cli_layers_parse_web_308b762b__v3_named_loopback() {
+        assert!(parse_web("127.0.0.1:7274").is_ok());
+    }
 }
