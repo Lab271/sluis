@@ -27,8 +27,10 @@ trust` the page still answers, from `curl --cacert deploy/podman/state/caddy-roo
 | 8443 | the statistics page, through Caddy (`tls internal`), as `localhost` and `sluis.local` | HTTPS only: `http://` here answers "Client sent an HTTP request to an HTTPS server" |
 | 8081 | redirects to 8443, path kept | HTTP |
 
-sluis binds its page to loopback only (ADR-0022), so Caddy joins the sluis
-container's network instead of having its own. 8443 and 8081 stand in for 443
+Caddy stays in this stack on purpose: it is the SSL termination for the page,
+the job the load balancer does on the VM. sluis binds its page to loopback
+here (ADR-0022), so Caddy joins the sluis container's network instead of having
+its own. 8443 and 8081 stand in for 443
 and 80, which a laptop shouldn't need root for; 8081, not 8080, because 8080 is
 usually taken.
 

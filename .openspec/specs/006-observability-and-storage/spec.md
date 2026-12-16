@@ -83,13 +83,13 @@ The server and `sluis dev` SHALL serve a read-only statistics page on a loopback
 
 **Tests:** `tests/integration/web.rs::the_server_serves_its_numbers_read_only`, `tests/integration/web.rs::dev_serves_the_page_without_a_token`
 
-#### Scenario: a non-loopback address is refused
+#### Scenario: a non-loopback address is refused for the dev page
 
-- GIVEN `--web 0.0.0.0:7274`
-- WHEN the command starts
+- GIVEN `sluis dev`
+- WHEN it is started with `--web 0.0.0.0:7275`
 - THEN it fails and names loopback
 
-**Tests:** `tests/integration/web.rs::a_non_loopback_web_address_is_refused`
+**Tests:** `tests/integration/web.rs::dev_refuses_a_non_loopback_web_address`
 
 #### Scenario: counts cover the last day only
 

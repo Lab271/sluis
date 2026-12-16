@@ -501,13 +501,21 @@ The control plane SHALL have one endpoint, `POST /control/v1/reload`, which read
 
 **Tests:** `tests/unit/admin_screen.rs::a_signed_in_admin_adds_an_exclusion_and_it_is_recorded_with_who_and_the_hashes`, `tests/unit/admin_screen.rs::a_write_without_this_sessions_form_token_changes_nothing`, `tests/unit/admin_screen.rs::a_write_after_the_file_changed_is_refused_and_shows_the_file_as_it_is`, `tests/unit/admin_screen.rs::a_write_needs_a_reason`, `tests/unit/admin_screen.rs::an_edit_the_policy_refuses_changes_nothing_and_says_why`, `tests/unit/admin_screen.rs::allowances_and_removals_go_through_the_same_edits_as_the_cli`, `tests/unit/admin_screen.rs::the_rules_page_carries_forms_only_for_a_session_and_a_writable_file`, `tests/unit/admin_screen.rs::a_version_is_recalled_from_its_explain_page_and_recorded`, `tests/unit/admin_screen.rs::a_state_change_for_a_version_without_a_record_is_refused`
 
-#### Scenario: a non-loopback web address is refused
+#### Scenario: a non-loopback web address is refused for the dev page
 
-- GIVEN `sluis server`
+- GIVEN `sluis dev`
 - WHEN it is started with `--web 0.0.0.0:0`
 - THEN it fails and says the page listens on loopback only
 
-**Tests:** `tests/integration/web.rs::a_non_loopback_web_address_is_refused`
+**Tests:** `tests/integration/web.rs::dev_refuses_a_non_loopback_web_address`
+
+#### Scenario: the server's web listener takes a private address
+
+- GIVEN `sluis server`
+- WHEN it is started with `--web 0.0.0.0:0`
+- THEN the statistics page answers on that address (#451)
+
+**Tests:** `tests/integration/web.rs::the_server_web_listens_on_the_address_it_is_given`
 
 #### Scenario: ready says whether the server can do its job
 

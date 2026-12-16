@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- `sluis server --web` takes a private address, so a load balancer can front the statistics page; `--web-trusted-proxy` (or `web-trusted-proxy` in `server.toml`) names the balancer's network, whose `X-Forwarded-For` gives the client in the security log (#451).
+
 ## [0.71.0] - 2026-12-14
 
 ### Added

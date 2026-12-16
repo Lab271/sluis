@@ -368,6 +368,60 @@ fn someone_outside_the_admin_group_is_refused() {
     assert_eq!(get(port, "/", None).status, 303);
 }
 
+/// A request with one extra header line, to a refused sign-in: its log line
+/// names the client that sent it.
+fn refused_callback(port: u16, forwarded: &str) -> Response {
+    let mut stream = ok(TcpStream::connect(("127.0.0.1", port)));
+    ok(stream.write_all(
+        format!(
+            "GET /sso/callback?code=x&state=y HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Forwarded-For: {forwarded}\r\nConnection: close\r\n\r\n"
+        )
+        .as_bytes(),
+    ));
+    ok(read_response(
+        &mut BufReader::new(stream),
+        &Limits::standard(),
+        false,
+    ))
+}
+
+/// The `peer=` of the `sso-refused` line the server logged, if any.
+fn refused_peer(server: &crate::dev::Spawned) -> Option<String> {
+    let lines = server.log.lock().map(|log| log.clone()).unwrap_or_default();
+    lines
+        .iter()
+        .find(|l| l.contains("event=sso-refused"))
+        .and_then(|l| l.split(" peer=").nth(1))
+        .map(|rest| {
+            rest.split_whitespace()
+                .next()
+                .unwrap_or("")
+                .trim_matches('"')
+                .to_string()
+        })
+}
+
+/// #451: the balancer's `X-Forwarded-For` names the client in the log only
+/// when the peer is in the trusted network; from anywhere else it is ignored.
+#[test]
+fn a_forwarded_client_is_logged_only_from_the_trusted_network() {
+    let admins = Arc::new(Mutex::new(Person {
+        groups: "[\"sluis-admins\"]",
+        nonce: String::new(),
+    }));
+    let trusted = ["--web-trusted-proxy".to_string(), "127.0.0.0/8".to_string()];
+    let (server, port, _xdg) =
+        server_with_sso_args("sso-trusted", Arc::clone(&admins), Arc::default(), &trusted);
+    assert_eq!(refused_callback(port, "198.51.100.7").status, 403);
+    assert_eq!(refused_peer(&server).as_deref(), Some("198.51.100.7"));
+
+    let other = ["--web-trusted-proxy".to_string(), "10.0.0.0/8".to_string()];
+    let (server, port, _xdg) =
+        server_with_sso_args("sso-untrusted", admins, Arc::default(), &other);
+    assert_eq!(refused_callback(port, "198.51.100.7").status, 403);
+    assert_eq!(refused_peer(&server).as_deref(), Some("127.0.0.1"));
+}
+
 /// #358: a monitor has no session. `/ready` and `/health` answer before the
 /// sign-in check, as the same JSON with no cookie, while the page is still
 /// behind it.

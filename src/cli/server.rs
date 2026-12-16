@@ -7,9 +7,8 @@
 use super::layers::{
     ServerLogs, client_files, config_path, describe_advisories, describe_places, describe_policy,
     exit_when_stdin_closes, fail, listen, load_config, load_policy, local, open_advisories,
-    open_log, open_token, parse_metrics, parse_web, policy_path, spawn_control_plane,
-    spawn_layers_1_and_2, spawn_metrics, spawn_osv_refresh, spawn_reverify, spawn_web,
-    warn_plaintext,
+    open_log, open_token, parse_metrics, policy_path, spawn_control_plane, spawn_layers_1_and_2,
+    spawn_metrics, spawn_osv_refresh, spawn_reverify, spawn_web, warn_plaintext,
 };
 use sluis_core::control::ControlPlane;
 use sluis_core::enroller::Enroller;
@@ -32,8 +31,12 @@ pub struct Options {
     pub listen: (String, u16),
     /// The address of the control plane (ADR-0008), likewise.
     pub control: (String, u16),
-    /// The statistics page (`--web`), loopback only (#240).
+    /// The statistics page (`--web`): loopback, or a private address behind
+    /// a load balancer (#451; the security group is then the boundary).
     pub web: (String, u16),
+    /// The balancer's network (`--web-trusted-proxy`): its `X-Forwarded-For`
+    /// names the client in the logs (#451). `server.toml` can set it too.
+    pub web_trusted_proxy: Option<sluis_core::http::proxy::TrustedProxy>,
     /// Registries pointed at another origin (`--upstream cargo=http://...`).
     pub origins: Vec<(Registry, Origin)>,
     /// The policy file (`--policy`); `None` is the default place.
@@ -106,6 +109,7 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
         listen: ("127.0.0.1".to_string(), 7272),
         control: ("127.0.0.1".to_string(), 7273),
         web: ("127.0.0.1".to_string(), 7274),
+        web_trusted_proxy: None,
         metrics,
         origins: Vec::new(),
         policy: None,
@@ -115,23 +119,16 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
     let mut awaiting: Option<&str> = None;
     for arg in &args {
         match awaiting.take() {
-            Some("--listen") => options.listen = parse_listen("--listen", arg)?,
-            Some("--control") => options.control = parse_listen("--control", arg)?,
-            Some("--web") => options.web = parse_web(arg)?,
-            Some("--policy") => options.policy = Some(std::path::PathBuf::from(arg)),
-            Some("--sumdb-key") => options.sumdb_key = Some(arg.clone()),
-            Some("--config") => options.config = Some(std::path::PathBuf::from(arg)),
-            Some(_) => {
-                let (name, url) = arg
-                    .split_once('=')
-                    .ok_or_else(|| format!("--upstream needs REGISTRY=URL, got {arg}"))?;
-                let registry =
-                    Registry::from_name(name).ok_or_else(|| format!("unknown registry: {name}"))?;
-                options.origins.push((registry, Origin::parse(url)?));
-            }
+            Some(flag) => set_value(&mut options, flag, arg)?,
             None => match arg.as_str() {
-                flag @ ("--listen" | "--control" | "--web" | "--upstream" | "--policy"
-                | "--sumdb-key" | "--config") => awaiting = Some(flag),
+                flag @ ("--listen"
+                | "--control"
+                | "--web"
+                | "--web-trusted-proxy"
+                | "--upstream"
+                | "--policy"
+                | "--sumdb-key"
+                | "--config") => awaiting = Some(flag),
                 other => return Err(format!("unknown argument for server: {other}")),
             },
         }
@@ -139,7 +136,51 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
     if let Some(flag) = awaiting {
         return Err(format!("{flag} needs a value"));
     }
+    check_web_port(&options)?;
     Ok(options)
+}
+
+/// Store the value of a flag that takes one (`awaiting` holds its name).
+#[mvl::total]
+fn set_value(options: &mut Options, flag: &str, arg: &str) -> Result<(), String> {
+    match flag {
+        "--listen" => options.listen = parse_listen("--listen", arg)?,
+        "--control" => options.control = parse_listen("--control", arg)?,
+        "--web" => options.web = parse_listen("--web", arg)?,
+        "--web-trusted-proxy" => {
+            options.web_trusted_proxy = Some(sluis_core::http::proxy::TrustedProxy::parse(arg)?);
+        }
+        "--policy" => options.policy = Some(std::path::PathBuf::from(arg)),
+        "--sumdb-key" => options.sumdb_key = Some(arg.to_string()),
+        "--config" => options.config = Some(std::path::PathBuf::from(arg)),
+        _ => {
+            let (name, url) = arg
+                .split_once('=')
+                .ok_or_else(|| format!("--upstream needs REGISTRY=URL, got {arg}"))?;
+            let registry =
+                Registry::from_name(name).ok_or_else(|| format!("unknown registry: {name}"))?;
+            options.origins.push((registry, Origin::parse(url)?));
+        }
+    }
+    Ok(())
+}
+
+/// The scraper and the page each take a port: on one port the second bind
+/// would fail with a bare "address in use", so say why here (#451).
+#[mvl::total]
+fn check_web_port(options: &Options) -> Result<(), String> {
+    let Some(address) = &options.metrics else {
+        return Ok(());
+    };
+    let (_, metrics_port) = parse_metrics(address)?;
+    // Port 0 asks the system for any free port, so two of them never clash.
+    if metrics_port != 0 && metrics_port == options.web.1 {
+        return Err(format!(
+            "--web and --metrics need different ports (both {})",
+            options.web.1
+        ));
+    }
+    Ok(())
 }
 
 /// Run `sluis server` until the process is stopped. Returns an exit code
@@ -769,6 +810,8 @@ fn start(options: &Options, config: ServerConfig) -> Result<(), String> {
     let control_addr = local(&control)?;
     let (web, web_addr, sso, metrics) =
         open_web(&options.web, &config, options.metrics.as_deref())?;
+    // The command line wins over server.toml.
+    let trusted = options.web_trusted_proxy.or(config.web_trusted_proxy);
     let plane = ControlPlane::new();
 
     println!("sluis server {}", sluis_core::VERSION);
@@ -851,6 +894,7 @@ fn start(options: &Options, config: ServerConfig) -> Result<(), String> {
         sso,
         warn_open,
         enrollment.as_ref().map(|e| e.admin.clone()),
+        trusted,
     );
     let plane = plane.with_reload(std::sync::Arc::clone(&policy), std::sync::Arc::clone(&book));
     let plane = with_enrollment(plane, enrollment, book.public_hex());
@@ -1074,4 +1118,51 @@ fn open_sso(config: &ServerConfig) -> Result<OpenSso, String> {
     Ok(Some(std::sync::Arc::new(sluis_core::sso::Sso::new(
         sso_config, network,
     ))))
+}
+
+/// MC/DC vectors for `check_web_port` (ADR-0011). The harvest only counts
+/// tests named `mcdc` that run in-process, so they call `parse_options`,
+/// which runs the check, rather than the integration binary.
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod mcdc {
+    use super::parse_options;
+
+    #[mvl::total]
+    fn args(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| (*s).to_string()).collect()
+    }
+
+    #[test]
+    #[allow(
+        non_snake_case,
+        reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+    )]
+    #[mvl::partial]
+    fn mcdc__cli_server_check_web_port_9c43314e__v1_both_ports_equal_and_nonzero() {
+        let a = args(&["--web", "127.0.0.1:7274", "--metrics", "127.0.0.1:7274"]);
+        assert!(parse_options(&a).is_err());
+    }
+
+    #[test]
+    #[allow(
+        non_snake_case,
+        reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+    )]
+    #[mvl::partial]
+    fn mcdc__cli_server_check_web_port_9c43314e__v2_metrics_port_zero() {
+        let a = args(&["--web", "127.0.0.1:0", "--metrics", "127.0.0.1:0"]);
+        assert!(parse_options(&a).is_ok());
+    }
+
+    #[test]
+    #[allow(
+        non_snake_case,
+        reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+    )]
+    #[mvl::partial]
+    fn mcdc__cli_server_check_web_port_9c43314e__v3_ports_differ() {
+        let a = args(&["--web", "127.0.0.1:7274", "--metrics", "127.0.0.1:7275"]);
+        assert!(parse_options(&a).is_ok());
+    }
 }

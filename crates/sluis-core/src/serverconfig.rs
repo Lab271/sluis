@@ -14,6 +14,7 @@
 //! released-blob-store = "s3://sluis/released"  # with blob-store: the blobs of released artifacts (ADR-0021)
 //! metadata-ttl-secs = 30                # index files and packuments confirmed this recently are current (0: always ask)
 //! osv-refresh-secs = 86400              # fetch OSV's advisory data this often (0: never)
+//! web-trusted-proxy = "10.0.0.0/24"     # the load balancer's network: its X-Forwarded-For is believed (#451)
 //!
 //! # mTLS on both listeners (E8-S1): all four, or none for plain loopback
 //! tls-cert = "tls/server.pem"           # the server's certificate chain
@@ -35,6 +36,7 @@
 //!
 //! A relative path is relative to the directory `server.toml` is in.
 
+use crate::http::proxy::TrustedProxy;
 use crate::http::tls::ServerFiles;
 use crate::toml::{self, Field, Value};
 use std::fs;
@@ -114,6 +116,10 @@ pub struct ServerConfig {
     /// How often the server fetches OSV's advisory data (0: never, for a
     /// server that gets it by `sluis audit update-db` elsewhere).
     pub osv_refresh_secs: u64,
+    /// The network a load balancer in front of the web listener connects
+    /// from (`web-trusted-proxy`, or `--web-trusted-proxy`): its
+    /// `X-Forwarded-For` names the client. `None` trusts no header.
+    pub web_trusted_proxy: Option<TrustedProxy>,
     /// The files both listeners take mTLS from; `None` is plain HTTP, and
     /// then the listeners stay on loopback.
     pub tls: Option<ServerFiles>,
@@ -138,6 +144,7 @@ impl Default for ServerConfig {
             git_origin: None,
             metadata_ttl_secs: 30,
             osv_refresh_secs: 86_400,
+            web_trusted_proxy: None,
             tls: None,
             enroll: None,
             sso: None,
@@ -244,6 +251,9 @@ impl ServerConfig {
             self.git_origin = Some(origin.clone());
             return Ok(());
         }
+        if field.key == "web-trusted-proxy" {
+            return self.apply_web_trusted_proxy(field);
+        }
         if field.key == "log-store" {
             let Value::Str(location) = &field.value else {
                 return Err(format!(
@@ -255,6 +265,20 @@ impl ServerConfig {
             return Ok(());
         }
         self.apply_number(field)
+    }
+
+    /// Set `web-trusted-proxy`, a network such as `10.0.0.0/24`.
+    #[mvl::total]
+    fn apply_web_trusted_proxy(&mut self, field: &Field) -> Result<(), String> {
+        let Value::Str(text) = &field.value else {
+            return Err(format!(
+                "line {}: {} takes a network",
+                field.line, field.key
+            ));
+        };
+        self.web_trusted_proxy =
+            Some(TrustedProxy::parse(text).map_err(|e| format!("line {}: {e}", field.line))?);
+        Ok(())
     }
 
     /// Set `blob-store` or `released-blob-store`, which take an `s3://` location.

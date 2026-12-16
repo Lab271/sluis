@@ -9,6 +9,7 @@
 pub mod chunked;
 pub mod client;
 pub mod limits;
+pub mod proxy;
 pub mod request;
 pub mod response;
 pub mod server;

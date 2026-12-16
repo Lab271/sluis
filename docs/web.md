@@ -247,9 +247,16 @@ in the body to tell "sluis says it is not ready" from "nothing is answering".
 
 sluis does not terminate TLS or obtain certificates for the page. A load
 balancer or reverse proxy in front takes 443, does the TLS, and forwards to
-the web listener (`--web` on the server's private address, not `0.0.0.0` on a
-public one). The security group should admit only the load balancer's subnet
-to that port.
+the web listener: `sluis server --web` on a private address (the VM's private
+IP, or `0.0.0.0` behind a security group that admits only the balancer's
+subnet). `sluis dev --web` stays on loopback.
+
+Behind a balancer the connection comes from the balancer, so the security log
+would name it. Give its network with `--web-trusted-proxy` (or
+`web-trusted-proxy = "10.0.0.0/24"` in `server.toml`), and the security events
+(`sso-refused`, `sign-in`, `sign-out`, `admin-write`) log the client from the
+balancer's `X-Forwarded-For`, as `peer`. A request from any other address
+ignores that header. `--web` and `--metrics` must use different ports.
 
 With Okta sign-in on, every screen needs a session, so 443 can be open to the
 monitor ([the health check](#the-health-check)). Without it, let only the

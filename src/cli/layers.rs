@@ -529,6 +529,7 @@ pub fn spawn_web(
     sso: Option<std::sync::Arc<sluis_core::sso::Sso<sluis_core::sso::Network>>>,
     warn_open: bool,
     enrollment: Option<sluis_core::web::EnrollAdmin>,
+    trusted: Option<sluis_core::http::proxy::TrustedProxy>,
 ) {
     let served = sources.served.clone().filter(|_| sources.packages);
     let queries = sources.packages.then(|| {
@@ -595,12 +596,17 @@ pub fn spawn_web(
             if sluis_core::web::is_ready_path(&req.head.path) {
                 return answer(req.head.clone());
             }
+            // Who sent it, behind the balancer's `X-Forwarded-For` when the
+            // peer is the trusted one (#451). The log names the address only.
+            let peer =
+                sluis_core::http::proxy::client_addr(trusted.as_ref(), req.peer.addr, &req.head)
+                    .map_or_else(|| "unknown".to_string(), |ip| ip.to_string());
             let note = |why: &str| {
                 oplog::emit_security(
                     Level::Warn,
                     Layer::Three,
                     "sso-refused",
-                    &[("why", why.to_string())],
+                    &[("why", why.to_string()), ("peer", peer.clone())],
                 );
             };
             let now = sluis_core::web::now();
@@ -616,6 +622,7 @@ pub fn spawn_web(
                         let path = r.head.path.split('?').next().unwrap_or_default();
                         let mut fields = vec![
                             ("who", who.to_string()),
+                            ("peer", peer.clone()),
                             ("path", path.to_string()),
                             ("status", done.status.to_string()),
                         ];
@@ -639,7 +646,7 @@ pub fn spawn_web(
                 &req.head.path,
                 response.status,
             ) {
-                oplog::emit_security(Level::Info, Layer::Three, event, &[]);
+                oplog::emit_security(Level::Info, Layer::Three, event, &[("peer", peer.clone())]);
             }
             response
         }),

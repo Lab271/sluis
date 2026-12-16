@@ -2,6 +2,7 @@
 
 use sluis_core::http::tls::ServerFiles;
 use sluis_core::serverconfig::ServerConfig;
+use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 
 #[test]
@@ -26,6 +27,7 @@ fn no_file_means_the_defaults_and_keys_override_them() {
             git_origin: None,
             metadata_ttl_secs: 0,
             osv_refresh_secs: 0,
+            web_trusted_proxy: None,
             tls: None,
             enroll: None,
             sso: None,
@@ -183,4 +185,21 @@ fn git_origin_takes_a_location_and_nothing_else() {
         Ok(Some("/srv/mirror".to_string()))
     );
     assert!(ServerConfig::parse("git-origin = 5\n").is_err());
+}
+
+/// #451: the balancer's network is read from `web-trusted-proxy`, and a
+/// value that is no network is refused with its line.
+#[test]
+fn the_web_trusted_proxy_is_a_network() {
+    let net = ServerConfig::parse("web-trusted-proxy = \"10.0.0.0/24\"\n")
+        .ok()
+        .and_then(|config| config.web_trusted_proxy);
+    assert!(
+        net.is_some_and(|n| n.contains(Ipv4Addr::new(10, 0, 0, 7).into())
+            && !n.contains(Ipv4Addr::new(10, 0, 1, 7).into()))
+    );
+    assert!(
+        ServerConfig::parse("web-trusted-proxy = \"ten\"\n")
+            .is_err_and(|err| err.contains("line 1"))
+    );
 }

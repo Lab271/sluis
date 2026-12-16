@@ -74,6 +74,10 @@ fn the_server_serves_its_numbers_read_only() {
     }
     assert_eq!(request(port, "POST", "/").status, 405);
     assert_eq!(request(port, "GET", "/nope").status, 404);
+    // The probes need no sign-in; the scraper's /metrics is not on the page's
+    // listener, even with --metrics on (#451).
+    assert_eq!(request(port, "GET", "/health").status, 200);
+    assert_eq!(request(port, "GET", "/metrics").status, 404);
     assert!(request(port, "HEAD", "/").body.is_empty());
     // The server shows the served and query screens too (ADR-0022, amended
     // by #295): behind the proxy's login and the network, not on the page itself.
@@ -105,14 +109,45 @@ fn the_server_warns_that_sign_in_is_off() {
     assert!(warned, "no startup warning");
 }
 
+/// `sluis dev` keeps its page on loopback: its token is the only gate.
 #[test]
-fn a_non_loopback_web_address_is_refused() {
+fn dev_refuses_a_non_loopback_web_address() {
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_sluis"))
-        .args(["server", "--web", "0.0.0.0:0"])
+        .args(["dev", "--web", "0.0.0.0:0"])
         .output();
     let out = ok(out);
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("loopback only"));
+}
+
+/// #451: `sluis server --web` takes a private address, for a load balancer
+/// in front of it; the security group is the boundary.
+#[test]
+fn the_server_web_listens_on_the_address_it_is_given() {
+    let server = spawn_server(
+        &XdgSandbox::new("web-private"),
+        &["--web".to_string(), "0.0.0.0:0".to_string()],
+    );
+    let port = web_port(&server);
+    assert_eq!(request(port, "GET", "/").status, 200);
+}
+
+/// #451: `--web` and `--metrics` on one port would fail at the second bind
+/// with a bare "address in use"; the refusal says why.
+#[test]
+fn the_web_and_metrics_ports_must_differ() {
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_sluis"))
+        .args([
+            "server",
+            "--web",
+            "127.0.0.1:7274",
+            "--metrics",
+            "127.0.0.1:7274",
+        ])
+        .output();
+    let out = ok(out);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("need different ports"));
 }
 
 #[test]
