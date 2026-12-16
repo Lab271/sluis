@@ -16,7 +16,8 @@ is refused. `sluis dev` and `sluis server` also have [the served screen](#the-se
 | `sluis server` | `--web ADDR` | `127.0.0.1:7274` | none: restrict it at the network (below) |
 | `sluis dev` | `--web ADDR` | `127.0.0.1:7275` | none: loopback on your own machine |
 
-`ADDR` must be loopback; anything else is refused at startup (ADR-0022).
+On `sluis server`, `ADDR` is loopback or a private IPv4 address (10/8, 172.16/12, 192.168/16), so the edge's dashboard balancer can reach it on the private network (#451). On `sluis dev` it must be loopback. A public address is refused at startup (ADR-0022).
+`--web-trusted-proxy CIDR` (repeatable, `sluis server` only) names the balancers whose `X-Forwarded-For` gives the client's address. From any other peer the header is ignored. The address is written to the security events (`sso-refused`, `admin-write`) as `ip`, never to the app log.
 sluis never binds ports 80 or 443.
 
 ## Metrics for a scraper

@@ -112,7 +112,7 @@ fn a_non_loopback_web_address_is_refused() {
         .output();
     let out = ok(out);
     assert!(!out.status.success());
-    assert!(String::from_utf8_lossy(&out.stderr).contains("loopback only"));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("loopback or a private IPv4"));
 }
 
 #[test]
