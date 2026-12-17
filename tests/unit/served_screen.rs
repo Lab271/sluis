@@ -1,5 +1,6 @@
 //! The served screen (#290): the newest artifacts handed out, newest first,
-//! with the package taken apart, who asked and from where.
+//! with the package taken apart and who asked, by identity (#472); never
+//! from which address.
 
 use crate::tmp::TempDir;
 use sluis_core::http::request::RequestHead;
@@ -74,7 +75,7 @@ fn the_newest_artifacts_come_first_and_the_limit_cuts() {
 }
 
 #[test]
-fn who_and_the_address_are_shown() {
+fn an_old_row_shows_its_name_is_marked_legacy_and_hides_its_address() {
     let dir = TempDir::new("served-screen-who");
     let log = log_of(&dir, 2);
     for path in ["/served", "/served.json"] {
@@ -82,11 +83,45 @@ fn who_and_the_address_are_shown() {
         assert_eq!(page.status, 200, "{path}");
         let text = body(&page);
         assert!(text.contains("iniconfig"), "{path}");
-        for shown in ["alice", "10.1.2.3"] {
-            assert!(text.contains(shown), "{path} lacks {shown}");
-        }
+        assert!(text.contains("alice"), "{path}");
+        // Rows from before #472 are not rewritten, only marked (ADR-0036).
+        assert!(!text.contains("10.1.2.3"), "{path}: {text}");
         assert!(page.header("content-security-policy").is_some());
     }
+    assert!(body(&get(Some(&log), "/served")).contains("before #472"));
+    assert!(body(&get(Some(&log), "/served.json")).contains("\"legacy\":true"));
+}
+
+#[test]
+fn a_machine_row_shows_its_fingerprint_and_enrolment() {
+    let dir = TempDir::new("served-screen-machine");
+    let log = ok(Log::open(dir.path(), "downloads", SyncPolicy::Every));
+    let fingerprint = "ab".repeat(32);
+    ok(log.append_at(
+        1_000,
+        vec![
+            ("event".to_string(), text("downloaded")),
+            ("identity-kind".to_string(), text("machine")),
+            ("name".to_string(), text("build-7")),
+            ("cert-fingerprint".to_string(), text(&fingerprint)),
+            (
+                "enrolment-id".to_string(),
+                text("0f2c9a4e-1111-4222-8333-444455556666"),
+            ),
+            ("purl".to_string(), text("pkg:cargo/rand@0.9.5")),
+        ],
+    ));
+    let page = body(&get(Some(&log), "/served"));
+    assert!(page.contains("build-7"), "{page}");
+    assert!(
+        page.contains("machine abababababababab (enrolment 0f2c9a4e)"),
+        "{page}"
+    );
+    assert!(!page.contains("before #472"), "{page}");
+    let json = body(&get(Some(&log), "/served.json"));
+    assert!(json.contains(&fingerprint), "{json}");
+    assert!(json.contains("\"identity-kind\":\"machine\""), "{json}");
+    assert!(json.contains("\"legacy\":false"), "{json}");
 }
 
 #[test]
@@ -103,7 +138,7 @@ fn an_empty_column_is_left_out() {
     ));
     let page = body(&get(Some(&log), "/served"));
     assert!(page.contains("<td>alice</td>"), "{page}");
-    assert!(page.contains("<th>who</th>"), "{page}");
+    assert!(page.contains("<th>name</th>"), "{page}");
     assert!(!page.contains("<th>cache</th>"), "{page}");
     assert!(!page.contains("<td>-</td>"), "{page}");
 }

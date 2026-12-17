@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+- Log rows name their caller by identity, never by address: `identity-kind` (`machine`, `human`, `local`, `anonymous`), and for a machine the SHA-256 of its certificate, of its CA's certificate and an enrolment ID that stays the same across renewals; for a signed-in admin the Okta `sub` and a session ID. `who` and `peer` are no longer written to any table; `name` and `cert-serial` are for display only. Old rows are kept as they were and the served screen marks them. A revoked certificate's `tls-refused` event names it by fingerprint, and its enrolment record keeps the revocation. Enrolling a revoked name again starts a new enrolment and keeps the old record under `retired/` (#472, ADR-0036).
+
 ## [0.72.0] - 2026-12-16
 
 ### Added

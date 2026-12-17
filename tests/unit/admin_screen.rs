@@ -290,7 +290,13 @@ fn a_signed_in_admin_adds_an_exclusion_and_it_is_recorded_with_who_and_the_hashe
         .find(|e| e.get("event").and_then(|v| v.as_str()) == Some("admin"));
     let event = event.unwrap_or_else(|| unreachable!("no admin record: {events:?}"));
     let field = |k: &str| event.get(k).and_then(|v| v.as_str()).map(str::to_string);
-    assert_eq!(field("who").as_deref(), Some("okta|sub-1"));
+    // A human is named by the Okta `sub` and the session, never an address
+    // (#472).
+    assert_eq!(field("identity-kind").as_deref(), Some("human"));
+    assert_eq!(field("okta-sub").as_deref(), Some("okta|sub-1"));
+    assert_eq!(field("name").as_deref(), Some("okta|sub-1"));
+    assert_eq!(field("session-id").map(|s| s.len()), Some(16));
+    assert!(field("who").is_none() && field("ip").is_none());
     assert_eq!(field("action").as_deref(), Some("exclude"));
     assert_eq!(field("reason").as_deref(), Some("bad release"));
     assert_eq!(field("before"), Some(before));
@@ -508,7 +514,7 @@ fn a_version_is_recalled_from_its_explain_page_and_recorded() {
         events
             .iter()
             .any(|e| e.get("event").and_then(|v| v.as_str()) == Some("admin")
-                && e.get("who").and_then(|v| v.as_str()) == Some("okta|sub-1")),
+                && e.get("okta-sub").and_then(|v| v.as_str()) == Some("okta|sub-1")),
         "{events:?}"
     );
     let audit = events
@@ -591,7 +597,7 @@ fn an_invitation_is_minted_once_shown_once_and_recorded() {
         .find(|e| e.get("action").and_then(|v| v.as_str()) == Some("mint-invitation"))
         .unwrap_or_else(|| unreachable!("no record: {events:?}"));
     assert_eq!(
-        audit.get("who").and_then(|v| v.as_str()),
+        audit.get("okta-sub").and_then(|v| v.as_str()),
         Some("okta|sub-1")
     );
     assert_eq!(
@@ -845,7 +851,7 @@ fn a_fetch_is_recorded_first_with_who_and_a_fetch_that_leaves_no_record_is_faile
         .iter()
         .map(|e| {
             let f = |k: &str| e.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
-            (f("action"), f("who"))
+            (f("action"), f("okta-sub"))
         })
         .collect();
     assert!(

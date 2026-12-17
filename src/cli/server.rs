@@ -749,9 +749,13 @@ fn server_tls(config: &ServerConfig, enrollment: Option<&Enrollment>) -> Result<
         client_crl: e.crl.clone(),
         ..files.clone()
     };
-    let gate = std::sync::Arc::new(TlsServer::load(files.clone())?);
-    let control = std::sync::Arc::new(TlsServer::load_optional(files)?);
-    Ok((Some(gate), Some(control)))
+    // Both name each client's enrolment in what they log (#472).
+    let gate = TlsServer::load(files.clone())?.with_enrollments(e.records.clone());
+    let control = TlsServer::load_optional(files)?.with_enrollments(e.records.clone());
+    Ok((
+        Some(std::sync::Arc::new(gate)),
+        Some(std::sync::Arc::new(control)),
+    ))
 }
 
 #[mvl::partial]

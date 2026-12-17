@@ -488,6 +488,7 @@ impl Ca {
             (now, days),
         )?;
         Ok(Issued {
+            fingerprint: fingerprint_of(&certificate),
             certificate_pem: pem("CERTIFICATE", &certificate),
             serial: to_hex(&number),
         })
@@ -654,11 +655,13 @@ fn unsigned(bytes: &[u8]) -> Vec<u8> {
     integer(&value)
 }
 
-/// A client certificate and the serial it was issued under (hex).
+/// A client certificate, the serial it was issued under (hex) and the
+/// SHA-256 of its DER (lower-case hex), which the logs name it by (#472).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Issued {
     pub certificate_pem: String,
     pub serial: String,
+    pub fingerprint: String,
 }
 
 /// A certificate the CRL names: its serial (hex) and when it was revoked.

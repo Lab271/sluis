@@ -20,6 +20,7 @@ pub mod gitmirror;
 pub mod guard;
 pub mod hash;
 pub mod http;
+pub mod identity;
 pub mod inflate;
 pub mod json;
 pub mod keys;

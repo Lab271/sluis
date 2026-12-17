@@ -106,8 +106,11 @@ shows the last page. Sign-out posts to `/sso/logout` and lands on
 `GET /served` lists the newest artifacts handed out: time, ecosystem,
 package, version, cache (`hit`, `miss`, `offline`) and state, newest first.
 `GET /served.json` is the same rows. `?limit=` sets how many (default 50, at
-most 200). It also shows who asked (the certificate name, or the local user) and the
-address; a column nobody filled is left out.
+most 200). It also shows who asked: the name (the certificate name, or the
+local user) and the identity, for a machine the start of its certificate
+fingerprint and enrolment ID (ADR-0036). It never shows an address; a column
+nobody filled is left out. Rows logged before #472 named the caller only by
+name; they are kept as they were and marked "before #472: name only".
 
 `sluis dev` and `sluis server` both have it. On a server the page has no login of its own:
 turn on [Okta sign-in](#okta-sign-in), or restrict it at the network and behind a proxy login (ADR-0022). The gate's `downloads` log does not record the cache
@@ -124,7 +127,7 @@ of them gets 400 and the list of the tables there are.
 
 Under the form the page lists the tables: the columns every table has, with
 their types, and for each table the members of its `fields` column that its
-rows usually carry (`who`, `cache`, `status`, ...), with a link to its newest
+rows usually carry (`identity-kind`, `name`, `cache`, `status`, ...), with a link to its newest
 rows. The list is open until a query has run. With no SQL the page also lists
 example queries as links, for the tables the mode has: latest, most often,
 oldest/newest/total and who asked on `served` and `downloads`, cache misses on
@@ -133,7 +136,7 @@ latest, failed fetches and oldest/newest/total on `upstream`.
 `GET /query.json?sql=...` answers the same as JSON. The engine is db-core's
 column engine over the log tables (ADR-0023), which hold one event per row:
 `at` (time), `event`, `request_id`, `purl` and `fields` (the event as JSON,
-which has every field of the log, `who` too).
+which has every field of the log, the identity fields too).
 
 ```sql
 SELECT "purl", COUNT(*) AS n FROM served GROUP BY "purl" ORDER BY n DESC LIMIT 20
@@ -146,8 +149,9 @@ like get 400 and change nothing); at most 500 rows come back, marked
 truncated; a query over 5 seconds gets 504; a second query while one runs
 gets 429.
 
-`sluis dev` and `sluis server` both have it. Unlike the served screen it can
-show `who` and addresses, because it shows the raw rows. On a server, anyone
+`sluis dev` and `sluis server` both have it. It shows the raw rows, so it
+shows names, fingerprints and enrolments, and the addresses of rows logged
+before #472. On a server, anyone
 who can open the page can read them: keep the page behind a proxy login and
 the network unless [Okta sign-in](#okta-sign-in) is on, and until a column policy exists.
 

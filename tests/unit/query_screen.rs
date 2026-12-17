@@ -356,8 +356,13 @@ fn the_fields_listed_for_a_table_are_the_ones_its_writer_logs() {
     let sha = Sha256::of(b"bytes");
     let peer = Peer {
         addr: Some(ok("127.0.0.1:9".parse())),
-        subject: Some("client".to_string()),
-        serial: Some("01".to_string()),
+        client: Some(sluis_core::identity::ClientCert {
+            fingerprint: "cd".repeat(32),
+            issuer_fingerprint: Some("ef".repeat(32)),
+            name: Some("client".to_string()),
+            serial: Some("01".to_string()),
+        }),
+        enrolment_id: Some("e-1".to_string()),
     };
     let downloads = Arc::new(ok(Log::open(dir.path(), "downloads", SyncPolicy::Every)));
     record_download(&downloads, &peer, &id, &sha);

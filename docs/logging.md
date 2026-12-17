@@ -33,7 +33,10 @@ security stream, and the application stream too if you want the whole picture.
 | `sso-refused` | warn | `why` | a sign-in or a session was refused |
 | `admin-write` | info | `who`, `path`, `status` | a signed-in admin posted a change under `/admin/` |
 | `enroll-refused`, `enroll-throttled` | warn | see the line | a redemption failed or was throttled |
-| `enroll-redeemed`, `enroll-renewed` | info | see the line | a client enrolled or renewed |
+| `enroll-redeemed`, `enroll-renewed` | info | see the line | a client enrolled or renewed; `enroll-renewed` names the new `cert-fingerprint` and the `enrolment-id` |
+| `tls-refused` | warn | `peer`, `reason`, `name`, `cert-fingerprint`, `issuer-fingerprint`, `enrolment-id` | a handshake on 7272 or 7273 was refused; the certificate fields are empty when none was presented |
+
+These events are the only sluis lines that keep a client address (`peer`, `ip`); the app log and the db-core tables never do (ADR-0036).
 
 These lines never hold a query string, an authorization code, a state, a
 cookie, a token or a form body. The reason an admin gave, and the hashes before

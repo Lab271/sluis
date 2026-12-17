@@ -172,7 +172,12 @@ fn a_fetch_is_recorded_in_decisions_and_downloads() {
         .filter(|l| field(l, "purl") == purl)
         .collect();
     assert_eq!(downloaded.len(), 1, "one download of {purl}");
-    assert!(downloaded.iter().all(|l| !field(l, "who").is_empty()));
+    assert!(
+        downloaded
+            .iter()
+            .all(|l| !field(l, "identity-kind").is_empty()
+                && !format!("{l:?}").contains("127.0.0.1"))
+    );
 }
 
 #[test]

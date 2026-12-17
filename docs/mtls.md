@@ -29,7 +29,7 @@ What the server guarantees about an invitation:
 - It is single-use, short-lived (`--ttl`), bound to the name it was minted for, and stored hashed. The client's key never leaves the machine.
 - `sluis login` checks the server's CA against the fingerprint in the invitation before it sends the secret.
 - The certificate lasts 7 days and the proxy renews it half way through. One that has expired cannot renew itself: a new invitation is needed.
-- The redeem endpoint needs no certificate, answers identically for an unknown, used or expired token, and allows ten tries per address per 15 minutes. Each redemption goes to the operational log with the name, the minter and the peer address.
+- The redeem endpoint needs no certificate, answers identically for an unknown, used or expired token, and allows ten tries per address per 15 minutes. Each redemption goes to the security log with the name, the minter and the peer address. Behind the edge's balancer that address is the balancer's, so the limit is shared by all clients (#476).
 - A proxy can redeem an invitation itself (`--enroll-token`); with `--no-cache` nothing is written ([build-image.md](build-image.md)).
 
 ## Quick start: `sluis server init-tls`
@@ -146,7 +146,9 @@ sluis audit --server https://sluis.example.org:7272
 
 `--server-ca`, `--client-cert` and `--client-key` override the default
 places. The gate logs each artifact it hands out in its `downloads` table,
-with the certificate's common name as `who` (docs/logs.md).
+naming the client by its certificate's fingerprint, its CA's fingerprint and
+its enrolment, never by address (docs/logs.md, ADR-0036). The enrolment ID
+stays the same when the certificate renews.
 
 ## 4. Revoking
 

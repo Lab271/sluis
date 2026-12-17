@@ -595,9 +595,10 @@ impl<F: Fn(i64) -> Stats> Cache<F> {
 const SERVED_DEFAULT: usize = 50;
 const SERVED_MAX: usize = 200;
 
-/// One artifact handed out, as the served screen shows it, with who asked
-/// and from where: the screen sits behind sign-in like the query screen,
-/// which shows the same (ADR-0025).
+/// One artifact handed out, as the served screen shows it, with who asked:
+/// the screen sits behind sign-in like the query screen, which shows the
+/// same (ADR-0025). Never an address, not even from a row written before
+/// #472 that still holds one (ADR-0036).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServedRow {
     pub at: String,
@@ -607,10 +608,45 @@ pub struct ServedRow {
     /// `hit`, `miss` or `offline`; the gate's `downloads` does not say.
     pub cache: Option<String>,
     pub state: Option<String>,
-    /// The client certificate name, or the local user.
-    pub who: Option<String>,
-    /// The peer's address (the gate's `downloads`).
-    pub peer: Option<String>,
+    /// The client certificate name, the Okta `sub` or the local user: for
+    /// reading only.
+    pub name: Option<String>,
+    /// `machine`, `human`, `local` or `anonymous`; `None` for a row written
+    /// before rows carried an identity (#472).
+    pub identity_kind: Option<String>,
+    /// The client certificate's fingerprint (a machine).
+    pub fingerprint: Option<String>,
+    /// The enrolment it was issued under (a machine).
+    pub enrolment_id: Option<String>,
+}
+
+impl ServedRow {
+    /// Whether the row predates identities: it names its caller only by
+    /// the old `who`, which is not unique over time.
+    #[mvl::total]
+    pub fn legacy(&self) -> bool {
+        self.identity_kind.is_none() && self.name.is_some()
+    }
+
+    /// The identity as the screen shows it: the kind, and for a machine the
+    /// start of its fingerprint and enrolment.
+    #[mvl::total]
+    pub fn identity_label(&self) -> Option<String> {
+        let short = |s: &Option<String>, n: usize| {
+            s.as_deref()
+                .map_or("-".to_string(), |s| s.chars().take(n).collect())
+        };
+        match self.identity_kind.as_deref() {
+            Some("machine") => Some(format!(
+                "machine {} (enrolment {})",
+                short(&self.fingerprint, 16),
+                short(&self.enrolment_id, 8)
+            )),
+            Some(kind) => Some(kind.to_string()),
+            None if self.legacy() => Some("before #472: name only".to_string()),
+            None => None,
+        }
+    }
 }
 
 /// The `limit` of a query string: [`SERVED_DEFAULT`], at most [`SERVED_MAX`].
@@ -638,8 +674,10 @@ pub fn served_row(event: &Value) -> Option<ServedRow> {
         version: version.to_string(),
         cache: text("cache"),
         state: text("state"),
-        who: text("who"),
-        peer: text("peer"),
+        name: text("name").or_else(|| text("who")),
+        identity_kind: text("identity-kind"),
+        fingerprint: text("cert-fingerprint"),
+        enrolment_id: text("enrolment-id"),
     })
 }
 
@@ -671,8 +709,11 @@ pub fn served_json(rows: &[ServedRow]) -> String {
                         ("version".to_string(), text(&r.version)),
                         ("cache".to_string(), opt(&r.cache)),
                         ("state".to_string(), opt(&r.state)),
-                        ("who".to_string(), opt(&r.who)),
-                        ("peer".to_string(), opt(&r.peer)),
+                        ("name".to_string(), opt(&r.name)),
+                        ("identity-kind".to_string(), opt(&r.identity_kind)),
+                        ("cert-fingerprint".to_string(), opt(&r.fingerprint)),
+                        ("enrolment-id".to_string(), opt(&r.enrolment_id)),
+                        ("legacy".to_string(), Value::Bool(r.legacy())),
                     ])
                 })
                 .collect(),
@@ -686,14 +727,14 @@ pub fn served_json(rows: &[ServedRow]) -> String {
 pub fn served_html(rows: &[ServedRow]) -> String {
     let cell = |s: &str| format!("<td>{}</td>", escape(s));
     // A column nobody filled (the gate knows no `cache` or `state`) is left out.
-    const NAMES: [&str; 4] = ["cache", "state", "who", "peer"];
+    const NAMES: [&str; 4] = ["cache", "state", "name", "identity"];
     #[mvl::total]
-    fn field(r: &ServedRow, i: usize) -> Option<&str> {
+    fn field(r: &ServedRow, i: usize) -> Option<String> {
         match i {
-            0 => r.cache.as_deref(),
-            1 => r.state.as_deref(),
-            2 => r.who.as_deref(),
-            _ => r.peer.as_deref(),
+            0 => r.cache.clone(),
+            1 => r.state.clone(),
+            2 => r.name.clone(),
+            _ => r.identity_label(),
         }
     }
     let shown: Vec<usize> = (0..NAMES.len())
@@ -704,12 +745,17 @@ pub fn served_html(rows: &[ServedRow]) -> String {
         .chain(shown.iter().filter_map(|i| NAMES.get(*i).copied()))
         .map(|name| format!("<th>{name}</th>"))
         .collect();
+    let legacy = if rows.iter().any(ServedRow::legacy) {
+        LEGACY_NOTE
+    } else {
+        ""
+    };
     let body: String = rows
         .iter()
         .map(|r| {
             let extra: String = shown
                 .iter()
-                .map(|i| cell(field(r, *i).unwrap_or("-")))
+                .map(|i| cell(field(r, *i).as_deref().unwrap_or("-")))
                 .collect();
             format!(
                 "<tr>{}{}{}{}{extra}</tr>",
@@ -726,11 +772,19 @@ pub fn served_html(rows: &[ServedRow]) -> String {
 <title>sluis: served</title><style>{STYLE}</style></head><body>\
 <div class=\"slash\" aria-hidden=\"true\"><i></i><i></i></div><main>\
 <h1>served</h1><p class=\"asof\"><a href=\"/\">statistics</a></p>\
-<h2>Last {} artifacts handed out</h2><table><tr>{head}</tr>{body}</table>\
+<h2>Last {} artifacts handed out</h2><table><tr>{head}</tr>{body}</table>{legacy}\
 </main></body></html>",
         rows.len()
     )
 }
+
+/// The served screen's note on rows written before #472, when it shows any:
+/// they are left as they were, so they name their caller by name only.
+const LEGACY_NOTE: &str = "<p class=\"asof\">Rows marked <em>before #472</em> were \
+written before requests were identified by certificate fingerprint and \
+enrolment (ADR-0036). They are left as they were: they name the caller only \
+by its certificate name, which can be reused, and their client address is \
+not shown.</p>";
 
 /// A whole page around `body`.
 #[mvl::total]

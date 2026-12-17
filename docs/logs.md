@@ -19,10 +19,16 @@ The gate writes one `downloads` row for each artifact it answers with `200`:
 
 | Field | Value |
 |---|---|
-| `who` | the common name of the client certificate over mTLS (docs/mtls.md), else the peer's IP address |
-| `peer` | the peer's IP address |
+| `identity-kind` | `machine` over mTLS (docs/mtls.md), else `anonymous` |
+| `name` | the certificate's common name; for display only |
+| `cert-fingerprint` | SHA-256 of the client certificate's DER |
+| `issuer-fingerprint` | SHA-256 of the CA certificate that issued it |
+| `enrolment-id` | the enrolment the certificate was issued under; the same across renewals |
+| `cert-serial` | the certificate's serial; for display only |
 | `purl` | the artifact's package URL |
 | `sluis-sha256` | the hash of the bytes handed out |
+
+No row holds the client's address: behind the edge's balancer it would be the balancer's. Every row that names its caller carries the same columns, null where they do not apply; see [Who is asking](#who-is-asking).
 
 A `HEAD`, an index or metadata answer and a refusal log nothing. A proxy keeps its own `served` table on its machine; nothing is uploaded to the server. `sluis sbom check` and the statistics page count users from `downloads`.
 
@@ -30,7 +36,24 @@ A `HEAD`, an index or metadata answer and a refusal log nothing. A proxy keeps i
 
 A git fetch (ADR-0032) writes a `downloads` row for each commit it asks for, once the pack is served: `purl` is `pkg:github/OWNER/REPO@COMMIT` (another host: `pkg:generic/REPO@COMMIT?vcs_url=git%2Bhttps://HOST/OWNER/REPO@COMMIT`), so `sluis sbom check` counts its users like any package. The pack's hash stands in `sluis-sha256`. An advertisement (`GET info/refs`) and a refusal write no `downloads` row.
 
-Every git request, refused ones included, writes a `decisions` row with `event=git`: `repo`, `call` (`advertise` or `fetch`), `verdict` (`served`, `refused` or `error`), `status`, `who` and the `commits` a fetch asked for.
+Every git request, refused ones included, writes a `decisions` row with `event=git`: `repo`, `call` (`advertise` or `fetch`), `verdict` (`served`, `refused` or `error`), `status`, the caller's identity and the `commits` a fetch asked for.
+
+## Who is asking
+
+A row that names its caller says which kind it is (ADR-0036):
+
+| `identity-kind` | When | Fields |
+|---|---|---|
+| `machine` | a client certificate on the data or control plane | `cert-fingerprint`, `issuer-fingerprint`, `enrolment-id`, and `name`, `cert-serial` for display |
+| `human` | a signed-in admin on the web page (`decisions`, `event=admin`) | `okta-sub`, `session-id` (a hash of the session, never the token), and `name` |
+| `local` | the developer's own `served` rows in `sluis dev` | `name`, the local user |
+| `anonymous` | anything else | none |
+
+The enrolment ID is made when an invitation is claimed and kept across renewals, while the fingerprint changes with each 7-day certificate; a name enrolled again after a revocation gets a new one. Count or group users by `enrolment-id`, else `cert-fingerprint`; never by `name`, which is reused.
+
+A revoked certificate is refused in the handshake and makes no row here. The `tls-refused` security event names it by fingerprint with `reason=revoked`, and the client's enrolment record keeps when it was revoked.
+
+Rows written before #472 are not rewritten. They have `who` (and `peer` on `downloads`) but no `identity-kind`; the served screen marks them, and does not show the address.
 
 ## Columns
 
@@ -44,7 +67,7 @@ Each table has the same five columns:
 | `purl` | text | the package URL, when there is one |
 | `fields` | text (JSON) | the whole event as logged, `schema` and `ts` included |
 
-Anything else is inside `fields`: `json_extract_string(fields, '$.who')` in DuckDB.
+Anything else is inside `fields`: `json_extract_string(fields, '$.enrolment-id')` in DuckDB.
 
 ## Files on disk
 
@@ -69,7 +92,8 @@ The [query screen](web.md#the-query-screen) runs one `SELECT` over a table the p
 What the server handed out in the last week, and to whom:
 
 ```sql
-SELECT at, purl, json_extract_string(fields, '$.who') AS who
+SELECT at, purl, json_extract_string(fields, '$.name') AS name,
+       json_extract_string(fields, '$.enrolment-id') AS enrolment
 FROM read_parquet('~/.local/state/sluis/log/downloads/**/*.parquet', hive_partitioning = false)
 WHERE at > now() - INTERVAL 7 DAY
 ORDER BY at DESC;
@@ -78,10 +102,14 @@ ORDER BY at DESC;
 Every user of one version, for a recall:
 
 ```sql
-SELECT json_extract_string(fields, '$.who') AS who, min(at) AS first, max(at) AS last, count(*) AS downloads
+SELECT coalesce(json_extract_string(fields, '$.enrolment-id'),
+                json_extract_string(fields, '$.cert-fingerprint'),
+                json_extract_string(fields, '$.who')) AS machine,
+       any_value(json_extract_string(fields, '$.name')) AS name,
+       min(at) AS first, max(at) AS last, count(*) AS downloads
 FROM read_parquet('~/.local/state/sluis/log/downloads/**/*.parquet', hive_partitioning = false)
 WHERE purl LIKE 'pkg:npm/left-pad@1.3.0%'
-GROUP BY who
+GROUP BY machine
 ORDER BY last DESC;
 ```
 

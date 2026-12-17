@@ -3,8 +3,8 @@
 
 use crate::tmp::TempDir;
 use sluis_core::enroll::{
-    DEFAULT_TTL_SECONDS, Enrollments, INVITE_PREFIX, Invitation, InviteState, MAX_TTL_SECONDS,
-    Refused, valid_name,
+    DEFAULT_TTL_SECONDS, Enrollments, Held, INVITE_PREFIX, Invitation, InviteState,
+    MAX_TTL_SECONDS, Refused, valid_name,
 };
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
@@ -16,6 +16,14 @@ fn ok<T, E: std::fmt::Debug>(r: Result<T, E>) -> T {
     match r {
         Ok(v) => v,
         Err(e) => unreachable!("unexpected error: {e:?}"),
+    }
+}
+
+fn held(serial: &str, expires: i64) -> Held {
+    Held {
+        serial: serial.to_string(),
+        expires,
+        ..Held::default()
     }
 }
 
@@ -250,7 +258,7 @@ fn a_revoked_name_enrolls_again_only_on_purpose() {
     let dir = TempDir::new("enroll-reenroll");
     let store = store(&dir);
     ok(enroll(&store, &mint(&store, "alice"), NOW));
-    ok(store.issued("alice", &"ab".repeat(16), NOW + 7 * 86_400, NOW));
+    ok(store.issued("alice", held(&"ab".repeat(16), NOW + 7 * 86_400), NOW));
     assert_eq!(ok(store.revoke("alice", NOW + 10)), 1);
     assert!(!ok(store.client("alice").ok_or("none")).live);
     // Without the flag, no invitation; with it, one that re-enrolls.
@@ -260,7 +268,7 @@ fn a_revoked_name_enrolls_again_only_on_purpose() {
     assert!(redeemed.reenroll);
     ok(store.claim(&redeemed, NOW + 30));
     let client = ok(store.client("alice").ok_or("none"));
-    assert!(client.live && client.serials.is_empty());
+    assert!(client.live && client.certificates.is_empty());
     // The old certificate stays revoked.
     let revoked = store.revoked(NOW + 40);
     assert_eq!(revoked.len(), 1);
@@ -298,8 +306,8 @@ fn revoking_names_every_certificate_and_stops_renewal() {
     let store = store(&dir);
     ok(enroll(&store, &mint(&store, "alice"), NOW));
     let (first, second) = ("0a".repeat(16), "0b".repeat(16));
-    ok(store.issued("alice", &first, NOW + 7 * 86_400, NOW));
-    ok(store.issued("alice", &second, NOW + 10 * 86_400, NOW + 1));
+    ok(store.issued("alice", held(&first, NOW + 7 * 86_400), NOW));
+    ok(store.issued("alice", held(&second, NOW + 10 * 86_400), NOW + 1));
     assert!(store.revoked(NOW + 2).is_empty());
     assert_eq!(ok(store.revoke("alice", NOW + 3)), 2);
     let serials: Vec<String> = store
@@ -312,7 +320,7 @@ fn revoking_names_every_certificate_and_stops_renewal() {
     let third = "0c".repeat(16);
     assert!(
         store
-            .issued("alice", &third, NOW + 20 * 86_400, NOW + 5)
+            .issued("alice", held(&third, NOW + 20 * 86_400), NOW + 5)
             .is_err()
     );
     assert_eq!(store.revoked(NOW + 6).len(), 3);
@@ -324,7 +332,7 @@ fn a_revoked_serial_is_forgotten_a_day_after_the_certificate_expires() {
     let dir = TempDir::new("enroll-prune");
     let store = store(&dir);
     ok(enroll(&store, &mint(&store, "alice"), NOW));
-    ok(store.issued("alice", &"0a".repeat(16), NOW + 1000, NOW));
+    ok(store.issued("alice", held(&"0a".repeat(16), NOW + 1000), NOW));
     ok(store.revoke("alice", NOW + 1));
     assert_eq!(store.revoked(NOW + 1000 + 3600).len(), 1);
     assert!(store.revoked(NOW + 1000 + 86_400 + 1).is_empty());
@@ -337,13 +345,13 @@ fn only_hex_serials_are_recorded() {
     ok(enroll(&store, &mint(&store, "alice"), NOW));
     for bad in ["", "zz", "../x", &"ab".repeat(21)] {
         assert!(
-            store.issued("alice", bad, NOW + 100, NOW).is_err(),
+            store.issued("alice", held(bad, NOW + 100), NOW).is_err(),
             "{bad:?}"
         );
     }
     assert!(
         store
-            .issued("ghost", &"ab".repeat(8), NOW + 100, NOW)
+            .issued("ghost", held(&"ab".repeat(8), NOW + 100), NOW)
             .is_err()
     );
 }
@@ -440,8 +448,8 @@ fn clients_list_with_expiry_renewal_and_minter() {
     let store = store(&dir);
     let secret = ok(store.mint("alpha", "ilja", (NOW, DEFAULT_TTL_SECONDS), false));
     assert!(enroll(&store, &secret, NOW).is_ok());
-    ok(store.issued("alpha", "0a", NOW + 1000, NOW + 10));
-    ok(store.issued("alpha", "0b", NOW + 2000, NOW + 500));
+    ok(store.issued("alpha", held("0a", NOW + 1000), NOW + 10));
+    ok(store.issued("alpha", held("0b", NOW + 2000), NOW + 500));
     let other = mint(&store, "beta");
     assert!(enroll(&store, &other, NOW).is_ok());
     ok(store.revoke("beta", NOW + 5));

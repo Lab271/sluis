@@ -275,9 +275,18 @@ pub fn fields_of(table: &str) -> &'static [&'static str] {
     match table {
         "upstream" => &["url", "status", "bytes", "sha256", "error", "duration-ms"],
         "decisions" => &["from", "to", "reason", "revision", "sluis-sha256"],
-        "downloads" => &["who", "peer", "cert-serial", "sluis-sha256"],
+        "downloads" => &[
+            "identity-kind",
+            "name",
+            "cert-fingerprint",
+            "issuer-fingerprint",
+            "enrolment-id",
+            "cert-serial",
+            "sluis-sha256",
+        ],
         "served" => &[
-            "who",
+            "identity-kind",
+            "name",
             "sluis-sha256",
             "state",
             "snapshot",
@@ -325,9 +334,9 @@ fn examples_of(table: &str) -> Vec<(String, String)> {
                     ),
                 ),
                 one(
-                    "who asked",
+                    "who asked, by identity",
                     format!(
-                        "SELECT \"at\", \"purl\", \"fields\" FROM {table} WHERE \"fields\" LIKE '%\"who\":%' ORDER BY \"at\" DESC LIMIT 20"
+                        "SELECT \"at\", \"purl\", \"fields\" FROM {table} WHERE \"fields\" LIKE '%\"identity-kind\":%' ORDER BY \"at\" DESC LIMIT 20"
                     ),
                 ),
             ];

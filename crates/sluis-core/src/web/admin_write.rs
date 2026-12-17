@@ -14,6 +14,7 @@ use super::{escape, query::param, signin};
 use crate::hash::Sha256;
 use crate::http::response::Response;
 use crate::http::server::{Request, text};
+use crate::identity::{Human, Identity};
 use crate::json::Value;
 use crate::policy::edit;
 use crate::policy::git::{AllowedGit, DeniedGit};
@@ -418,12 +419,16 @@ pub fn write(a: &Admin, request: &Request, who: &str, now: i64) -> Response {
     if reason.is_empty() || reason.chars().count() > MAX_REASON {
         return refuse(400, "a reason of 1 to 500 characters is required");
     }
+    let human = Human {
+        sub: who.to_string(),
+        session_id: crate::sso::session_id(&session),
+    };
     match path {
-        "/admin/policy" => policy_change(a, body, &session, &reason, who, now),
-        "/admin/state" => state_change(a, body, &reason, who, now),
-        "/admin/fetch" => fetch_change(a, body, &reason, who, now),
+        "/admin/policy" => policy_change(a, body, &session, &reason, &human, now),
+        "/admin/state" => state_change(a, body, &reason, &human, now),
+        "/admin/fetch" => fetch_change(a, body, &reason, &human, now),
         _ => super::enrolling::write(a, path, body, (who, now), &|action, subject, extra| {
-            audit(a, now, who, action, subject, &reason, extra)
+            audit(a, now, &human, action, subject, &reason, extra)
         })
         .unwrap_or_else(|| refuse(404, "not found")),
     }
@@ -435,20 +440,20 @@ pub fn write(a: &Admin, request: &Request, who: &str, now: i64) -> Response {
 fn audit(
     a: &Admin,
     now: i64,
-    who: &str,
+    who: &Human,
     action: &str,
     subject: &str,
     reason: &str,
     extra: Vec<(&str, String)>,
 ) -> std::io::Result<()> {
     let text = |s: &str| Value::String(s.to_string());
-    let mut fields = vec![
-        ("event".to_string(), text("admin")),
-        ("who".to_string(), text(who)),
+    let mut fields = vec![("event".to_string(), text("admin"))];
+    fields.extend(Identity::Human(who.clone()).fields());
+    fields.extend([
         ("action".to_string(), text(action)),
         ("subject".to_string(), text(subject)),
         ("reason".to_string(), text(reason)),
-    ];
+    ]);
     fields.extend(extra.into_iter().map(|(k, v)| (k.to_string(), text(&v))));
     a.decisions.append_at(now, fields)
 }
@@ -660,7 +665,7 @@ fn policy_change(
     body: &str,
     session: &str,
     reason: &str,
-    who: &str,
+    who: &Human,
     now: i64,
 ) -> Response {
     let Some(file) = a.policy.path() else {
@@ -739,7 +744,7 @@ fn policy_change(
 /// fetch. The change is recorded first (#387, ADR-0027).
 #[mvl::partial]
 #[mvl::effect(Fs)]
-fn fetch_change(a: &Admin, body: &str, reason: &str, who: &str, now: i64) -> Response {
+fn fetch_change(a: &Admin, body: &str, reason: &str, who: &Human, now: i64) -> Response {
     let arg = |k: &str| param(body, k).unwrap_or_default();
     let (eco, package, version) = (arg("eco"), arg("package"), arg("version"));
     let Some(registry) = Registry::from_name(&eco) else {
@@ -784,7 +789,7 @@ fn fetch_change(a: &Admin, body: &str, reason: &str, who: &str, now: i64) -> Res
 
 #[mvl::partial]
 #[mvl::effect(Fs)]
-fn state_change(a: &Admin, body: &str, reason: &str, who: &str, now: i64) -> Response {
+fn state_change(a: &Admin, body: &str, reason: &str, who: &Human, now: i64) -> Response {
     let arg = |k: &str| param(body, k).unwrap_or_default();
     let (eco, package, version) = (arg("eco"), arg("package"), arg("version"));
     let Some(registry) = Registry::from_name(&eco) else {
@@ -830,14 +835,14 @@ fn state_change(a: &Admin, body: &str, reason: &str, who: &str, now: i64) -> Res
             &format!("the change cannot be recorded, so it was not made: {e}"),
         );
     }
-    let by = format!("{reason} (by {who} on the web)");
+    let by = format!("{reason} (by {} on the web)", who.sub);
     for id in &ids {
         // Only a block that never lifts needs the exception path, as in
         // `sluis server release`; the baseline's own block is lifted plainly.
         let blocked = a.book.record(id).is_some_and(|r| r.permanent());
         let changed = if target == State::Released && blocked {
             a.book
-                .release_exception(id, who, reason, &a.advisories, &a.policy.in_force())
+                .release_exception(id, &who.sub, reason, &a.advisories, &a.policy.in_force())
         } else {
             a.book.set_state(id, target, &by)
         };

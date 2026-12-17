@@ -109,7 +109,7 @@ impl ControlPlane {
             return self.reload();
         };
         let open = [ENROLL_CA_PATH, ENROLL_PATH].contains(&head.path.as_str());
-        if ![!open, peer.subject.is_none()].contains(&false) {
+        if ![!open, peer.subject().is_none()].contains(&false) {
             return json_status(401, "Unauthorized", "a client certificate is required");
         }
         if body.len() > MAX_BODY {

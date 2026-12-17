@@ -108,7 +108,7 @@ impl Stack {
                 .iter()
                 .map(|e| {
                     (
-                        crate::record::field(e, "who"),
+                        crate::record::field(e, "name"),
                         crate::record::field(e, "purl"),
                     )
                 })

@@ -10,12 +10,20 @@
 //!   a name is enrolled once among the live ones.
 //! - `revoked/<serial>`: one file per revoked certificate serial, from which
 //!   the CRL is written. It outlives a re-enrollment of the same name.
+//! - `retired/<enrolment-id>.json`: a revoked client's record as it was when
+//!   its name enrolled again, so a log row's `enrolment-id` still leads to
+//!   the certificates it covered (#472).
+//!
+//! An enrolment has one id (a UUID) from the moment it is claimed: every
+//! renewal keeps it and adds a certificate, with its fingerprint, to the
+//! record; a re-enrollment after a revocation starts a new one (ADR-0036).
 //!
 //! Every failure to redeem is the same [`Refused`], so a caller learns
 //! nothing about whether a secret was unknown, used or expired.
 
 use crate::fsutil::{create_private_dir, read_if_present, remove_if_present, write_atomic};
 use crate::hash::{Sha256, from_hex_bytes, to_hex};
+use crate::identity::ClientCert;
 use crate::json::{self, Value};
 use crate::x509::Revoked;
 use ring::rand::{SecureRandom, SystemRandom};
@@ -129,8 +137,14 @@ pub struct Redeemed {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Client {
     pub name: String,
+    /// The enrolment: a UUID made when the name was claimed, kept by every
+    /// renewal. A record from before #472 has one derived from its
+    /// invitation, so it is stable without rewriting the file.
+    pub enrolment_id: String,
     /// False once revoked.
     pub live: bool,
+    /// When it was revoked (Unix seconds).
+    pub revoked: Option<i64>,
     /// The invitation it enrolled with (`Redeemed::id`).
     pub invitation: String,
     pub enrolled: i64,
@@ -138,16 +152,84 @@ pub struct Client {
     /// renewal. The nearest thing to "last seen" the server keeps, since a
     /// proxy renews at half-life.
     pub renewed: i64,
-    /// The certificates issued to it that haven't been revoked, with their
-    /// expiry: the serial (hex) and Unix seconds.
-    pub serials: Vec<(String, i64)>,
+    /// The certificates issued to it, in order.
+    pub certificates: Vec<Held>,
+}
+
+/// A certificate issued to a client.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Held {
+    /// Its serial (hex).
+    pub serial: String,
+    /// When it expires (Unix seconds).
+    pub expires: i64,
+    /// SHA-256 of its DER; `None` for one issued before #472.
+    pub fingerprint: Option<String>,
+    /// SHA-256 of the DER of the CA certificate that signed it.
+    pub issuer_fingerprint: Option<String>,
+}
+
+impl Held {
+    /// Whether `cert` is this certificate: by fingerprint, or by serial for
+    /// one recorded before fingerprints were.
+    #[mvl::total]
+    fn is(&self, cert: &ClientCert) -> bool {
+        match &self.fingerprint {
+            Some(fingerprint) => *fingerprint == cert.fingerprint,
+            None => cert.serial.as_deref() == Some(self.serial.as_str()),
+        }
+    }
+}
+
+/// An enrolment id: a random UUID (version 4), or, from `seed`, a stable
+/// one for a record that predates enrolment ids.
+#[mvl::partial]
+fn enrolment_id(seed: Option<&str>) -> String {
+    let mut bytes = [0u8; 16];
+    match seed {
+        Some(seed) => {
+            let digest = Sha256::of(format!("sluis-enrolment:{seed}").as_bytes());
+            let derived = from_hex_bytes(digest.hex()).unwrap_or_default();
+            for (to, from) in bytes.iter_mut().zip(derived) {
+                *to = from;
+            }
+        }
+        None => {
+            if SystemRandom::new().fill(&mut bytes).is_err() {
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_nanos());
+                bytes = now.to_be_bytes();
+            }
+        }
+    }
+    // Version 4 and the RFC 4122 variant.
+    if let Some(b) = bytes.get_mut(6) {
+        *b = (*b & 0x0f) | 0x40;
+    }
+    if let Some(b) = bytes.get_mut(8) {
+        *b = (*b & 0x3f) | 0x80;
+    }
+    let hex = to_hex(&bytes);
+    format!(
+        "{}-{}-{}-{}-{}",
+        hex.get(..8).unwrap_or(""),
+        hex.get(8..12).unwrap_or(""),
+        hex.get(12..16).unwrap_or(""),
+        hex.get(16..20).unwrap_or(""),
+        hex.get(20..32).unwrap_or("")
+    )
 }
 
 impl Client {
     /// When its last certificate expires (0 if it holds none).
     #[mvl::total]
     pub fn expires(&self) -> i64 {
-        self.serials.iter().map(|(_, e)| *e).max().unwrap_or(0)
+        self.certificates
+            .iter()
+            .map(|c| c.expires)
+            .max()
+            .unwrap_or(0)
     }
 }
 
@@ -228,19 +310,30 @@ fn string(value: &Value, key: &str) -> Option<String> {
 impl Client {
     #[mvl::total]
     fn to_json(&self) -> String {
+        let maybe = |s: &Option<String>| s.as_deref().map_or(Value::Null, text);
         let serials = self
-            .serials
+            .certificates
             .iter()
-            .map(|(serial, expires)| {
+            .map(|held| {
                 Value::Object(vec![
-                    ("serial".to_string(), text(serial)),
-                    ("expires".to_string(), number(*expires)),
+                    ("serial".to_string(), text(&held.serial)),
+                    ("expires".to_string(), number(held.expires)),
+                    ("fingerprint".to_string(), maybe(&held.fingerprint)),
+                    (
+                        "issuer-fingerprint".to_string(),
+                        maybe(&held.issuer_fingerprint),
+                    ),
                 ])
             })
             .collect();
         Value::Object(vec![
             ("name".to_string(), text(&self.name)),
+            ("enrolment-id".to_string(), text(&self.enrolment_id)),
             ("live".to_string(), Value::Bool(self.live)),
+            (
+                "revoked".to_string(),
+                self.revoked.map_or(Value::Null, number),
+            ),
             ("invitation".to_string(), text(&self.invitation)),
             ("enrolled".to_string(), number(self.enrolled)),
             ("renewed".to_string(), number(self.renewed)),
@@ -249,24 +342,35 @@ impl Client {
         .to_json()
     }
 
-    #[mvl::total]
+    #[mvl::partial]
     fn from_json(value: &Value) -> Option<Client> {
         let live = matches!(value.get("live"), Some(Value::Bool(true)));
         let Some(Value::Array(items)) = value.get("serials") else {
             return None;
         };
-        let serials = items
+        let certificates = items
             .iter()
-            .map(|item| Some((string(item, "serial")?, int(item, "expires")?)))
+            .map(|item| {
+                Some(Held {
+                    serial: string(item, "serial")?,
+                    expires: int(item, "expires")?,
+                    fingerprint: string(item, "fingerprint"),
+                    issuer_fingerprint: string(item, "issuer-fingerprint"),
+                })
+            })
             .collect::<Option<Vec<_>>>()?;
         let enrolled = int(value, "enrolled")?;
+        let invitation = string(value, "invitation")?;
         Some(Client {
             name: string(value, "name")?,
+            enrolment_id: string(value, "enrolment-id")
+                .unwrap_or_else(|| enrolment_id(Some(&invitation))),
             live,
-            invitation: string(value, "invitation")?,
+            revoked: int(value, "revoked"),
+            invitation,
             enrolled,
             renewed: int(value, "renewed").unwrap_or(enrolled),
-            serials,
+            certificates,
         })
     }
 }
@@ -276,7 +380,7 @@ impl Enrollments {
     #[mvl::partial]
     #[mvl::effect(Fs)]
     pub fn open(dir: &Path) -> std::io::Result<Enrollments> {
-        for sub in ["invites", "used", "clients", "revoked"] {
+        for sub in ["invites", "used", "clients", "revoked", "retired"] {
             create_private_dir(&dir.join(sub))?;
         }
         Ok(Enrollments {
@@ -297,6 +401,34 @@ impl Enrollments {
             return None;
         }
         let value = read_json(&self.path("clients", &format!("{name}.json")))?;
+        Client::from_json(&value)
+    }
+
+    /// The enrolment a client certificate was issued under: the record of
+    /// the name it carries, when that record holds the certificate.
+    #[mvl::partial]
+    #[mvl::effect(Fs)]
+    pub fn enrolment_of(&self, cert: &ClientCert) -> Option<String> {
+        let client = self.client(cert.name.as_deref()?)?;
+        client
+            .certificates
+            .iter()
+            .any(|held| held.is(cert))
+            .then_some(client.enrolment_id)
+    }
+
+    /// A retired enrolment: the record a revoked name had before it
+    /// enrolled again.
+    #[mvl::partial]
+    #[mvl::effect(Fs)]
+    pub fn retired(&self, enrolment_id: &str) -> Option<Client> {
+        let valid = enrolment_id
+            .chars()
+            .all(|c| c.is_ascii_hexdigit() || c == '-');
+        if !valid {
+            return None;
+        }
+        let value = read_json(&self.path("retired", &format!("{enrolment_id}.json")))?;
         Client::from_json(&value)
     }
 
@@ -508,11 +640,13 @@ impl Enrollments {
     pub fn claim(&self, redeemed: &Redeemed, now: i64) -> Result<(), String> {
         let client = Client {
             name: redeemed.name.clone(),
+            enrolment_id: enrolment_id(None),
             live: true,
+            revoked: None,
             invitation: redeemed.id.clone(),
             enrolled: now,
             renewed: now,
-            serials: Vec::new(),
+            certificates: Vec::new(),
         };
         let path = self.path("clients", &format!("{}.json", redeemed.name));
         let created = fs::OpenOptions::new()
@@ -526,9 +660,15 @@ impl Enrollments {
                 .and_then(|()| file.sync_all())
                 .map_err(|e| format!("cannot record {}: {e}", redeemed.name)),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                let revoked = self.client(&redeemed.name).is_some_and(|c| !c.live);
+                let before = self.client(&redeemed.name);
+                let revoked = before.as_ref().is_some_and(|c| !c.live);
                 if [revoked, redeemed.reenroll].contains(&false) {
                     return Err(format!("{} is already enrolled", redeemed.name));
+                }
+                if let Some(before) = before {
+                    let retired = self.path("retired", &format!("{}.json", before.enrolment_id));
+                    write_atomic(&retired, before.to_json().as_bytes())
+                        .map_err(|e| format!("cannot retire {}: {e}", redeemed.name))?;
                 }
                 write_atomic(&path, client.to_json().as_bytes())
                     .map_err(|e| format!("cannot record {}: {e}", redeemed.name))
@@ -537,22 +677,23 @@ impl Enrollments {
         }
     }
 
-    /// Note a certificate issued to `name` (its serial in hex, and its
-    /// expiry). If the name was revoked meanwhile (a renewal racing a
-    /// revocation), the new certificate is revoked too and this fails.
+    /// Note a certificate issued to `name`: its serial, expiry and
+    /// fingerprints, under the enrolment it already has. If the name was
+    /// revoked meanwhile (a renewal racing a revocation), the new
+    /// certificate is revoked too and this fails.
     #[mvl::partial]
     #[mvl::effect(Fs)]
-    pub fn issued(&self, name: &str, serial: &str, expires: i64, now: i64) -> Result<(), String> {
-        if !is_serial(serial) {
-            return Err(format!("{serial:?} is not a serial number"));
+    pub fn issued(&self, name: &str, held: Held, now: i64) -> Result<(), String> {
+        if !is_serial(&held.serial) {
+            return Err(format!("{:?} is not a serial number", held.serial));
         }
         let mut client = self
             .client(name)
             .ok_or_else(|| format!("{name} is not enrolled"))?;
-        client.serials.push((serial.to_string(), expires));
+        client.certificates.push(held.clone());
         client.renewed = now;
         if !client.live {
-            self.write_revoked(name, serial, (expires, now))?;
+            self.write_revoked(name, &held, now)?;
             return Err(format!("{name} was revoked"));
         }
         let path = self.path("clients", &format!("{name}.json"));
@@ -560,7 +701,7 @@ impl Enrollments {
             .map_err(|e| format!("cannot record {name}: {e}"))?;
         // A revocation between the read and the write is caught here.
         if self.client(name).is_some_and(|c| !c.live) {
-            self.write_revoked(name, serial, (expires, now))?;
+            self.write_revoked(name, &held, now)?;
             return Err(format!("{name} was revoked"));
         }
         Ok(())
@@ -568,19 +709,21 @@ impl Enrollments {
 
     #[mvl::partial]
     #[mvl::effect(Fs)]
-    fn write_revoked(
-        &self,
-        name: &str,
-        serial: &str,
-        (expires, at): (i64, i64),
-    ) -> Result<(), String> {
+    fn write_revoked(&self, name: &str, held: &Held, at: i64) -> Result<(), String> {
         let record = Value::Object(vec![
             ("name".to_string(), text(name)),
             ("at".to_string(), number(at)),
-            ("expires".to_string(), number(expires)),
+            ("expires".to_string(), number(held.expires)),
+            (
+                "fingerprint".to_string(),
+                held.fingerprint.as_deref().map_or(Value::Null, text),
+            ),
         ]);
-        write_atomic(&self.path("revoked", serial), record.to_json().as_bytes())
-            .map_err(|e| format!("cannot revoke {serial}: {e}"))
+        write_atomic(
+            &self.path("revoked", &held.serial),
+            record.to_json().as_bytes(),
+        )
+        .map_err(|e| format!("cannot revoke {}: {e}", held.serial))
     }
 
     /// Revoke the client `name` at `now`: every certificate it holds joins
@@ -591,11 +734,12 @@ impl Enrollments {
         let mut client = self
             .client(name)
             .ok_or_else(|| format!("{name} is not enrolled"))?;
-        for (serial, expires) in &client.serials {
-            self.write_revoked(name, serial, (*expires, now))?;
+        for held in &client.certificates {
+            self.write_revoked(name, held, now)?;
         }
-        let count = client.serials.len();
+        let count = client.certificates.len();
         client.live = false;
+        client.revoked = Some(now);
         write_atomic(
             &self.path("clients", &format!("{name}.json")),
             client.to_json().as_bytes(),

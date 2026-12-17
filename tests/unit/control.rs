@@ -53,21 +53,29 @@ fn only_switched_on_endpoints_exist() {
 }
 
 #[test]
-fn peers_are_named_by_certificate_then_address() {
+fn peers_are_named_by_certificate_never_by_address() {
     let addr: std::net::SocketAddr = ok("10.0.0.7:5555".parse());
     let by_address = Peer {
         addr: Some(addr),
-        subject: None,
-        serial: None,
+        ..Peer::default()
     };
-    assert_eq!(by_address.who(), "10.0.0.7");
+    assert_eq!(by_address.subject(), None);
+    assert_eq!(by_address.identity().kind(), "anonymous");
     let by_certificate = Peer {
         addr: Some(addr),
-        subject: Some("alice".to_string()),
-        serial: None,
+        client: Some(sluis_core::identity::ClientCert {
+            fingerprint: "ab".repeat(32),
+            name: Some("alice".to_string()),
+            ..Default::default()
+        }),
+        enrolment_id: None,
     };
-    assert_eq!(by_certificate.who(), "alice");
-    assert_eq!(Peer::default().who(), "unknown");
+    assert_eq!(by_certificate.subject(), Some("alice"));
+    assert_eq!(by_certificate.identity().kind(), "machine");
+    for peer in [by_address, by_certificate] {
+        let row = sluis_core::json::Value::Object(peer.identity().fields()).to_json();
+        assert!(!row.contains("10.0.0.7"), "{row}");
+    }
 }
 
 #[test]

@@ -56,8 +56,12 @@ fn peer(ip: &str, subject: Option<&str>) -> Peer {
     let addr: SocketAddr = ok(format!("{ip}:40000").parse());
     Peer {
         addr: Some(addr),
-        subject: subject.map(str::to_string),
-        serial: None,
+        client: subject.map(|name| sluis_core::identity::ClientCert {
+            fingerprint: format!("{:0>64}", name.len()),
+            name: Some(name.to_string()),
+            ..Default::default()
+        }),
+        enrolment_id: None,
     }
 }
 
@@ -152,8 +156,8 @@ fn a_stranger_with_the_secret_gets_a_certificate_a_chain_and_the_server_key() {
         .client("build-agent-7")
         .ok_or("none"));
     assert!(client.live);
-    assert_eq!(client.serials.len(), 1);
-    let expires = client.serials.first().map_or(0, |(_, e)| *e);
+    assert_eq!(client.certificates.len(), 1);
+    let expires = client.certificates.first().map_or(0, |c| c.expires);
     let now = sluis_core::clock::now_unix();
     assert!((expires - now - ENROLLED_DAYS * 86_400).abs() < 60);
 }
@@ -239,7 +243,7 @@ fn an_enrolled_client_renews_with_its_certificate_and_only_while_live() {
     assert_eq!(renewed.status, 200);
     assert_eq!(string(&answer(&renewed), "name"), "alice");
     let client = ok(server.enroller.enrollments().client("alice").ok_or("none"));
-    assert_eq!(client.serials.len(), 2);
+    assert_eq!(client.certificates.len(), 2);
     // No certificate, a stranger's name, a revoked client: none renews.
     assert_eq!(renew(None).status, 401);
     assert_eq!(renew(Some("mallory")).status, 403);
@@ -393,7 +397,7 @@ fn an_enrolled_client_is_served_until_revoked_and_the_crl_takes_effect_live() {
             true,
             tls,
             |_| {},
-            |req| plain(200, "OK", &req.peer.subject.unwrap_or_default()),
+            |req| plain(200, "OK", req.peer.subject().unwrap_or_default()),
         )
     });
     let get = |client| {
