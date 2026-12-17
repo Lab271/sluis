@@ -607,6 +607,15 @@ impl Enrollments {
         string(&read_json(&entry.path())?, "minter")
     }
 
+    /// The id of the invitation `secret` (hex) would redeem: the same id an
+    /// invitation list shows. `None` for a malformed secret; the id is what
+    /// a per-invitation limit is keyed by (#476).
+    #[mvl::total]
+    pub fn invitation_id(secret: &str) -> Option<String> {
+        let bytes = from_hex_bytes(secret).filter(|bytes| bytes.len() == SECRET_BYTES)?;
+        Some(Sha256::of(&bytes).hex().chars().take(16).collect())
+    }
+
     /// Redeem `secret` (hex) at `now`: the invitation is consumed, whatever
     /// happens next. Fails the same way for a malformed, unknown, used or
     /// expired secret.

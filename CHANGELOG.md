@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.73.1] - 2026-12-17
+
+### Fixed
+- Enrollment redemption and `tls-refused` reports are limited per invitation and per refusal, not per peer address, so clients behind the edge NLB no longer throttle one another. A global ceiling on failed redemptions still holds (#476).
+
 ## [0.73.0] - 2026-12-17
 
 ### Changed

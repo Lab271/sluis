@@ -10,7 +10,7 @@ use super::request::{
     BodyError, HeadError, RequestHead, parse_request_head, read_request_body, read_request_head,
 };
 use super::response::{Response, write_response, write_response_keep};
-use super::tls::{Refresh, TlsNote, TlsServer, TlsServerStream};
+use super::tls::{Refresh, TlsNote, TlsServer, TlsServerStream, refusal_key};
 use crate::identity::{ClientCert, Identity};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
@@ -143,7 +143,8 @@ pub fn serve_tls<F, N>(
                     let Some(peer) = peer else {
                         return;
                     };
-                    if let Some(left_out) = tls.refused(peer.ip()) {
+                    let key = refusal_key(&reason, client.as_ref());
+                    if let Some(left_out) = tls.refused(&key) {
                         let enrolment_id = client.as_ref().and_then(|c| tls.enrolment_of(c));
                         note(TlsNote::Handshake {
                             peer: peer.to_string(),

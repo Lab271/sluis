@@ -3092,7 +3092,7 @@
   {
     "id": "enroll_redeem_6248d434",
     "file": "crates/sluis-core/src/enroll.rs",
-    "line": 624,
+    "line": 633,
     "decision": "int(&record, \"expires\").ok_or(Refused)? <= now",
     "conditions": 1,
     "vectors_required": 2,
@@ -3102,7 +3102,7 @@
   {
     "id": "enroll_claim_2d49b787",
     "file": "crates/sluis-core/src/enroll.rs",
-    "line": 657,
+    "line": 666,
     "decision": "match created {\n            Ok(mut file) => file\n                .write_all(client.to_json().as_bytes())\n                .and_then(|()| file.sync_all())\n                .map_err(|e| format!(\"cannot record {}: {e}\", redeemed.name)),\n            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {\n                let before = self.client(&redeemed.name);\n                let revoked = before.as_ref().is_some_and(|c| !c.live);\n                if [revoked, redeemed.reenroll].contains(&false) {\n                    return Err(format!(\"{} is already enrolled\", redeemed.name));\n                }\n                if let Some(before) = before {\n                    let retired = self.path(\"retired\", &format!(\"{}.json\", before.enrolment_id));\n                    write_atomic(&retired, before.to_json().as_bytes())\n                        .map_err(|e| format!(\"cannot retire {}: {e}\", redeemed.name))?;\n                }\n                write_atomic(&path, client.to_json().as_bytes())\n                    .map_err(|e| format!(\"cannot record {}: {e}\", redeemed.name))\n            }\n            Err(e) => Err(format!(\"cannot record {}: {e}\", redeemed.name)),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -3112,7 +3112,7 @@
   {
     "id": "enroll_claim_0589d395",
     "file": "crates/sluis-core/src/enroll.rs",
-    "line": 662,
+    "line": 671,
     "decision": "e.kind() == std::io::ErrorKind::AlreadyExists",
     "conditions": 1,
     "vectors_required": 2,
@@ -3122,7 +3122,7 @@
   {
     "id": "enroll_claim_780c223f",
     "file": "crates/sluis-core/src/enroll.rs",
-    "line": 665,
+    "line": 674,
     "decision": "[revoked, redeemed.reenroll].contains(&false)",
     "conditions": 1,
     "vectors_required": 2,
@@ -3132,7 +3132,7 @@
   {
     "id": "enroll_claim_0ad873ed",
     "file": "crates/sluis-core/src/enroll.rs",
-    "line": 668,
+    "line": 677,
     "decision": "let Some(before) = before",
     "conditions": 1,
     "vectors_required": 2,
@@ -3142,7 +3142,7 @@
   {
     "id": "enroll_issued_a0939d24",
     "file": "crates/sluis-core/src/enroll.rs",
-    "line": 687,
+    "line": 696,
     "decision": "!is_serial(&held.serial)",
     "conditions": 1,
     "vectors_required": 2,
@@ -3152,7 +3152,7 @@
   {
     "id": "enroll_issued_dbe889d7",
     "file": "crates/sluis-core/src/enroll.rs",
-    "line": 695,
+    "line": 704,
     "decision": "!client.live",
     "conditions": 1,
     "vectors_required": 2,
@@ -3162,7 +3162,7 @@
   {
     "id": "enroll_issued_d9ecea68",
     "file": "crates/sluis-core/src/enroll.rs",
-    "line": 703,
+    "line": 712,
     "decision": "self.client(name).is_some_and(|c| !c.live)",
     "conditions": 1,
     "vectors_required": 2,
@@ -3172,7 +3172,7 @@
   {
     "id": "enroll_revoked_8989fd30",
     "file": "crates/sluis-core/src/enroll.rs",
-    "line": 768,
+    "line": 777,
     "decision": "expires < now.saturating_sub(86_400)",
     "conditions": 1,
     "vectors_required": 2,
@@ -3182,7 +3182,7 @@
   {
     "id": "enroll_revoked_0d4038e9",
     "file": "crates/sluis-core/src/enroll.rs",
-    "line": 770,
+    "line": 779,
     "decision": "is_serial(&serial)",
     "conditions": 1,
     "vectors_required": 2,
@@ -3212,7 +3212,7 @@
   {
     "id": "enroller_write_crl_0d8e2235",
     "file": "crates/sluis-core/src/enroller.rs",
-    "line": 88,
+    "line": 102,
     "decision": "root.ends_with('\\n')",
     "conditions": 1,
     "vectors_required": 2,
@@ -3220,10 +3220,20 @@
     "wildcard_risk": false
   },
   {
-    "id": "enroller_redeem_eb1875eb",
+    "id": "enroller_redeem_2d72e74b",
     "file": "crates/sluis-core/src/enroller.rs",
-    "line": 184,
-    "decision": "!self.limiter.allow(ip, now)",
+    "line": 212,
+    "decision": "!self.failures.allowed(FAILED_KEY, now)",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "enroller_redeem_38bfa01c",
+    "file": "crates/sluis-core/src/enroller.rs",
+    "line": 220,
+    "decision": "!self.limiter.allow(key, now)",
     "conditions": 1,
     "vectors_required": 2,
     "compiler_void": false,
@@ -3232,7 +3242,7 @@
   {
     "id": "enroller_redeem_1280b7e4",
     "file": "crates/sluis-core/src/enroller.rs",
-    "line": 196,
+    "line": 223,
     "decision": "match parse_request(&csr) {\n            Ok(point) => point,\n            Err(why) => return failure(400, \"Bad Request\", &why),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -3240,10 +3250,10 @@
     "wildcard_risk": false
   },
   {
-    "id": "enroller_redeem_29b89dee",
+    "id": "enroller_redeem_45406afe",
     "file": "crates/sluis-core/src/enroller.rs",
-    "line": 200,
-    "decision": "match self.enrollments.redeem(&secret, now) {\n            Ok(redeemed) => redeemed,\n            Err(Refused) => {\n                oplog::emit_security(\n                    Level::Warn,\n                    Layer::Server,\n                    \"enroll-refused\",\n                    &[(\"peer\", ip.to_string())],\n                );\n                return failure(403, \"Forbidden\", &Refused.to_string());\n            }\n        }",
+    "line": 227,
+    "decision": "match self.enrollments.redeem(&secret, now) {\n            Ok(redeemed) => redeemed,\n            Err(Refused) => {\n                self.failures.allow(FAILED_KEY, now);\n                oplog::emit_security(\n                    Level::Warn,\n                    Layer::Server,\n                    \"enroll-refused\",\n                    &[(\"peer\", ip.to_string())],\n                );\n                return failure(403, \"Forbidden\", &Refused.to_string());\n            }\n        }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
@@ -3252,7 +3262,7 @@
   {
     "id": "enroller_redeem_735fb75a",
     "file": "crates/sluis-core/src/enroller.rs",
-    "line": 212,
+    "line": 240,
     "decision": "let Err(why) = self.enrollments.claim(&redeemed, now)",
     "conditions": 1,
     "vectors_required": 2,
@@ -3262,7 +3272,7 @@
   {
     "id": "enroller_renew_1280b7e4",
     "file": "crates/sluis-core/src/enroller.rs",
-    "line": 243,
+    "line": 271,
     "decision": "match parse_request(&csr) {\n            Ok(point) => point,\n            Err(why) => return failure(400, \"Bad Request\", &why),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -3272,7 +3282,7 @@
   {
     "id": "enroller_renew_683da5bd",
     "file": "crates/sluis-core/src/enroller.rs",
-    "line": 247,
+    "line": 275,
     "decision": "!self.enrollments.client(&name).is_some_and(|c| c.live)",
     "conditions": 1,
     "vectors_required": 2,
@@ -3282,7 +3292,7 @@
   {
     "id": "enroller_issue_8fb77242",
     "file": "crates/sluis-core/src/enroller.rs",
-    "line": 276,
+    "line": 304,
     "decision": "match self.signer.issue_enrolled(name, point, now, ENROLLED_DAYS) {\n            Ok(issued) => issued,\n            Err(why) => return failure(500, \"Internal Server Error\", &why),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -3292,7 +3302,7 @@
   {
     "id": "enroller_issue_2bbe18c9",
     "file": "crates/sluis-core/src/enroller.rs",
-    "line": 287,
+    "line": 315,
     "decision": "let Err(why) = self.enrollments.issued(name, held, now)",
     "conditions": 1,
     "vectors_required": 2,
@@ -5670,20 +5680,20 @@
     "wildcard_risk": false
   },
   {
-    "id": "http_server_serve_tls_6bfb3247",
+    "id": "http_server_serve_tls_fb716f43",
     "file": "crates/sluis-core/src/http/server.rs",
     "line": 130,
-    "decision": "match tls.accept(stream, limits.io_timeout) {\n                Ok(stream) => {\n                    let client = stream.client();\n                    let enrolment_id = client.as_ref().and_then(|c| tls.enrolment_of(c));\n                    let who = Peer {\n                        addr: peer,\n                        client,\n                        enrolment_id,\n                    };\n                    handle(stream, &limits, with_body, who, &handler)\n                }\n                Err(reason) => {\n                    let client = tls.take_refused_client();\n                    let Some(peer) = peer else {\n                        return;\n                    };\n                    if let Some(left_out) = tls.refused(peer.ip()) {\n                        let enrolment_id = client.as_ref().and_then(|c| tls.enrolment_of(c));\n                        note(TlsNote::Handshake {\n                            peer: peer.to_string(),\n                            reason,\n                            left_out,\n                            client,\n                            enrolment_id,\n                        });\n                    }\n                }\n            }",
+    "decision": "match tls.accept(stream, limits.io_timeout) {\n                Ok(stream) => {\n                    let client = stream.client();\n                    let enrolment_id = client.as_ref().and_then(|c| tls.enrolment_of(c));\n                    let who = Peer {\n                        addr: peer,\n                        client,\n                        enrolment_id,\n                    };\n                    handle(stream, &limits, with_body, who, &handler)\n                }\n                Err(reason) => {\n                    let client = tls.take_refused_client();\n                    let Some(peer) = peer else {\n                        return;\n                    };\n                    let key = refusal_key(&reason, client.as_ref());\n                    if let Some(left_out) = tls.refused(&key) {\n                        let enrolment_id = client.as_ref().and_then(|c| tls.enrolment_of(c));\n                        note(TlsNote::Handshake {\n                            peer: peer.to_string(),\n                            reason,\n                            left_out,\n                            client,\n                            enrolment_id,\n                        });\n                    }\n                }\n            }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
     "wildcard_risk": false
   },
   {
-    "id": "http_server_serve_tls_16c9c359",
+    "id": "http_server_serve_tls_054cbf12",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 146,
-    "decision": "let Some(left_out) = tls.refused(peer.ip())",
+    "line": 147,
+    "decision": "let Some(left_out) = tls.refused(&key)",
     "conditions": 1,
     "vectors_required": 2,
     "compiler_void": false,
@@ -5692,7 +5702,7 @@
   {
     "id": "http_server_accept_loop_0c193f5f",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 199,
+    "line": 200,
     "decision": "let Some((tls, note)) = &tls",
     "conditions": 1,
     "vectors_required": 2,
@@ -5702,7 +5712,7 @@
   {
     "id": "http_server_accept_loop_1c27d6d9",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 200,
+    "line": 201,
     "decision": "match tls.refresh() {\n                Refresh::Unchanged => {}\n                other => note(other),\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -5712,7 +5722,7 @@
   {
     "id": "http_server_accept_loop_03be81d8",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 205,
+    "line": 206,
     "decision": "active.fetch_add(1, Ordering::SeqCst) >= limits.max_connections",
     "conditions": 1,
     "vectors_required": 2,
@@ -5722,7 +5732,7 @@
   {
     "id": "http_server_accept_loop_081e5273",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 208,
+    "line": 209,
     "decision": "tls.is_none()",
     "conditions": 1,
     "vectors_required": 2,
@@ -5732,7 +5742,7 @@
   {
     "id": "http_server_accept_loop_095e1017",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 217,
+    "line": 218,
     "decision": "prepare(&stream, &limits).is_ok()",
     "conditions": 1,
     "vectors_required": 2,
@@ -5742,7 +5752,7 @@
   {
     "id": "http_server_refuse_busy_3d1763cb",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 271,
+    "line": 272,
     "decision": "stream\n        .set_write_timeout(Some(Duration::from_secs(1)))\n        .is_err()",
     "conditions": 1,
     "vectors_required": 2,
@@ -5752,7 +5762,7 @@
   {
     "id": "http_server_refuse_busy_12f11912",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 282,
+    "line": 283,
     "decision": "write_response(stream, &busy).is_err()",
     "conditions": 1,
     "vectors_required": 2,
@@ -5762,7 +5772,7 @@
   {
     "id": "http_server_read_b7f7d4ea",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 301,
+    "line": 302,
     "decision": "let Some(deadline) = self.deadline",
     "conditions": 1,
     "vectors_required": 2,
@@ -5772,7 +5782,7 @@
   {
     "id": "http_server_read_e047817f",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 303,
+    "line": 304,
     "decision": "left.is_zero()",
     "conditions": 1,
     "vectors_required": 2,
@@ -5782,7 +5792,7 @@
   {
     "id": "http_server_begin_request_b7f7eec4",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 325,
+    "line": 326,
     "decision": "served > 0",
     "conditions": 1,
     "vectors_required": 2,
@@ -5792,7 +5802,7 @@
   {
     "id": "http_server_begin_request_48cde7b4",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 330,
+    "line": 331,
     "decision": "reader\n        .get_ref()\n        .stream\n        .socket()\n        .set_read_timeout(Some(wait))\n        .is_err()",
     "conditions": 1,
     "vectors_required": 2,
@@ -5802,7 +5812,7 @@
   {
     "id": "http_server_begin_request_c6c24b2a",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 339,
+    "line": 340,
     "decision": "!reader.fill_buf().is_ok_and(|first| !first.is_empty())",
     "conditions": 1,
     "vectors_required": 2,
@@ -5812,7 +5822,7 @@
   {
     "id": "http_server_handle_c34f641f",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 375,
+    "line": 376,
     "decision": "!begin_request(&mut reader, limits, served)",
     "conditions": 1,
     "vectors_required": 2,
@@ -5822,7 +5832,7 @@
   {
     "id": "http_server_handle_d6f25255",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 381,
+    "line": 382,
     "decision": "match head_text.and_then(|h| {\n            let http11 = h.lines().next().is_some_and(|l| l.ends_with(\"HTTP/1.1\"));\n            parse_request_head(&h, limits).map(|head| (head, http11))\n        }) {\n            Ok((head, http11)) => {\n                head_only = head.method == \"HEAD\";\n                let wants_close = head\n                    .header(\"connection\")\n                    .is_some_and(|v| v.split(',').any(|t| t.trim().eq_ignore_ascii_case(\"close\")));\n                let body = if with_body {\n                    read_request_body(&mut reader, &head, limits)\n                } else {\n                    Ok(Vec::new())\n                };\n                match body {\n                    Ok(body) => {\n                        served = served.saturating_add(1);\n                        keep =\n                            http11 && !wants_close && served < limits.max_requests_per_connection;\n                        handler(Request {\n                            head,\n                            body,\n                            peer: peer.clone(),\n                        })\n                    }\n                    Err(e) => body_refusal(&e),\n                }\n            }\n            Err(HeadError::TooLarge | HeadError::TooManyHeaders) => text(\n                431,\n                \"Request Header Fields Too Large\",\n                \"request head too large\\n\",\n            ),\n            Err(HeadError::Closed | HeadError::Io(_)) => return,\n            Err(e) => text(400, \"Bad Request\", &format!(\"bad request: {e:?}\\n\")),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -5832,7 +5842,7 @@
   {
     "id": "http_server_handle_34dda443",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 390,
+    "line": 391,
     "decision": "with_body",
     "conditions": 1,
     "vectors_required": 2,
@@ -5842,7 +5852,7 @@
   {
     "id": "http_server_handle_b4614837",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 395,
+    "line": 396,
     "decision": "match body {\n                    Ok(body) => {\n                        served = served.saturating_add(1);\n                        keep =\n                            http11 && !wants_close && served < limits.max_requests_per_connection;\n                        handler(Request {\n                            head,\n                            body,\n                            peer: peer.clone(),\n                        })\n                    }\n                    Err(e) => body_refusal(&e),\n                }",
     "conditions": 0,
     "vectors_required": 0,
@@ -5852,7 +5862,7 @@
   {
     "id": "http_server_handle_ff49fecc",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 417,
+    "line": 418,
     "decision": "write_response_keep(&mut reader.get_mut().stream, &response, !head_only, keep).is_err()",
     "conditions": 1,
     "vectors_required": 2,
@@ -5862,7 +5872,7 @@
   {
     "id": "http_server_handle_30da15d4",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 421,
+    "line": 422,
     "decision": "!keep",
     "conditions": 1,
     "vectors_required": 2,
@@ -5872,7 +5882,7 @@
   {
     "id": "http_server_linger_493c084b",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 440,
+    "line": 441,
     "decision": "stream.finish_writing().is_err()",
     "conditions": 1,
     "vectors_required": 2,
@@ -5882,7 +5892,7 @@
   {
     "id": "http_server_linger_8e8ef804",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 443,
+    "line": 444,
     "decision": "stream\n        .socket()\n        .set_read_timeout(Some(Duration::from_millis(200)))\n        .is_err()",
     "conditions": 1,
     "vectors_required": 2,
@@ -5892,7 +5902,7 @@
   {
     "id": "http_server_linger_2eba4a46",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 461,
+    "line": 462,
     "decision": "Instant::now() >= deadline",
     "conditions": 1,
     "vectors_required": 2,
@@ -5902,7 +5912,7 @@
   {
     "id": "http_server_linger_9fcfb9f5",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 464,
+    "line": 465,
     "decision": "match stream.read(&mut chunk) {\n            Ok(0) | Err(_) => return,\n            Ok(_) => {}\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -5912,7 +5922,7 @@
   {
     "id": "http_server_body_refusal_cfaee3db",
     "file": "crates/sluis-core/src/http/server.rs",
-    "line": 474,
+    "line": 475,
     "decision": "match error {\n        BodyError::LengthRequired => text(\n            411,\n            \"Length Required\",\n            \"sluis: a request with a body needs Content-Length\\n\",\n        ),\n        BodyError::BadLength(value) => text(\n            400,\n            \"Bad Request\",\n            &format!(\"sluis: Content-Length is not a number: {value}\\n\"),\n        ),\n        BodyError::TooLarge => text(\n            413,\n            \"Content Too Large\",\n            \"sluis: the request body is larger than this listener accepts\\n\",\n        ),\n        BodyError::ChunkedUnsupported => text(\n            501,\n            \"Not Implemented\",\n            \"sluis: chunked request bodies are not accepted; send Content-Length\\n\",\n        ),\n        BodyError::Io(_) => text(\n            400,\n            \"Bad Request\",\n            \"sluis: the request body did not arrive\\n\",\n        ),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -5922,7 +5932,7 @@
   {
     "id": "http_tls_roots_from_pem_5d221295",
     "file": "crates/sluis-core/src/http/tls.rs",
-    "line": 46,
+    "line": 45,
     "decision": "roots.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -5932,7 +5942,7 @@
   {
     "id": "http_tls_with_pem_89b12372",
     "file": "crates/sluis-core/src/http/tls.rs",
-    "line": 104,
+    "line": 103,
     "decision": "certs.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -5942,7 +5952,7 @@
   {
     "id": "http_tls_replace_8f4958ae",
     "file": "crates/sluis-core/src/http/tls.rs",
-    "line": 142,
+    "line": 141,
     "decision": "match self.config.write() {\n            Ok(mut slot) => *slot = current,\n            Err(poisoned) => *poisoned.into_inner() = current,\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -5952,7 +5962,7 @@
   {
     "id": "http_tls_current_70d2aa30",
     "file": "crates/sluis-core/src/http/tls.rs",
-    "line": 150,
+    "line": 149,
     "decision": "match self.config.read() {\n            Ok(slot) => Arc::clone(&slot),\n            Err(poisoned) => Arc::clone(&poisoned.into_inner()),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -5962,7 +5972,7 @@
   {
     "id": "http_tls_refresh_a5da69e2",
     "file": "crates/sluis-core/src/http/tls.rs",
-    "line": 465,
+    "line": 464,
     "decision": "now == state.stamps",
     "conditions": 1,
     "vectors_required": 2,
@@ -5972,7 +5982,7 @@
   {
     "id": "http_tls_refresh_2e0db9d9",
     "file": "crates/sluis-core/src/http/tls.rs",
-    "line": 466,
+    "line": 465,
     "decision": "match &mut state.refused {\n                Some((why, reported)) if reported.elapsed() >= self.report_every => {\n                    *reported = Instant::now();\n                    Refresh::Refused(why.clone())\n                }\n                _ => Refresh::Unchanged,\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -5982,7 +5992,7 @@
   {
     "id": "http_tls_refresh_f1ef6a9e",
     "file": "crates/sluis-core/src/http/tls.rs",
-    "line": 467,
+    "line": 466,
     "decision": "reported.elapsed() >= self.report_every",
     "conditions": 1,
     "vectors_required": 2,
@@ -5992,7 +6002,7 @@
   {
     "id": "http_tls_refresh_563ba15e",
     "file": "crates/sluis-core/src/http/tls.rs",
-    "line": 475,
+    "line": 474,
     "decision": "match server_config(&self.files, self.optional_client) {\n            Ok((config, issuers)) => {\n                state.config = config;\n                state.issuers = issuers;\n                state.refused = None;\n                Refresh::Loaded\n            }\n            Err(e) => {\n                state.refused = Some((e.clone(), Instant::now()));\n                Refresh::Refused(e)\n            }\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -6000,10 +6010,10 @@
     "wildcard_risk": false
   },
   {
-    "id": "http_tls_refused_032bf05f",
+    "id": "http_tls_refused_0d8de671",
     "file": "crates/sluis-core/src/http/tls.rs",
-    "line": 495,
-    "decision": "let Some((reported, left_out)) = seen.get_mut(&peer)",
+    "line": 494,
+    "decision": "let Some((reported, left_out)) = seen.get_mut(key)",
     "conditions": 1,
     "vectors_required": 2,
     "compiler_void": false,
@@ -6012,7 +6022,7 @@
   {
     "id": "http_tls_refused_39f51f06",
     "file": "crates/sluis-core/src/http/tls.rs",
-    "line": 496,
+    "line": 495,
     "decision": "reported.elapsed() < self.report_every",
     "conditions": 1,
     "vectors_required": 2,
@@ -6022,7 +6032,7 @@
   {
     "id": "http_tls_refused_b4d71f11",
     "file": "crates/sluis-core/src/http/tls.rs",
-    "line": 505,
+    "line": 504,
     "decision": "seen.len() >= MAX_PEERS",
     "conditions": 1,
     "vectors_required": 2,
@@ -6032,7 +6042,7 @@
   {
     "id": "http_tls_refused_b4d71f11_2",
     "file": "crates/sluis-core/src/http/tls.rs",
-    "line": 508,
+    "line": 507,
     "decision": "seen.len() >= MAX_PEERS",
     "conditions": 1,
     "vectors_required": 2,
@@ -6042,7 +6052,7 @@
   {
     "id": "http_tls_accept_deac22b4",
     "file": "crates/sluis-core/src/http/tls.rs",
-    "line": 542,
+    "line": 541,
     "decision": "!conn.is_handshaking()",
     "conditions": 1,
     "vectors_required": 2,
@@ -6050,9 +6060,19 @@
     "wildcard_risk": false
   },
   {
+    "id": "http_tls_refusal_key_a6aef5e6",
+    "file": "crates/sluis-core/src/http/tls.rs",
+    "line": 646,
+    "decision": "match client {\n        Some(client) => format!(\"{reason}|{}\", client.fingerprint),\n        None => reason.to_string(),\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
     "id": "http_tls_why_refused_75376d8f",
     "file": "crates/sluis-core/src/http/tls.rs",
-    "line": 647,
+    "line": 658,
     "decision": "match error\n        .get_ref()\n        .and_then(|inner| inner.downcast_ref::<Error>())\n    {\n        Some(Error::NoCertificatesPresented) => \"no certificate\".to_string(),\n        Some(Error::InvalidCertificate(CertificateError::Revoked)) => \"revoked\".to_string(),\n        Some(Error::InvalidCertificate(CertificateError::UnknownIssuer)) => {\n            \"unknown CA\".to_string()\n        }\n        Some(Error::InvalidCertificate(\n            CertificateError::Expired | CertificateError::ExpiredContext { .. },\n        )) => \"expired\".to_string(),\n        Some(other) => other.to_string(),\n        None => match error.kind() {\n            io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock => \"timeout\".to_string(),\n            io::ErrorKind::UnexpectedEof\n            | io::ErrorKind::ConnectionReset\n            | io::ErrorKind::BrokenPipe => \"closed during the handshake\".to_string(),\n            _ => error.to_string(),\n        },\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -6062,7 +6082,7 @@
   {
     "id": "http_tls_why_refused_45d4689e",
     "file": "crates/sluis-core/src/http/tls.rs",
-    "line": 660,
+    "line": 671,
     "decision": "match error.kind() {\n            io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock => \"timeout\".to_string(),\n            io::ErrorKind::UnexpectedEof\n            | io::ErrorKind::ConnectionReset\n            | io::ErrorKind::BrokenPipe => \"closed during the handshake\".to_string(),\n            _ => error.to_string(),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -6072,7 +6092,7 @@
   {
     "id": "http_tls_server_config_87ce13ec",
     "file": "crates/sluis-core/src/http/tls.rs",
-    "line": 687,
+    "line": 698,
     "decision": "optional_client",
     "conditions": 1,
     "vectors_required": 2,
@@ -6082,7 +6102,7 @@
   {
     "id": "http_tls_verify_client_cert_a1e8dba8",
     "file": "crates/sluis-core/src/http/tls.rs",
-    "line": 748,
+    "line": 759,
     "decision": "verdict.is_err()",
     "conditions": 1,
     "vectors_required": 2,
@@ -6092,7 +6112,7 @@
   {
     "id": "http_tls_verify_client_cert_028576dc",
     "file": "crates/sluis-core/src/http/tls.rs",
-    "line": 752,
+    "line": 763,
     "decision": "let Some(client) = client_cert(&chain, &self.issuers)",
     "conditions": 1,
     "vectors_required": 2,
@@ -6102,7 +6122,7 @@
   {
     "id": "http_tls_note_refused_70966f16",
     "file": "crates/sluis-core/src/http/tls.rs",
-    "line": 789,
+    "line": 800,
     "decision": "let Ok(mut refused) = REFUSED.lock()",
     "conditions": 1,
     "vectors_required": 2,
@@ -6112,7 +6132,7 @@
   {
     "id": "http_tls_tbs_names_128e5944",
     "file": "crates/sluis-core/src/http/tls.rs",
-    "line": 846,
+    "line": 857,
     "decision": "let Some((0xa0, _, after)) = der_element(rest)",
     "conditions": 1,
     "vectors_required": 2,
@@ -6122,7 +6142,7 @@
   {
     "id": "http_tls_read_certs_89b12372",
     "file": "crates/sluis-core/src/http/tls.rs",
-    "line": 957,
+    "line": 968,
     "decision": "certs.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -6132,7 +6152,7 @@
   {
     "id": "http_tls_read_crls_0b97e4b2",
     "file": "crates/sluis-core/src/http/tls.rs",
-    "line": 991,
+    "line": 1002,
     "decision": "crls.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -6142,7 +6162,7 @@
   {
     "id": "http_tls_certificate_serial_128e5944",
     "file": "crates/sluis-core/src/http/tls.rs",
-    "line": 1009,
+    "line": 1020,
     "decision": "let Some((0xa0, _, after)) = der_element(rest)",
     "conditions": 1,
     "vectors_required": 2,
@@ -6152,7 +6172,7 @@
   {
     "id": "http_tls_subject_common_name_128e5944",
     "file": "crates/sluis-core/src/http/tls.rs",
-    "line": 1033,
+    "line": 1044,
     "decision": "let Some((0xa0, _, after)) = der_element(rest)",
     "conditions": 1,
     "vectors_required": 2,
@@ -6162,7 +6182,7 @@
   {
     "id": "http_tls_subject_common_name_429d4829",
     "file": "crates/sluis-core/src/http/tls.rs",
-    "line": 1047,
+    "line": 1058,
     "decision": "name.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -6172,7 +6192,7 @@
   {
     "id": "http_tls_subject_common_name_22d8db98",
     "file": "crates/sluis-core/src/http/tls.rs",
-    "line": 1056,
+    "line": 1067,
     "decision": "oid == [0x55, 0x04, 0x03]",
     "conditions": 1,
     "vectors_required": 2,
@@ -6182,7 +6202,7 @@
   {
     "id": "http_tls_der_element_4fdf0ad9",
     "file": "crates/sluis-core/src/http/tls.rs",
-    "line": 1069,
+    "line": 1080,
     "decision": "first < 0x80",
     "conditions": 1,
     "vectors_required": 2,
@@ -6192,7 +6212,7 @@
   {
     "id": "http_tls_der_element_7bcec6d5",
     "file": "crates/sluis-core/src/http/tls.rs",
-    "line": 1073,
+    "line": 1084,
     "decision": "count == 0 || count > 4",
     "conditions": 2,
     "vectors_required": 3,
@@ -9882,7 +9902,7 @@
   {
     "id": "ratelimit_allow_a139cb97",
     "file": "crates/sluis-core/src/ratelimit.rs",
-    "line": 42,
+    "line": 44,
     "decision": "!full.contains(&false)",
     "conditions": 1,
     "vectors_required": 2,
@@ -9892,7 +9912,7 @@
   {
     "id": "ratelimit_allow_e188bae4",
     "file": "crates/sluis-core/src/ratelimit.rs",
-    "line": 44,
+    "line": 46,
     "decision": "peers.len() >= MAX_PEERS",
     "conditions": 1,
     "vectors_required": 2,
@@ -9902,10 +9922,30 @@
   {
     "id": "ratelimit_allow_78f96b72",
     "file": "crates/sluis-core/src/ratelimit.rs",
-    "line": 49,
+    "line": 51,
     "decision": "[now.saturating_sub(*start) >= window, now < *start].contains(&true)",
     "conditions": 1,
     "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "ratelimit_allowed_859e9d46",
+    "file": "crates/sluis-core/src/ratelimit.rs",
+    "line": 66,
+    "decision": "match peers.get(key) {\n            Some((start, count)) if now >= *start && now.saturating_sub(*start) < self.window => {\n                *count < self.max\n            }\n            Some(_) => true,\n            None => peers.len() < MAX_PEERS,\n        }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "ratelimit_allowed_28fea3a3",
+    "file": "crates/sluis-core/src/ratelimit.rs",
+    "line": 67,
+    "decision": "now >= *start && now.saturating_sub(*start) < self.window",
+    "conditions": 2,
+    "vectors_required": 3,
     "compiler_void": false,
     "wildcard_risk": false
   },

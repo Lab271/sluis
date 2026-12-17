@@ -71,6 +71,7 @@ mod sumdb;
 #[path = "sumdb_log.rs"]
 mod sumdb_log;
 mod time;
+mod tls_refusals;
 mod tmp;
 mod typosquat;
 mod upstream;
