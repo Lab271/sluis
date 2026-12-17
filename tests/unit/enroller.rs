@@ -193,7 +193,7 @@ fn a_malformed_request_does_not_use_up_the_invitation() {
 }
 
 #[test]
-fn guessing_is_throttled_per_address() {
+fn guessing_one_invitation_is_throttled_per_invitation() {
     let server = server("enroller-throttle");
     let guess = "cd".repeat(32);
     let statuses: Vec<u16> = (0..12)
@@ -201,9 +201,37 @@ fn guessing_is_throttled_per_address() {
         .collect();
     assert_eq!(statuses.iter().filter(|s| **s == 403).count(), 10);
     assert_eq!(statuses.iter().filter(|s| **s == 429).count(), 2);
-    // Another address, and a right secret, are unaffected.
+    // A right secret is unaffected.
     let secret = mint(&server, "alice");
     assert_eq!(redeem(&server, "192.0.2.10", &secret).status, 200);
+}
+
+#[test]
+fn clients_behind_one_address_do_not_throttle_each_other() {
+    // Behind the edge's NLB every client shows the balancer's address (#476).
+    let server = server("enroller-shared-address");
+    let guess = "cd".repeat(32);
+    for _ in 0..11 {
+        redeem(&server, "10.20.0.1", &guess);
+    }
+    assert_eq!(redeem(&server, "10.20.0.1", &guess).status, 429);
+    let secret = mint(&server, "alice");
+    assert_eq!(redeem(&server, "10.20.0.1", &secret).status, 200);
+}
+
+#[test]
+fn failed_redemptions_across_invitations_hit_a_global_ceiling() {
+    let server = server("enroller-ceiling");
+    // A hundred distinct guesses each name an invitation of their own, so
+    // none of them is throttled on its own: only the overall ceiling holds.
+    let statuses: Vec<u16> = (1..=101u32)
+        .map(|n| redeem(&server, "10.20.0.1", &format!("{n:064x}")).status)
+        .collect();
+    assert_eq!(statuses.iter().filter(|s| **s == 403).count(), 100);
+    assert_eq!(statuses.last(), Some(&429));
+    // A correct secret is refused for now too, while the ceiling holds.
+    let secret = mint(&server, "alice");
+    assert_eq!(redeem(&server, "192.0.2.10", &secret).status, 429);
 }
 
 #[test]

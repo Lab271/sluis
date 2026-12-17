@@ -17,11 +17,22 @@ use crate::oplog::{self, Layer, Level};
 use crate::ratelimit::Limiter;
 use crate::serverconfig::EnrollFiles;
 use crate::x509::{Ca, ENROLLED_DAYS, certificate_fingerprint, parse_request};
+use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 
-/// Tries per peer address and window at redemption: ten in a quarter hour.
+/// Tries per invitation and window at redemption: ten in a quarter hour.
+/// Behind the edge's NLB every client shares one peer address, so the limit
+/// is keyed by the invitation instead (#476).
 const TRIES: u32 = 10;
+/// The failed redemptions, across all invitations and clients, allowed per
+/// window: the bound on guessing secrets that the per-invitation limit
+/// can't give, since a guess names an invitation that doesn't exist.
+const FAILURES: u32 = 100;
 const WINDOW_SECONDS: i64 = 900;
+/// The key the global ceiling on failed redemptions counts under.
+const FAILED_KEY: &str = "failed";
+/// The key a malformed secret is limited under: it names no invitation.
+const MALFORMED_KEY: &str = "malformed";
 
 /// The longest body a redemption or renewal takes: a request is about 300
 /// bytes of PEM, an invitation's secret 64.
@@ -40,7 +51,10 @@ pub struct Enroller {
     /// The Ed25519 key the server signs snapshots with, in hex: a client
     /// takes it here instead of trusting the first one it sees.
     snapshot_key: String,
+    /// Tries per invitation (#476).
     limiter: Limiter,
+    /// Failed redemptions overall.
+    failures: Limiter,
 }
 
 /// Where the server keeps its enrollment records: under its state
@@ -128,6 +142,19 @@ fn failure(status: u16, reason: &str, message: &str) -> Response {
     )
 }
 
+/// A redemption refused for too many tries, logged with the peer address.
+#[mvl::partial]
+#[mvl::effect(Console)]
+fn throttled(ip: IpAddr) -> Response {
+    oplog::emit_security(
+        Level::Warn,
+        Layer::Server,
+        "enroll-throttled",
+        &[("peer", ip.to_string())],
+    );
+    failure(429, "Too Many Requests", "too many tries; wait and retry")
+}
+
 /// A string field of a JSON body.
 #[mvl::total]
 fn field(body: &[u8], name: &str) -> Option<String> {
@@ -152,6 +179,7 @@ impl Enroller {
             root_pem,
             snapshot_key,
             limiter: Limiter::new(TRIES, WINDOW_SECONDS),
+            failures: Limiter::new(FAILURES, WINDOW_SECONDS),
         }
     }
 
@@ -181,18 +209,17 @@ impl Enroller {
         let Some(ip) = peer.addr.map(|a| a.ip()) else {
             return failure(400, "Bad Request", "no peer address");
         };
-        if !self.limiter.allow(ip, now) {
-            oplog::emit_security(
-                Level::Warn,
-                Layer::Server,
-                "enroll-throttled",
-                &[("peer", ip.to_string())],
-            );
-            return failure(429, "Too Many Requests", "too many tries; wait and retry");
+        if !self.failures.allowed(FAILED_KEY, now) {
+            return throttled(ip);
         }
         let (Some(secret), Some(csr)) = (field(body, "secret"), field(body, "csr")) else {
             return failure(400, "Bad Request", "a redemption is {\"secret\", \"csr\"}");
         };
+        let invitation = Enrollments::invitation_id(&secret);
+        let key = invitation.as_deref().unwrap_or(MALFORMED_KEY);
+        if !self.limiter.allow(key, now) {
+            return throttled(ip);
+        }
         let point = match parse_request(&csr) {
             Ok(point) => point,
             Err(why) => return failure(400, "Bad Request", &why),
@@ -200,6 +227,7 @@ impl Enroller {
         let redeemed = match self.enrollments.redeem(&secret, now) {
             Ok(redeemed) => redeemed,
             Err(Refused) => {
+                self.failures.allow(FAILED_KEY, now);
                 oplog::emit_security(
                     Level::Warn,
                     Layer::Server,

@@ -1053,3 +1053,38 @@ fn mcdc__gitmirror_wanted_commits_95ab56d8__v3_not_a_want() {
     let line = |t: &str| format!("{:04x}{t}", t.len().saturating_add(4));
     assert!(sluis_core::gitmirror::wanted_commits(line("done\n").as_bytes()).is_empty());
 }
+
+// The window guard in `Limiter::allowed` (#476): `now >= start && elapsed < window`.
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__ratelimit_allowed_28fea3a3__v1_in_window_and_not_before_it() {
+    let limiter = sluis_core::ratelimit::Limiter::new(1, 600);
+    assert!(limiter.allow("k", 1000));
+    assert!(!limiter.allowed("k", 1001));
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__ratelimit_allowed_28fea3a3__v2_clock_behind_the_window_start() {
+    let limiter = sluis_core::ratelimit::Limiter::new(1, 600);
+    assert!(limiter.allow("k", 5000));
+    assert!(limiter.allowed("k", 100));
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__ratelimit_allowed_28fea3a3__v3_window_has_passed() {
+    let limiter = sluis_core::ratelimit::Limiter::new(1, 600);
+    assert!(limiter.allow("k", 1000));
+    assert!(limiter.allowed("k", 1600));
+}

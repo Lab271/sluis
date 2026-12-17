@@ -16,7 +16,6 @@ use rustls::pki_types::{CertificateDer, CertificateRevocationListDer, PrivateKey
 use std::collections::HashMap;
 use std::fs;
 use std::io::{self, Read, Write};
-use std::net::IpAddr;
 use std::net::{Shutdown, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
@@ -309,9 +308,9 @@ pub struct TlsServer {
     /// How often one peer's refused handshakes, or a refused change to the
     /// files, are reported at most.
     report_every: Duration,
-    /// Per peer address: when its refusal was last reported, and how many
-    /// have been left out since.
-    refusals: Mutex<HashMap<IpAddr, (Instant, u64)>>,
+    /// Per refusal key (see [`refusal_key`]): when it was last reported, and
+    /// how many have been left out since.
+    refusals: Mutex<HashMap<String, (Instant, u64)>>,
     /// The enrolment records, to name the enrolment a client certificate
     /// was issued under (#472); `None` on a server that doesn't enrol.
     enrollments: Option<Enrollments>,
@@ -486,13 +485,13 @@ impl TlsServer {
         }
     }
 
-    /// Note a refused handshake from `peer`: the number of refusals left out
-    /// since its last report when this one is to be reported, `None` when it
-    /// is left out (one report per peer per interval).
+    /// Note a refused handshake under `key` (see [`refusal_key`]): the number
+    /// of refusals left out since its last report when this one is to be
+    /// reported, `None` when it is left out (one report per key per interval).
     #[mvl::partial]
-    pub fn refused(&self, peer: IpAddr) -> Option<u64> {
+    pub fn refused(&self, key: &str) -> Option<u64> {
         let mut seen = self.refusals.lock().ok()?;
-        if let Some((reported, left_out)) = seen.get_mut(&peer) {
+        if let Some((reported, left_out)) = seen.get_mut(key) {
             if reported.elapsed() < self.report_every {
                 *left_out = left_out.saturating_add(1);
                 return None;
@@ -509,7 +508,7 @@ impl TlsServer {
                 return None;
             }
         }
-        seen.insert(peer, (Instant::now(), 0));
+        seen.insert(key.to_string(), (Instant::now(), 0));
         Some(0)
     }
 
@@ -635,6 +634,18 @@ impl Write for TlsServerStream {
     #[mvl::partial]
     fn flush(&mut self) -> io::Result<()> {
         self.inner.flush()
+    }
+}
+
+/// The key a refused handshake is reported under: its reason and the
+/// certificate it presented, so one client's refusals don't fold into
+/// another's behind the NLB's shared address (#476). A client that presented
+/// no certificate is keyed by the reason alone.
+#[mvl::total]
+pub fn refusal_key(reason: &str, client: Option<&ClientCert>) -> String {
+    match client {
+        Some(client) => format!("{reason}|{}", client.fingerprint),
+        None => reason.to_string(),
     }
 }
 
