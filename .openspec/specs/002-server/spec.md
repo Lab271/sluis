@@ -228,7 +228,7 @@ The delay is the primary quarantine (ADR-0003). The gate SHOULD support two seco
 
 ### Requirement 10: Blast radius, history and SBOM [SHOULD]
 
-From its `downloads` log table, where the gate records each artifact it hands out and to whom (the client certificate's common name over mTLS, else the peer address; ADR-0023), and from the artifact records, the server SHOULD answer which machines, CI jobs and builds fetched a given artifact version and when, and whether it was already known to be bad when it was cached. It SHOULD answer, per package URL, whether it came through sluis and with which facts: today `GET /-/sluis/review?purls=…` on the data plane, which the client calls with a list of package URLs, so the server never receives the SBOM itself. Taking a build-time SBOM and feeding Dependency-Track with enriched SBOMs, so new advisories are correlated with deployed applications there rather than in sluis, is planned (spec 003, Req 11).
+From its `downloads` log table, where the gate records each artifact it hands out and to whom (the client certificate's fingerprint, its CA's fingerprint and its enrolment over mTLS, else anonymous, and never an address; ADR-0023, ADR-0036), and from the artifact records, the server SHOULD answer which machines, CI jobs and builds fetched a given artifact version and when, and whether it was already known to be bad when it was cached. It SHOULD answer, per package URL, whether it came through sluis and with which facts: today `GET /-/sluis/review?purls=…` on the data plane, which the client calls with a list of package URLs, so the server never receives the SBOM itself. Taking a build-time SBOM and feeding Dependency-Track with enriched SBOMs, so new advisories are correlated with deployed applications there rather than in sluis, is planned (spec 003, Req 11).
 
 **Implementation:** `crates/sluis-core/src/servedlog.rs` and `crates/sluis-core/src/http/server.rs` (the downloads log and who asked), `crates/sluis-core/src/review.rs` (reading SBOMs and package URLs, the findings), `crates/sluis-core/src/gate.rs::review_answer` (GET /-/sluis/review?purls=… on the data plane, #268), `src/cli/sbom.rs` (sluis sbom check reads the SBOM and asks in batches); the blast-radius query is planned (#216)
 
@@ -236,9 +236,17 @@ From its `downloads` log table, where the gate records each artifact it hands ou
 
 - GIVEN a downstream that fetches two artifacts, a `HEAD`, an index and a missing artifact through the gate
 - WHEN the gate's `downloads` table is read
-- THEN it holds exactly the two artifacts, in order, each with who got it, the peer address, the package URL and the hash of the bytes handed out
+- THEN it holds exactly the two artifacts, in order, each with the caller's identity (anonymous on a plain listener), the package URL and the hash of the bytes handed out, and no address
 
-**Tests:** `tests/integration/record.rs::the_gate_logs_each_download_with_who_got_it`
+**Tests:** `tests/integration/record.rs::the_gate_logs_each_download_without_the_callers_address`, `tests/integration/mtls.rs::a_proxy_resolves_through_a_server_over_mtls`
+
+#### Scenario: the users of a component are counted by enrolment
+
+- GIVEN `downloads` rows of one enrolment over two renewed certificates, a certificate without an enrolment and a row from before #472
+- WHEN the users of the component are counted
+- THEN the enrolment counts once, the certificate once and the old row by its name
+
+**Tests:** `tests/unit/request_identity.rs::the_users_of_a_component_are_counted_by_enrolment`
 
 #### Scenario: find every consumer of a compromised version
 

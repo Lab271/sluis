@@ -33,9 +33,9 @@ Every layer SHALL write operational events as logfmt, one line per event: `ts=<R
 
 ### Requirement 2: Log tables [MUST]
 
-Each log (`decisions`, `downloads` on the gate, `upstream` and `served` on layers 1 and 3) SHALL be a db-core tiered column table with the columns `at` (nanoseconds, the sort key), `event`, `request_id`, `purl` and `fields` (the whole event as JSON), stored as Zstd Parquet with a write-ahead log, under the user's state directory in `log/`, user-only. The `decisions` and `downloads` logs SHALL be durable on every append; `upstream` and `served` SHALL sync in batches of one second. One process holds a table; a second process SHALL append to `<name>.spool` and the holder SHALL drain it on its next maintenance, so nothing is lost to the lock and an interrupted drain is finished by the next one. Maintenance SHALL run every minute, compact hourly, and drop days older than `log-retention-days` (30 by default). A table MAY keep its files in an object store given as `log-store`; its write-ahead log stays local. A failure to log SHALL be reported as an operational event (`log_maintenance_failed`, `log_sync_failed`) and SHALL never fail a request. The gate SHALL log each artifact download (status 200) in `downloads` with who got it: the client certificate's common name, else its address.
+Each log (`decisions`, `downloads` on the gate, `upstream` and `served` on layers 1 and 3) SHALL be a db-core tiered column table with the columns `at` (nanoseconds, the sort key), `event`, `request_id`, `purl` and `fields` (the whole event as JSON), stored as Zstd Parquet with a write-ahead log, under the user's state directory in `log/`, user-only. The `decisions` and `downloads` logs SHALL be durable on every append; `upstream` and `served` SHALL sync in batches of one second. One process holds a table; a second process SHALL append to `<name>.spool` and the holder SHALL drain it on its next maintenance, so nothing is lost to the lock and an interrupted drain is finished by the next one. Maintenance SHALL run every minute, compact hourly, and drop days older than `log-retention-days` (30 by default). A table MAY keep its files in an object store given as `log-store`; its write-ahead log stays local. A failure to log SHALL be reported as an operational event (`log_maintenance_failed`, `log_sync_failed`) and SHALL never fail a request. The gate SHALL log each artifact download (status 200) in `downloads` with who got it, by identity (ADR-0036): `identity-kind` and, for a machine, the client certificate's SHA-256 fingerprint, its CA's fingerprint and its enrolment ID; for a signed-in human the Okta `sub` and a session ID; else anonymous. No row of any table SHALL hold a client address; `name` and `cert-serial` are for display only. The enrolment ID SHALL stay the same across renewals and be new when a revoked name enrols again, the old record kept. Rows written before this rule SHALL NOT be rewritten.
 
-**Implementation:** `crates/sluis-core/src/logs.rs::open_in`, `crates/sluis-core/src/logs.rs::open_clocked`, `crates/sluis-core/src/logs.rs::append_at`, `crates/sluis-core/src/logs.rs::maintain`, `crates/sluis-core/src/logs.rs::spawn_maintenance`, `crates/sluis-core/src/logs.rs::drain_spool`, `crates/sluis-core/src/logs.rs::read`, `crates/sluis-core/src/logs.rs::sub_location`, `crates/sluis-core/src/servedlog.rs::record_download`, `crates/sluis-core/src/objstore.rs::open`, `src/cli/layers.rs::open_log`
+**Implementation:** `crates/sluis-core/src/logs.rs::open_in`, `crates/sluis-core/src/logs.rs::open_clocked`, `crates/sluis-core/src/logs.rs::append_at`, `crates/sluis-core/src/logs.rs::maintain`, `crates/sluis-core/src/logs.rs::spawn_maintenance`, `crates/sluis-core/src/logs.rs::drain_spool`, `crates/sluis-core/src/logs.rs::read`, `crates/sluis-core/src/logs.rs::sub_location`, `crates/sluis-core/src/servedlog.rs::record_download`, `crates/sluis-core/src/identity.rs::fields`, `crates/sluis-core/src/http/tls.rs::client_cert`, `crates/sluis-core/src/enroll.rs::enrolment_of`, `crates/sluis-core/src/enroll.rs::claim`, `crates/sluis-core/src/objstore.rs::open`, `src/cli/layers.rs::open_log`
 
 #### Scenario: concurrent writers lose nothing
 
@@ -65,9 +65,41 @@ Each log (`decisions`, `downloads` on the gate, `upstream` and `served` on layer
 
 - GIVEN a proxy fetching artifacts from the gate
 - WHEN the downloads are logged
-- THEN each `downloads` event holds the purl, the peer, who and the artifact's sluis SHA-256
+- THEN each `downloads` event holds the purl, the certificate's and its CA's fingerprints, the name and the artifact's sluis SHA-256, and no table on either side holds the client's address
 
-**Tests:** `tests/integration/record.rs::the_gate_logs_each_download_with_who_got_it`, `tests/integration/mtls.rs::a_proxy_resolves_through_a_server_over_mtls`
+**Tests:** `tests/integration/record.rs::the_gate_logs_each_download_without_the_callers_address`, `tests/integration/mtls.rs::a_proxy_resolves_through_a_server_over_mtls`
+
+#### Scenario: every kind of caller is named the same way
+
+- GIVEN a machine, a human, a local user and an anonymous caller
+- WHEN their identity is logged
+- THEN each row has the same columns, the kind, and only the fields of its kind, and never a `peer` or `who`; a human's session is named by a hash, never the token
+
+**Tests:** `tests/unit/request_identity.rs::every_kind_writes_the_same_columns_and_no_address`, `tests/unit/request_identity.rs::a_session_id_names_the_session_and_not_the_token`, `tests/unit/admin_screen.rs::a_signed_in_admin_adds_an_exclusion_and_it_is_recorded_with_who_and_the_hashes`
+
+#### Scenario: a machine is named as its enrolment record holds it
+
+- GIVEN an enrolled client presenting its certificate over mTLS
+- WHEN a request is logged
+- THEN it carries the certificate's fingerprint, its CA's fingerprint and the enrolment ID, the same values the enrolment record holds; a certificate not on record has no enrolment
+
+**Tests:** `tests/unit/request_identity.rs::a_machine_is_named_by_fingerprint_issuer_and_enrolment_as_its_record_holds`, `tests/unit/request_identity.rs::a_certificate_not_on_record_is_a_machine_without_an_enrolment`
+
+#### Scenario: a serial reused under another CA is another certificate
+
+- GIVEN two CAs of the same name issuing certificates of the same name and key
+- WHEN the certificates are named
+- THEN their fingerprints differ, each is tied to the CA whose key signed it, and a record holding a serial from one CA does not take the other's
+
+**Tests:** `tests/unit/request_identity.rs::a_serial_reused_under_another_ca_is_another_certificate`
+
+#### Scenario: an enrolment outlives its renewals and is retired on re-enrolment
+
+- GIVEN a client renewing several times, then revoked and enrolled again, and a record from before the enrolment ID
+- WHEN its enrolment is read
+- THEN renewals keep the ID, re-enrolment makes a new one and keeps the old record retired, and the old record gets a stable derived ID matched by serial
+
+**Tests:** `tests/unit/request_identity.rs::renewal_keeps_the_enrolment_and_enrolling_again_retires_it`, `tests/unit/request_identity.rs::a_record_from_before_the_enrolment_id_gets_a_stable_one`
 
 ### Requirement 3: Statistics page [MUST]
 
@@ -277,7 +309,7 @@ The in-tree HTTP/1.1 server and client SHALL bound everything they read. On the 
 
 ### Requirement 8: TLS with client certificates [MUST]
 
-The server's TLS listener SHALL require a client certificate signed by the configured client CA, and SHALL load a certificate revocation list, so that revocation is never off; `TlsServer::load` SHALL fail when a file is missing or unusable, and the server SHALL not start (and `sluis server check` SHALL fail naming the file). A server that is not on loopback SHALL need TLS. A client SHALL name its certificate's subject common name, read by a minimal DER reader that trusts nothing else; without a certificate, its address. The four files SHALL be checked for change (modification time and size) and a changed set that loads SHALL take effect without a restart; a set that does not load SHALL leave the configuration in force, be reported as `tls-change-refused`, and be reported again each minute until the files change. A successful reload SHALL be reported as `tls-reloaded`. A refused handshake SHALL be reported as `tls-refused` with its reason (no certificate, revoked, unknown CA, expired, timeout, closed during the handshake), once per peer address per minute with a count of the reports left out, tracking at most 4096 peers. The whole handshake SHALL be bounded by a deadline. Certificates, CA and CRL are made by hand today (`docs/mtls.md`); issuing them in code is a separate requirement.
+The server's TLS listener SHALL require a client certificate signed by the configured client CA, and SHALL load a certificate revocation list, so that revocation is never off; `TlsServer::load` SHALL fail when a file is missing or unusable, and the server SHALL not start (and `sluis server check` SHALL fail naming the file). A server that is not on loopback SHALL need TLS. A client SHALL be named by its certificate (ADR-0036): the SHA-256 fingerprint of its DER, the fingerprint of the CA certificate whose subject is its issuer and whose key verifies its signature, its enrolment, and for display its subject common name, read by a minimal DER reader that trusts nothing else; without a certificate it is anonymous, never its address. The four files SHALL be checked for change (modification time and size) and a changed set that loads SHALL take effect without a restart; a set that does not load SHALL leave the configuration in force, be reported as `tls-change-refused`, and be reported again each minute until the files change. A successful reload SHALL be reported as `tls-reloaded`. A refused handshake SHALL be reported as `tls-refused`, a security event, with its reason (no certificate, revoked, unknown CA, expired, timeout, closed during the handshake), the peer address, and the presented certificate's fingerprints and enrolment when there was one, once per peer address per minute with a count of the reports left out, tracking at most 4096 peers. The whole handshake SHALL be bounded by a deadline. Certificates, CA and CRL are made by hand today (`docs/mtls.md`); issuing them in code is a separate requirement.
 
 **Implementation:** `crates/sluis-core/src/http/tls.rs::load`, `crates/sluis-core/src/http/tls.rs::refresh`, `crates/sluis-core/src/http/tls.rs::refused`, `crates/sluis-core/src/http/tls.rs::accept`, `crates/sluis-core/src/http/tls.rs::why_refused`, `crates/sluis-core/src/http/tls.rs::subject_common_name`, `crates/sluis-core/src/http/server.rs::serve_tls`, `src/cli/layers.rs::note_tls`, `src/cli/layers.rs::serve_server_listener`
 
@@ -285,9 +317,9 @@ The server's TLS listener SHALL require a client certificate signed by the confi
 
 - GIVEN a server with a CA and a CRL
 - WHEN clients connect with a good certificate, no certificate, a revoked one or one from another CA
-- THEN only the good one is answered, and a request carries its certificate's name or its address
+- THEN only the good one is answered, and a request carries its certificate's name, never its address
 
-**Tests:** `tests/unit/identity.rs::a_client_of_the_ca_is_answered`, `tests/unit/identity.rs::a_request_carries_its_certificate_name_or_its_address`, `tests/unit/identity.rs::no_client_cert_refused`, `tests/unit/identity.rs::a_revoked_certificate_is_refused`, `tests/unit/identity.rs::a_certificate_from_another_ca_is_refused`, `tests/integration/mtls.rs::a_revoked_proxy_gets_nothing`
+**Tests:** `tests/unit/identity.rs::a_client_of_the_ca_is_answered`, `tests/unit/identity.rs::a_request_carries_its_certificate_name_never_its_address`, `tests/unit/control.rs::peers_are_named_by_certificate_never_by_address`, `tests/unit/identity.rs::no_client_cert_refused`, `tests/unit/identity.rs::a_revoked_certificate_is_refused`, `tests/unit/identity.rs::a_certificate_from_another_ca_is_refused`, `tests/integration/mtls.rs::a_revoked_proxy_gets_nothing`
 
 #### Scenario: the common name is read from DER and nothing else is trusted
 
@@ -312,6 +344,14 @@ The server's TLS listener SHALL require a client certificate signed by the confi
 - THEN the reason is named, and one peer is reported once per interval, and a trickled handshake is cut off in time
 
 **Tests:** `tests/unit/identity.rs::a_refused_handshake_is_reported_with_its_reason`, `tests/unit/identity.rs::a_flood_of_refusals_from_one_peer_is_reported_once_per_interval`, `tests/unit/identity.rs::a_trickled_handshake_is_cut_off_in_time`
+
+#### Scenario: a revoked certificate is reported by fingerprint and the record keeps the revocation
+
+- GIVEN an enrolled client that was revoked
+- WHEN it connects
+- THEN the handshake is refused and reported with `reason=revoked`, the certificate's and its CA's fingerprints, its enrolment and the peer address on the security stream, and the client's record holds when it was revoked
+
+**Tests:** `tests/unit/request_identity.rs::a_revoked_certificate_is_logged_with_its_fingerprint_and_the_record_keeps_the_revocation`, `tests/integration/mtls.rs::a_revoked_proxy_gets_nothing`
 
 #### Scenario: a broken configuration stops the server
 

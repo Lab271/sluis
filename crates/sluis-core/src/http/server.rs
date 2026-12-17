@@ -11,6 +11,7 @@ use super::request::{
 };
 use super::response::{Response, write_response, write_response_keep};
 use super::tls::{Refresh, TlsNote, TlsServer, TlsServerStream};
+use crate::identity::{ClientCert, Identity};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::Arc;
@@ -27,25 +28,33 @@ pub struct Request {
 }
 
 /// Who is at the other end of a connection: its address and, over mTLS, the
-/// common name of the certificate it presented. The gate's `downloads` log
-/// records both (ADR-0023).
+/// certificate it presented and the enrolment that was issued under. The
+/// address is for in-memory decisions only (rate limits, the balancers'
+/// `X-Forwarded-For`): no log row carries it (#472, ADR-0036).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Peer {
     pub addr: Option<SocketAddr>,
-    pub subject: Option<String>,
-    /// The serial number (hex) of that certificate.
-    pub serial: Option<String>,
+    pub client: Option<ClientCert>,
+    /// The enrolment the certificate was issued under, when on record.
+    pub enrolment_id: Option<String>,
 }
 
 impl Peer {
-    /// Who, for a log: the certificate's common name when there is one, else
-    /// the peer's IP address, else `unknown`.
+    /// The common name of the client certificate, if one was presented.
     #[mvl::total]
-    pub fn who(&self) -> String {
-        match (&self.subject, self.addr) {
-            (Some(subject), _) => subject.clone(),
-            (None, Some(addr)) => addr.ip().to_string(),
-            (None, None) => "unknown".to_string(),
+    pub fn subject(&self) -> Option<&str> {
+        self.client.as_ref()?.name.as_deref()
+    }
+
+    /// Who, for a log row: the machine its certificate names, or anonymous.
+    #[mvl::total]
+    pub fn identity(&self) -> Identity {
+        match &self.client {
+            Some(cert) => Identity::Machine {
+                cert: cert.clone(),
+                enrolment_id: self.enrolment_id.clone(),
+            },
+            None => Identity::Anonymous,
         }
     }
 }
@@ -120,22 +129,28 @@ pub fn serve_tls<F, N>(
             let peer = stream.peer_addr().ok();
             match tls.accept(stream, limits.io_timeout) {
                 Ok(stream) => {
+                    let client = stream.client();
+                    let enrolment_id = client.as_ref().and_then(|c| tls.enrolment_of(c));
                     let who = Peer {
                         addr: peer,
-                        subject: stream.client_subject(),
-                        serial: stream.client_serial(),
+                        client,
+                        enrolment_id,
                     };
                     handle(stream, &limits, with_body, who, &handler)
                 }
                 Err(reason) => {
+                    let client = tls.take_refused_client();
                     let Some(peer) = peer else {
                         return;
                     };
                     if let Some(left_out) = tls.refused(peer.ip()) {
+                        let enrolment_id = client.as_ref().and_then(|c| tls.enrolment_of(c));
                         note(TlsNote::Handshake {
                             peer: peer.to_string(),
                             reason,
                             left_out,
+                            client,
+                            enrolment_id,
                         });
                     }
                 }
@@ -159,8 +174,7 @@ where
         move |stream, _| {
             let peer = Peer {
                 addr: stream.peer_addr().ok(),
-                subject: None,
-                serial: None,
+                ..Peer::default()
             };
             handle(stream, &limits, with_body, peer, &handler)
         },

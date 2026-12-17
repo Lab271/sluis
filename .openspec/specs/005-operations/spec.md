@@ -403,7 +403,7 @@ The control plane SHALL have one endpoint, `POST /control/v1/reload`, which read
 
 `sluis server` SHALL also answer two probes for an external monitor, before any sign-in and with no cookie and no version: `GET /health`, `200` `{"status":"ok"}` while the process answers, and `GET /ready` (#358), `200` `{"status":"ready"}` when the server can do its job and else `503` `{"status":"not_ready","failing":[...]}` naming each failing check by a fixed word: `advisories` (the oldest registry's data is older than twice `osv-refresh-secs` plus an hour; off when refresh is off), `snapshot` (the snapshot counter cannot be read; not its age, as the issuer reissues only on change, ADR-0013), `store` (a file cannot be written and removed beside the records) and `go_index` (the Go feed has not caught up for 15 minutes; only once Go is in use and the delay is on). Both take `GET` and `HEAD` only, and `/ready` is built from the 30-second cached reading, so a flood of probes costs one read per interval. A reading that was not taken is not ready.
 
-`sluis dev` SHALL also serve a served screen: `GET /served` as HTML and `GET /served.json` as JSON, the newest artifacts handed out, newest first (`?limit=`, default 50, at most 200), each with its time, ecosystem, package, version, cache and state, and, where the log has them, who asked (certificate name or local user) and the peer address, leaving out a column no row fills. `sluis server` SHALL answer 404 there, and its page SHALL NOT link to it, until sign-in exists (E9, ADR-0022). The screen is read-only on the same terms as the page.
+`sluis dev` SHALL also serve a served screen: `GET /served` as HTML and `GET /served.json` as JSON, the newest artifacts handed out, newest first (`?limit=`, default 50, at most 200), each with its time, ecosystem, package, version, cache and state, and, where the log has them, who asked (the name, and the identity: for a machine its certificate fingerprint and enrolment), never an address, leaving out a column no row fills. A row logged before #472 SHALL be shown as it was, marked as naming its caller by name only, with a note saying why (ADR-0036). `sluis server` SHALL answer 404 there, and its page SHALL NOT link to it, until sign-in exists (E9, ADR-0022). The screen is read-only on the same terms as the page.
 
 `sluis dev` SHALL also serve a query screen: `GET /query` as HTML and `GET /query.json` as JSON, running one SQL `SELECT` (`?sql=...`) over the log table it reads `FROM` (`upstream`, `decisions`, and `served` in `sluis dev` or `downloads` on a server; `?table=` may name it; an unknown table is refused with 400 and the names of the tables there are) with db-core's column engine. The text SHALL be at most 2048 bytes, one statement and start with `SELECT`; anything else (INSERT, DROP, several statements) is refused with 400 and changes nothing. The answer is cut at 500 rows and says so, a query that takes more than 5 seconds gets 504, and a second query while one runs gets 429. The page lists the tables with their columns and the members of `fields` their rows usually carry. With no `sql` the page shows the form and example queries for the tables the mode has, as links. `sluis server` SHALL answer 404 and not link to it, for the same reason as the served screen.
 
@@ -425,13 +425,13 @@ The control plane SHALL have one endpoint, `POST /control/v1/reload`, which read
 
 **Tests:** `tests/integration/web.rs::dev_serves_the_page_without_a_token`
 
-#### Scenario: the newest artifacts served, with who and where
+#### Scenario: the newest artifacts served, with who asked and never where from
 
-- GIVEN a served log with five artifacts, each handed to a named user at an address
+- GIVEN a served log with five artifacts, each handed to a named user at an address in rows from before #472, and a row naming a machine by fingerprint and enrolment
 - WHEN `/served` and `/served.json?limit=2` are requested
-- THEN the two newest come first with their ecosystem, package, version, cache, the user and the address in both responses, and a column no row fills is left out
+- THEN the two newest come first with their ecosystem, package, version, cache and the user in both responses, the old rows are marked and their address is not shown, the machine row shows its fingerprint and enrolment, and a column no row fills is left out
 
-**Tests:** `tests/unit/served_screen.rs::the_newest_artifacts_come_first_and_the_limit_cuts`, `tests/unit/served_screen.rs::who_and_the_address_are_shown`, `tests/unit/served_screen.rs::an_empty_column_is_left_out`
+**Tests:** `tests/unit/served_screen.rs::the_newest_artifacts_come_first_and_the_limit_cuts`, `tests/unit/served_screen.rs::an_old_row_shows_its_name_is_marked_legacy_and_hides_its_address`, `tests/unit/served_screen.rs::a_machine_row_shows_its_fingerprint_and_enrolment`, `tests/unit/served_screen.rs::an_empty_column_is_left_out`
 
 #### Scenario: the limit has a default and a cap
 

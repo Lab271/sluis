@@ -601,7 +601,9 @@ pub fn known(records: &[Record]) -> Option<Known> {
 
 /// Who was served each artifact, by its package URL, from the gate's
 /// `downloads` table (no table, or one that can't be read, counts as
-/// nothing served).
+/// nothing served). A user is an enrolment, which outlives its renewed
+/// certificates; else a certificate fingerprint; else, for a row from
+/// before #472, the name it gave (ADR-0036).
 #[mvl::partial]
 #[mvl::effect(Fs)]
 pub fn served_users(downloads: Option<&Log>) -> HashMap<String, HashSet<String>> {
@@ -611,7 +613,10 @@ pub fn served_users(downloads: Option<&Log>) -> HashMap<String, HashSet<String>>
     };
     for doc in events {
         let field = |name: &str| doc.get(name).and_then(Value::as_str).map(str::to_string);
-        if let (Some(purl), Some(who)) = (field("purl"), field("who")) {
+        let who = field("enrolment-id")
+            .or_else(|| field("cert-fingerprint"))
+            .or_else(|| field("who"));
+        if let (Some(purl), Some(who)) = (field("purl"), who) {
             users.entry(purl).or_default().insert(who);
         }
     }

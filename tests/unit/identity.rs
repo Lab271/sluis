@@ -73,6 +73,7 @@ impl Listener {
                     peer,
                     reason,
                     left_out,
+                    ..
                 } => {
                     assert!(peer.starts_with("127.0.0.1:"), "{peer}");
                     Some((reason.clone(), *left_out))
@@ -164,7 +165,9 @@ fn a_client_of_the_ca_is_answered() {
 fn who_listener(tls: bool) -> u16 {
     let socket = ok(TcpListener::bind("127.0.0.1:0"));
     let port = ok(socket.local_addr()).port();
-    let answer = |req: sluis_core::http::server::Request| text(200, "OK", &req.peer.who());
+    let answer = |req: sluis_core::http::server::Request| {
+        text(200, "OK", req.peer.subject().unwrap_or("anonymous"))
+    };
     if tls {
         let server = Arc::new(ok(TlsServer::load(server_files(&fixture("ca.crl")))));
         std::thread::spawn(move || {
@@ -179,7 +182,7 @@ fn who_listener(tls: bool) -> u16 {
 }
 
 #[test]
-fn a_request_carries_its_certificate_name_or_its_address() {
+fn a_request_carries_its_certificate_name_never_its_address() {
     // Over mTLS: the common name of the client certificate (the gate's
     // `downloads` log records it, ADR-0023).
     let port = who_listener(true);
@@ -192,7 +195,8 @@ fn a_request_carries_its_certificate_name_or_its_address() {
         &Limits::standard(),
     ));
     assert_eq!(String::from_utf8_lossy(&over_tls.body), "client");
-    // Plain HTTP: the peer's address.
+    // Plain HTTP: no certificate, so anonymous; the address is never the
+    // caller's name (#472).
     let port = who_listener(false);
     let plain = ok(fetch_plain(
         "127.0.0.1",
@@ -201,7 +205,7 @@ fn a_request_carries_its_certificate_name_or_its_address() {
         &[],
         &Limits::standard(),
     ));
-    assert_eq!(String::from_utf8_lossy(&plain.body), "127.0.0.1");
+    assert_eq!(String::from_utf8_lossy(&plain.body), "anonymous");
 }
 
 #[test]
@@ -537,7 +541,7 @@ fn the_log_store_speaks_s3_over_sluis_tls() {
                     req.head.method,
                     req.head.path,
                     req.body.len(),
-                    req.peer.who()
+                    req.peer.subject().unwrap_or_default()
                 );
                 text(200, "OK", &body)
             },

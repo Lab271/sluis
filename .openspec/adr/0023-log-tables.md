@@ -27,6 +27,8 @@ The server no longer takes a downstream's `served` lines. The gate writes `downl
 
 - `who`: the common name of the client certificate over mTLS (ADR-0007), else the peer's IP address;
 - `peer`: the peer's IP address;
+
+  *Amended by ADR-0036 (#472):* `who` and `peer` are no longer written. A row names its caller by `identity-kind` and the certificate's fingerprints and enrolment, or the Okta `sub` and session; no app row holds a client address. Rows written before are kept as they are.
 - `purl` and `sluis-sha256`: what, by the hash of the bytes handed out.
 
 A `HEAD`, an index or metadata answer and a refusal log nothing. The developer's own `served` table stays on their machine: what the local user installed is theirs. The uplink, the control plane's `/control/v1/audit-log` endpoint and `sluis proxy --control`/`--upload-interval-ms` are removed.

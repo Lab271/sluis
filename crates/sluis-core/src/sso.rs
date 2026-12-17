@@ -295,6 +295,14 @@ fn random(n: usize) -> Result<String, Refusal> {
     Ok(b64url(&bytes))
 }
 
+/// The session id a log row names a dashboard session by (#472): the first
+/// 16 hex digits of the hash the store keeps. It identifies the session in
+/// the logs and can't be turned back into the cookie.
+#[mvl::total]
+pub fn session_id(token: &str) -> String {
+    hashed(token).chars().take(16).collect()
+}
+
 /// The SHA-256 of a session token, hex: what the store keeps.
 #[mvl::total]
 fn hashed(token: &str) -> String {

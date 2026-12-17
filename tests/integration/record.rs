@@ -344,7 +344,10 @@ fn an_unsigned_sidecar_at_startup_is_an_incident_and_the_artifact_stays_held() {
         ]
         .contains(&false)
     };
+    // The decisions table is written after the line is printed, so wait for
+    // both, not only the printed line.
     let mut log = Vec::new();
+    let mut recorded = Vec::new();
     for _ in 0..50 {
         log = stack
             .server
@@ -352,16 +355,16 @@ fn an_unsigned_sidecar_at_startup_is_an_incident_and_the_artifact_stays_held() {
             .lock()
             .map(|l| l.clone())
             .unwrap_or_default();
-        if log.iter().any(incident) {
+        recorded = decisions(&stack.xdg);
+        if log.iter().any(incident) && recorded.iter().any(|l| field(l, "event") == "incident") {
             break;
         }
         std::thread::sleep(Duration::from_millis(100));
     }
     assert!(log.iter().any(incident), "{log:?}");
     assert!(
-        decisions(&stack.xdg)
-            .iter()
-            .any(|l| field(l, "event") == "incident")
+        recorded.iter().any(|l| field(l, "event") == "incident"),
+        "{recorded:?}"
     );
 
     let other = stack.proxy(1);
@@ -500,11 +503,12 @@ pub(crate) fn gate_get(port: u16, path: &str) -> sluis_core::http::response::Res
     ))
 }
 
-/// The gate logs each artifact it hands out in its `downloads` table, with
-/// the peer's address as `who` on a plain listener (ADR-0023). A `HEAD`, an
+/// The gate logs each artifact it hands out in its `downloads` table; on a
+/// plain listener the caller is anonymous and its address is not logged
+/// (ADR-0023, #472). A `HEAD`, an
 /// index and a refused request hand out no artifact and log nothing.
 #[test]
-fn the_gate_logs_each_download_with_who_got_it() {
+fn the_gate_logs_each_download_without_the_callers_address() {
     let stack = Stack::start("gate-downloads");
     let headers = [
         ("Authorization", crate::dev::TEST_TOKEN),
@@ -527,8 +531,8 @@ fn the_gate_logs_each_download_with_who_got_it() {
     assert_eq!(downloads.len(), 2, "{downloads:?}");
     for event in &downloads {
         assert_eq!(field(event, "event"), "downloaded");
-        assert_eq!(field(event, "who"), "127.0.0.1");
-        assert_eq!(field(event, "peer"), "127.0.0.1");
+        assert_eq!(field(event, "identity-kind"), "anonymous");
+        assert!(!format!("{event:?}").contains("127.0.0.1"), "{event:?}");
     }
     let purls: Vec<String> = downloads.iter().map(|e| field(e, "purl")).collect();
     assert!(

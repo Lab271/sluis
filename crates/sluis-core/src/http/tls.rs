@@ -8,7 +8,9 @@
 //! sluis's CA (mTLS, E8-S1, ADR-0007). The CA, its certificates and its CRL
 //! are made by hand for now (docs/mtls.md); issuing them in code is #210.
 
-use crate::hash::to_hex;
+use crate::enroll::Enrollments;
+use crate::hash::{Sha256, to_hex};
+use crate::identity::ClientCert;
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, CertificateRevocationListDer, PrivateKeyDer};
 use std::collections::HashMap;
@@ -18,6 +20,7 @@ use std::net::IpAddr;
 use std::net::{Shutdown, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
+use std::thread::ThreadId;
 use std::time::{Duration, Instant, SystemTime};
 
 /// A TLS client configuration: rustls with the ring provider and the Mozilla
@@ -309,6 +312,9 @@ pub struct TlsServer {
     /// Per peer address: when its refusal was last reported, and how many
     /// have been left out since.
     refusals: Mutex<HashMap<IpAddr, (Instant, u64)>>,
+    /// The enrolment records, to name the enrolment a client certificate
+    /// was issued under (#472); `None` on a server that doesn't enrol.
+    enrollments: Option<Enrollments>,
 }
 
 /// The configuration in force, the stamps of the files it was read from,
@@ -317,8 +323,18 @@ pub struct TlsServer {
 struct State {
     stamps: Vec<Stamp>,
     config: Arc<rustls::ServerConfig>,
+    /// The client CA certificates the configuration trusts: where a client
+    /// certificate's issuer is looked up when its chain doesn't carry it.
+    issuers: Arc<Vec<CertificateDer<'static>>>,
     refused: Option<(String, Instant)>,
 }
+
+/// The client certificate each serving thread's handshake refused, until
+/// [`TlsServer::take_refused_client`] takes it: a refused handshake leaves
+/// no certificate on the connection, and a revoked one must still be named
+/// by its fingerprint (#472). One entry per thread at most; a plain list,
+/// as `thread_local!` is outside the qualified subset (ADR-0004).
+static REFUSED: Mutex<Vec<(ThreadId, ClientCert)>> = Mutex::new(Vec::new());
 
 /// How often a refusal is reported at most, unless set otherwise.
 const REPORT_EVERY: Duration = Duration::from_secs(60);
@@ -347,12 +363,18 @@ pub enum TlsNote {
     /// A change to the files, from [`TlsServer::refresh`].
     Files(Refresh),
     /// A client was refused in the handshake: its address, why (`revoked`,
-    /// `unknown CA`, `no certificate`, `timeout`, …), and how many refusals
-    /// from that address were left out since the last one reported.
+    /// `unknown CA`, `no certificate`, `timeout`, …), how many refusals
+    /// from that address were left out since the last one reported, and the
+    /// certificate it presented, if it got that far. Behind the edge's NLB
+    /// the address is the balancer's: the certificate is what names the
+    /// client (#472).
     Handshake {
         peer: String,
         reason: String,
         left_out: u64,
+        client: Option<ClientCert>,
+        /// The enrolment that certificate was issued under, when on record.
+        enrolment_id: Option<String>,
     },
 }
 
@@ -378,18 +400,44 @@ impl TlsServer {
     #[mvl::effect(Fs)]
     fn load_with(files: ServerFiles, optional_client: bool) -> Result<TlsServer, String> {
         let stamps = stamps(&files);
-        let config = server_config(&files, optional_client)?;
+        let (config, issuers) = server_config(&files, optional_client)?;
         Ok(TlsServer {
             files,
             optional_client,
             state: Mutex::new(State {
                 stamps,
                 config,
+                issuers,
                 refused: None,
             }),
             report_every: REPORT_EVERY,
             refusals: Mutex::new(HashMap::new()),
+            enrollments: None,
         })
+    }
+
+    /// The same server, naming each client's enrolment from `enrollments`.
+    #[mvl::total]
+    pub fn with_enrollments(self, enrollments: Enrollments) -> TlsServer {
+        TlsServer {
+            enrollments: Some(enrollments),
+            ..self
+        }
+    }
+
+    /// The enrolment `client` was issued under, when this server enrols its
+    /// clients and has the certificate on record.
+    #[mvl::partial]
+    #[mvl::effect(Fs)]
+    pub fn enrolment_of(&self, client: &ClientCert) -> Option<String> {
+        self.enrollments.as_ref()?.enrolment_of(client)
+    }
+
+    /// The certificate this thread's last handshake refused, if it got as
+    /// far as presenting one; taken, so a later handshake starts clean.
+    #[mvl::partial]
+    pub fn take_refused_client(&self) -> Option<ClientCert> {
+        take_refused()
     }
 
     /// The same server, reporting a refusal at most every `every`.
@@ -425,8 +473,9 @@ impl TlsServer {
         }
         state.stamps = now;
         match server_config(&self.files, self.optional_client) {
-            Ok(config) => {
+            Ok((config, issuers)) => {
                 state.config = config;
+                state.issuers = issuers;
                 state.refused = None;
                 Refresh::Loaded
             }
@@ -470,11 +519,12 @@ impl TlsServer {
     /// per-read timeout. A client without a valid certificate fails here.
     #[mvl::partial]
     pub fn accept(&self, sock: TcpStream, within: Duration) -> Result<TlsServerStream, String> {
-        let config = self
+        let (config, issuers) = self
             .state
             .lock()
-            .map(|state| Arc::clone(&state.config))
+            .map(|state| (Arc::clone(&state.config), Arc::clone(&state.issuers)))
             .map_err(|_| "the TLS configuration lock was poisoned".to_string())?;
+        take_refused();
         let mut conn = rustls::ServerConnection::new(config).map_err(|e| e.to_string())?;
         let deadline = Instant::now()
             .checked_add(within)
@@ -492,8 +542,12 @@ impl TlsServer {
             if !conn.is_handshaking() {
                 sock.set_read_timeout(read_timeout)
                     .map_err(|e| e.to_string())?;
+                let client = conn
+                    .peer_certificates()
+                    .and_then(|certs| client_cert(certs, &issuers));
                 return Ok(TlsServerStream {
                     inner: rustls::StreamOwned::new(conn, sock),
+                    client,
                 });
             }
             conn.complete_io(&mut bounded)
@@ -538,6 +592,8 @@ impl Write for Bounded {
 /// An established server TLS connection over TCP, with a verified client.
 pub struct TlsServerStream {
     inner: rustls::StreamOwned<rustls::ServerConnection, TcpStream>,
+    /// The certificate the client presented, read once after the handshake.
+    client: Option<ClientCert>,
 }
 
 impl TlsServerStream {
@@ -547,21 +603,11 @@ impl TlsServerStream {
         &self.inner.sock
     }
 
-    /// The common name in the subject of the certificate the client
-    /// presented, for the logs; `None` if it has none.
+    /// The certificate the client presented: its fingerprint, its issuer's,
+    /// its common name and serial (#472). `None` without one.
     #[mvl::total]
-    pub fn client_subject(&self) -> Option<String> {
-        let certs = self.inner.conn.peer_certificates()?;
-        subject_common_name(certs.first()?.as_ref())
-    }
-
-    /// The serial number (hex) of the certificate the client presented, for
-    /// the `downloads` log: what ties a download to one enrollment and its
-    /// revocation.
-    #[mvl::total]
-    pub fn client_serial(&self) -> Option<String> {
-        let certs = self.inner.conn.peer_certificates()?;
-        certificate_serial(certs.first()?.as_ref())
+    pub fn client(&self) -> Option<ClientCert> {
+        self.client.clone()
     }
 
     /// End the answer: `close_notify`, then the socket's write side.
@@ -628,8 +674,9 @@ fn why_refused(error: &io::Error) -> String {
 fn server_config(
     files: &ServerFiles,
     optional_client: bool,
-) -> Result<Arc<rustls::ServerConfig>, String> {
+) -> Result<(Arc<rustls::ServerConfig>, Arc<Vec<CertificateDer<'static>>>), String> {
     let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let issuers = Arc::new(read_certs(&files.client_ca)?);
     let roots = read_roots(&files.client_ca)?;
     let crls = read_crls(&files.client_crl)?;
     let builder = rustls::server::WebPkiClientVerifier::builder_with_provider(
@@ -645,13 +692,246 @@ fn server_config(
     let verifier = builder
         .build()
         .map_err(|e| format!("{}: {e}", files.client_crl.display()))?;
+    let verifier = Arc::new(Noting {
+        inner: verifier,
+        issuers: Arc::clone(&issuers),
+    });
     let config = rustls::ServerConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .map_err(|e| e.to_string())?
         .with_client_cert_verifier(verifier)
         .with_single_cert(read_certs(&files.cert)?, read_key(&files.key)?)
         .map_err(|e| format!("{}: {e}", files.cert.display()))?;
-    Ok(Arc::new(config))
+    Ok((Arc::new(config), issuers))
+}
+
+/// A client certificate verifier that notes, for the thread doing the
+/// handshake, the certificate it refused (see [`REFUSED`]); otherwise it is
+/// the verifier it wraps. Generic over the pointer it holds, so this module
+/// names no trait object (ADR-0004).
+#[derive(Debug)]
+struct Noting<V> {
+    inner: V,
+    issuers: Arc<Vec<CertificateDer<'static>>>,
+}
+
+impl<V> rustls::server::danger::ClientCertVerifier for Noting<V>
+where
+    V: std::ops::Deref + std::fmt::Debug + Send + Sync,
+    V::Target: rustls::server::danger::ClientCertVerifier,
+{
+    #[mvl::total]
+    fn offer_client_auth(&self) -> bool {
+        self.inner.offer_client_auth()
+    }
+
+    #[mvl::total]
+    fn client_auth_mandatory(&self) -> bool {
+        self.inner.client_auth_mandatory()
+    }
+
+    #[mvl::total]
+    fn root_hint_subjects(&self) -> &[rustls::DistinguishedName] {
+        self.inner.root_hint_subjects()
+    }
+
+    #[mvl::partial]
+    fn verify_client_cert(
+        &self,
+        end_entity: &CertificateDer<'_>,
+        intermediates: &[CertificateDer<'_>],
+        now: rustls::pki_types::UnixTime,
+    ) -> Result<rustls::server::danger::ClientCertVerified, rustls::Error> {
+        let verdict = self
+            .inner
+            .verify_client_cert(end_entity, intermediates, now);
+        if verdict.is_err() {
+            let chain: Vec<CertificateDer<'_>> = std::iter::once(end_entity.clone())
+                .chain(intermediates.iter().cloned())
+                .collect();
+            if let Some(client) = client_cert(&chain, &self.issuers) {
+                note_refused(client);
+            }
+        }
+        verdict
+    }
+
+    #[mvl::partial]
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        self.inner.verify_tls12_signature(message, cert, dss)
+    }
+
+    #[mvl::partial]
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        self.inner.verify_tls13_signature(message, cert, dss)
+    }
+
+    #[mvl::total]
+    fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
+        self.inner.supported_verify_schemes()
+    }
+}
+
+/// Note `client` as the certificate this thread's handshake refused.
+#[mvl::partial]
+fn note_refused(client: ClientCert) {
+    let me = std::thread::current().id();
+    if let Ok(mut refused) = REFUSED.lock() {
+        refused.retain(|(thread, _)| *thread != me);
+        refused.push((me, client));
+    }
+}
+
+/// Take the certificate this thread's handshake refused, if any.
+#[mvl::partial]
+fn take_refused() -> Option<ClientCert> {
+    let me = std::thread::current().id();
+    let mut refused = REFUSED.lock().ok()?;
+    let at = refused.iter().position(|(thread, _)| *thread == me)?;
+    Some(refused.swap_remove(at).1)
+}
+
+/// A client certificate as a row names it, from the chain the client
+/// presented (its own certificate first): the fingerprint of its DER, and
+/// that of the CA certificate that issued it, looked for in the rest of the
+/// chain and then among `issuers`, the CAs the server trusts. A CA issued
+/// it when its subject is the certificate's issuer and its key verifies the
+/// certificate's signature; two CAs of one name (a rotated root) are told
+/// apart by the key. The chain has been verified (or is being refused);
+/// this only reads it.
+#[mvl::total]
+pub fn client_cert(
+    chain: &[CertificateDer<'_>],
+    issuers: &[CertificateDer<'_>],
+) -> Option<ClientCert> {
+    let (leaf, rest) = chain.split_first()?;
+    let leaf = leaf.as_ref();
+    let (issuer_name, _, _) = tbs_names(leaf)?;
+    let issuer = rest
+        .iter()
+        .chain(issuers.iter())
+        .map(AsRef::<[u8]>::as_ref)
+        .filter(|ca| tbs_names(ca).is_some_and(|(_, subject, _)| subject == issuer_name))
+        .find(|ca| signed_by(leaf, ca));
+    Some(ClientCert {
+        fingerprint: Sha256::of(leaf).hex().to_string(),
+        issuer_fingerprint: issuer.map(|ca| Sha256::of(ca).hex().to_string()),
+        name: subject_common_name(leaf),
+        serial: certificate_serial(leaf),
+    })
+}
+
+/// What a DER certificate names: its issuer and its subject, each as the
+/// whole DER `Name` element (to compare one certificate's issuer with
+/// another's subject byte for byte), and its public key.
+#[mvl::total]
+fn tbs_names(certificate: &[u8]) -> Option<(&[u8], &[u8], &[u8])> {
+    let (0x30, certificate, _) = der_element(certificate)? else {
+        return None;
+    };
+    let (0x30, tbs, _) = der_element(certificate)? else {
+        return None;
+    };
+    let mut rest = tbs;
+    if let Some((0xa0, _, after)) = der_element(rest) {
+        rest = after;
+    }
+    // Serial, signature algorithm; then issuer, validity; then subject.
+    let issuer = skip(rest, 2)?;
+    let subject = skip(issuer, 2)?;
+    let key = public_key(skip(subject, 1)?)?;
+    Some((element_bytes(issuer)?, element_bytes(subject)?, key))
+}
+
+/// `input` after its first `count` DER elements.
+#[mvl::total]
+fn skip(input: &[u8], count: usize) -> Option<&[u8]> {
+    let mut rest = input;
+    for _ in 0..count {
+        let (_, _, after) = der_element(rest)?;
+        rest = after;
+    }
+    Some(rest)
+}
+
+/// The key in the `SubjectPublicKeyInfo` that starts `input`.
+#[mvl::total]
+fn public_key(input: &[u8]) -> Option<&[u8]> {
+    let (0x30, info, _) = der_element(input)? else {
+        return None;
+    };
+    bit_string(skip(info, 1)?)
+}
+
+/// Whether the key of the CA certificate `ca` verifies the signature of
+/// `certificate`: ECDSA (what sluis's CAs and its fixtures use) or RSA.
+#[mvl::total]
+fn signed_by(certificate: &[u8], ca: &[u8]) -> bool {
+    use ring::signature::{
+        ECDSA_P256_SHA256_ASN1, ECDSA_P384_SHA384_ASN1, RSA_PKCS1_2048_8192_SHA256,
+    };
+    let Some((_, _, key)) = tbs_names(ca) else {
+        return false;
+    };
+    let Some((0x30, outer, _)) = der_element(certificate) else {
+        return false;
+    };
+    let Some((tbs, signature)) = element_bytes(outer).zip(signature_of(outer)) else {
+        return false;
+    };
+    let signed = (key, tbs, signature);
+    [
+        verifies(&ECDSA_P256_SHA256_ASN1, signed),
+        verifies(&ECDSA_P384_SHA384_ASN1, signed),
+        verifies(&RSA_PKCS1_2048_8192_SHA256, signed),
+    ]
+    .contains(&true)
+}
+
+/// Whether `key` signed `message` as `signature` under `algorithm`.
+#[mvl::total]
+fn verifies<A: ring::signature::VerificationAlgorithm>(
+    algorithm: &'static A,
+    (key, message, signature): (&[u8], &[u8], &[u8]),
+) -> bool {
+    ring::signature::UnparsedPublicKey::new(algorithm, key)
+        .verify(message, signature)
+        .is_ok()
+}
+
+/// The signature of a certificate, from the inside of its outer SEQUENCE:
+/// the BIT STRING after the to-be-signed part and the algorithm.
+#[mvl::total]
+fn signature_of(outer: &[u8]) -> Option<&[u8]> {
+    let (_, _, after) = der_element(outer)?;
+    let (_, _, after) = der_element(after)?;
+    bit_string(after)
+}
+
+/// The bits of the BIT STRING that starts `input`, whole bytes only.
+#[mvl::total]
+fn bit_string(input: &[u8]) -> Option<&[u8]> {
+    let (0x03, [0, bits @ ..], _) = der_element(input)? else {
+        return None;
+    };
+    Some(bits)
+}
+
+/// The bytes of the first DER element of `input`, tag and length included.
+#[mvl::total]
+fn element_bytes(input: &[u8]) -> Option<&[u8]> {
+    let (_, _, after) = der_element(input)?;
+    input.get(..input.len().checked_sub(after.len())?)
 }
 
 #[mvl::partial]

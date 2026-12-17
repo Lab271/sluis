@@ -105,11 +105,20 @@ fn a_proxy_resolves_through_a_server_over_mtls() {
     // The gate logged both downloads, naming the proxy by its certificate.
     let downloads = || crate::record::log_events(&server_xdg.root, "downloads");
     wait_until("the downloads", || downloads().len() == 2);
+    // The fingerprints are of the certificate the proxy presented and of
+    // the CA that issued it; the address is in no row (#472).
+    let pem = |name| std::fs::read_to_string(mtls(name)).unwrap_or_default();
+    let fingerprint = sluis_core::x509::certificate_fingerprint(&pem("client.pem"));
+    let issuer = sluis_core::x509::certificate_fingerprint(&pem("ca.pem"));
+    assert!(fingerprint.is_some() && issuer.is_some());
     for event in downloads() {
         let field = |name| crate::record::field(&event, name);
         assert_eq!(field("event"), "downloaded", "{event:?}");
-        assert_eq!(field("who"), "client", "{event:?}");
-        assert_eq!(field("peer"), "127.0.0.1", "{event:?}");
+        assert_eq!(field("identity-kind"), "machine", "{event:?}");
+        assert_eq!(field("name"), "client", "{event:?}");
+        assert_eq!(Some(field("cert-fingerprint")), fingerprint, "{event:?}");
+        assert_eq!(Some(field("issuer-fingerprint")), issuer, "{event:?}");
+        assert!(!format!("{event:?}").contains("127.0.0.1"), "{event:?}");
         assert_eq!(field("sluis-sha256").len(), 64, "{event:?}");
     }
     let purls: Vec<String> = downloads()
@@ -138,6 +147,34 @@ fn a_proxy_resolves_through_a_server_over_mtls() {
             })
             .unwrap_or(false)
     });
+
+    // The app stream: no row of any table, on either side, holds the
+    // client's address, under any key (#472). Only the security stream
+    // (the edge's, and sluis's own `class=security` events) keeps it.
+    for root in [&server_xdg.root, &proxy_xdg.root] {
+        let dir = root.join("xdg-state/sluis/log");
+        let tables = std::fs::read_dir(&dir).into_iter().flatten().flatten();
+        for table in tables {
+            let name = table.file_name().to_string_lossy().into_owned();
+            for row in crate::record::log_events(root, &name) {
+                assert!(!holds_an_address(&row), "{name}: {row:?}");
+            }
+        }
+    }
+}
+
+/// Whether a log row names a client address: a `peer`, `ip` or `who` key,
+/// or any value that is the loopback address the test clients come from.
+fn holds_an_address(row: &sluis_core::json::Value) -> bool {
+    use sluis_core::json::Value;
+    match row {
+        Value::Object(fields) => fields.iter().any(|(key, value)| {
+            ["peer", "ip", "who"].contains(&key.as_str()) || holds_an_address(value)
+        }),
+        Value::Array(items) => items.iter().any(holds_an_address),
+        Value::String(text) => text == "127.0.0.1",
+        _ => false,
+    }
 }
 
 #[test]
@@ -145,7 +182,7 @@ fn a_revoked_proxy_gets_nothing() {
     let upstream = UpstreamServer::start();
     let server_xdg = tls_server_sandbox("mtls-revoked-server");
     let (listen, control) = (free_port(), free_port());
-    let _server = spawn_server_at(&server_xdg, listen, control, &upstream_args(&upstream));
+    let server = spawn_server_at(&server_xdg, listen, control, &upstream_args(&upstream));
     let proxy = spawn_proxy(
         &XdgSandbox::new("mtls-revoked-proxy"),
         listen,
@@ -153,6 +190,27 @@ fn a_revoked_proxy_gets_nothing() {
     );
     assert_ne!(get(proxy.port, CRATE).status, 200);
     assert_eq!(upstream.total_requests(), 0);
+    // The security stream keeps the address, as it always did, and now
+    // also names the revoked certificate by its fingerprint (#472).
+    let revoked = std::fs::read_to_string(mtls("revoked.pem")).unwrap_or_default();
+    let fingerprint = sluis_core::x509::certificate_fingerprint(&revoked).unwrap_or_default();
+    let refused = || {
+        server
+            .log
+            .lock()
+            .map(|l| {
+                l.iter()
+                    .find(|line| line.contains("tls-refused"))
+                    .cloned()
+                    .unwrap_or_default()
+            })
+            .unwrap_or_default()
+    };
+    wait_until("the refusal", || !refused().is_empty());
+    let line = refused();
+    for part in ["revoked", "127.0.0.1", "name=revoked", fingerprint.as_str()] {
+        assert!(line.contains(part), "{part} not in {line}");
+    }
 }
 
 #[test]

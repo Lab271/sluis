@@ -104,7 +104,11 @@ fn world(tag: &str) -> World {
             |_| {},
             move |req| {
                 if req.head.path == "/whoami" {
-                    return plain(200, "OK", &req.peer.serial.unwrap_or_default());
+                    return plain(
+                        200,
+                        "OK",
+                        &req.peer.client.and_then(|c| c.serial).unwrap_or_default(),
+                    );
                 }
                 served.handle(req)
             },
@@ -130,8 +134,7 @@ fn world(tag: &str) -> World {
         body: redemption_body(&secret, &csr).into_bytes(),
         peer: Peer {
             addr: Some(ok("192.0.2.1:40000".parse())),
-            subject: None,
-            serial: None,
+            ..Peer::default()
         },
     });
     assert_eq!(

@@ -8,7 +8,7 @@
 //! a redemption says the same thing about the secret (`enroll::Refused`).
 
 use crate::clock::now_unix;
-use crate::enroll::{Enrollments, Refused};
+use crate::enroll::{Enrollments, Held, Refused};
 use crate::fsutil::write_atomic;
 use crate::http::response::Response;
 use crate::http::server::{Peer, text};
@@ -16,7 +16,7 @@ use crate::json::{self, Value};
 use crate::oplog::{self, Layer, Level};
 use crate::ratelimit::Limiter;
 use crate::serverconfig::EnrollFiles;
-use crate::x509::{Ca, ENROLLED_DAYS, parse_request};
+use crate::x509::{Ca, ENROLLED_DAYS, certificate_fingerprint, parse_request};
 use std::path::{Path, PathBuf};
 
 /// Tries per peer address and window at redemption: ten in a quarter hour.
@@ -234,7 +234,7 @@ impl Enroller {
     #[mvl::effect(Fs, Console, Clock)]
     pub fn renew(&self, peer: &Peer, body: &[u8]) -> Response {
         let now = now_unix();
-        let Some(name) = &peer.subject else {
+        let Some(name) = peer.subject().map(str::to_string) else {
             return failure(401, "Unauthorized", "a client certificate is required");
         };
         let Some(csr) = field(body, "csr") else {
@@ -244,16 +244,24 @@ impl Enroller {
             Ok(point) => point,
             Err(why) => return failure(400, "Bad Request", &why),
         };
-        if !self.enrollments.client(name).is_some_and(|c| c.live) {
+        if !self.enrollments.client(&name).is_some_and(|c| c.live) {
             return failure(403, "Forbidden", "this client is not enrolled");
         }
-        let response = self.issue(name, &point, now);
+        let response = self.issue(&name, &point, now);
+        // The certificate it renewed with names it; behind the edge's NLB
+        // the address would not (#472).
+        let fingerprint = peer.client.as_ref().map(|c| c.fingerprint.clone());
         oplog::emit_security(
             Level::Info,
             Layer::Server,
             "enroll-renewed",
             &[
-                ("name", name.clone()),
+                ("name", name),
+                ("cert-fingerprint", fingerprint.unwrap_or_default()),
+                (
+                    "enrolment-id",
+                    peer.enrolment_id.clone().unwrap_or_default(),
+                ),
                 ("status", response.status.to_string()),
             ],
         );
@@ -270,7 +278,13 @@ impl Enroller {
             Err(why) => return failure(500, "Internal Server Error", &why),
         };
         let expires = now.saturating_add(ENROLLED_DAYS.saturating_mul(86_400));
-        if let Err(why) = self.enrollments.issued(name, &issued.serial, expires, now) {
+        let held = Held {
+            serial: issued.serial.clone(),
+            expires,
+            fingerprint: Some(issued.fingerprint.clone()),
+            issuer_fingerprint: certificate_fingerprint(&self.signer_pem),
+        };
+        if let Err(why) = self.enrollments.issued(name, held, now) {
             return failure(403, "Forbidden", &why);
         }
         json_response(

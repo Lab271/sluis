@@ -37,3 +37,4 @@
 | [0033](0033-registry-version-list-on-the-artifact-page.md) | Registry version list on the artifact page: asked of layer 1 in process on demand, known packages only, cached 60 s, no dashboard egress; amends 0027 | Accepted |
 | [0034](0034-artifacts-list-by-package.md) | Artifacts list by package, with paging, sort and search: dashboard counts packages under their worst state; amends 0022 | Accepted |
 | [0035](0035-two-log-classes-shipped.md) | Two log classes shipped from the journal: `app` to Grafana, `security` to MDR, labels and retention fixed; the db-core tables stay the record and are not shipped; amends 0018, 0023 | Accepted |
+| [0036](0036-request-identity.md) | Every request identified by what it presented: certificate and CA fingerprints plus a stable enrolment ID, or Okta `sub` and session; no client address in any app row; old rows kept and marked; amends 0023 | Accepted |

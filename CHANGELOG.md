@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.73.0] - 2026-12-17
+
+### Changed
+- Log rows name their caller by identity, never by address: `identity-kind` (`machine`, `human`, `local`, `anonymous`), with the certificate fingerprint, issuer fingerprint and enrolment ID for a machine, and the Okta `sub` and session ID for a signed-in admin. `who` and `peer` are no longer written to any table; old rows are kept and marked on the served screen (#472, ADR-0036).
+
 ## [0.72.0] - 2026-12-16
 
 ### Added

@@ -599,8 +599,8 @@ fn the_server_sees_the_name_and_serial_of_the_certificate_a_client_presented() {
             tls,
             |_| {},
             |req| {
-                let who = req.peer.subject.clone().unwrap_or_default();
-                let serial = req.peer.serial.clone().unwrap_or_default();
+                let who = req.peer.subject().unwrap_or_default().to_string();
+                let serial = req.peer.client.and_then(|c| c.serial).unwrap_or_default();
                 text(200, "OK", &format!("{who} {serial}"))
             },
         )

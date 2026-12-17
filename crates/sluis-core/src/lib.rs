@@ -20,6 +20,7 @@ pub mod gitmirror;
 pub mod guard;
 pub mod hash;
 pub mod http;
+pub mod identity;
 pub mod inflate;
 pub mod json;
 pub mod keys;
@@ -79,4 +80,4 @@ pub mod web;
 /// The version of sluis. Kept equal to `version` in Cargo.toml: both change in
 /// one release commit, and `tests/unit/version.rs` fails if they drift.
 /// (A literal, because `env!` is outside rust-limit's macro allowlist.)
-pub const VERSION: &str = "0.72.0";
+pub const VERSION: &str = "0.73.0";

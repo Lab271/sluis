@@ -2,18 +2,20 @@
 //! artifact handed out, in a log table.
 //!
 //! - Layer 3 writes `served`: every artifact it serves to a package manager,
-//!   with who asked (the local user), what (package URL and sluis hash), the
+//!   with who asked (the local user, `identity-kind = local`), what (package URL and sluis hash), the
 //!   state of its record (a downstream only serves released artifacts), the
 //!   snapshot sequence it was served under, where the bytes came from, and
 //!   whether it was served offline. It stays on the developer's machine.
 //! - The gate writes `downloads` ([`record_download`]): every artifact it
-//!   hands to a downstream, with the peer's address and, over mTLS, the
-//!   common name of its client certificate. This is the server's own account
-//!   of who has what; nothing is uploaded to it.
+//!   hands to a downstream, with the identity of the machine that asked: the
+//!   fingerprint of its client certificate, of the CA that issued it, and
+//!   its enrolment (#472, ADR-0036). Never its address. This is the
+//!   server's own account of who has what; nothing is uploaded to it.
 
 use crate::book::Id;
 use crate::hash::Sha256;
 use crate::http::server::Peer;
+use crate::identity::Identity;
 use crate::json::Value;
 use crate::logs::Log;
 use crate::record::artifact_url;
@@ -46,9 +48,9 @@ impl ServedLog {
         snapshot: Option<u64>,
     ) {
         let text = |s: &str| Value::String(s.to_string());
-        let fields = vec![
-            ("event".to_string(), text("served")),
-            ("who".to_string(), text(&self.who)),
+        let mut fields = vec![("event".to_string(), text("served"))];
+        fields.extend(Identity::Local(self.who.clone()).fields());
+        fields.extend([
             (
                 "purl".to_string(),
                 text(&artifact_url(id.0, &id.1, &id.2, id.3.as_deref())),
@@ -61,18 +63,18 @@ impl ServedLog {
             ),
             ("offline".to_string(), Value::Bool(offline)),
             ("cache".to_string(), text(cache)),
-        ];
+        ]);
         match self.log.append(fields) {
             Ok(()) | Err(_) => {}
         }
     }
 }
 
-/// Record one artifact the gate handed to `peer` in the `downloads` table.
-/// `who` is the client certificate's common name over mTLS, else the peer's
-/// IP address; `peer` is always its address; `cert-serial` is the serial of
-/// that certificate, which names it in an enrollment and in the CRL (#139). A failure to log never fails a
-/// request.
+/// Record one artifact the gate handed to `peer` in the `downloads` table,
+/// with the peer's identity ([`Identity::fields`]): over mTLS the
+/// certificate's fingerprint, its issuer's and its enrolment; without a
+/// certificate (plain loopback) `anonymous`. Never the peer's address. A
+/// failure to log never fails a request.
 #[mvl::partial]
 #[mvl::effect(Fs)]
 pub fn record_download(log: &Log, peer: &Peer, id: &Id, sluis_sha256: &Sha256) {
@@ -90,21 +92,12 @@ pub fn record_download(log: &Log, peer: &Peer, id: &Id, sluis_sha256: &Sha256) {
 #[mvl::effect(Fs)]
 pub fn record_download_of(log: &Log, peer: &Peer, purl: &str, sluis_sha256: &Sha256) {
     let text = |s: &str| Value::String(s.to_string());
-    let fields = vec![
-        ("event".to_string(), text("downloaded")),
-        ("who".to_string(), text(&peer.who())),
-        (
-            "peer".to_string(),
-            peer.addr
-                .map_or(Value::Null, |addr| text(&addr.ip().to_string())),
-        ),
-        (
-            "cert-serial".to_string(),
-            peer.serial.as_deref().map_or(Value::Null, text),
-        ),
+    let mut fields = vec![("event".to_string(), text("downloaded"))];
+    fields.extend(peer.identity().fields());
+    fields.extend([
         ("purl".to_string(), text(purl)),
         ("sluis-sha256".to_string(), text(sluis_sha256.hex())),
-    ];
+    ]);
     match log.append(fields) {
         Ok(()) | Err(_) => {}
     }
@@ -125,9 +118,9 @@ pub fn record_git_decision(
     commits: &[String],
 ) {
     let text = |s: &str| Value::String(s.to_string());
-    let fields = vec![
-        ("event".to_string(), text("git")),
-        ("who".to_string(), text(&peer.who())),
+    let mut fields = vec![("event".to_string(), text("git"))];
+    fields.extend(peer.identity().fields());
+    fields.extend([
         ("repo".to_string(), text(repo)),
         ("call".to_string(), text(call)),
         ("verdict".to_string(), text(verdict)),
@@ -136,7 +129,7 @@ pub fn record_git_decision(
             "commits".to_string(),
             Value::Array(commits.iter().map(|c| text(c)).collect()),
         ),
-    ];
+    ]);
     match log.append(fields) {
         Ok(()) | Err(_) => {}
     }

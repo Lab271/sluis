@@ -417,16 +417,31 @@ fn note_tls(note: TlsNote) {
             peer,
             reason,
             left_out,
-        } => oplog::emit(
-            Level::Warn,
-            Layer::Server,
-            "tls-refused",
-            &[
-                ("peer", peer.to_string()),
-                ("reason", reason.to_string()),
-                ("more-since-last-report", left_out.to_string()),
-            ],
-        ),
+            client,
+            enrolment_id,
+        } => {
+            // Behind the edge's NLB `peer` is the balancer's address: the
+            // certificate, when the client got as far as presenting one, is
+            // what names it (#472). A revoked one is logged as such here.
+            let client = client.unwrap_or_default();
+            oplog::emit(
+                Level::Warn,
+                Layer::Server,
+                "tls-refused",
+                &[
+                    ("peer", peer),
+                    ("reason", reason),
+                    ("more-since-last-report", left_out.to_string()),
+                    ("name", client.name.unwrap_or_default()),
+                    ("cert-fingerprint", client.fingerprint),
+                    (
+                        "issuer-fingerprint",
+                        client.issuer_fingerprint.unwrap_or_default(),
+                    ),
+                    ("enrolment-id", enrolment_id.unwrap_or_default()),
+                ],
+            )
+        }
     }
 }
 
