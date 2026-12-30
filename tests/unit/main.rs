@@ -19,6 +19,7 @@ mod dirs;
 mod enroll;
 mod enrolled;
 mod enroller;
+mod explain;
 mod filter;
 mod gate_views;
 mod gitmirror;

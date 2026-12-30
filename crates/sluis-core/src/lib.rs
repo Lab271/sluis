@@ -12,6 +12,7 @@ pub mod clock;
 pub mod dirs;
 pub mod enroll;
 pub mod enrolled;
+pub mod explain;
 pub mod facts;
 pub mod filter;
 pub mod forwarded;
