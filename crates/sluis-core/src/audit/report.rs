@@ -177,7 +177,7 @@ pub fn text_pretty(report: &Report, quiet: bool) -> String {
         out.push_str(&where_line(report, list));
         for f in list {
             failures = failures.saturating_add(1);
-            out.push_str(&format!("     {}: {}\n", f.rule, f.detail));
+            out.push_str(&format!("     {DIM}{}: {}{OFF}\n", f.rule, f.detail));
             out.push_str(&format!("     {DIM}→ {}{OFF}\n", f.advice));
         }
     }
@@ -216,7 +216,10 @@ pub fn text_pretty(report: &Report, quiet: bool) -> String {
     } else if !quiet {
         match warnings {
             0 => out.push_str(&format!("{head}{GREEN}ok{OFF}\n")),
-            n => out.push_str(&format!("{head}{GREEN}ok{OFF} ({})\n", count(n, "warning"))),
+            n => out.push_str(&format!(
+                "{head}{GREEN}ok{OFF} {DIM}({}){OFF}\n",
+                count(n, "warning")
+            )),
         }
     }
     out

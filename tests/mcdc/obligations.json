@@ -19660,10 +19660,10 @@
     "wildcard_risk": true
   },
   {
-    "id": "cli_explain_fold_4069f215",
+    "id": "cli_explain_fold_4aa56d6d",
     "file": "src/cli/explain.rs",
     "line": 266,
-    "decision": "match extend {\n            Some(last) => {\n                last.last = row.last;\n                last.count += 1;\n            }\n            None => folded.push(row),\n        }",
+    "decision": "match extend {\n            Some(last) => {\n                last.last = row.last;\n                last.count = last.count.saturating_add(1);\n            }\n            None => folded.push(row),\n        }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
