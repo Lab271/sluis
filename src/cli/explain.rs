@@ -170,26 +170,31 @@ const RED: &str = "\x1b[1;31m";
 const GREEN: &str = "\x1b[1;32m";
 const BOLD: &str = "\x1b[1m";
 const DIM: &str = "\x1b[2m";
+const YELLOW: &str = "\x1b[33m";
 const OFF: &str = "\x1b[0m";
 
-/// The newest versions shown when `--full` is not given.
+/// The newest rows shown when `--full` is not given.
 const SHOWN: usize = 5;
 
-/// One line of the table: a single version, or a run of versions with the
+/// One row of the table: a single version, or a run of versions with the
 /// same standing folded together.
 struct Row {
     first: String,
     last: String,
     count: usize,
     served: bool,
+    /// The advisory behind a hidden row (`GHSA-…`, `RUSTSEC-…`), if any.
+    advisory: String,
+    /// Why the row stands there, without the advisory prefix.
     reason: String,
+    /// Unix seconds of the reason's last change.
     since: i64,
 }
 
-/// The table: a one-line summary, then the versions. Default: the newest
-/// few, with runs of the same standing folded to one range line; `--full`:
-/// every version on its own line. The verdict counts every version, also
-/// the ones the default view leaves out.
+/// The table: a header, then the versions. Default: the newest rows with
+/// runs of the same standing folded into one range row; `--full`: every
+/// version on its own row. The verdict counts every version, also those
+/// the default view leaves out.
 #[mvl::total]
 fn report(doc: &Value, full: bool, color: bool) -> (String, bool) {
     let Some(Value::Object(versions)) = doc.get("versions") else {
@@ -206,12 +211,20 @@ fn report(doc: &Value, full: bool, color: bool) -> (String, bool) {
     let mut out = String::new();
     let package = text_field(doc, "package");
     let registry = text_field(doc, "registry");
-    out.push_str(&format!(
-        "{BOLD}{package}{OFF} on {registry} — {} versions: {} served, {} hidden\n",
-        rows.len(),
+    let counts = format!(
+        "{} served, {} hidden",
         paint(&served_count.to_string(), GREEN, color),
         paint(&hidden_count.to_string(), RED, color),
+    );
+    out.push_str(&format!(
+        "{}  {}\n",
+        paint(&package, BOLD, color),
+        dim(
+            &format!("on {registry} · {} versions · {counts}", rows.len()),
+            color,
+        ),
     ));
+    out.push_str(&header(color));
 
     let folded = if full { rows } else { fold(rows) };
     let skip = if full {
@@ -223,10 +236,11 @@ fn report(doc: &Value, full: bool, color: bool) -> (String, bool) {
         out.push_str(&line(row, color));
     }
     if skip > 0 {
-        out.push_str(&format!(
-            "  {}… and {skip} more — --full shows all{}\n",
-            DIM, OFF
+        out.push_str(&dim(
+            &format!("… {skip} more rows; --full lists every version"),
+            color,
         ));
+        out.push('\n');
     }
     (out, hidden)
 }
@@ -235,38 +249,54 @@ fn report(doc: &Value, full: bool, color: bool) -> (String, bool) {
 #[mvl::total]
 fn row(version: &str, entry: &Value) -> Row {
     let served = matches!(entry.get("state"), Some(Value::String(s)) if s == "released");
-    let reason = match entry.get("reason") {
-        // The `policy: ` prefix says no more than the column does.
+    let raw = match entry.get("reason") {
         Some(Value::String(s)) => s.trim_start_matches("policy: ").to_string(),
         _ => String::new(),
     };
-    let since = match entry.get("since") {
-        Some(Value::Number(n)) => *n as i64,
-        _ => 0,
-    };
+    let (advisory, reason) = split_advisory(&raw);
     Row {
         first: version.to_string(),
         last: version.to_string(),
         count: 1,
         served,
+        advisory,
         reason,
-        since,
+        since: match entry.get("since") {
+            Some(Value::Number(n)) => *n as i64,
+            _ => 0,
+        },
     }
 }
 
-/// Runs of the same standing and reason become one range line, so one
-/// advisory holding sixty versions is one line, not sixty.
+/// `OSV advisory <id> (<severity>): <summary>` into its id and the rest
+/// (`<summary>` plus the severity in brackets); any other reason is left
+/// whole, with no advisory.
+#[mvl::total]
+fn split_advisory(reason: &str) -> (String, String) {
+    let Some(rest) = reason.strip_prefix("OSV advisory ") else {
+        return (String::new(), reason.to_string());
+    };
+    let Some((id, tail)) = rest.split_once(" (") else {
+        return (String::new(), reason.to_string());
+    };
+    let Some((severity, summary)) = tail.split_once("): ") else {
+        return (String::new(), reason.to_string());
+    };
+    let severity = severity.strip_suffix(')').unwrap_or(severity);
+    (id.to_string(), format!("[{severity}] {summary}"))
+}
+
+/// Runs of the same standing and reason become one range row, so one
+/// advisory holding sixty versions is one row, not sixty.
 #[mvl::total]
 fn fold(rows: Vec<Row>) -> Vec<Row> {
     let mut folded: Vec<Row> = Vec::new();
     for row in rows {
-        let extend = folded
-            .last_mut()
-            .filter(|last| same_standing(last, row.served, &row.reason));
-        match extend {
+        match folded.last_mut().filter(|last| same_standing(last, &row)) {
             Some(last) => {
                 last.last = row.last;
                 last.count = last.count.saturating_add(1);
+                last.since = last.since.max(row.since);
             }
             None => folded.push(row),
         }
@@ -274,13 +304,30 @@ fn fold(rows: Vec<Row>) -> Vec<Row> {
     folded
 }
 
-/// Whether `row` and a new version stand for the same thing.
+/// Whether `row` and `next` stand for the same thing.
 #[mvl::total]
-fn same_standing(row: &Row, served: bool, reason: &str) -> bool {
-    if row.served != served {
+fn same_standing(row: &Row, next: &Row) -> bool {
+    if row.served != next.served {
         return false;
     }
-    row.reason == reason
+    if row.advisory != next.advisory {
+        return false;
+    }
+    row.reason == next.reason
+}
+
+/// The column headings, dimmed.
+#[mvl::total]
+fn header(color: bool) -> String {
+    format!(
+        "{}{:>26}  {:<8}  {:<18}  {}{}\n",
+        if color { DIM } else { "" },
+        "version",
+        "state",
+        "advisory",
+        "why",
+        if color { OFF } else { "" }
+    )
 }
 
 /// One row's line.
@@ -293,36 +340,43 @@ fn line(row: &Row, color: bool) -> String {
     };
     let mut version = row.first.clone();
     if row.count > 1 {
-        version = format!("{} … {} ({} versions)", row.first, row.last, row.count);
+        version = format!("{} … {}", row.first, row.last);
     }
-    let mut out = format!("{version:>26}  {state}");
-    if !row.reason.is_empty() {
-        out.push_str(&format!("  {}", row.reason));
-    }
+    let advisory = if row.advisory.is_empty() {
+        String::new()
+    } else {
+        paint(&row.advisory, YELLOW, color)
+    };
+    let mut out = format!("{version:>26}  {state:<8}  {advisory:<18}  {}", row.reason);
     if row.since > 0 {
-        let stamp = when(row.since);
-        out.push_str(&format!("  {}", paint(&stamp, DIM, color)));
+        out.push_str(&format!("  {}", dim(&when(row.since), color)));
     }
     out.push('\n');
     out
 }
 
-/// The reason's last change, as a short local timestamp.
+/// The reason's last change, as a short timestamp.
 #[mvl::total]
 fn when(since: i64) -> String {
     let stamp = sluis_core::time::format_rfc3339(since);
     let date = stamp.get(0..10).unwrap_or_default();
     let time = stamp.get(11..16).unwrap_or_default();
-    format!("({date} {time})")
+    format!("{date} {time}")
 }
 
 /// A string field of the server's answer, empty when absent.
 #[mvl::total]
-fn text_field(doc: &Value, field: &str) -> String {
-    match doc.get(field) {
+fn text_field(col: &Value, field: &str) -> String {
+    match col.get(field) {
         Some(Value::String(s)) => s.clone(),
         _ => String::new(),
     }
+}
+
+/// `text` dimmed when `color`, plain otherwise.
+#[mvl::total]
+fn dim(text: &str, color: bool) -> String {
+    paint(text, DIM, color)
 }
 
 /// `text` in `color` when `on`, plain otherwise.
