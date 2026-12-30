@@ -521,6 +521,12 @@ impl Downstream {
             let headers = forward_headers_as(&request, self.protocol);
             return self.through_gate(None, &request.path, &headers);
         }
+        // `sluis explain` asks the gate for a package's versions through
+        // here too; the gate answers it (and refusals carry the reason).
+        if request.path.starts_with(crate::protocol::EXPLAIN_PATH) {
+            let headers = forward_headers_as(&request, self.protocol);
+            return self.through_gate(None, &request.path, &headers);
+        }
         let Some((registry, rest)) = Registry::from_path(&request.path) else {
             let prefixes: Vec<String> = Registry::ALL
                 .iter()

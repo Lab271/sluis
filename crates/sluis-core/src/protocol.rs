@@ -14,6 +14,10 @@ use version::{Negotiation, negotiate, upgrade_message};
 /// The version of the inter-layer protocol this build speaks.
 pub const PROTOCOL_VERSION: u32 = 1;
 
+/// Where the gate answers what it knows of one package: every version's
+/// state and the reason it stands there (`GET`, `/-/sluis/explain/<registry>/<package>`).
+pub const EXPLAIN_PATH: &str = "/-/sluis/explain/";
+
 /// Where the gate answers what OSV's data says about versions of a package
 /// (E4-S5): `{ADVISORIES_PATH}npm/<name as in a packument path>?versions=a,b`.
 /// A GET, like everything between the layers; layer 3 builds its answer to

@@ -6,6 +6,7 @@ mod admin;
 mod audit;
 mod dev;
 mod enrolling;
+mod explain;
 mod layers;
 mod login;
 mod logout;
@@ -44,6 +45,8 @@ commands:
              --snapshot-interval-ms N, --snapshot-max-age-secs N)
   prefetch   cache a project's locked artifacts through sluis dev, for offline builds
              (--port 7271, DIR)
+   explain    what the server knows of a package: each version's state and
+              why it is or isn't served (PACKAGE, --port N, --server URL, --registry NAME)
   admin      change the server's policy: exclude|unexclude REGISTRY NAME
              [--versions RANGE] [--reason TEXT], exclusions (--policy FILE)
   audit      check locked dependencies against a policy, OSV and the registries
@@ -95,6 +98,7 @@ fn dispatch(name: &str, rest: &[String]) -> Option<i32> {
         "admin" => admin::command(rest),
         "audit" => audit::command(rest),
         "dev" => dev::command(rest),
+        "explain" => explain::command(rest),
         "login" => login::command(rest),
         "logout" => logout::command(rest),
         "renew" => login::renew_command(rest),

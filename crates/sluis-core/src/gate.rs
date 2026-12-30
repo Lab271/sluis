@@ -560,6 +560,49 @@ impl Gate {
         json_response(200, "OK", body.to_json().into_bytes(), "application/json")
     }
 
+    /// What the gate knows of one package: every version's state and the
+    /// reason it stands there, for `sluis explain`.
+    #[mvl::partial]
+    fn explain_answer(&self, rest: &str) -> Response {
+        use crate::explain;
+        let Some((registry, package)) = rest
+            .split_once('/')
+            .and_then(|(registry, name)| Registry::from_name(registry).map(|r| (r, name)))
+        else {
+            return Refusal::not_found(format!(
+                "sluis gate: {}{rest} names no package\n",
+                crate::protocol::EXPLAIN_PATH
+            ))
+            .into_response();
+        };
+        let text = |s: &str| crate::json::Value::String(s.to_string());
+        // A record the baseline holds is re-judged at every ask: report what
+        // the gate would serve now, not what the record said last time.
+        self.book.refresh_package(registry, package);
+        let versions = explain::of_package(&self.book, registry, package)
+            .into_iter()
+            .map(|entry| {
+                (
+                    entry.version.clone(),
+                    crate::json::Value::Object(vec![
+                        ("state".to_string(), text(entry.state.name())),
+                        ("reason".to_string(), text(&entry.reason)),
+                        (
+                            "since".to_string(),
+                            crate::json::Value::Number(entry.since as f64),
+                        ),
+                    ]),
+                )
+            })
+            .collect();
+        let body = crate::json::Value::Object(vec![
+            ("registry".to_string(), text(registry.name())),
+            ("package".to_string(), text(package)),
+            ("versions".to_string(), crate::json::Value::Object(versions)),
+        ]);
+        json_response(200, "OK", body.to_json().into_bytes(), "application/json")
+    }
+
     /// What the server knows of a version that has several artifacts, per
     /// file: a PyPI version has a record for each wheel and sdist (and
     /// `.metadata` file) fetched, a Go version one for its zip and one for its
@@ -785,6 +828,9 @@ impl Gate {
         }
         if let Some(rest) = request.path.strip_prefix(crate::protocol::STATE_PATH) {
             return self.state_answer(rest);
+        }
+        if let Some(rest) = request.path.strip_prefix(crate::protocol::EXPLAIN_PATH) {
+            return self.explain_answer(rest);
         }
         if request.path == crate::snapshot::SNAPSHOT_PATH {
             return self.snapshot(&request);
