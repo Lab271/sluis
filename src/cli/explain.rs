@@ -45,22 +45,7 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
     let mut pending: Option<&str> = None;
     for arg in args {
         if let Some(flag) = pending.take() {
-            match flag {
-                "--port" => {
-                    options.port = arg.parse().map_err(|_| format!("invalid port: {arg}"))?;
-                }
-                "--server" => {
-                    options.server =
-                        Some(Origin::parse(arg).map_err(|e| format!("--server: {e}"))?);
-                }
-                "--registry" => {
-                    options.registry = Registry::from_name(arg)
-                        .ok_or_else(|| format!("unknown registry: {arg}"))?;
-                }
-                "--server-ca" => options.server_ca = Some(PathBuf::from(arg)),
-                "--client-cert" => options.client_cert = Some(PathBuf::from(arg)),
-                _ => options.client_key = Some(PathBuf::from(arg)),
-            }
+            take_value(&mut options, flag, arg)?;
             continue;
         }
         match arg.as_str() {
@@ -78,6 +63,25 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
         return Err(USAGE.to_string());
     }
     Ok(options)
+}
+
+/// One flag's value into `options`.
+#[mvl::total]
+fn take_value(options: &mut Options, flag: &str, arg: &str) -> Result<(), String> {
+    match flag {
+        "--port" => options.port = arg.parse().map_err(|_| format!("invalid port: {arg}"))?,
+        "--server" => {
+            options.server = Some(Origin::parse(arg).map_err(|e| format!("--server: {e}"))?);
+        }
+        "--registry" => {
+            options.registry =
+                Registry::from_name(arg).ok_or_else(|| format!("unknown registry: {arg}"))?;
+        }
+        "--server-ca" => options.server_ca = Some(PathBuf::from(arg)),
+        "--client-cert" => options.client_cert = Some(PathBuf::from(arg)),
+        _ => options.client_key = Some(PathBuf::from(arg)),
+    }
+    Ok(())
 }
 
 /// Run `sluis explain`. Returns the process exit code.
