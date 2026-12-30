@@ -1,8 +1,8 @@
 //! `sluis explain`: what the server knows of one package, and why each
 //! version is or isn't served. Read-only: a `GET` on the data plane
-//! (`/-/sluis/explain/<registry>/<package>`), over mTLS or with the per-user
-//! token, like `sluis preflight`. Exit 0 when every version is released,
-//! 1 when one is held back, 2 when it couldn't run.
+//! (`/-/sluis/explain/<registry>/<package>`). With no `--server`, the local
+//! `sluis dev` or `sluis proxy` on `--port` (7271) is asked with the
+//! per-user token `sluis setup` put there; with `--server https://…`, mTLS.
 
 use super::layers::{client_files, fail, token_path};
 use sluis_core::audit::server::Server;
@@ -13,13 +13,18 @@ use sluis_core::registry::Registry;
 use sluis_core::upstream::Origin;
 use std::path::PathBuf;
 
-const USAGE: &str = "usage: sluis explain PACKAGE --server https://HOST:PORT | http://HOST:PORT [--registry cargo|npm|pypi|go] [--server-ca FILE] [--client-cert FILE] [--client-key FILE]";
+const USAGE: &str = "usage: sluis explain PACKAGE [--registry cargo|npm|pypi|go]
+       sluis explain PACKAGE [--port N]          (ask sluis dev / sluis proxy, default 7271)
+       sluis explain PACKAGE --server https://HOST:PORT [--server-ca FILE]
+                                         [--client-cert FILE] [--client-key FILE]";
 
 /// What `sluis explain` was asked to do.
 struct Options {
     package: String,
     registry: Registry,
-    server: Origin,
+    /// The local dev/proxy port, when no `--server` is given.
+    port: u16,
+    server: Option<Origin>,
     server_ca: Option<PathBuf>,
     client_cert: Option<PathBuf>,
     client_key: Option<PathBuf>,
@@ -28,49 +33,51 @@ struct Options {
 /// Parse `sluis explain` arguments.
 #[mvl::total]
 fn parse_args(args: &[String]) -> Result<Options, String> {
-    let mut package: Option<String> = None;
-    let mut registry = Registry::Cargo;
-    let mut server: Option<Origin> = None;
-    let (mut server_ca, mut client_cert, mut client_key) = (None, None, None);
-    let mut awaiting: Option<&str> = None;
+    let mut options = Options {
+        package: String::new(),
+        registry: Registry::Cargo,
+        port: 7271,
+        server: None,
+        server_ca: None,
+        client_cert: None,
+        client_key: None,
+    };
+    let mut pending: Option<&str> = None;
     for arg in args {
-        match (awaiting.take(), arg.as_str()) {
-            (Some("--server"), value) => {
-                server = Some(Origin::parse(value).map_err(|e| format!("--server: {e}"))?);
+        if let Some(flag) = pending.take() {
+            match flag {
+                "--port" => {
+                    options.port = arg.parse().map_err(|_| format!("invalid port: {arg}"))?;
+                }
+                "--server" => {
+                    options.server =
+                        Some(Origin::parse(arg).map_err(|e| format!("--server: {e}"))?);
+                }
+                "--registry" => {
+                    options.registry = Registry::from_name(arg)
+                        .ok_or_else(|| format!("unknown registry: {arg}"))?;
+                }
+                "--server-ca" => options.server_ca = Some(PathBuf::from(arg)),
+                "--client-cert" => options.client_cert = Some(PathBuf::from(arg)),
+                _ => options.client_key = Some(PathBuf::from(arg)),
             }
-            (Some("--registry"), value) => {
-                registry = Registry::from_name(value)
-                    .ok_or_else(|| format!("unknown registry: {value}"))?;
-            }
-            (Some("--server-ca"), value) => server_ca = Some(PathBuf::from(value)),
-            (Some("--client-cert"), value) => client_cert = Some(PathBuf::from(value)),
-            (Some("--client-key"), value) => client_key = Some(PathBuf::from(value)),
-            (Some(_), value) => client_key = Some(PathBuf::from(value)),
-            (
-                None,
-                flag @ ("--server" | "--registry" | "--server-ca" | "--client-cert"
-                | "--client-key"),
-            ) => awaiting = Some(flag),
-            (None, flag) if flag.starts_with('-') => {
-                return Err(format!("unknown argument: {flag}"));
-            }
-            (None, name) => match package {
-                None => package = Some(name.to_string()),
-                Some(_) => return Err(USAGE.to_string()),
-            },
+            continue;
+        }
+        match arg.as_str() {
+            "--port" | "--server" | "--registry" | "--server-ca" | "--client-cert"
+            | "--client-key" => pending = Some(arg),
+            flag if flag.starts_with('-') => return Err(format!("unknown argument: {flag}")),
+            name if options.package.is_empty() => options.package = name.to_string(),
+            _ => return Err(USAGE.to_string()),
         }
     }
-    if let Some(flag) = awaiting {
+    if let Some(flag) = pending {
         return Err(format!("{flag} needs a value"));
     }
-    Ok(Options {
-        package: package.ok_or_else(|| USAGE.to_string())?,
-        registry,
-        server: server.ok_or_else(|| USAGE.to_string())?,
-        server_ca,
-        client_cert,
-        client_key,
-    })
+    if options.package.is_empty() {
+        return Err(USAGE.to_string());
+    }
+    Ok(options)
 }
 
 /// Run `sluis explain`. Returns the process exit code.
@@ -91,24 +98,28 @@ pub fn command(args: &[String]) -> i32 {
 #[mvl::partial]
 #[mvl::effect(Fs, Net, Env)]
 fn run(options: &Options) -> Result<i32, String> {
-    // Over mTLS the certificate is the credential; on loopback, the token.
-    let (token, tls) = if options.server.tls {
-        let files = client_files(
-            options.server_ca.as_deref(),
-            options.client_cert.as_deref(),
-            options.client_key.as_deref(),
-        )?;
-        (String::new(), Some(TlsClient::with_pinned_ca(&files)?))
-    } else {
-        let token = token_path()
-            .ok()
-            .and_then(|p| guard::read_token(&p).ok().flatten())
-            .ok_or("no sluis token on this machine: --server http:// needs the per-user token")?;
-        (token, None)
+    // Over mTLS the certificate is the credential; on plain HTTP, the
+    // per-user token.
+    let (host, port, token, tls) = match &options.server {
+        Some(server) if server.tls => {
+            let files = client_files(
+                options.server_ca.as_deref(),
+                options.client_cert.as_deref(),
+                options.client_key.as_deref(),
+            )?;
+            (
+                server.host.clone(),
+                server.port,
+                String::new(),
+                Some(TlsClient::with_pinned_ca(&files)?),
+            )
+        }
+        Some(server) => (server.host.clone(), server.port, token()?, None),
+        None => ("127.0.0.1".to_string(), options.port, token()?, None),
     };
     let server = Server {
-        host: options.server.host.clone(),
-        port: options.server.port,
+        host: host.clone(),
+        port,
         token,
         tls,
     };
@@ -120,15 +131,25 @@ fn run(options: &Options) -> Result<i32, String> {
             options.package,
         ))
         .map_err(|e| {
-            format!(
-                "cannot ask the sluis server on {}:{} (is it running?): {e:?}",
-                options.server.host, options.server.port
-            )
+            format!("cannot ask the sluis server on {host}:{port} (is it running?): {e:?}")
         })?;
     let doc = json::parse(&body).map_err(|_| "the server's answer is not JSON")?;
     let (text, hidden) = report(&doc);
     print!("{text}");
     Ok(i32::from(hidden))
+}
+
+/// The per-user token, as `sluis setup` installed it.
+#[mvl::partial]
+#[mvl::effect(Fs, Env)]
+fn token() -> Result<String, String> {
+    let token = token_path()
+        .ok()
+        .and_then(|p| guard::read_token(&p).ok().flatten())
+        .ok_or(
+            "no sluis token on this machine: run `sluis setup` first, or use --server https://… with --client-cert/--client-key",
+        )?;
+    Ok(token)
 }
 
 /// The table: one line per version, as the server ordered them (version

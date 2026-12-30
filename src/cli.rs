@@ -46,7 +46,7 @@ commands:
   prefetch   cache a project's locked artifacts through sluis dev, for offline builds
              (--port 7271, DIR)
    explain    what the server knows of a package: each version's state and
-              why it is or isn't served (PACKAGE, --server URL, --registry NAME)
+              why it is or isn't served (PACKAGE, --port N, --server URL, --registry NAME)
   admin      change the server's policy: exclude|unexclude REGISTRY NAME
              [--versions RANGE] [--reason TEXT], exclusions (--policy FILE)
   audit      check locked dependencies against a policy, OSV and the registries
