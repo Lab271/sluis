@@ -3320,19 +3320,29 @@
     "wildcard_risk": false
   },
   {
-    "id": "explain_of_package_48d3d26e",
+    "id": "explain_of_package_96c99203",
     "file": "crates/sluis-core/src/explain.rs",
     "line": 30,
-    "decision": "record.registry != registry || record.package != package",
-    "conditions": 2,
-    "vectors_required": 3,
+    "decision": "record.registry != registry",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "explain_of_package_68bf46b1",
+    "file": "crates/sluis-core/src/explain.rs",
+    "line": 33,
+    "decision": "record.package != package",
+    "conditions": 1,
+    "vectors_required": 2,
     "compiler_void": false,
     "wildcard_risk": false
   },
   {
     "id": "explain_of_package_6dfacacc",
     "file": "crates/sluis-core/src/explain.rs",
-    "line": 33,
+    "line": 36,
     "decision": "match worst.get(&record.version) {\n            Some((kept, _, _, _)) if *kept >= state_rank(record.state) => {}\n            _ => {\n                worst.insert(\n                    record.version.clone(),\n                    (\n                        state_rank(record.state),\n                        record.state,\n                        record.reason.clone(),\n                        record.state_at,\n                    ),\n                );\n            }\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -3342,7 +3352,7 @@
   {
     "id": "explain_of_package_d85c5fbd",
     "file": "crates/sluis-core/src/explain.rs",
-    "line": 34,
+    "line": 37,
     "decision": "*kept >= state_rank(record.state)",
     "conditions": 1,
     "vectors_required": 2,
@@ -3352,7 +3362,7 @@
   {
     "id": "explain_state_rank_e416e818",
     "file": "crates/sluis-core/src/explain.rs",
-    "line": 65,
+    "line": 68,
     "decision": "match state {\n        State::Released => 0,\n        State::Quarantined => 1,\n        State::Recalled => 2,\n        State::Blocked => 3,\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -19640,12 +19650,22 @@
     "wildcard_risk": false
   },
   {
-    "id": "cli_explain_report_f8fa936c",
+    "id": "cli_explain_report_0ce27c83_2",
     "file": "src/cli/explain.rs",
     "line": 196,
-    "decision": "!served && reason.is_empty()",
-    "conditions": 2,
-    "vectors_required": 3,
+    "decision": "!served",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_explain_report_36b8f662",
+    "file": "src/cli/explain.rs",
+    "line": 197,
+    "decision": "reason.is_empty()",
+    "conditions": 1,
+    "vectors_required": 2,
     "compiler_void": false,
     "wildcard_risk": false
   },

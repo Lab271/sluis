@@ -193,8 +193,10 @@ fn report(doc: &Value) -> (String, bool) {
                 sluis_core::time::format_rfc3339(since)
             ));
         }
-        if !served && reason.is_empty() {
-            out.push_str("  (no reason recorded)");
+        if !served {
+            if reason.is_empty() {
+                out.push_str("  (no reason recorded)");
+            }
         }
         out.push('\n');
     }

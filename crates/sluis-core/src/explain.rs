@@ -27,7 +27,10 @@ pub fn of_package(book: &Book, registry: Registry, package: &str) -> Vec<Entry> 
     // served as its worst record.
     let mut worst: BTreeMap<String, (u8, State, String, i64)> = BTreeMap::new();
     for record in book.records() {
-        if record.registry != registry || record.package != package {
+        if record.registry != registry {
+            continue;
+        }
+        if record.package != package {
             continue;
         }
         match worst.get(&record.version) {
