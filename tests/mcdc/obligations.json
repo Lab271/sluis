@@ -19612,7 +19612,7 @@
   {
     "id": "cli_explain_report_5d5b9204",
     "file": "src/cli/explain.rs",
-    "line": 216,
+    "line": 229,
     "decision": "full",
     "conditions": 1,
     "vectors_required": 2,
@@ -19622,7 +19622,7 @@
   {
     "id": "cli_explain_report_5d5b9204_2",
     "file": "src/cli/explain.rs",
-    "line": 217,
+    "line": 230,
     "decision": "full",
     "conditions": 1,
     "vectors_required": 2,
@@ -19632,7 +19632,7 @@
   {
     "id": "cli_explain_report_fb3b5e49",
     "file": "src/cli/explain.rs",
-    "line": 225,
+    "line": 238,
     "decision": "skip > 0",
     "conditions": 1,
     "vectors_required": 2,
@@ -19640,10 +19640,10 @@
     "wildcard_risk": false
   },
   {
-    "id": "cli_explain_row_c4eca1db",
+    "id": "cli_explain_row_8ae8a4d3",
     "file": "src/cli/explain.rs",
-    "line": 238,
-    "decision": "match entry.get(\"reason\") {\n        // The `policy: ` prefix says no more than the column does.\n        Some(Value::String(s)) => s.trim_start_matches(\"policy: \").to_string(),\n        _ => String::new(),\n    }",
+    "line": 252,
+    "decision": "match entry.get(\"reason\") {\n        Some(Value::String(s)) => s.trim_start_matches(\"policy: \").to_string(),\n        _ => String::new(),\n    }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
@@ -19652,28 +19652,38 @@
   {
     "id": "cli_explain_row_ae99a720",
     "file": "src/cli/explain.rs",
-    "line": 243,
-    "decision": "match entry.get(\"since\") {\n        Some(Value::Number(n)) => *n as i64,\n        _ => 0,\n    }",
+    "line": 264,
+    "decision": "match entry.get(\"since\") {\n            Some(Value::Number(n)) => *n as i64,\n            _ => 0,\n        }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
     "wildcard_risk": true
   },
   {
-    "id": "cli_explain_fold_4aa56d6d",
+    "id": "cli_explain_fold_d2a8e5ab",
     "file": "src/cli/explain.rs",
-    "line": 266,
-    "decision": "match extend {\n            Some(last) => {\n                last.last = row.last;\n                last.count = last.count.saturating_add(1);\n            }\n            None => folded.push(row),\n        }",
+    "line": 295,
+    "decision": "match folded.last_mut().filter(|last| same_standing(last, &row)) {\n            Some(last) => {\n                last.last = row.last;\n                last.count = last.count.saturating_add(1);\n                last.since = last.since.max(row.since);\n            }\n            None => folded.push(row),\n        }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
     "wildcard_risk": false
   },
   {
-    "id": "cli_explain_same_standing_967f1788",
+    "id": "cli_explain_same_standing_bdefac23",
     "file": "src/cli/explain.rs",
-    "line": 280,
-    "decision": "row.served != served",
+    "line": 310,
+    "decision": "row.served != next.served",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_explain_same_standing_27cb5429",
+    "file": "src/cli/explain.rs",
+    "line": 313,
+    "decision": "row.advisory != next.advisory",
     "conditions": 1,
     "vectors_required": 2,
     "compiler_void": false,
@@ -19682,7 +19692,7 @@
   {
     "id": "cli_explain_line_9a2334de",
     "file": "src/cli/explain.rs",
-    "line": 289,
+    "line": 336,
     "decision": "row.served",
     "conditions": 1,
     "vectors_required": 2,
@@ -19692,7 +19702,7 @@
   {
     "id": "cli_explain_line_c9773aa2",
     "file": "src/cli/explain.rs",
-    "line": 295,
+    "line": 342,
     "decision": "row.count > 1",
     "conditions": 1,
     "vectors_required": 2,
@@ -19700,10 +19710,10 @@
     "wildcard_risk": false
   },
   {
-    "id": "cli_explain_line_4dbc0bd6",
+    "id": "cli_explain_line_6ebed5f7",
     "file": "src/cli/explain.rs",
-    "line": 299,
-    "decision": "!row.reason.is_empty()",
+    "line": 345,
+    "decision": "row.advisory.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
     "compiler_void": false,
@@ -19712,7 +19722,7 @@
   {
     "id": "cli_explain_line_819756b7",
     "file": "src/cli/explain.rs",
-    "line": 302,
+    "line": 351,
     "decision": "row.since > 0",
     "conditions": 1,
     "vectors_required": 2,
@@ -19720,10 +19730,10 @@
     "wildcard_risk": false
   },
   {
-    "id": "cli_explain_text_field_422eeda1",
+    "id": "cli_explain_text_field_2397d735",
     "file": "src/cli/explain.rs",
-    "line": 322,
-    "decision": "match doc.get(field) {\n        Some(Value::String(s)) => s.clone(),\n        _ => String::new(),\n    }",
+    "line": 370,
+    "decision": "match col.get(field) {\n        Some(Value::String(s)) => s.clone(),\n        _ => String::new(),\n    }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
@@ -19732,7 +19742,7 @@
   {
     "id": "cli_explain_paint_bde63b77",
     "file": "src/cli/explain.rs",
-    "line": 331,
+    "line": 385,
     "decision": "on",
     "conditions": 1,
     "vectors_required": 2,
