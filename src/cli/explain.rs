@@ -11,9 +11,10 @@ use sluis_core::http::tls::TlsClient;
 use sluis_core::json::{self, Value};
 use sluis_core::registry::Registry;
 use sluis_core::upstream::Origin;
+use std::io::IsTerminal;
 use std::path::PathBuf;
 
-const USAGE: &str = "usage: sluis explain PACKAGE [--registry cargo|npm|pypi|go]
+const USAGE: &str = "usage: sluis explain PACKAGE [--registry cargo|npm|pypi|go] [--full]
        sluis explain PACKAGE [--port N]          (ask sluis dev / sluis proxy, default 7271)
        sluis explain PACKAGE --server https://HOST:PORT [--server-ca FILE]
                                          [--client-cert FILE] [--client-key FILE]";
@@ -24,6 +25,8 @@ struct Options {
     registry: Registry,
     /// The local dev/proxy port, when no `--server` is given.
     port: u16,
+    /// Every version, not only the newest few.
+    full: bool,
     server: Option<Origin>,
     server_ca: Option<PathBuf>,
     client_cert: Option<PathBuf>,
@@ -37,6 +40,7 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
         package: String::new(),
         registry: Registry::Cargo,
         port: 7271,
+        full: false,
         server: None,
         server_ca: None,
         client_cert: None,
@@ -49,6 +53,7 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
             continue;
         }
         match arg.as_str() {
+            "--full" => options.full = true,
             "--port" | "--server" | "--registry" | "--server-ca" | "--client-cert"
             | "--client-key" => pending = Some(arg),
             flag if flag.starts_with('-') => return Err(format!("unknown argument: {flag}")),
@@ -138,7 +143,11 @@ fn run(options: &Options) -> Result<i32, String> {
             format!("cannot ask the sluis server on {host}:{port} (is it running?): {e:?}")
         })?;
     let doc = json::parse(&body).map_err(|_| "the server's answer is not JSON")?;
-    let (text, hidden) = report(&doc);
+    let mut color = std::io::stdout().is_terminal();
+    if std::env::var_os("NO_COLOR").is_some() {
+        color = false;
+    }
+    let (text, hidden) = report(&doc, options.full, color);
     print!("{text}");
     Ok(i32::from(hidden))
 }
@@ -156,49 +165,172 @@ fn token() -> Result<String, String> {
     Ok(token)
 }
 
-/// The table: one line per version, as the server ordered them (version
-/// order). A version is served only when `released`; every other one is
-/// exactly what the package manager's index is missing.
+/// Colors, as `sluis audit`'s report uses them.
+const RED: &str = "\x1b[1;31m";
+const GREEN: &str = "\x1b[1;32m";
+const BOLD: &str = "\x1b[1m";
+const DIM: &str = "\x1b[2m";
+const OFF: &str = "\x1b[0m";
+
+/// The newest versions shown when `--full` is not given.
+const SHOWN: usize = 5;
+
+/// One line of the table: a single version, or a run of versions with the
+/// same standing folded together.
+struct Row {
+    first: String,
+    last: String,
+    count: usize,
+    served: bool,
+    reason: String,
+    since: i64,
+}
+
+/// The table: a one-line summary, then the versions. Default: the newest
+/// few, with runs of the same standing folded to one range line; `--full`:
+/// every version on its own line. The verdict counts every version, also
+/// the ones the default view leaves out.
 #[mvl::total]
-fn report(doc: &Value) -> (String, bool) {
+fn report(doc: &Value, full: bool, color: bool) -> (String, bool) {
     let Some(Value::Object(versions)) = doc.get("versions") else {
         return ("the server answered no versions\n".to_string(), false);
     };
-    let mut out = String::new();
-    let mut hidden = false;
+    let mut rows: Vec<Row> = Vec::new();
     for (version, entry) in versions {
-        let state = match entry.get("state") {
-            Some(Value::String(s)) => s.as_str(),
-            _ => "unknown",
-        };
-        let reason = match entry.get("reason") {
-            Some(Value::String(s)) => s.as_str(),
-            _ => "",
-        };
-        let since = match entry.get("since") {
-            Some(Value::Number(n)) => *n as i64,
-            _ => 0,
-        };
-        let served = state == "released";
-        if !served {
-            hidden = true;
-        }
+        rows.push(row(version, entry));
+    }
+    let served_count = rows.iter().filter(|row| row.served).count();
+    let hidden_count = rows.len().saturating_sub(served_count);
+    let hidden = hidden_count > 0;
+
+    let mut out = String::new();
+    let package = text_field(doc, "package");
+    let registry = text_field(doc, "registry");
+    out.push_str(&format!(
+        "{BOLD}{package}{OFF} on {registry} — {} versions: {} served, {} hidden\n",
+        rows.len(),
+        paint(&served_count.to_string(), GREEN, color),
+        paint(&hidden_count.to_string(), RED, color),
+    ));
+
+    let folded = if full { rows } else { fold(rows) };
+    let skip = if full {
+        0
+    } else {
+        folded.len().saturating_sub(SHOWN)
+    };
+    for row in folded.get(skip..).unwrap_or(&[]) {
+        out.push_str(&line(row, color));
+    }
+    if skip > 0 {
         out.push_str(&format!(
-            "{version:>16}  {:<12}  {reason}",
-            if served { "served" } else { "HIDDEN" }
+            "  {}… and {skip} more — --full shows all{}\n",
+            DIM, OFF
         ));
-        if since > 0 {
-            out.push_str(&format!(
-                "  (since {})",
-                sluis_core::time::format_rfc3339(since)
-            ));
-        }
-        if !served {
-            if reason.is_empty() {
-                out.push_str("  (no reason recorded)");
-            }
-        }
-        out.push('\n');
     }
     (out, hidden)
+}
+
+/// One version's row, from its entry in the server's answer.
+#[mvl::total]
+fn row(version: &str, entry: &Value) -> Row {
+    let served = matches!(entry.get("state"), Some(Value::String(s)) if s == "released");
+    let reason = match entry.get("reason") {
+        // The `policy: ` prefix says no more than the column does.
+        Some(Value::String(s)) => s.trim_start_matches("policy: ").to_string(),
+        _ => String::new(),
+    };
+    let since = match entry.get("since") {
+        Some(Value::Number(n)) => *n as i64,
+        _ => 0,
+    };
+    Row {
+        first: version.to_string(),
+        last: version.to_string(),
+        count: 1,
+        served,
+        reason,
+        since,
+    }
+}
+
+/// Runs of the same standing and reason become one range line, so one
+/// advisory holding sixty versions is one line, not sixty.
+#[mvl::total]
+fn fold(rows: Vec<Row>) -> Vec<Row> {
+    let mut folded: Vec<Row> = Vec::new();
+    for row in rows {
+        let extend = folded
+            .last_mut()
+            .filter(|last| same_standing(last, row.served, &row.reason));
+        match extend {
+            Some(last) => {
+                last.last = row.last;
+                last.count = last.count.saturating_add(1);
+            }
+            None => folded.push(row),
+        }
+    }
+    folded
+}
+
+/// Whether `row` and a new version stand for the same thing.
+#[mvl::total]
+fn same_standing(row: &Row, served: bool, reason: &str) -> bool {
+    if row.served != served {
+        return false;
+    }
+    row.reason == reason
+}
+
+/// One row's line.
+#[mvl::total]
+fn line(row: &Row, color: bool) -> String {
+    let state = if row.served {
+        paint("served", GREEN, color)
+    } else {
+        paint("hidden", RED, color)
+    };
+    let mut version = row.first.clone();
+    if row.count > 1 {
+        version = format!("{} … {} ({} versions)", row.first, row.last, row.count);
+    }
+    let mut out = format!("{version:>26}  {state}");
+    if !row.reason.is_empty() {
+        out.push_str(&format!("  {}", row.reason));
+    }
+    if row.since > 0 {
+        let stamp = when(row.since);
+        out.push_str(&format!("  {}", paint(&stamp, DIM, color)));
+    }
+    out.push('\n');
+    out
+}
+
+/// The reason's last change, as a short local timestamp.
+#[mvl::total]
+fn when(since: i64) -> String {
+    let stamp = sluis_core::time::format_rfc3339(since);
+    let date = stamp.get(0..10).unwrap_or_default();
+    let time = stamp.get(11..16).unwrap_or_default();
+    format!("({date} {time})")
+}
+
+/// A string field of the server's answer, empty when absent.
+#[mvl::total]
+fn text_field(doc: &Value, field: &str) -> String {
+    match doc.get(field) {
+        Some(Value::String(s)) => s.clone(),
+        _ => String::new(),
+    }
+}
+
+/// `text` in `color` when `on`, plain otherwise.
+#[mvl::total]
+fn paint(text: &str, color: &str, on: bool) -> String {
+    if on {
+        format!("{color}{text}{OFF}")
+    } else {
+        text.to_string()
+    }
 }
