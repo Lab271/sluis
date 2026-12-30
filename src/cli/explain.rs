@@ -224,16 +224,27 @@ fn report(doc: &Value, full: bool, color: bool) -> (String, bool) {
             color,
         ),
     ));
-    out.push_str(&header(color));
-
     let folded = if full { rows } else { fold(rows) };
     let skip = if full {
         0
     } else {
         folded.len().saturating_sub(SHOWN)
     };
-    for row in folded.get(skip..).unwrap_or(&[]) {
-        out.push_str(&line(row, color));
+    let shown = folded.get(skip..).unwrap_or(&[]);
+    let width = shown
+        .iter()
+        .map(|row| {
+            row.first
+                .len()
+                .saturating_add(row.last.len())
+                .saturating_add(3)
+        })
+        .max()
+        .unwrap_or(7);
+    let width = width.clamp(7, 34);
+    out.push_str(&header(width, color));
+    for row in shown {
+        out.push_str(&line(row, width, color));
     }
     if skip > 0 {
         out.push_str(&dim(
@@ -318,21 +329,22 @@ fn same_standing(row: &Row, next: &Row) -> bool {
 
 /// The column headings, dimmed.
 #[mvl::total]
-fn header(color: bool) -> String {
+fn header(width: usize, color: bool) -> String {
     format!(
-        "{}{:>26}  {:<8}  {:<18}  {}{}\n",
+        "{}{:<width$}  {:<8}  {:<18}  {}{}\n",
         if color { DIM } else { "" },
         "version",
         "state",
         "advisory",
         "why",
-        if color { OFF } else { "" }
+        if color { OFF } else { "" },
+        width = width
     )
 }
 
 /// One row's line.
 #[mvl::total]
-fn line(row: &Row, color: bool) -> String {
+fn line(row: &Row, width: usize, color: bool) -> String {
     let state = if row.served {
         paint("served", GREEN, color)
     } else {
@@ -347,7 +359,11 @@ fn line(row: &Row, color: bool) -> String {
     } else {
         paint(&row.advisory, YELLOW, color)
     };
-    let mut out = format!("{version:>26}  {state:<8}  {advisory:<18}  {}", row.reason);
+    let mut out = format!(
+        "{version:<width$}  {state:<8}  {advisory:<18}  {}",
+        row.reason,
+        width = width
+    );
     if row.since > 0 {
         out.push_str(&format!("  {}", dim(&when(row.since), color)));
     }
