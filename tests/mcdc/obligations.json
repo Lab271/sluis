@@ -1280,10 +1280,10 @@
     "wildcard_risk": false
   },
   {
-    "id": "audit_report_text_pretty_0f51aeff",
+    "id": "audit_report_text_pretty_a8d8fe8a",
     "file": "crates/sluis-core/src/audit/report.rs",
     "line": 217,
-    "decision": "match warnings {\n            0 => out.push_str(&format!(\"{head}{GREEN}ok{OFF}\\n\")),\n            n => out.push_str(&format!(\"{head}{GREEN}ok{OFF} ({})\\n\", count(n, \"warning\"))),\n        }",
+    "decision": "match warnings {\n            0 => out.push_str(&format!(\"{head}{GREEN}ok{OFF}\\n\")),\n            n => out.push_str(&format!(\n                \"{head}{GREEN}ok{OFF} {DIM}({}){OFF}\\n\",\n                count(n, \"warning\")\n            )),\n        }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
@@ -19492,7 +19492,7 @@
   {
     "id": "cli_explain_parse_args_e097cfca",
     "file": "src/cli/explain.rs",
-    "line": 47,
+    "line": 51,
     "decision": "let Some(flag) = pending.take()",
     "conditions": 1,
     "vectors_required": 2,
@@ -19500,10 +19500,10 @@
     "wildcard_risk": false
   },
   {
-    "id": "cli_explain_parse_args_5183cbc1",
+    "id": "cli_explain_parse_args_61caca54",
     "file": "src/cli/explain.rs",
-    "line": 51,
-    "decision": "match arg.as_str() {\n            \"--port\" | \"--server\" | \"--registry\" | \"--server-ca\" | \"--client-cert\"\n            | \"--client-key\" => pending = Some(arg),\n            flag if flag.starts_with('-') => return Err(format!(\"unknown argument: {flag}\")),\n            name if options.package.is_empty() => options.package = name.to_string(),\n            _ => return Err(USAGE.to_string()),\n        }",
+    "line": 55,
+    "decision": "match arg.as_str() {\n            \"--full\" => options.full = true,\n            \"--port\" | \"--server\" | \"--registry\" | \"--server-ca\" | \"--client-cert\"\n            | \"--client-key\" => pending = Some(arg),\n            flag if flag.starts_with('-') => return Err(format!(\"unknown argument: {flag}\")),\n            name if options.package.is_empty() => options.package = name.to_string(),\n            _ => return Err(USAGE.to_string()),\n        }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
@@ -19512,7 +19512,7 @@
   {
     "id": "cli_explain_parse_args_b59caa69",
     "file": "src/cli/explain.rs",
-    "line": 54,
+    "line": 59,
     "decision": "flag.starts_with('-')",
     "conditions": 1,
     "vectors_required": 2,
@@ -19522,7 +19522,7 @@
   {
     "id": "cli_explain_parse_args_ef0259d1",
     "file": "src/cli/explain.rs",
-    "line": 55,
+    "line": 60,
     "decision": "options.package.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -19532,7 +19532,7 @@
   {
     "id": "cli_explain_parse_args_a373dcac",
     "file": "src/cli/explain.rs",
-    "line": 59,
+    "line": 64,
     "decision": "let Some(flag) = pending",
     "conditions": 1,
     "vectors_required": 2,
@@ -19542,7 +19542,7 @@
   {
     "id": "cli_explain_parse_args_ef0259d1_2",
     "file": "src/cli/explain.rs",
-    "line": 62,
+    "line": 67,
     "decision": "options.package.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -19552,7 +19552,7 @@
   {
     "id": "cli_explain_take_value_a9e3d5e4",
     "file": "src/cli/explain.rs",
-    "line": 71,
+    "line": 76,
     "decision": "match flag {\n        \"--port\" => options.port = arg.parse().map_err(|_| format!(\"invalid port: {arg}\"))?,\n        \"--server\" => {\n            options.server = Some(Origin::parse(arg).map_err(|e| format!(\"--server: {e}\"))?);\n        }\n        \"--registry\" => {\n            options.registry =\n                Registry::from_name(arg).ok_or_else(|| format!(\"unknown registry: {arg}\"))?;\n        }\n        \"--server-ca\" => options.server_ca = Some(PathBuf::from(arg)),\n        \"--client-cert\" => options.client_cert = Some(PathBuf::from(arg)),\n        _ => options.client_key = Some(PathBuf::from(arg)),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -19562,7 +19562,7 @@
   {
     "id": "cli_explain_command_69a81acb",
     "file": "src/cli/explain.rs",
-    "line": 92,
+    "line": 97,
     "decision": "match parse_args(args) {\n        Ok(options) => options,\n        Err(e) => return fail(&mut stderr, \"sluis explain\", &e, 2),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -19572,7 +19572,7 @@
   {
     "id": "cli_explain_command_5c7a7bd4",
     "file": "src/cli/explain.rs",
-    "line": 96,
+    "line": 101,
     "decision": "match run(&options) {\n        Ok(code) => code,\n        Err(e) => fail(&mut stderr, \"sluis explain\", &e, 2),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -19582,7 +19582,7 @@
   {
     "id": "cli_explain_run_a97cf28c",
     "file": "src/cli/explain.rs",
-    "line": 107,
+    "line": 112,
     "decision": "match &options.server {\n        Some(server) if server.tls => {\n            let files = client_files(\n                options.server_ca.as_deref(),\n                options.client_cert.as_deref(),\n                options.client_key.as_deref(),\n            )?;\n            (\n                server.host.clone(),\n                server.port,\n                String::new(),\n                Some(TlsClient::with_pinned_ca(&files)?),\n            )\n        }\n        Some(server) => (server.host.clone(), server.port, token()?, None),\n        None => (\"127.0.0.1\".to_string(), options.port, token()?, None),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -19592,7 +19592,7 @@
   {
     "id": "cli_explain_run_71f9b34d",
     "file": "src/cli/explain.rs",
-    "line": 108,
+    "line": 113,
     "decision": "server.tls",
     "conditions": 1,
     "vectors_required": 2,
@@ -19600,70 +19600,140 @@
     "wildcard_risk": false
   },
   {
-    "id": "cli_explain_report_55125421",
+    "id": "cli_explain_run_5dd08c37",
     "file": "src/cli/explain.rs",
-    "line": 170,
-    "decision": "match entry.get(\"state\") {\n            Some(Value::String(s)) => s.as_str(),\n            _ => \"unknown\",\n        }",
-    "conditions": 0,
-    "vectors_required": 0,
-    "compiler_void": true,
-    "wildcard_risk": true
-  },
-  {
-    "id": "cli_explain_report_0791106f",
-    "file": "src/cli/explain.rs",
-    "line": 174,
-    "decision": "match entry.get(\"reason\") {\n            Some(Value::String(s)) => s.as_str(),\n            _ => \"\",\n        }",
-    "conditions": 0,
-    "vectors_required": 0,
-    "compiler_void": true,
-    "wildcard_risk": true
-  },
-  {
-    "id": "cli_explain_report_ae99a720",
-    "file": "src/cli/explain.rs",
-    "line": 178,
-    "decision": "match entry.get(\"since\") {\n            Some(Value::Number(n)) => *n as i64,\n            _ => 0,\n        }",
-    "conditions": 0,
-    "vectors_required": 0,
-    "compiler_void": true,
-    "wildcard_risk": true
-  },
-  {
-    "id": "cli_explain_report_0ce27c83",
-    "file": "src/cli/explain.rs",
-    "line": 183,
-    "decision": "!served",
+    "line": 147,
+    "decision": "std::env::var_os(\"NO_COLOR\").is_some()",
     "conditions": 1,
     "vectors_required": 2,
     "compiler_void": false,
     "wildcard_risk": false
   },
   {
-    "id": "cli_explain_report_6bfeebc5",
+    "id": "cli_explain_report_5d5b9204",
     "file": "src/cli/explain.rs",
-    "line": 190,
-    "decision": "since > 0",
+    "line": 216,
+    "decision": "full",
     "conditions": 1,
     "vectors_required": 2,
     "compiler_void": false,
     "wildcard_risk": false
   },
   {
-    "id": "cli_explain_report_0ce27c83_2",
+    "id": "cli_explain_report_5d5b9204_2",
     "file": "src/cli/explain.rs",
-    "line": 196,
-    "decision": "!served",
+    "line": 217,
+    "decision": "full",
     "conditions": 1,
     "vectors_required": 2,
     "compiler_void": false,
     "wildcard_risk": false
   },
   {
-    "id": "cli_explain_report_36b8f662",
+    "id": "cli_explain_report_fb3b5e49",
     "file": "src/cli/explain.rs",
-    "line": 197,
-    "decision": "reason.is_empty()",
+    "line": 225,
+    "decision": "skip > 0",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_explain_row_c4eca1db",
+    "file": "src/cli/explain.rs",
+    "line": 238,
+    "decision": "match entry.get(\"reason\") {\n        // The `policy: ` prefix says no more than the column does.\n        Some(Value::String(s)) => s.trim_start_matches(\"policy: \").to_string(),\n        _ => String::new(),\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": true
+  },
+  {
+    "id": "cli_explain_row_ae99a720",
+    "file": "src/cli/explain.rs",
+    "line": 243,
+    "decision": "match entry.get(\"since\") {\n        Some(Value::Number(n)) => *n as i64,\n        _ => 0,\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": true
+  },
+  {
+    "id": "cli_explain_fold_4069f215",
+    "file": "src/cli/explain.rs",
+    "line": 266,
+    "decision": "match extend {\n            Some(last) => {\n                last.last = row.last;\n                last.count += 1;\n            }\n            None => folded.push(row),\n        }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_explain_same_standing_967f1788",
+    "file": "src/cli/explain.rs",
+    "line": 280,
+    "decision": "row.served != served",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_explain_line_9a2334de",
+    "file": "src/cli/explain.rs",
+    "line": 289,
+    "decision": "row.served",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_explain_line_c9773aa2",
+    "file": "src/cli/explain.rs",
+    "line": 295,
+    "decision": "row.count > 1",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_explain_line_4dbc0bd6",
+    "file": "src/cli/explain.rs",
+    "line": 299,
+    "decision": "!row.reason.is_empty()",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_explain_line_819756b7",
+    "file": "src/cli/explain.rs",
+    "line": 302,
+    "decision": "row.since > 0",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "cli_explain_text_field_422eeda1",
+    "file": "src/cli/explain.rs",
+    "line": 322,
+    "decision": "match doc.get(field) {\n        Some(Value::String(s)) => s.clone(),\n        _ => String::new(),\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": true
+  },
+  {
+    "id": "cli_explain_paint_bde63b77",
+    "file": "src/cli/explain.rs",
+    "line": 331,
+    "decision": "on",
     "conditions": 1,
     "vectors_required": 2,
     "compiler_void": false,

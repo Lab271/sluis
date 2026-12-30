@@ -200,7 +200,7 @@ fn report(doc: &Value, full: bool, color: bool) -> (String, bool) {
         rows.push(row(version, entry));
     }
     let served_count = rows.iter().filter(|row| row.served).count();
-    let hidden_count = rows.len() - served_count;
+    let hidden_count = rows.len().saturating_sub(served_count);
     let hidden = hidden_count > 0;
 
     let mut out = String::new();
@@ -219,7 +219,7 @@ fn report(doc: &Value, full: bool, color: bool) -> (String, bool) {
     } else {
         folded.len().saturating_sub(SHOWN)
     };
-    for row in &folded[skip.min(folded.len())..] {
+    for row in folded.get(skip..).unwrap_or(&[]) {
         out.push_str(&line(row, color));
     }
     if skip > 0 {
@@ -266,7 +266,7 @@ fn fold(rows: Vec<Row>) -> Vec<Row> {
         match extend {
             Some(last) => {
                 last.last = row.last;
-                last.count += 1;
+                last.count = last.count.saturating_add(1);
             }
             None => folded.push(row),
         }
