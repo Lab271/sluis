@@ -96,10 +96,12 @@ jobs:
         with:
           path: ~/.cargo/bin/cargo-mvl-mcdc
           key: mvl-mcdc-${{ runner.os }}-${{ steps.mvl.outputs.rev }}
+      # --force: a copy left by an earlier run of the same job is replaced by
+      # the one built from the commit now pinned, instead of failing the install.
       - name: Install cargo-mvl-mcdc at the pinned commit
         if: steps.cache-mvl.outputs.cache-hit != 'true'
         run: |
-          cargo install --locked --git https://github.com/mvl-lang/mvl-rust \
+          cargo install --locked --force --git https://github.com/mvl-lang/mvl-rust \
             --rev "${{ steps.mvl.outputs.rev }}" rust-mcdc --bin cargo-mvl-mcdc
       # The PyPI suite runs real uv and pip through sluis
       # (tests/integration/pypi.rs); the runner has python3 and pip, not uv.
@@ -160,7 +162,7 @@ jobs:
       - name: Install the mvl-rust tools at the pinned commit
         if: steps.cache-mvl.outputs.cache-hit != 'true'
         run: |
-          cargo install --locked --git https://github.com/mvl-lang/mvl-rust \
+          cargo install --locked --force --git https://github.com/mvl-lang/mvl-rust \
             --rev "${{ steps.mvl.outputs.rev }}" \
             cargo-mvl rust-limit rust-total rust-refine rust-effect rust-ifc rust-mcdc
       - run: make mvl-check
