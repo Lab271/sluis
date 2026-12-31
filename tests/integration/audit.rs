@@ -727,7 +727,15 @@ fn each_package_is_fetched_once_and_a_failure_fails_the_audit() {
         now(),
     )
     .expect("check");
-    assert_eq!(findings.len(), 1, "0.1.0 isn't listed: {findings:?}");
+    // 0.1.0 isn't listed any more, and 1.0.0 is the version to move to.
+    assert_eq!(findings.len(), 2, "{findings:?}");
+    assert!(
+        findings.iter().any(|found| found.issue
+            == Issue::Newer {
+                available: "1.0.0".to_string()
+            }),
+        "{findings:?}"
+    );
     assert_eq!(server.requests(CARGO_INDEX), 1);
 
     server.set_body(NPM_PACKUMENT, "application/json", b"not json".to_vec());

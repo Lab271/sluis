@@ -112,6 +112,9 @@ pub fn text(report: &Report, quiet: bool) -> String {
             ));
         }
     }
+    if !quiet {
+        out.push_str(&newer_text(&report.newer));
+    }
     let head = format!(
         "sluis audit: {} packages · {} lockfiles · policy delay={}d · ",
         report.packages, report.lockfiles, report.delay_days
@@ -208,6 +211,9 @@ pub fn text_pretty(report: &Report, quiet: bool) -> String {
         "sluis audit: {} packages · {} lockfiles · policy delay={}d · ",
         report.packages, report.lockfiles, report.delay_days
     );
+    if !quiet {
+        out.push_str(&newer_pretty(&report.newer));
+    }
     if failures > 0 {
         out.push_str(&format!(
             "{head}{RED}FAILED ({}){OFF}\n",
@@ -265,13 +271,65 @@ pub fn json(report: &Report) -> String {
             )
         })
         .collect();
+    let newer: Vec<String> = report
+        .newer
+        .iter()
+        .map(|f| {
+            format!(
+                "{{\"rule\":{},\"registry\":{},\"package\":{},\"version\":{},\"fails\":false,\"detail\":{},\"advice\":{}}}",
+                json_string(f.rule),
+                json_string(f.registry.name()),
+                json_string(&f.name),
+                json_string(&f.version),
+                json_string(&f.detail),
+                json_string(&f.advice)
+            )
+        })
+        .collect();
     format!(
-        "{{\"schema\":1,\"result\":\"{}\",\"packages\":{},\"lockfiles\":{},\"policy\":{{\"delay_days\":{}}},\"findings\":[{}],\"images\":[{}]}}\n",
+        "{{\"schema\":1,\"result\":\"{}\",\"packages\":{},\"lockfiles\":{},\"policy\":{{\"delay_days\":{}}},\"findings\":[{}],\"images\":[{}],\"newer\":[{}]}}\n",
         if report.failed() { "fail" } else { "ok" },
         report.packages,
         report.lockfiles,
         report.delay_days,
         findings.join(","),
-        images.join(",")
+        images.join(","),
+        newer.join(",")
     )
+}
+
+/// The newer versions for pipes and machines: one line each, in the form of
+/// the other findings, with `newer` for its first word.
+#[mvl::total]
+fn newer_text(newer: &[Finding]) -> String {
+    let mut out = String::new();
+    for f in newer {
+        out.push_str(&format!(
+            "newer {} {}: {}; {}\n",
+            subject(f),
+            f.rule,
+            f.detail,
+            f.advice
+        ));
+    }
+    out
+}
+
+/// The newer versions for a person at a terminal: a heading, then one line
+/// each, the locked version and the newer one. Nothing at all when there are
+/// none.
+#[mvl::total]
+fn newer_pretty(newer: &[Finding]) -> String {
+    if newer.is_empty() {
+        return String::new();
+    }
+    let mut out = format!("{BOLD}newer versions{OFF}\n");
+    for f in newer {
+        out.push_str(&format!(
+            "  {DIM}{}{OFF} → {GREEN}{}{OFF}\n",
+            subject(f),
+            f.detail
+        ));
+    }
+    out
 }

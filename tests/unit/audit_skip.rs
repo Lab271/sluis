@@ -79,6 +79,7 @@ fn report(findings: Vec<Finding>) -> Report {
         delay_days: 3,
         findings,
         images: Vec::new(),
+        newer: Vec::new(),
         locations: Default::default(),
     }
 }

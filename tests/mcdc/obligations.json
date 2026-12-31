@@ -2,7 +2,7 @@
   {
     "id": "audit_run_7bb11863",
     "file": "crates/sluis-core/src/audit.rs",
-    "line": 151,
+    "line": 159,
     "decision": "match &options.osv {\n        OsvMode::Online(endpoint) => {\n            osv::audit_online(endpoint, &public, policy.cve_threshold).map_err(AuditError::Osv)?\n        }\n        OsvMode::Offline(root) => {\n            osv::db::audit(root, &public, policy.cve_threshold).map_err(AuditError::Osv)?\n        }\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -12,7 +12,7 @@
   {
     "id": "audit_run_705046c3",
     "file": "crates/sluis-core/src/audit.rs",
-    "line": 164,
+    "line": 172,
     "decision": "match (&options.osv, policy.security_fixes) {\n        (OsvMode::Offline(root), Some(_)) => {\n            osv::db::fixes(root, &public).map_err(AuditError::Osv)?\n        }\n        _ => metadata::Fixes::new(),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -22,7 +22,7 @@
   {
     "id": "audit_sources_fd0b4558",
     "file": "crates/sluis-core/src/audit.rs",
-    "line": 233,
+    "line": 262,
     "decision": "allowed",
     "conditions": 1,
     "vectors_required": 2,
@@ -32,7 +32,7 @@
   {
     "id": "audit_sources_a9431bc6",
     "file": "crates/sluis-core/src/audit.rs",
-    "line": 237,
+    "line": 266,
     "decision": "rule.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -42,7 +42,7 @@
   {
     "id": "audit_non_registry_36a14a29",
     "file": "crates/sluis-core/src/audit.rs",
-    "line": 258,
+    "line": 287,
     "decision": "!source.starts_with(\"git+\")",
     "conditions": 1,
     "vectors_required": 2,
@@ -52,7 +52,7 @@
   {
     "id": "audit_non_registry_41db5bcf",
     "file": "crates/sluis-core/src/audit.rs",
-    "line": 267,
+    "line": 296,
     "decision": "match commit.is_empty() {\n        true => repo.to_string(),\n        false => format!(\"{repo} at commit {commit}\"),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -62,7 +62,7 @@
   {
     "id": "audit_non_registry_4ec2d6a4",
     "file": "crates/sluis-core/src/audit.rs",
-    "line": 271,
+    "line": 300,
     "decision": "match policy.git_verdict(source) {\n        GitVerdict::Deny { reason } => (\n            \"git-denied\",\n            format!(\"comes from git `{named}`, which the policy refuses: {reason}\"),\n            \"depend on a registry release, or remove the [[deny_git]] entry if it no longer applies\".to_string(),\n        ),\n        GitVerdict::Quarantine => (\n            \"git-unlisted\",\n            format!(\"comes from git `{named}`, whose owner is not on the git allow-list, so sluis does not serve it\"),\n            \"ask an administrator to run `sluis admin allow-git <owner>`, or add an [[allow_source]] entry with a reason\".to_string(),\n        ),\n        GitVerdict::Allow { .. } if !is_commit(commit) => (\n            \"git-unpinned\",\n            format!(\"comes from git `{repo}` without a commit pin, so what it builds can change\"),\n            \"pin the dependency to a commit (`rev = \\\"...\\\"`) and regenerate the lockfile\".to_string(),\n        ),\n        GitVerdict::Allow { .. } => (\"\", String::new(), String::new()),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -72,7 +72,7 @@
   {
     "id": "audit_non_registry_7d5a7549",
     "file": "crates/sluis-core/src/audit.rs",
-    "line": 282,
+    "line": 311,
     "decision": "!is_commit(commit)",
     "conditions": 1,
     "vectors_required": 2,
@@ -82,7 +82,7 @@
   {
     "id": "audit_confusion_c7d361a9",
     "file": "crates/sluis-core/src/audit.rs",
-    "line": 326,
+    "line": 355,
     "decision": "*registry == Registry::Go",
     "conditions": 1,
     "vectors_required": 2,
@@ -92,7 +92,7 @@
   {
     "id": "audit_confusion_ecbba646",
     "file": "crates/sluis-core/src/audit.rs",
-    "line": 334,
+    "line": 363,
     "decision": "crate::policy::origin_key(bare) != crate::policy::origin_key(&internal.origin)",
     "conditions": 1,
     "vectors_required": 2,
@@ -102,7 +102,7 @@
   {
     "id": "audit_lookalikes_ff63a4be",
     "file": "crates/sluis-core/src/audit.rs",
-    "line": 359,
+    "line": 388,
     "decision": "policy.typosquat_distance == 0",
     "conditions": 1,
     "vectors_required": 2,
@@ -112,7 +112,7 @@
   {
     "id": "audit_lookalikes_c452e881",
     "file": "crates/sluis-core/src/audit.rs",
-    "line": 363,
+    "line": 392,
     "decision": "!matches!(entry.source, LockSource::Registry { .. })",
     "conditions": 1,
     "vectors_required": 2,
@@ -122,7 +122,7 @@
   {
     "id": "audit_lookalikes_ddeaa85a",
     "file": "crates/sluis-core/src/audit.rs",
-    "line": 373,
+    "line": 402,
     "decision": "!counts.contains(&false)",
     "conditions": 1,
     "vectors_required": 2,
@@ -132,7 +132,7 @@
   {
     "id": "audit_exclusions_603a7ea6",
     "file": "crates/sluis-core/src/audit.rs",
-    "line": 403,
+    "line": 432,
     "decision": "excluded.covers(*registry, &entry.name, &entry.version)",
     "conditions": 1,
     "vectors_required": 2,
@@ -142,7 +142,7 @@
   {
     "id": "audit_advisory_abffed34",
     "file": "crates/sluis-core/src/audit.rs",
-    "line": 428,
+    "line": 457,
     "decision": "match (&a.informational, a.severity) {\n        (Some(kind), _) => kind.clone(),\n        (None, Some(s)) => format!(\"{s:?}\").to_lowercase(),\n        (None, None) => \"severity unknown\".to_string(),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -152,7 +152,7 @@
   {
     "id": "audit_advisory_34943148",
     "file": "crates/sluis-core/src/audit.rs",
-    "line": 434,
+    "line": 463,
     "decision": "malware",
     "conditions": 1,
     "vectors_required": 2,
@@ -162,7 +162,7 @@
   {
     "id": "audit_advisory_e22d460a",
     "file": "crates/sluis-core/src/audit.rs",
-    "line": 439,
+    "line": 468,
     "decision": "a.summary.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -172,7 +172,7 @@
   {
     "id": "audit_advisory_34943148_2",
     "file": "crates/sluis-core/src/audit.rs",
-    "line": 445,
+    "line": 474,
     "decision": "malware",
     "conditions": 1,
     "vectors_required": 2,
@@ -182,7 +182,7 @@
   {
     "id": "audit_advisory_bee067d7",
     "file": "crates/sluis-core/src/audit.rs",
-    "line": 447,
+    "line": 476,
     "decision": "a.informational.is_some()",
     "conditions": 1,
     "vectors_required": 2,
@@ -190,10 +190,10 @@
     "wildcard_risk": false
   },
   {
-    "id": "audit_fact_d7b87001",
+    "id": "audit_fact_466f3f0b",
     "file": "crates/sluis-core/src/audit.rs",
-    "line": 458,
-    "decision": "match &found.issue {\n        Issue::TooYoung {\n            age_seconds,\n            delay_days,\n            fix: None,\n            ..\n        } => (\n            \"delay\",\n            format!(\n                \"published {}; the policy delay is {delay_days}d\",\n                age(*age_seconds)\n            ),\n            \"pin the previous version, or wait until the delay has passed\".to_string(),\n        ),\n        Issue::TooYoung {\n            age_seconds,\n            fix: Some((advisory, hours)),\n            ..\n        } => (\n            \"delay\",\n            format!(\n                \"published {}; it fixes {advisory}, so it waits {hours}h ([security_fixes])\",\n                age(*age_seconds)\n            ),\n            \"wait until it has waited its hours, or pin the previous version\".to_string(),\n        ),\n        Issue::ReleasedEarly { advisory, hours } => (\n            \"security-fix\",\n            format!(\n                \"younger than the delay, released after {hours}h: it fixes {advisory} ([security_fixes])\"\n            ),\n            \"nothing to do; it is a fix taken early by policy\".to_string(),\n        ),\n        Issue::HashMismatch { locked, registry } => (\n            \"hash\",\n            format!(\"the lockfile has {locked} but the registry has {registry}\"),\n            \"regenerate the lockfile from a trusted source: the lockfile was altered or the registry diverged\".to_string(),\n        ),\n        Issue::GoneUpstream { yanked } => (\n            \"yanked\",\n            if *yanked {\n                \"yanked by its publisher\".to_string()\n            } else {\n                \"no longer in the registry\".to_string()\n            },\n            \"move to a version the registry still lists\".to_string(),\n        ),\n        Issue::PackageMissing => (\n            \"missing\",\n            \"the registry has no package by this name\".to_string(),\n            \"check the name: a package the registry never heard of may be a substituted or private one\".to_string(),\n        ),\n        Issue::UnhashedFormat(note) => (\n            \"no-lock-hash\",\n            format!(\"{note}; checked by name and version only\"),\n            \"use a lockfile that records the registry's hash to have it cross-checked\".to_string(),\n        ),\n        Issue::NoLockHash => (\n            \"no-lock-hash\",\n            \"the lockfile records no hash for it, so nothing can be cross-checked\".to_string(),\n            \"regenerate the lockfile from a trusted source\".to_string(),\n        ),\n        Issue::NoPublishTime => (\n            \"no-publish-time\",\n            \"the registry gives no publish time, so the delay can't be applied\".to_string(),\n            \"none needed unless the delay matters for this package\".to_string(),\n        ),\n        Issue::NoRegistryHash => (\n            \"no-registry-hash\",\n            \"the registry gives no hash to compare the lockfile's with\".to_string(),\n            \"none needed\".to_string(),\n        ),\n        Issue::NotChecked { source } => (\n            \"not-checked\",\n            format!(\"from `{source}`, a registry this audit doesn't ask\"),\n            \"audit it through the sluis that fronts that registry\".to_string(),\n        ),\n    }",
+    "line": 487,
+    "decision": "match &found.issue {\n        Issue::TooYoung {\n            age_seconds,\n            delay_days,\n            fix: None,\n            ..\n        } => (\n            \"delay\",\n            format!(\n                \"published {}; the policy delay is {delay_days}d\",\n                age(*age_seconds)\n            ),\n            \"pin the previous version, or wait until the delay has passed\".to_string(),\n        ),\n        Issue::TooYoung {\n            age_seconds,\n            fix: Some((advisory, hours)),\n            ..\n        } => (\n            \"delay\",\n            format!(\n                \"published {}; it fixes {advisory}, so it waits {hours}h ([security_fixes])\",\n                age(*age_seconds)\n            ),\n            \"wait until it has waited its hours, or pin the previous version\".to_string(),\n        ),\n        Issue::ReleasedEarly { advisory, hours } => (\n            \"security-fix\",\n            format!(\n                \"younger than the delay, released after {hours}h: it fixes {advisory} ([security_fixes])\"\n            ),\n            \"nothing to do; it is a fix taken early by policy\".to_string(),\n        ),\n        Issue::HashMismatch { locked, registry } => (\n            \"hash\",\n            format!(\"the lockfile has {locked} but the registry has {registry}\"),\n            \"regenerate the lockfile from a trusted source: the lockfile was altered or the registry diverged\".to_string(),\n        ),\n        Issue::GoneUpstream { yanked } => (\n            \"yanked\",\n            if *yanked {\n                \"yanked by its publisher\".to_string()\n            } else {\n                \"no longer in the registry\".to_string()\n            },\n            \"move to a version the registry still lists\".to_string(),\n        ),\n        Issue::PackageMissing => (\n            \"missing\",\n            \"the registry has no package by this name\".to_string(),\n            \"check the name: a package the registry never heard of may be a substituted or private one\".to_string(),\n        ),\n        Issue::UnhashedFormat(note) => (\n            \"no-lock-hash\",\n            format!(\"{note}; checked by name and version only\"),\n            \"use a lockfile that records the registry's hash to have it cross-checked\".to_string(),\n        ),\n        Issue::NoLockHash => (\n            \"no-lock-hash\",\n            \"the lockfile records no hash for it, so nothing can be cross-checked\".to_string(),\n            \"regenerate the lockfile from a trusted source\".to_string(),\n        ),\n        Issue::NoPublishTime => (\n            \"no-publish-time\",\n            \"the registry gives no publish time, so the delay can't be applied\".to_string(),\n            \"none needed unless the delay matters for this package\".to_string(),\n        ),\n        Issue::NoRegistryHash => (\n            \"no-registry-hash\",\n            \"the registry gives no hash to compare the lockfile's with\".to_string(),\n            \"none needed\".to_string(),\n        ),\n        Issue::NotChecked { source } => (\n            \"not-checked\",\n            format!(\"from `{source}`, a registry this audit doesn't ask\"),\n            \"audit it through the sluis that fronts that registry\".to_string(),\n        ),\n        Issue::Newer { available } => (\n            NEWER,\n            // The detail is the version itself: what the report shows.\n            available.clone(),\n            \"move to it when your requirements allow\".to_string(),\n        ),\n    }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
@@ -202,7 +202,7 @@
   {
     "id": "audit_fact_0feb56d9",
     "file": "crates/sluis-core/src/audit.rs",
-    "line": 498,
+    "line": 527,
     "decision": "*yanked",
     "conditions": 1,
     "vectors_required": 2,
@@ -212,7 +212,7 @@
   {
     "id": "audit_age_9ca83c8e",
     "file": "crates/sluis-core/src/audit.rs",
-    "line": 553,
+    "line": 588,
     "decision": "match seconds {\n        s if s < 0 => \"in the future\".to_string(),\n        s if s < 3600 => format!(\"{}m ago\", s.div_euclid(60)),\n        s if s < 86_400 => format!(\"{}h ago\", s.div_euclid(3600)),\n        s => format!(\"{}d ago\", s.div_euclid(86_400)),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -222,7 +222,7 @@
   {
     "id": "audit_age_f5ea457e",
     "file": "crates/sluis-core/src/audit.rs",
-    "line": 554,
+    "line": 589,
     "decision": "s < 0",
     "conditions": 1,
     "vectors_required": 2,
@@ -232,7 +232,7 @@
   {
     "id": "audit_age_a611d817",
     "file": "crates/sluis-core/src/audit.rs",
-    "line": 555,
+    "line": 590,
     "decision": "s < 3600",
     "conditions": 1,
     "vectors_required": 2,
@@ -242,7 +242,7 @@
   {
     "id": "audit_age_22d6d909",
     "file": "crates/sluis-core/src/audit.rs",
-    "line": 556,
+    "line": 591,
     "decision": "s < 86_400",
     "conditions": 1,
     "vectors_required": 2,
@@ -542,7 +542,7 @@
   {
     "id": "audit_metadata_evaluate_767fe53c",
     "file": "crates/sluis-core/src/audit/metadata.rs",
-    "line": 153,
+    "line": 159,
     "decision": "facts.yanked",
     "conditions": 1,
     "vectors_required": 2,
@@ -552,7 +552,7 @@
   {
     "id": "audit_metadata_evaluate_7e592e32",
     "file": "crates/sluis-core/src/audit/metadata.rs",
-    "line": 159,
+    "line": 165,
     "decision": "match facts.published_at {\n        Some(published_at) => {\n            let age_seconds = now.saturating_sub(published_at);\n            let full = i64::from(policy.delay_days).saturating_mul(DAY);\n            // The gate's own choice of advisory and wait, so the two agree.\n            let fix =\n                crate::policy::baseline::shortening_fix(policy, fixes).map(|(hours, advisory)| {\n                    (advisory.id, hours, i64::from(hours).saturating_mul(3_600))\n                });\n            let wait = fix.as_ref().map_or(full, |(_, _, seconds)| *seconds);\n            match (age_seconds < wait, age_seconds < full, fix) {\n                (true, _, fix) => issues.push((\n                    Issue::TooYoung {\n                        published_at,\n                        age_seconds,\n                        delay_days: policy.delay_days,\n                        fix: fix.map(|(id, hours, _)| (id, hours)),\n                    },\n                    true,\n                )),\n                (false, true, Some((advisory, hours, _))) => {\n                    issues.push((Issue::ReleasedEarly { advisory, hours }, false));\n                }\n                (false, _, _) => {}\n            }\n        }\n        None => issues.push((Issue::NoPublishTime, false)),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -562,7 +562,7 @@
   {
     "id": "audit_metadata_evaluate_3a68deb1",
     "file": "crates/sluis-core/src/audit/metadata.rs",
-    "line": 169,
+    "line": 175,
     "decision": "match (age_seconds < wait, age_seconds < full, fix) {\n                (true, _, fix) => issues.push((\n                    Issue::TooYoung {\n                        published_at,\n                        age_seconds,\n                        delay_days: policy.delay_days,\n                        fix: fix.map(|(id, hours, _)| (id, hours)),\n                    },\n                    true,\n                )),\n                (false, true, Some((advisory, hours, _))) => {\n                    issues.push((Issue::ReleasedEarly { advisory, hours }, false));\n                }\n                (false, _, _) => {}\n            }",
     "conditions": 0,
     "vectors_required": 0,
@@ -572,7 +572,7 @@
   {
     "id": "audit_metadata_evaluate_8424e7cc",
     "file": "crates/sluis-core/src/audit/metadata.rs",
-    "line": 187,
+    "line": 193,
     "decision": "match &entry.native_hash {\n        None if !entry.hashes.is_empty() => {\n            // One hash per file the lock pins: each must be one the index\n            // publishes for the version.\n            if facts.hashes.is_empty() {\n                issues.push((Issue::NoRegistryHash, false));\n            }\n            for locked in &entry.hashes {\n                if ![!facts.hashes.is_empty(), !facts.hashes.contains(locked)].contains(&false) {\n                    issues.push((\n                        Issue::HashMismatch {\n                            locked: locked.describe(),\n                            registry: format!(\n                                \"no file with that hash among the {} it publishes for this version\",\n                                facts.hashes.len()\n                            ),\n                        },\n                        true,\n                    ));\n                }\n            }\n        }\n        None => match &entry.checksum_note {\n            Some(note) => issues.push((Issue::UnhashedFormat(note.clone()), false)),\n            None => issues.push((Issue::NoLockHash, true)),\n        },\n        Some(locked) => match &facts.native_hash {\n            Some(registry) if registry == locked => {}\n            Some(registry) => issues.push((\n                Issue::HashMismatch {\n                    locked: locked.describe(),\n                    registry: registry.describe(),\n                },\n                true,\n            )),\n            None => issues.push((Issue::NoRegistryHash, false)),\n        },\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -582,7 +582,7 @@
   {
     "id": "audit_metadata_evaluate_2a48e35c",
     "file": "crates/sluis-core/src/audit/metadata.rs",
-    "line": 188,
+    "line": 194,
     "decision": "!entry.hashes.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -592,7 +592,7 @@
   {
     "id": "audit_metadata_evaluate_ceea5ddb",
     "file": "crates/sluis-core/src/audit/metadata.rs",
-    "line": 191,
+    "line": 197,
     "decision": "facts.hashes.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -602,7 +602,7 @@
   {
     "id": "audit_metadata_evaluate_ccff2207",
     "file": "crates/sluis-core/src/audit/metadata.rs",
-    "line": 195,
+    "line": 201,
     "decision": "![!facts.hashes.is_empty(), !facts.hashes.contains(locked)].contains(&false)",
     "conditions": 1,
     "vectors_required": 2,
@@ -612,7 +612,7 @@
   {
     "id": "audit_metadata_evaluate_878b209c",
     "file": "crates/sluis-core/src/audit/metadata.rs",
-    "line": 209,
+    "line": 215,
     "decision": "match &entry.checksum_note {\n            Some(note) => issues.push((Issue::UnhashedFormat(note.clone()), false)),\n            None => issues.push((Issue::NoLockHash, true)),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -622,7 +622,7 @@
   {
     "id": "audit_metadata_evaluate_070dda9e",
     "file": "crates/sluis-core/src/audit/metadata.rs",
-    "line": 213,
+    "line": 219,
     "decision": "match &facts.native_hash {\n            Some(registry) if registry == locked => {}\n            Some(registry) => issues.push((\n                Issue::HashMismatch {\n                    locked: locked.describe(),\n                    registry: registry.describe(),\n                },\n                true,\n            )),\n            None => issues.push((Issue::NoRegistryHash, false)),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -632,7 +632,7 @@
   {
     "id": "audit_metadata_evaluate_a0054c72",
     "file": "crates/sluis-core/src/audit/metadata.rs",
-    "line": 214,
+    "line": 220,
     "decision": "registry == locked",
     "conditions": 1,
     "vectors_required": 2,
@@ -642,7 +642,7 @@
   {
     "id": "audit_metadata_asks_public_registry_3019ae49",
     "file": "crates/sluis-core/src/audit/metadata.rs",
-    "line": 231,
+    "line": 237,
     "decision": "match registry {\n        Registry::Cargo => matches!(\n            url,\n            \"registry+https://github.com/rust-lang/crates.io-index\"\n                | \"sparse+https://index.crates.io/\"\n        ),\n        // The npm reader only makes a `resolved` on the public registry a\n        // registry source.\n        Registry::Npm => true,\n        Registry::Pypi => crate::registry::pypi::lock::is_public_index(url),\n        // `go.sum` records no URL: the checksum database is asked.\n        Registry::Go => url == go::lock::SOURCE,\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -650,9 +650,79 @@
     "wildcard_risk": false
   },
   {
+    "id": "audit_metadata_body_64201c8a",
+    "file": "crates/sluis-core/src/audit/metadata.rs",
+    "line": 280,
+    "decision": "match self {\n            Metadata::Index(body) | Metadata::Packument(body, _) | Metadata::Page(body, _) => {\n                Some(body)\n            }\n            Metadata::Missing => None,\n        }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "audit_metadata_listed_0e6d8384",
+    "file": "crates/sluis-core/src/audit/metadata.rs",
+    "line": 294,
+    "decision": "match registry {\n        Registry::Cargo => {\n            let yanked = cargo::yanked_versions(body);\n            cargo::index_facts(body)\n                .into_iter()\n                .map(|(version, _)| {\n                    let flag = yanked.contains(&version).then(String::new);\n                    (version, flag)\n                })\n                .collect()\n        }\n        Registry::Npm => {\n            let deprecated = npm::deprecated_versions(body);\n            npm::packument_facts(body)\n                .into_iter()\n                .map(|(version, _)| {\n                    let flag = deprecated\n                        .iter()\n                        .find(|(v, _)| *v == version)\n                        .map(|(_, reason)| reason.clone());\n                    (version, flag)\n                })\n                .collect()\n        }\n        Registry::Pypi => pypi::page_facts(body)\n            .into_iter()\n            .map(|(version, facts)| (version, facts.yanked))\n            .collect(),\n        Registry::Go => Vec::new(),\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "audit_metadata_passed_over_ce3c74c8",
+    "file": "crates/sluis-core/src/audit/metadata.rs",
+    "line": 339,
+    "decision": "match registry {\n        Registry::Pypi => pep440::Version::parse(version).is_none_or(|v| v.is_prerelease()),\n        _ => {\n            let release = version.split('+').next().unwrap_or(version);\n            if Version::parse(version).is_none() {\n                return true;\n            }\n            release.contains('-')\n        }\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": true
+  },
+  {
+    "id": "audit_metadata_passed_over_603ad7b3",
+    "file": "crates/sluis-core/src/audit/metadata.rs",
+    "line": 343,
+    "decision": "Version::parse(version).is_none()",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "audit_metadata_newer_54af3ad4",
+    "file": "crates/sluis-core/src/audit/metadata.rs",
+    "line": 358,
+    "decision": "flag.is_some()",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "audit_metadata_newer_2b7e0ea7",
+    "file": "crates/sluis-core/src/audit/metadata.rs",
+    "line": 361,
+    "decision": "passed_over(registry, &version)",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "audit_metadata_newer_56c6f8b0",
+    "file": "crates/sluis-core/src/audit/metadata.rs",
+    "line": 364,
+    "decision": "ranges::matches(registry, &format!(\"> {best}\"), &version)",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
     "id": "audit_metadata_check_ae0ff802",
     "file": "crates/sluis-core/src/audit/metadata.rs",
-    "line": 297,
+    "line": 399,
     "decision": "!asks_public_registry(*registry, url)",
     "conditions": 1,
     "vectors_required": 2,
@@ -662,7 +732,7 @@
   {
     "id": "audit_metadata_check_c7d361a9",
     "file": "crates/sluis-core/src/audit/metadata.rs",
-    "line": 308,
+    "line": 410,
     "decision": "*registry == Registry::Go",
     "conditions": 1,
     "vectors_required": 2,
@@ -672,7 +742,7 @@
   {
     "id": "audit_metadata_check_7cd1ddd9",
     "file": "crates/sluis-core/src/audit/metadata.rs",
-    "line": 315,
+    "line": 417,
     "decision": "!metadata.contains_key(&key)",
     "conditions": 1,
     "vectors_required": 2,
@@ -682,7 +752,7 @@
   {
     "id": "audit_metadata_check_ff05787d",
     "file": "crates/sluis-core/src/audit/metadata.rs",
-    "line": 318,
+    "line": 420,
     "decision": "let Some(Metadata::Missing) = metadata.get(&key)",
     "conditions": 1,
     "vectors_required": 2,
@@ -690,10 +760,10 @@
     "wildcard_risk": false
   },
   {
-    "id": "audit_metadata_check_db38f72b",
+    "id": "audit_metadata_check_fabad3f7",
     "file": "crates/sluis-core/src/audit/metadata.rs",
-    "line": 322,
-    "decision": "match metadata.get(&key) {\n            Some(Metadata::Index(file)) => cargo::version_facts(file, &entry.version)\n                .map_err(|e| MetaError::Malformed(format!(\"{}: {e:?}\", entry.name)))?,\n            Some(Metadata::Packument(doc)) => npm::version_facts(doc, &entry.version)\n                .map_err(|e| MetaError::Malformed(format!(\"{}: {e:?}\", entry.name)))?,\n            Some(Metadata::Page(doc)) => pypi::version_facts(doc, &entry.version)\n                .map_err(|e| MetaError::Malformed(format!(\"{}: {e:?}\", entry.name)))?,\n            _ => None,\n        }",
+    "line": 424,
+    "decision": "match metadata.get(&key) {\n            Some(Metadata::Index(file)) => cargo::version_facts(file, &entry.version)\n                .map_err(|e| MetaError::Malformed(format!(\"{}: {e:?}\", entry.name)))?,\n            Some(Metadata::Packument(_, doc)) => npm::version_facts(doc, &entry.version)\n                .map_err(|e| MetaError::Malformed(format!(\"{}: {e:?}\", entry.name)))?,\n            Some(Metadata::Page(_, doc)) => pypi::version_facts(doc, &entry.version)\n                .map_err(|e| MetaError::Malformed(format!(\"{}: {e:?}\", entry.name)))?,\n            _ => None,\n        }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
@@ -702,7 +772,7 @@
   {
     "id": "audit_metadata_new_f33405ba",
     "file": "crates/sluis-core/src/audit/metadata.rs",
-    "line": 351,
+    "line": 457,
     "decision": "match origin {\n            Origin::Direct {\n                cargo,\n                npm,\n                pypi,\n                go,\n                ..\n            } => [cargo.tls, npm.tls, pypi.tls, go.tls].contains(&true),\n            Origin::Via { endpoint, .. } => endpoint.tls,\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -712,7 +782,7 @@
   {
     "id": "audit_metadata_new_2ed71c2f",
     "file": "crates/sluis-core/src/audit/metadata.rs",
-    "line": 361,
+    "line": 467,
     "decision": "needs_tls",
     "conditions": 1,
     "vectors_required": 2,
@@ -722,7 +792,7 @@
   {
     "id": "audit_metadata_new_55e19216",
     "file": "crates/sluis-core/src/audit/metadata.rs",
-    "line": 374,
+    "line": 480,
     "decision": "match origin {\n            Origin::Direct { .. } => Limits::standard(),\n            Origin::Via { .. } => Limits::standard().in_front().in_front().in_front(),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -732,7 +802,7 @@
   {
     "id": "audit_metadata_get_367bda9b",
     "file": "crates/sluis-core/src/audit/metadata.rs",
-    "line": 394,
+    "line": 500,
     "decision": "match &self.tls {\n            Some(tls) if endpoint.tls => client::fetch(\n                tls,\n                &endpoint.host,\n                endpoint.port,\n                path,\n                headers,\n                &self.limits,\n            ),\n            _ => client::fetch_plain(&endpoint.host, endpoint.port, path, headers, &self.limits),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -742,7 +812,7 @@
   {
     "id": "audit_metadata_get_f9b29dda",
     "file": "crates/sluis-core/src/audit/metadata.rs",
-    "line": 395,
+    "line": 501,
     "decision": "endpoint.tls",
     "conditions": 1,
     "vectors_required": 2,
@@ -752,7 +822,7 @@
   {
     "id": "audit_metadata_sumdb_record_9a114856",
     "file": "crates/sluis-core/src/audit/metadata.rs",
-    "line": 432,
+    "line": 538,
     "decision": "match &self.origin {\n            Origin::Direct { go, .. } => (go, lookup, Vec::new()),\n            Origin::Via { endpoint, token } => (\n                endpoint,\n                format!(\"/go/sumdb/{}{lookup}\", sumdb::NAME),\n                vec![(\"Authorization\".to_string(), token.clone())],\n            ),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -762,7 +832,7 @@
   {
     "id": "audit_metadata_sumdb_record_be730873",
     "file": "crates/sluis-core/src/audit/metadata.rs",
-    "line": 443,
+    "line": 549,
     "decision": "match (response.status, verifier) {\n            (404 | 410, _) => Ok(None),\n            (200, Some(verifier)) => {\n                let tiles = |tile: &sumdb::Tile| {\n                    let path = format!(\"/{}\", tile.path());\n                    match self.get(endpoint, &path, &headers) {\n                        Ok(tile) if tile.status == 200 => Ok(tile.body),\n                        Ok(tile) => Err(format!(\"status {}\", tile.status)),\n                        Err(e) => Err(format!(\"{e:?}\")),\n                    }\n                };\n                verifier\n                    .verify_lookup(module, version, &response.body, tiles)\n                    .map(Some)\n                    .map_err(|e| {\n                        MetaError::Malformed(format!(\"{module} {version}: {}\", e.describe()))\n                    })\n            }\n            (200, None) => sumdb::parse_lookup(&response.body, module, version)\n                .map(Some)\n                .ok_or_else(|| {\n                    MetaError::Malformed(format!(\n                        \"{module} {version}: not a checksum database record\"\n                    ))\n                }),\n            (status, _) => Err(MetaError::Status { path, status }),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -772,7 +842,7 @@
   {
     "id": "audit_metadata_sumdb_record_19497507",
     "file": "crates/sluis-core/src/audit/metadata.rs",
-    "line": 448,
+    "line": 554,
     "decision": "match self.get(endpoint, &path, &headers) {\n                        Ok(tile) if tile.status == 200 => Ok(tile.body),\n                        Ok(tile) => Err(format!(\"status {}\", tile.status)),\n                        Err(e) => Err(format!(\"{e:?}\")),\n                    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -782,7 +852,7 @@
   {
     "id": "audit_metadata_sumdb_record_59da8bc0",
     "file": "crates/sluis-core/src/audit/metadata.rs",
-    "line": 449,
+    "line": 555,
     "decision": "tile.status == 200",
     "conditions": 1,
     "vectors_required": 2,
@@ -792,7 +862,7 @@
   {
     "id": "audit_metadata_metadata_f764eda5",
     "file": "crates/sluis-core/src/audit/metadata.rs",
-    "line": 475,
+    "line": 581,
     "decision": "!is_package_name(name)",
     "conditions": 1,
     "vectors_required": 2,
@@ -802,7 +872,7 @@
   {
     "id": "audit_metadata_metadata_8295c565",
     "file": "crates/sluis-core/src/audit/metadata.rs",
-    "line": 480,
+    "line": 586,
     "decision": "match (&self.origin, registry) {\n            // A Go module's versions come from `go.sum`, not a metadata page\n            // (E6-S6).\n            (_, Registry::Go) => {\n                return Err(MetaError::Malformed(\n                    \"Go modules aren't audited by metadata yet\".to_string(),\n                ));\n            }\n            (Origin::Direct { pypi, .. }, Registry::Pypi) => (\n                pypi,\n                pypi::page_path(name),\n                vec![(\"Accept\".to_string(), pypi::PAGE_TYPE.to_string())],\n            ),\n            (Origin::Via { endpoint, token }, Registry::Pypi) => (\n                endpoint,\n                format!(\"/pypi{}\", pypi::page_path(name)),\n                vec![\n                    (\"Authorization\".to_string(), token.clone()),\n                    (\"Accept\".to_string(), pypi::PAGE_TYPE.to_string()),\n                ],\n            ),\n            (Origin::Direct { cargo, .. }, Registry::Cargo) => {\n                (cargo, cargo::index_path(name), Vec::new())\n            }\n            (Origin::Direct { npm, .. }, Registry::Npm) => (\n                npm,\n                npm::packument_path(name),\n                vec![(\"Accept\".to_string(), \"application/json\".to_string())],\n            ),\n            (Origin::Via { endpoint, token }, Registry::Cargo) => (\n                endpoint,\n                format!(\"/cargo/index{}\", cargo::index_path(name)),\n                vec![(\"Authorization\".to_string(), token.clone())],\n            ),\n            (Origin::Via { endpoint, token }, Registry::Npm) => (\n                endpoint,\n                format!(\"/npm{}\", npm::packument_path(name)),\n                vec![\n                    (\"Authorization\".to_string(), token.clone()),\n                    (\"Accept\".to_string(), \"application/json\".to_string()),\n                ],\n            ),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -810,20 +880,20 @@
     "wildcard_risk": false
   },
   {
-    "id": "audit_metadata_metadata_19fb1108",
+    "id": "audit_metadata_metadata_4bb9cb77",
     "file": "crates/sluis-core/src/audit/metadata.rs",
-    "line": 526,
-    "decision": "match response.status {\n            200 => match registry {\n                Registry::Pypi => json::parse(&response.body)\n                    .map(Metadata::Page)\n                    .map_err(|e| MetaError::Malformed(format!(\"{name}: {e:?}\"))),\n                Registry::Cargo => Ok(Metadata::Index(response.body)),\n                Registry::Npm => json::parse(&response.body)\n                    .map(Metadata::Packument)\n                    .map_err(|e| MetaError::Malformed(format!(\"{name}: {e:?}\"))),\n                Registry::Go => Err(MetaError::Malformed(format!(\"{name}: not a Go page\"))),\n            },\n            // crates.io answers 404 for an unknown crate, and 410 for a purged one.\n            404 | 410 => Ok(Metadata::Missing),\n            status => Err(MetaError::Status { path, status }),\n        }",
+    "line": 632,
+    "decision": "match response.status {\n            200 => match registry {\n                Registry::Pypi => json::parse(&response.body)\n                    .map(|page| Metadata::Page(response.body.clone(), page))\n                    .map_err(|e| MetaError::Malformed(format!(\"{name}: {e:?}\"))),\n                Registry::Cargo => Ok(Metadata::Index(response.body)),\n                Registry::Npm => json::parse(&response.body)\n                    .map(|doc| Metadata::Packument(response.body.clone(), doc))\n                    .map_err(|e| MetaError::Malformed(format!(\"{name}: {e:?}\"))),\n                Registry::Go => Err(MetaError::Malformed(format!(\"{name}: not a Go page\"))),\n            },\n            // crates.io answers 404 for an unknown crate, and 410 for a purged one.\n            404 | 410 => Ok(Metadata::Missing),\n            status => Err(MetaError::Status { path, status }),\n        }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
     "wildcard_risk": false
   },
   {
-    "id": "audit_metadata_metadata_53956375",
+    "id": "audit_metadata_metadata_576d3d50",
     "file": "crates/sluis-core/src/audit/metadata.rs",
-    "line": 527,
-    "decision": "match registry {\n                Registry::Pypi => json::parse(&response.body)\n                    .map(Metadata::Page)\n                    .map_err(|e| MetaError::Malformed(format!(\"{name}: {e:?}\"))),\n                Registry::Cargo => Ok(Metadata::Index(response.body)),\n                Registry::Npm => json::parse(&response.body)\n                    .map(Metadata::Packument)\n                    .map_err(|e| MetaError::Malformed(format!(\"{name}: {e:?}\"))),\n                Registry::Go => Err(MetaError::Malformed(format!(\"{name}: not a Go page\"))),\n            }",
+    "line": 633,
+    "decision": "match registry {\n                Registry::Pypi => json::parse(&response.body)\n                    .map(|page| Metadata::Page(response.body.clone(), page))\n                    .map_err(|e| MetaError::Malformed(format!(\"{name}: {e:?}\"))),\n                Registry::Cargo => Ok(Metadata::Index(response.body)),\n                Registry::Npm => json::parse(&response.body)\n                    .map(|doc| Metadata::Packument(response.body.clone(), doc))\n                    .map_err(|e| MetaError::Malformed(format!(\"{name}: {e:?}\"))),\n                Registry::Go => Err(MetaError::Malformed(format!(\"{name}: not a Go page\"))),\n            }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
@@ -832,7 +902,7 @@
   {
     "id": "audit_metadata_once_more_on_timeout_4d217021",
     "file": "crates/sluis-core/src/audit/metadata.rs",
-    "line": 550,
+    "line": 656,
     "decision": "match fetch() {\n        Err(FetchError::Timeout) => fetch(),\n        other => other,\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -842,7 +912,7 @@
   {
     "id": "audit_metadata_go_issues_0d15f782",
     "file": "crates/sluis-core/src/audit/metadata.rs",
-    "line": 594,
+    "line": 700,
     "decision": "match sum.document {\n            GoDocument::Zip => &record.zip,\n            GoDocument::Mod => &record.gomod,\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -852,7 +922,7 @@
   {
     "id": "audit_metadata_go_issues_b3af943a",
     "file": "crates/sluis-core/src/audit/metadata.rs",
-    "line": 598,
+    "line": 704,
     "decision": "sum.digest != *published",
     "conditions": 1,
     "vectors_required": 2,
@@ -862,7 +932,7 @@
   {
     "id": "audit_metadata_a_timeout_is_tried_once_more_and_other_failures_are_not_90cb37dc",
     "file": "crates/sluis-core/src/audit/metadata.rs",
-    "line": 625,
+    "line": 731,
     "decision": "tries == 1",
     "conditions": 1,
     "vectors_required": 2,
@@ -1190,9 +1260,19 @@
     "wildcard_risk": false
   },
   {
+    "id": "audit_report_text_f259a5f6_3",
+    "file": "crates/sluis-core/src/audit/report.rs",
+    "line": 115,
+    "decision": "!quiet",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
     "id": "audit_report_text_97bfc33b",
     "file": "crates/sluis-core/src/audit/report.rs",
-    "line": 119,
+    "line": 122,
     "decision": "failures > 0",
     "conditions": 1,
     "vectors_required": 2,
@@ -1200,9 +1280,9 @@
     "wildcard_risk": false
   },
   {
-    "id": "audit_report_text_f259a5f6_3",
+    "id": "audit_report_text_f259a5f6_4",
     "file": "crates/sluis-core/src/audit/report.rs",
-    "line": 121,
+    "line": 124,
     "decision": "!quiet",
     "conditions": 1,
     "vectors_required": 2,
@@ -1212,7 +1292,7 @@
   {
     "id": "audit_report_text_d927f679",
     "file": "crates/sluis-core/src/audit/report.rs",
-    "line": 122,
+    "line": 125,
     "decision": "match warnings {\n            0 => out.push_str(&format!(\"{head}ok\\n\")),\n            n => out.push_str(&format!(\"{head}ok ({})\\n\", count(n, \"warning\"))),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -1222,7 +1302,7 @@
   {
     "id": "audit_report_blocks_8fd56d0f",
     "file": "crates/sluis-core/src/audit/report.rs",
-    "line": 143,
+    "line": 146,
     "decision": "match out.iter_mut().find(|(s, _)| *s == name) {\n            Some((_, list)) => list.push(f),\n            None => out.push((name, vec![f])),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -1232,7 +1312,7 @@
   {
     "id": "audit_report_where_line_930b17c0",
     "file": "crates/sluis-core/src/audit/report.rs",
-    "line": 158,
+    "line": 161,
     "decision": "match found.is_empty() {\n        true => String::new(),\n        false => format!(\"     {DIM}in {}{OFF}\\n\", paths(&found)),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -1242,7 +1322,7 @@
   {
     "id": "audit_report_text_pretty_f259a5f6",
     "file": "crates/sluis-core/src/audit/report.rs",
-    "line": 186,
+    "line": 189,
     "decision": "!quiet",
     "conditions": 1,
     "vectors_required": 2,
@@ -1252,7 +1332,17 @@
   {
     "id": "audit_report_text_pretty_f259a5f6_2",
     "file": "crates/sluis-core/src/audit/report.rs",
-    "line": 197,
+    "line": 200,
+    "decision": "!quiet",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "audit_report_text_pretty_f259a5f6_3",
+    "file": "crates/sluis-core/src/audit/report.rs",
+    "line": 214,
     "decision": "!quiet",
     "conditions": 1,
     "vectors_required": 2,
@@ -1262,7 +1352,7 @@
   {
     "id": "audit_report_text_pretty_97bfc33b",
     "file": "crates/sluis-core/src/audit/report.rs",
-    "line": 211,
+    "line": 217,
     "decision": "failures > 0",
     "conditions": 1,
     "vectors_required": 2,
@@ -1270,9 +1360,9 @@
     "wildcard_risk": false
   },
   {
-    "id": "audit_report_text_pretty_f259a5f6_3",
+    "id": "audit_report_text_pretty_f259a5f6_4",
     "file": "crates/sluis-core/src/audit/report.rs",
-    "line": 216,
+    "line": 222,
     "decision": "!quiet",
     "conditions": 1,
     "vectors_required": 2,
@@ -1282,11 +1372,21 @@
   {
     "id": "audit_report_text_pretty_a8d8fe8a",
     "file": "crates/sluis-core/src/audit/report.rs",
-    "line": 217,
+    "line": 223,
     "decision": "match warnings {\n            0 => out.push_str(&format!(\"{head}{GREEN}ok{OFF}\\n\")),\n            n => out.push_str(&format!(\n                \"{head}{GREEN}ok{OFF} {DIM}({}){OFF}\\n\",\n                count(n, \"warning\")\n            )),\n        }",
     "conditions": 0,
     "vectors_required": 0,
     "compiler_void": true,
+    "wildcard_risk": false
+  },
+  {
+    "id": "audit_report_newer_pretty_c36b0b56",
+    "file": "crates/sluis-core/src/audit/report.rs",
+    "line": 323,
+    "decision": "newer.is_empty()",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
     "wildcard_risk": false
   },
   {
