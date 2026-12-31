@@ -9350,9 +9350,49 @@
     "wildcard_risk": false
   },
   {
+    "id": "policy_baseline_rule_of_reason_182122a2",
+    "file": "crates/sluis-core/src/policy/baseline.rs",
+    "line": 130,
+    "decision": "let Some((_, rule)) = OPENING.iter().find(|(words, _)| reason.starts_with(words))",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "policy_baseline_rule_of_reason_77ed4a3a",
+    "file": "crates/sluis-core/src/policy/baseline.rs",
+    "line": 133,
+    "decision": "let Some((_, rule)) = WITHIN.iter().find(|(words, _)| reason.contains(words))",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "policy_baseline_rule_of_reason_8e36a8cb",
+    "file": "crates/sluis-core/src/policy/baseline.rs",
+    "line": 136,
+    "decision": "reason.starts_with(\"OSV advisory \")",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "policy_baseline_rule_of_reason_28ca11aa",
+    "file": "crates/sluis-core/src/policy/baseline.rs",
+    "line": 137,
+    "decision": "reason.contains(\"(malware): \")",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
     "id": "policy_baseline_delay_start_cd5ac6a6",
     "file": "crates/sluis-core/src/policy/baseline.rs",
-    "line": 211,
+    "line": 246,
     "decision": "match (published_at, first_seen) {\n        (Some(published), _) => (published, \"published\"),\n        (None, Some(seen)) => (seen, \"first seen by this sluis server\"),\n        (None, None) => (now, \"first seen by this sluis server\"),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -9362,7 +9402,7 @@
   {
     "id": "policy_baseline_shortening_fix_bb94cd59",
     "file": "crates/sluis-core/src/policy/baseline.rs",
-    "line": 231,
+    "line": 266,
     "decision": "hours_in_seconds(rule.delay_hours) >= full_delay(policy)",
     "conditions": 1,
     "vectors_required": 2,
@@ -9372,7 +9412,7 @@
   {
     "id": "policy_baseline_released_early_72de3ef6",
     "file": "crates/sluis-core/src/policy/baseline.rs",
-    "line": 266,
+    "line": 301,
     "decision": "match delay(policy, &VersionFacts::from(candidate), None, now)? {\n        Ruling::Warn(note) => Some(note.reason),\n        _ => None,\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -9382,7 +9422,7 @@
   {
     "id": "policy_baseline_judge_4d20f442",
     "file": "crates/sluis-core/src/policy/baseline.rs",
-    "line": 299,
+    "line": 334,
     "decision": "match rule(policy, &facts, None, now)? {\n            // TODO(#185): carry the warning's reason to the record.\n            Ruling::Warn(_) => None,\n            Ruling::Hold(held) | Ruling::HoldUntil(_, held) | Ruling::HoldForReview(held) => {\n                Some(Verdict::Hold(held))\n            }\n            Ruling::Block(held) => Some(Verdict::Block(held)),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -9392,7 +9432,7 @@
   {
     "id": "policy_baseline_internal_namespace_ad957951",
     "file": "crates/sluis-core/src/policy/baseline.rs",
-    "line": 322,
+    "line": 357,
     "decision": "origin_key(url) == origin_key(&internal.origin)",
     "conditions": 1,
     "vectors_required": 2,
@@ -9402,7 +9442,7 @@
   {
     "id": "policy_baseline_advisories_16fbfac2",
     "file": "crates/sluis-core/src/policy/baseline.rs",
-    "line": 364,
+    "line": 399,
     "decision": "match &facts.advisories {\n        Advisories::Checked(found) => found,\n        Advisories::Unavailable(why) => {\n            return Some(Ruling::Hold(Held {\n                rule: \"advisories\",\n                reason: format!(\"its advisories can't be checked: {why}\"),\n            }));\n        }\n        Advisories::NotChecked => return None,\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -9412,7 +9452,7 @@
   {
     "id": "policy_baseline_advisories_e99e241e",
     "file": "crates/sluis-core/src/policy/baseline.rs",
-    "line": 386,
+    "line": 421,
     "decision": "match (&advisory.informational, advisory.severity) {\n        (Some(kind), _) => kind.clone(),\n        (None, Some(s)) => format!(\"{s:?}\").to_lowercase(),\n        (None, None) => \"severity unknown\".to_string(),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -9422,7 +9462,7 @@
   {
     "id": "policy_baseline_advisories_34943148",
     "file": "crates/sluis-core/src/policy/baseline.rs",
-    "line": 392,
+    "line": 427,
     "decision": "malware",
     "conditions": 1,
     "vectors_required": 2,
@@ -9432,7 +9472,7 @@
   {
     "id": "policy_baseline_typosquat_b0098980",
     "file": "crates/sluis-core/src/policy/baseline.rs",
-    "line": 459,
+    "line": 494,
     "decision": "near.contains(&false)",
     "conditions": 1,
     "vectors_required": 2,
@@ -9442,7 +9482,7 @@
   {
     "id": "policy_baseline_delay_bef29d05",
     "file": "crates/sluis-core/src/policy/baseline.rs",
-    "line": 487,
+    "line": 522,
     "decision": "match &fix {\n        Some((hours, advisory)) => format!(\n            \"the {hours}-hour wait for a fix of {} ({})\",\n            advisory.id,\n            severity_word(advisory)\n        ),\n        None => format!(\"the {}-day delay\", policy.delay_days),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -9452,7 +9492,7 @@
   {
     "id": "policy_baseline_delay_a4d250ac",
     "file": "crates/sluis-core/src/policy/baseline.rs",
-    "line": 495,
+    "line": 530,
     "decision": "now < until",
     "conditions": 1,
     "vectors_required": 2,
@@ -9462,7 +9502,7 @@
   {
     "id": "policy_baseline_delay_dcdd79ed",
     "file": "crates/sluis-core/src/policy/baseline.rs",
-    "line": 510,
+    "line": 545,
     "decision": "now >= full",
     "conditions": 1,
     "vectors_required": 2,
@@ -9472,7 +9512,7 @@
   {
     "id": "policy_baseline_severity_word_94aba88c",
     "file": "crates/sluis-core/src/policy/baseline.rs",
-    "line": 527,
+    "line": 562,
     "decision": "match advisory.severity {\n        Some(s) => format!(\"{s:?}\").to_lowercase(),\n        None => \"severity unknown\".to_string(),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -16172,7 +16212,7 @@
   {
     "id": "web_failing_a06e5255",
     "file": "crates/sluis-core/src/web.rs",
-    "line": 179,
+    "line": 184,
     "decision": "let Some(max) = stats.advisories_max_age",
     "conditions": 1,
     "vectors_required": 2,
@@ -16182,7 +16222,7 @@
   {
     "id": "web_failing_3bdf2d6f",
     "file": "crates/sluis-core/src/web.rs",
-    "line": 183,
+    "line": 188,
     "decision": "old",
     "conditions": 1,
     "vectors_required": 2,
@@ -16192,7 +16232,7 @@
   {
     "id": "web_failing_3ce44b84",
     "file": "crates/sluis-core/src/web.rs",
-    "line": 187,
+    "line": 192,
     "decision": "!stats.snapshot_ok",
     "conditions": 1,
     "vectors_required": 2,
@@ -16202,7 +16242,7 @@
   {
     "id": "web_failing_d1617907",
     "file": "crates/sluis-core/src/web.rs",
-    "line": 190,
+    "line": 195,
     "decision": "!stats.store_ok",
     "conditions": 1,
     "vectors_required": 2,
@@ -16212,7 +16252,7 @@
   {
     "id": "web_failing_a571c54e",
     "file": "crates/sluis-core/src/web.rs",
-    "line": 193,
+    "line": 198,
     "decision": "stats.go_lag.is_some_and(|lag| lag > GO_LAG_MAX_SECS)",
     "conditions": 1,
     "vectors_required": 2,
@@ -16222,7 +16262,7 @@
   {
     "id": "web_collect_e7a3b457",
     "file": "crates/sluis-core/src/web.rs",
-    "line": 292,
+    "line": 299,
     "decision": "let Ok(count) = sources.advisories.count(registry)",
     "conditions": 1,
     "vectors_required": 2,
@@ -16232,7 +16272,7 @@
   {
     "id": "web_collect_74b2250d",
     "file": "crates/sluis-core/src/web.rs",
-    "line": 314,
+    "line": 321,
     "decision": "match &cut.what {\n            CutOff::Registry(r) => {\n                stats.registries_cut.push(r.name().to_string());\n                format!(\"registry {}\", r.name())\n            }\n            CutOff::Host(h) => format!(\"host {h}\"),\n            CutOff::Jurisdiction(j) => format!(\"jurisdiction {j}\"),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -16240,9 +16280,29 @@
     "wildcard_risk": false
   },
   {
+    "id": "web_withheld_by_rule_b99eef7b",
+    "file": "crates/sluis-core/src/web.rs",
+    "line": 342,
+    "decision": "!record.by_policy()",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
+    "id": "web_withheld_by_rule_2d689f8e",
+    "file": "crates/sluis-core/src/web.rs",
+    "line": 345,
+    "decision": "record.state == State::Released",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
     "id": "web_to_json_a5b7e1c7",
     "file": "crates/sluis-core/src/web.rs",
-    "line": 357,
+    "line": 386,
     "decision": "let Some(n) = stats.served_24h",
     "conditions": 1,
     "vectors_required": 2,
@@ -16252,7 +16312,7 @@
   {
     "id": "web_to_json_2f3ecb29",
     "file": "crates/sluis-core/src/web.rs",
-    "line": 360,
+    "line": 389,
     "decision": "let Some(n) = stats.refused_24h",
     "conditions": 1,
     "vectors_required": 2,
@@ -16262,7 +16322,7 @@
   {
     "id": "web_to_json_4daffb58",
     "file": "crates/sluis-core/src/web.rs",
-    "line": 364,
+    "line": 397,
     "decision": "let Some(at) = stats.snapshot_at",
     "conditions": 1,
     "vectors_required": 2,
@@ -16272,7 +16332,7 @@
   {
     "id": "web_linked_rows_509918a1",
     "file": "crates/sluis-core/src/web.rs",
-    "line": 404,
+    "line": 437,
     "decision": "match filter {\n            // An ecosystem count covers every state, so its link asks for all.\n            Some(f) => {\n                let all_states = if f == \"eco\" { \"&amp;state=\" } else { \"\" };\n                format!(\n                    \"<tr><td><a href=\\\"/artifacts?{f}={}{all_states}\\\">{}</a></td><td>{v}</td></tr>\",\n                    detail::enc(k),\n                    escape(k)\n                )\n            }\n            None => format!(\"<tr><td>{}</td><td>{v}</td></tr>\", escape(k)),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -16282,7 +16342,7 @@
   {
     "id": "web_linked_rows_ce223831",
     "file": "crates/sluis-core/src/web.rs",
-    "line": 407,
+    "line": 440,
     "decision": "f == \"eco\"",
     "conditions": 1,
     "vectors_required": 2,
@@ -16292,7 +16352,7 @@
   {
     "id": "web_with_open_notice_9f1539fb",
     "file": "crates/sluis-core/src/web.rs",
-    "line": 476,
+    "line": 509,
     "decision": "!html",
     "conditions": 1,
     "vectors_required": 2,
@@ -16302,7 +16362,7 @@
   {
     "id": "web_to_html_a5b7e1c7",
     "file": "crates/sluis-core/src/web.rs",
-    "line": 503,
+    "line": 536,
     "decision": "let Some(n) = stats.served_24h",
     "conditions": 1,
     "vectors_required": 2,
@@ -16312,7 +16372,7 @@
   {
     "id": "web_to_html_d21611c7",
     "file": "crates/sluis-core/src/web.rs",
-    "line": 504,
+    "line": 537,
     "decision": "stats.packages",
     "conditions": 1,
     "vectors_required": 2,
@@ -16322,7 +16382,7 @@
   {
     "id": "web_to_html_2f3ecb29",
     "file": "crates/sluis-core/src/web.rs",
-    "line": 511,
+    "line": 544,
     "decision": "let Some(n) = stats.refused_24h",
     "conditions": 1,
     "vectors_required": 2,
@@ -16332,7 +16392,7 @@
   {
     "id": "web_to_html_d21611c7_2",
     "file": "crates/sluis-core/src/web.rs",
-    "line": 512,
+    "line": 545,
     "decision": "stats.packages",
     "conditions": 1,
     "vectors_required": 2,
@@ -16342,7 +16402,7 @@
   {
     "id": "web_to_html_4daffb58",
     "file": "crates/sluis-core/src/web.rs",
-    "line": 529,
+    "line": 564,
     "decision": "let Some(at) = stats.snapshot_at",
     "conditions": 1,
     "vectors_required": 2,
@@ -16352,7 +16412,7 @@
   {
     "id": "web_to_html_839d095f",
     "file": "crates/sluis-core/src/web.rs",
-    "line": 536,
+    "line": 571,
     "decision": "stats.cuts.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -16362,7 +16422,7 @@
   {
     "id": "web_get_fea110ad",
     "file": "crates/sluis-core/src/web.rs",
-    "line": 583,
+    "line": 618,
     "decision": "match held.as_ref() {\n            Some(s) if now >= s.taken && now.saturating_sub(s.taken) < CACHE_SECONDS => s.clone(),\n            _ => {\n                let fresh = (self.read)(now);\n                *held = Some(fresh.clone());\n                fresh\n            }\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -16372,7 +16432,7 @@
   {
     "id": "web_get_1ed69019",
     "file": "crates/sluis-core/src/web.rs",
-    "line": 584,
+    "line": 619,
     "decision": "now >= s.taken && now.saturating_sub(s.taken) < CACHE_SECONDS",
     "conditions": 2,
     "vectors_required": 3,
@@ -16382,7 +16442,7 @@
   {
     "id": "web_identity_label_8b36bf15",
     "file": "crates/sluis-core/src/web.rs",
-    "line": 639,
+    "line": 674,
     "decision": "match self.identity_kind.as_deref() {\n            Some(\"machine\") => Some(format!(\n                \"machine {} (enrolment {})\",\n                short(&self.fingerprint, 16),\n                short(&self.enrolment_id, 8)\n            )),\n            Some(kind) => Some(kind.to_string()),\n            None if self.legacy() => Some(\"before #472: name only\".to_string()),\n            None => None,\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -16392,7 +16452,7 @@
   {
     "id": "web_identity_label_4e088beb",
     "file": "crates/sluis-core/src/web.rs",
-    "line": 646,
+    "line": 681,
     "decision": "self.legacy()",
     "conditions": 1,
     "vectors_required": 2,
@@ -16402,7 +16462,7 @@
   {
     "id": "web_field_8c449cab",
     "file": "crates/sluis-core/src/web.rs",
-    "line": 733,
+    "line": 768,
     "decision": "match i {\n            0 => r.cache.clone(),\n            1 => r.state.clone(),\n            2 => r.name.clone(),\n            _ => r.identity_label(),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -16412,7 +16472,7 @@
   {
     "id": "web_served_html_0c8e1e69",
     "file": "crates/sluis-core/src/web.rs",
-    "line": 748,
+    "line": 783,
     "decision": "rows.iter().any(ServedRow::legacy)",
     "conditions": 1,
     "vectors_required": 2,
@@ -16422,7 +16482,7 @@
   {
     "id": "web_nav_bde63b77",
     "file": "crates/sluis-core/src/web.rs",
-    "line": 816,
+    "line": 851,
     "decision": "on",
     "conditions": 1,
     "vectors_required": 2,
@@ -16432,7 +16492,7 @@
   {
     "id": "web_nav_c3150ead",
     "file": "crates/sluis-core/src/web.rs",
-    "line": 821,
+    "line": 856,
     "decision": "served",
     "conditions": 1,
     "vectors_required": 2,
@@ -16442,7 +16502,7 @@
   {
     "id": "web_nav_3fff63a9",
     "file": "crates/sluis-core/src/web.rs",
-    "line": 826,
+    "line": 861,
     "decision": "admin",
     "conditions": 1,
     "vectors_required": 2,
@@ -16452,7 +16512,7 @@
   {
     "id": "web_nav_d5d078d2",
     "file": "crates/sluis-core/src/web.rs",
-    "line": 830,
+    "line": 865,
     "decision": "queries",
     "conditions": 1,
     "vectors_required": 2,
@@ -16462,7 +16522,7 @@
   {
     "id": "web_nav_3fff63a9_2",
     "file": "crates/sluis-core/src/web.rs",
-    "line": 833,
+    "line": 868,
     "decision": "admin",
     "conditions": 1,
     "vectors_required": 2,
@@ -16472,7 +16532,7 @@
   {
     "id": "web_nav_68f5728a",
     "file": "crates/sluis-core/src/web.rs",
-    "line": 837,
+    "line": 872,
     "decision": "signed_in",
     "conditions": 1,
     "vectors_required": 2,
@@ -16482,7 +16542,7 @@
   {
     "id": "web_with_nav_9d64c8fc",
     "file": "crates/sluis-core/src/web.rs",
-    "line": 853,
+    "line": 888,
     "decision": "html",
     "conditions": 1,
     "vectors_required": 2,
@@ -16492,7 +16552,7 @@
   {
     "id": "web_ready_1ec7ccdb",
     "file": "crates/sluis-core/src/web.rs",
-    "line": 903,
+    "line": 938,
     "decision": "failed.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -16502,7 +16562,7 @@
   {
     "id": "web_probe_9a0453c1",
     "file": "crates/sluis-core/src/web.rs",
-    "line": 927,
+    "line": 962,
     "decision": "match method {\n        \"GET\" | \"HEAD\" => text(status, reason, body),\n        _ => {\n            let mut r = text(405, \"Method Not Allowed\", \"sluis: this page is read-only\\n\");\n            r.headers\n                .push((\"Allow\".to_string(), \"GET, HEAD\".to_string()));\n            return with_headers(r);\n        }\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -16512,7 +16572,7 @@
   {
     "id": "web_probe_615f5b54",
     "file": "crates/sluis-core/src/web.rs",
-    "line": 937,
+    "line": 972,
     "decision": "method == \"HEAD\"",
     "conditions": 1,
     "vectors_required": 2,
@@ -16522,7 +16582,7 @@
   {
     "id": "web_handle_full_5e9a25b0",
     "file": "crates/sluis-core/src/web.rs",
-    "line": 979,
+    "line": 1014,
     "decision": "![\"GET\", \"HEAD\"].contains(&request.method.as_str())",
     "conditions": 1,
     "vectors_required": 2,
@@ -16532,7 +16592,7 @@
   {
     "id": "web_handle_full_96cadfa8",
     "file": "crates/sluis-core/src/web.rs",
-    "line": 987,
+    "line": 1022,
     "decision": "match path {\n        \"/\" => {\n            let mut r = text(200, \"OK\", &to_html(&cache.get(now)));\n            r.headers = vec![(\n                \"Content-Type\".to_string(),\n                \"text/html; charset=utf-8\".to_string(),\n            )];\n            r\n        }\n        \"/health\" => return health(&request.method),\n        \"/ready\" => return ready(&request.method, &cache.get(now), now),\n        \"/help\" => help::response(admin.map(|a| a.enrollment.is_some())),\n        \"/stats.json\" => {\n            let mut r = text(200, \"OK\", &to_json(&cache.get(now)));\n            r.headers = vec![(\"Content-Type\".to_string(), \"application/json\".to_string())];\n            r\n        }\n        \"/served\" | \"/served.json\" if served.is_some() => {\n            let rows = served.map_or_else(Vec::new, |log| served_rows(log, limit_of(query)));\n            let (body, kind) = if path == \"/served\" {\n                (served_html(&rows), \"text/html; charset=utf-8\")\n            } else {\n                (served_json(&rows), \"application/json\")\n            };\n            let mut r = text(200, \"OK\", &body);\n            r.headers = vec![(\"Content-Type\".to_string(), kind.to_string())];\n            r\n        }\n        \"/query\" | \"/query.json\" if queries.is_some() => {\n            let Some(queries) = queries else {\n                return with_headers(text(404, \"Not Found\", \"sluis: not found\\n\"));\n            };\n            query_response(queries, path == \"/query\", query)\n        }\n        _ => details\n            .and_then(|d| {\n                let session =\n                    admin.and_then(|a| signin::cookie(&request, signin::session_name(a.secure)));\n                detail::answer(d, path, query, session.as_deref())\n            })\n            .or_else(|| {\n                admin.and_then(|a| {\n                    admin::answer(\n                        a,\n                        path,\n                        query,\n                        now,\n                        signin::cookie(&request, signin::session_name(a.secure)).as_deref(),\n                    )\n                })\n            })\n            .unwrap_or_else(|| text(404, \"Not Found\", \"sluis: not found\\n\")),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -16542,7 +16602,7 @@
   {
     "id": "web_handle_full_25736026",
     "file": "crates/sluis-core/src/web.rs",
-    "line": 1004,
+    "line": 1039,
     "decision": "served.is_some()",
     "conditions": 1,
     "vectors_required": 2,
@@ -16552,7 +16612,7 @@
   {
     "id": "web_handle_full_2f01e98d",
     "file": "crates/sluis-core/src/web.rs",
-    "line": 1015,
+    "line": 1050,
     "decision": "queries.is_some()",
     "conditions": 1,
     "vectors_required": 2,
@@ -16562,7 +16622,7 @@
   {
     "id": "web_handle_full_cb66d523",
     "file": "crates/sluis-core/src/web.rs",
-    "line": 1006,
+    "line": 1041,
     "decision": "path == \"/served\"",
     "conditions": 1,
     "vectors_required": 2,
@@ -16572,7 +16632,7 @@
   {
     "id": "web_handle_full_5a848ff9",
     "file": "crates/sluis-core/src/web.rs",
-    "line": 1051,
+    "line": 1086,
     "decision": "request.method == \"HEAD\"",
     "conditions": 1,
     "vectors_required": 2,
@@ -16582,7 +16642,7 @@
   {
     "id": "web_query_response_9d64c8fc",
     "file": "crates/sluis-core/src/web.rs",
-    "line": 1066,
+    "line": 1101,
     "decision": "html",
     "conditions": 1,
     "vectors_required": 2,
@@ -16592,7 +16652,7 @@
   {
     "id": "web_query_html_b6cb2d0f",
     "file": "crates/sluis-core/src/web.rs",
-    "line": 1127,
+    "line": 1162,
     "decision": "match outcome {\n        None => {\n            body.push_str(\"<h2>Examples</h2><table>\");\n            for (label, example) in query::examples(names) {\n                body.push_str(&format!(\n                    \"<tr><td class=\\\"q\\\"><a href=\\\"{}\\\">{}</a></td><td class=\\\"q\\\">{}</td></tr>\",\n                    query::example_link(&example),\n                    escape(&label),\n                    escape(&example)\n                ));\n            }\n            body.push_str(\"</table>\");\n        }\n        Some(query::Outcome::Rows {\n            columns,\n            rows,\n            truncated,\n        }) => {\n            body.push_str(\"<h2>Result</h2><table><tr>\");\n            for c in columns {\n                body.push_str(&format!(\"<td>{}</td>\", escape(c)));\n            }\n            body.push_str(\"</tr>\");\n            for row in rows {\n                body.push_str(\"<tr>\");\n                for c in row {\n                    body.push_str(&format!(\"<td class=\\\"q\\\">{}</td>\", escape(c)));\n                }\n                body.push_str(\"</tr>\");\n            }\n            body.push_str(\"</table>\");\n            if *truncated {\n                body.push_str(&format!(\n                    \"<p class=\\\"note\\\">truncated: the first {} rows</p>\",\n                    query::ROWS_MAX\n                ));\n            }\n        }\n        Some(other) => {\n            let why = match other {\n                query::Outcome::Refused(why) => why.as_str(),\n                query::Outcome::Busy => \"another query is running\",\n                _ => \"the query took too long\",\n            };\n            body.push_str(&format!(\"<h2>Not run</h2><p>{}</p>\", escape(why)));\n        }\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -16602,7 +16662,7 @@
   {
     "id": "web_query_html_8541bb96",
     "file": "crates/sluis-core/src/web.rs",
-    "line": 1158,
+    "line": 1193,
     "decision": "*truncated",
     "conditions": 1,
     "vectors_required": 2,
@@ -16612,7 +16672,7 @@
   {
     "id": "web_query_html_7682ed81",
     "file": "crates/sluis-core/src/web.rs",
-    "line": 1166,
+    "line": 1201,
     "decision": "match other {\n                query::Outcome::Refused(why) => why.as_str(),\n                query::Outcome::Busy => \"another query is running\",\n                _ => \"the query took too long\",\n            }",
     "conditions": 0,
     "vectors_required": 0,

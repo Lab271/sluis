@@ -107,6 +107,41 @@ impl Held {
     }
 }
 
+/// The rule behind a reason the baseline wrote, read back off a record
+/// (its reason without [`crate::record::BY_POLICY`]). A record keeps a
+/// rule in its reason ([`Held::rule`]), so this knows each rule by the
+/// words it is given; `None` for a reason no rule wrote, such as an
+/// administrator's or a failed check's. `baseline_rules_are_known_by_their_reasons`
+/// in `tests/unit/baseline.rs` runs every rule through this, so reworded
+/// reasons fail the build instead of miscounting.
+#[mvl::total]
+pub fn rule_of_reason(reason: &str) -> Option<&'static str> {
+    const OPENING: [(&str, &str); 4] = [
+        ("on the exclusion list since ", "excluded"),
+        ("its advisories can", "advisories"),
+        ("it builds from source on install, ", "install-code"),
+        ("it runs code at interpreter start (", "install-code"),
+    ];
+    const WITHIN: [(&str, &str); 3] = [
+        (" looks like the popular ", "typosquat"),
+        (", younger than ", "delay"),
+        (" is in the internal namespace ", "dependency-confusion"),
+    ];
+    if let Some((_, rule)) = OPENING.iter().find(|(words, _)| reason.starts_with(words)) {
+        return Some(rule);
+    }
+    if let Some((_, rule)) = WITHIN.iter().find(|(words, _)| reason.contains(words)) {
+        return Some(rule);
+    }
+    if reason.starts_with("OSV advisory ") {
+        if reason.contains("(malware): ") {
+            return Some("malware");
+        }
+        return Some("advisory");
+    }
+    None
+}
+
 /// Everything the rules may read about one version. Each registry's adapter
 /// fills what its metadata says; a fact it doesn't know stays `None` or
 /// empty, and a rule over it then doesn't apply.

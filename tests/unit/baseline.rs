@@ -3,7 +3,7 @@
 
 use sluis_core::model::InstallCode;
 use sluis_core::osv::Advisory;
-use sluis_core::policy::baseline::{Advisories, Candidate, Verdict, judge};
+use sluis_core::policy::baseline::{Advisories, Candidate, Verdict, judge, rule_of_reason};
 use sluis_core::policy::{self, Policy, Severity};
 use sluis_core::registry::Registry;
 
@@ -920,4 +920,111 @@ mod security_fixes {
             Some("malware")
         );
     }
+}
+
+/// A record keeps a rule in its reason, and the server's counts read it
+/// back with `rule_of_reason`. Every rule goes through the real `judge`
+/// here: reword a reason, and this fails instead of the counts misnaming it.
+#[test]
+fn baseline_rules_are_known_by_their_reasons() {
+    use sluis_core::typosquat::Lookalike;
+    let strict = ok(policy::parse(
+        "sdists = \"refuse\"\npth_files = \"refuse\"\n",
+    ));
+    let from = |registry, name: &str, url: &str| Candidate {
+        origin: Some(url.to_string()),
+        ..candidate(registry, name, "1.0.0")
+    };
+    let sdist = Candidate {
+        install_code: InstallCode {
+            build: true,
+            startup: Vec::new(),
+        },
+        ..candidate(Registry::Pypi, "a", "1.0")
+    };
+    let pth = Candidate {
+        install_code: InstallCode {
+            build: false,
+            startup: vec!["evil.pth".to_string()],
+        },
+        ..candidate(Registry::Pypi, "a", "1.0")
+    };
+    let lookalike = Candidate {
+        lookalike: Some(Lookalike {
+            popular: "cross-env".to_string(),
+            distance: 1,
+        }),
+        ..candidate(Registry::Npm, "crossenv", "1.0.0")
+    };
+    let unchecked = Candidate {
+        advisories: Advisories::Unavailable("no advisory data".to_string()),
+        ..candidate(Registry::Cargo, "serde", "1.0.0")
+    };
+    let verdicts = [
+        judge(
+            &example(),
+            &candidate(Registry::Cargo, "evil-crate", "0.1.0"),
+            NOW,
+        ),
+        judge(&Policy::default(), &unchecked, NOW),
+        judge(
+            // A CVE blocks only from the policy's threshold up.
+            &Policy {
+                cve_threshold: Some(Severity::High),
+                ..Policy::default()
+            },
+            &with_advisories(vec![advisory("GHSA-high", Some(Severity::High))]),
+            NOW,
+        ),
+        judge(
+            &Policy::default(),
+            &with_advisories(vec![advisory("MAL-2026-0001", None)]),
+            NOW,
+        ),
+        judge(&strict, &sdist, NOW),
+        judge(&strict, &pth, NOW),
+        judge(&Policy::default(), &lookalike, NOW),
+        judge(&with_delay(3), &published(1), NOW),
+        judge(
+            &internal_policy(),
+            &from(
+                Registry::Cargo,
+                "acme-tools",
+                "https://static.crates.io:443/crates/acme-tools/acme-tools-1.0.0.crate",
+            ),
+            NOW,
+        ),
+    ];
+    let mut rules: Vec<&'static str> = Vec::new();
+    for v in &verdicts {
+        let written = match v {
+            Verdict::Hold(held) | Verdict::Block(held) => held,
+            Verdict::Release => unreachable!("expected a hold or a block, got {v:?}"),
+        };
+        assert_eq!(
+            rule_of_reason(&written.reason),
+            Some(written.rule),
+            "{}",
+            written.reason
+        );
+        rules.push(written.rule);
+    }
+    rules.sort_unstable();
+    rules.dedup();
+    assert_eq!(
+        rules,
+        [
+            "advisories",
+            "advisory",
+            "delay",
+            "dependency-confusion",
+            "excluded",
+            "install-code",
+            "malware",
+            "typosquat",
+        ]
+    );
+    // A reason no rule wrote names none.
+    assert_eq!(rule_of_reason("malware: by hand"), None);
+    assert_eq!(rule_of_reason(""), None);
 }
