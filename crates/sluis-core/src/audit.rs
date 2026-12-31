@@ -67,6 +67,10 @@ pub struct Options {
     pub now: i64,
 }
 
+/// The rule of a locked version the registry lists a newer version for.
+/// Reported in [`Report::newer`]: never a failure, never a warning.
+pub const NEWER: &str = "newer-version";
+
 /// The result of an audit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Report {
@@ -78,6 +82,10 @@ pub struct Report {
     pub findings: Vec<Finding>,
     /// Container images referenced without a digest: reported, not failed.
     pub images: Vec<images::ImageRef>,
+    /// Locked versions the registry lists a newer version for (rule
+    /// [`NEWER`]): reported, never a failure or a warning. Sorted, without
+    /// repeats.
+    pub newer: Vec<Finding>,
     /// The lockfiles that lock each package, by registry name, package and
     /// version, so a finding says where to look (#450). Empty until the
     /// caller fills it from [`lockfiles::locations`].
@@ -169,8 +177,28 @@ pub fn run(
     };
     let facts = metadata::check(&options.origin, &public, policy, &fixes, options.now)
         .map_err(AuditError::Metadata)?;
-    findings.extend(facts.iter().map(fact));
-    Ok(report(locked, lockfiles, policy, findings))
+    let (newer, checked): (Vec<Finding>, Vec<Finding>) =
+        facts.iter().map(fact).partition(|f| f.rule == NEWER);
+    findings.extend(checked);
+    let mut report = report(locked, lockfiles, policy, findings);
+    report.newer = sorted(newer);
+    Ok(report)
+}
+
+/// Findings in report order, without repeats: [`report`] does the same for
+/// the findings that count.
+#[mvl::total]
+fn sorted(mut findings: Vec<Finding>) -> Vec<Finding> {
+    findings.sort_by(|a, b| {
+        (&a.name, &a.version, a.registry.name(), a.rule).cmp(&(
+            &b.name,
+            &b.version,
+            b.registry.name(),
+            b.rule,
+        ))
+    });
+    findings.dedup();
+    findings
 }
 
 /// What the lockfile and the local policy alone decide, for both modes:
@@ -212,6 +240,7 @@ fn report(
         delay_days: policy.delay_days,
         findings,
         images: Vec::new(),
+        newer: Vec::new(),
         locations: BTreeMap::new(),
     }
 }
@@ -531,6 +560,12 @@ fn fact(found: &metadata::MetaFinding) -> Finding {
             "not-checked",
             format!("from `{source}`, a registry this audit doesn't ask"),
             "audit it through the sluis that fronts that registry".to_string(),
+        ),
+        Issue::Newer { available } => (
+            NEWER,
+            // The detail is the version itself: what the report shows.
+            available.clone(),
+            "move to it when your requirements allow".to_string(),
         ),
     };
     Finding {

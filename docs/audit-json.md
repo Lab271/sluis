@@ -26,6 +26,17 @@ standard error).
   ],
   "images": [
     { "file": "deploy/app.yaml", "line": 12, "image": "ghcr.io/acme/app:1.2" }
+  ],
+  "newer": [
+    {
+      "rule": "newer-version",
+      "registry": "cargo",
+      "package": "libsqlite3-sys",
+      "version": "0.38.2",
+      "fails": false,
+      "detail": "0.41.0",
+      "advice": "move to it when your requirements allow"
+    }
   ]
 }
 ```
@@ -39,6 +50,7 @@ standard error).
 | `policy.delay_days` | The delay in force. |
 | `findings` | Every finding, failing or not, **sorted** by package, version, registry and rule, so two runs over the same input print the same bytes. |
 | `images` | Container images referenced without a digest (`FROM` in Dockerfiles and Containerfiles, `image:` in compose files and Kubernetes manifests), sorted by file and line. Reported, never failing: a tag can move to other bytes; pin it as `image@sha256:…`. |
+| `newer` | Locked versions the registry lists a newer version for, sorted. Each has the fields of a finding: `version` is what is locked, and `detail` is the newest version listed above it. It is the newest that is neither yanked or deprecated nor a pre-release. Read through sluis, a version the policy withholds is not listed. They are never among `findings` and never fail the audit. |
 
 ## A finding
 

@@ -257,3 +257,39 @@ fn a_fix_waits_hours_in_the_audit_too() {
         [(Issue::TooYoung { fix: None, .. }, true)]
     ));
 }
+
+/// `newer` names the newest version the registry lists above the locked one,
+/// and passes over what it yanked or deprecated, pre-releases, and versions
+/// it cannot read.
+#[test]
+fn the_newest_version_above_the_locked_one_is_named() {
+    use sluis_core::audit::metadata::newer;
+    use sluis_core::registry::Registry;
+    let line =
+        |vers: &str, yanked: bool| format!(r#"{{"name":"x","vers":"{vers}","yanked":{yanked}}}"#);
+    let index = [
+        line("0.38.2", false),
+        line("0.39.0", true),
+        line("0.41.0", false),
+        line("0.42.0-beta.1", false),
+        line("garbage", false),
+    ]
+    .join("\n");
+    let newest = |locked: &str| newer(Registry::Cargo, index.as_bytes(), locked);
+    assert_eq!(newest("0.38.2").as_deref(), Some("0.41.0"));
+    // The newest already: nothing to say. So with nothing above it.
+    assert_eq!(newest("0.41.0"), None);
+    assert_eq!(newest("0.99.0"), None);
+
+    let packument = r#"{"name":"ms","versions":{"2.1.3":{},"2.1.4":{"deprecated":"a security issue"},"2.1.5":{},"3.0.0-rc.1":{}}}"#;
+    assert_eq!(
+        newer(Registry::Npm, packument.as_bytes(), "2.1.3").as_deref(),
+        Some("2.1.5")
+    );
+
+    let page = r#"{"name":"a","files":[{"filename":"a-1.0.tar.gz","yanked":false},{"filename":"a-1.1.tar.gz","yanked":true},{"filename":"a-1.2.tar.gz","yanked":false},{"filename":"a-1.3rc1.tar.gz","yanked":false}]}"#;
+    assert_eq!(
+        newer(Registry::Pypi, page.as_bytes(), "1.0").as_deref(),
+        Some("1.2")
+    );
+}

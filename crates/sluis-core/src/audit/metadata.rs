@@ -14,15 +14,18 @@
 
 use std::collections::BTreeMap;
 
+use crate::audit::ranges;
 use crate::http::Limits;
 use crate::http::client::{self, FetchError};
 use crate::http::tls::TlsClient;
 use crate::json::{self, Value};
 use crate::model::{GoDocument, GoSum, NativeHash};
 use crate::model::{LockSource, LockfileEntry, RegistryFacts};
+use crate::osv::version::Version;
 use crate::osv::{Advisory, Endpoint};
 use crate::policy::{OnYanked, Policy};
 use crate::registry::go::sumdb::{self, Record, Verifier};
+use crate::registry::pypi::version as pep440;
 use crate::registry::{Registry, cargo, go, npm, pypi};
 
 /// The seconds in a day, for the delay rule.
@@ -115,6 +118,9 @@ pub enum Issue {
     /// The entry comes from a registry this audit doesn't know how to ask
     /// (a private mirror): not checked.
     NotChecked { source: String },
+    /// The registry lists a version above the locked one. Never a failure:
+    /// the audit keeps these apart, in its own section.
+    Newer { available: String },
 }
 
 /// One thing found about a locked version.
@@ -261,9 +267,105 @@ enum Metadata {
     /// A cargo sparse index file.
     Index(Vec<u8>),
     /// An npm full packument.
-    Packument(Value),
+    Packument(Vec<u8>, Value),
     /// A PyPI project page (PEP 691 JSON).
-    Page(Value),
+    Page(Vec<u8>, Value),
+}
+
+impl Metadata {
+    /// The document as the registry gave it; `None` for a package it no
+    /// longer lists.
+    #[mvl::total]
+    fn body(&self) -> Option<&[u8]> {
+        match self {
+            Metadata::Index(body) | Metadata::Packument(body, _) | Metadata::Page(body, _) => {
+                Some(body)
+            }
+            Metadata::Missing => None,
+        }
+    }
+}
+
+/// Every version the registry lists, each with why it yanked or deprecated
+/// it (`Some("")` when it gives no reason): the reading the dashboard's
+/// version list makes too, without its cap, so the newest is never cut off.
+#[mvl::total]
+fn listed(registry: Registry, body: &[u8]) -> Vec<(String, Option<String>)> {
+    match registry {
+        Registry::Cargo => {
+            let yanked = cargo::yanked_versions(body);
+            cargo::index_facts(body)
+                .into_iter()
+                .map(|(version, _)| {
+                    let flag = yanked.contains(&version).then(String::new);
+                    (version, flag)
+                })
+                .collect()
+        }
+        Registry::Npm => {
+            let deprecated = npm::deprecated_versions(body);
+            npm::packument_facts(body)
+                .into_iter()
+                .map(|(version, _)| {
+                    let flag = deprecated
+                        .iter()
+                        .find(|(v, _)| *v == version)
+                        .map(|(_, reason)| reason.clone());
+                    (version, flag)
+                })
+                .collect()
+        }
+        Registry::Pypi => pypi::page_facts(body)
+            .into_iter()
+            .map(|(version, facts)| (version, facts.yanked))
+            .collect(),
+        Registry::Go => Vec::new(),
+    }
+}
+
+/// The newer version the listing names for `locked`, as an issue; `None`
+/// when it names none, or there is no listing.
+#[mvl::total]
+fn newer_issue(registry: Registry, metadata: Option<&Metadata>, locked: &str) -> Option<Issue> {
+    let body = metadata?.body()?;
+    newer(registry, body, locked).map(|available| Issue::Newer { available })
+}
+
+/// Whether to pass over `version` on the way to the newest: a pre-release, or
+/// one the version reader can't read (which [`ranges::matches`] would let
+/// through as matching anything).
+#[mvl::total]
+fn passed_over(registry: Registry, version: &str) -> bool {
+    match registry {
+        Registry::Pypi => pep440::Version::parse(version).is_none_or(|v| v.is_prerelease()),
+        _ => {
+            let release = version.split('+').next().unwrap_or(version);
+            if Version::parse(version).is_none() {
+                return true;
+            }
+            release.contains('-')
+        }
+    }
+}
+
+/// The newest version the registry lists above `locked`, passing over what it
+/// yanked or deprecated, pre-releases and versions that can't be read;
+/// `None` when it lists none above it.
+#[mvl::total]
+pub fn newer(registry: Registry, body: &[u8], locked: &str) -> Option<String> {
+    let mut best = locked.to_string();
+    for (version, flag) in listed(registry, body) {
+        if flag.is_some() {
+            continue;
+        }
+        if passed_over(registry, &version) {
+            continue;
+        }
+        if ranges::matches(registry, &format!("> {best}"), &version) {
+            best = version;
+        }
+    }
+    (best != locked).then_some(best)
 }
 
 /// Check every registry entry in `locked` against the registries' metadata:
@@ -322,16 +424,20 @@ pub fn check(
         let facts = match metadata.get(&key) {
             Some(Metadata::Index(file)) => cargo::version_facts(file, &entry.version)
                 .map_err(|e| MetaError::Malformed(format!("{}: {e:?}", entry.name)))?,
-            Some(Metadata::Packument(doc)) => npm::version_facts(doc, &entry.version)
+            Some(Metadata::Packument(_, doc)) => npm::version_facts(doc, &entry.version)
                 .map_err(|e| MetaError::Malformed(format!("{}: {e:?}", entry.name)))?,
-            Some(Metadata::Page(doc)) => pypi::version_facts(doc, &entry.version)
+            Some(Metadata::Page(_, doc)) => pypi::version_facts(doc, &entry.version)
                 .map_err(|e| MetaError::Malformed(format!("{}: {e:?}", entry.name)))?,
             _ => None,
         };
         let fixed = fixes
             .get(&(registry.name(), entry.name.clone(), entry.version.clone()))
             .map_or(&[][..], Vec::as_slice);
-        for (issue, fails) in evaluate(entry, facts.as_ref(), policy, fixed, now) {
+        // Said also when the listing no longer has the locked version: then
+        // it is the one to move to.
+        let newer = newer_issue(*registry, metadata.get(&key), &entry.version);
+        let checked = evaluate(entry, facts.as_ref(), policy, fixed, now);
+        for (issue, fails) in newer.map(|issue| (issue, false)).into_iter().chain(checked) {
             push(issue, fails);
         }
     }
@@ -526,11 +632,11 @@ impl Fetcher {
         match response.status {
             200 => match registry {
                 Registry::Pypi => json::parse(&response.body)
-                    .map(Metadata::Page)
+                    .map(|page| Metadata::Page(response.body.clone(), page))
                     .map_err(|e| MetaError::Malformed(format!("{name}: {e:?}"))),
                 Registry::Cargo => Ok(Metadata::Index(response.body)),
                 Registry::Npm => json::parse(&response.body)
-                    .map(Metadata::Packument)
+                    .map(|doc| Metadata::Packument(response.body.clone(), doc))
                     .map_err(|e| MetaError::Malformed(format!("{name}: {e:?}"))),
                 Registry::Go => Err(MetaError::Malformed(format!("{name}: not a Go page"))),
             },
