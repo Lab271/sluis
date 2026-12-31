@@ -6,7 +6,9 @@ use sluis_core::hash::Sha256;
 use sluis_core::json::{self, Value};
 use sluis_core::keys::ServerKey;
 use sluis_core::model::NativeHash;
-use sluis_core::record::{ReadError, Record, State, artifact_url, package_url, parse_package_url};
+use sluis_core::record::{
+    BY_POLICY, ReadError, Record, State, artifact_url, package_url, parse_package_url,
+};
 use sluis_core::registry::Registry;
 
 fn ok<T, E: std::fmt::Debug>(r: Result<T, E>) -> T {
@@ -401,4 +403,42 @@ fn a_yanked_reason_is_a_sidecar_property_and_reads_back() {
         Ok(record)
     );
     assert!(!sample().to_signed_json(&key).contains("sluis:yanked"));
+}
+
+/// The server counts the artifacts the policy withholds by the rule that
+/// holds each, read back off the record's reason; a release, an
+/// administrator's block and a hold naming no rule are told apart.
+#[test]
+fn withheld_artifacts_are_counted_by_the_rule_that_holds_them() {
+    use sluis_core::web::withheld_by_rule;
+    let record = |state: State, reason: String| Record {
+        state,
+        reason,
+        ..sample()
+    };
+    let by_policy = |reason: &str| record(State::Quarantined, format!("{BY_POLICY}{reason}"));
+    let records = vec![
+        by_policy("OSV advisory GHSA-1 (high): a summary"),
+        by_policy("OSV advisory GHSA-1 (high): a summary"),
+        by_policy(
+            "published 2026-12-01T00:00:00Z, younger than the 3-day delay; it is released from 2026-12-04T00:00:00Z",
+        ),
+        record(
+            State::Recalled,
+            format!("{BY_POLICY}on the exclusion list since 2026-08-15: typosquat"),
+        ),
+        record(State::Blocked, "admin: malware found by hand".to_string()),
+        record(
+            State::Released,
+            "integrity checked against the hash the registry publishes".to_string(),
+        ),
+        by_policy("quarantined by PyPI"),
+    ];
+    let counted = withheld_by_rule(&records);
+    assert_eq!(counted.get("advisory"), Some(&2));
+    assert_eq!(counted.get("delay"), Some(&1));
+    assert_eq!(counted.get("excluded"), Some(&1));
+    assert_eq!(counted.get("other"), Some(&1));
+    assert_eq!(counted.len(), 4);
+    assert!(withheld_by_rule(&[]).is_empty());
 }

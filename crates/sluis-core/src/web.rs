@@ -23,8 +23,9 @@ use crate::json::Value;
 use crate::logs::Log;
 use crate::osv::db::Advisories;
 use crate::policy::CutOff;
+use crate::policy::baseline;
 use crate::policy::watch::Watched;
-use crate::record::State;
+use crate::record::{BY_POLICY, Record, State};
 use crate::registry::Registry;
 use crate::snapshot::policy_digest;
 use crate::time::format_rfc3339;
@@ -68,6 +69,10 @@ pub struct Stats {
     pub served_24h: Option<u64>,
     /// Artifacts refused (blocked or recalled) in the last 24 h.
     pub refused_24h: Option<u64>,
+    /// Artifacts the policy withholds now, by the rule that holds them
+    /// ([`baseline::Held::rule`]); `other` for a policy hold that names no
+    /// rule. Counted per artifact, where `by_state` counts per package.
+    pub withheld_by_rule: BTreeMap<String, u64>,
     /// Advisories in the local OSV data, by registry.
     pub advisories: BTreeMap<String, u64>,
     /// Unix seconds of the newest snapshot, if one was issued.
@@ -266,7 +271,8 @@ pub fn collect(sources: &Sources, now: i64) -> Stats {
         stats.by_state.insert(state.name().to_string(), 0);
     }
     // Counted per package, each under its worst state (#441).
-    for row in detail::package_rows(&sources.book.records()) {
+    let records = sources.book.records();
+    for row in detail::package_rows(&records) {
         let n = stats
             .by_state
             .entry(row.worst.name().to_string())
@@ -278,6 +284,7 @@ pub fn collect(sources: &Sources, now: i64) -> Stats {
             .or_default();
         *n = n.saturating_add(1);
     }
+    stats.withheld_by_rule = withheld_by_rule(&records);
     let from = window_start(now);
     let decisions = sources.decisions.lines(from).unwrap_or_default();
     let served = sources
@@ -324,6 +331,28 @@ pub fn collect(sources: &Sources, now: i64) -> Stats {
     stats
 }
 
+/// The artifacts the policy withholds, by the rule that holds them: each
+/// record the baseline kept from release, with its rule read back off its
+/// reason; `other` where the reason names no rule. Takes the records as
+/// [`detail::package_rows`] does.
+#[mvl::total]
+pub fn withheld_by_rule(records: &[Record]) -> BTreeMap<String, u64> {
+    let mut out: BTreeMap<String, u64> = BTreeMap::new();
+    for record in records {
+        if !record.by_policy() {
+            continue;
+        }
+        if record.state == State::Released {
+            continue;
+        }
+        let why = record.reason.trim_start_matches(BY_POLICY);
+        let rule = baseline::rule_of_reason(why).unwrap_or("other");
+        let n = out.entry(rule.to_string()).or_default();
+        *n = n.saturating_add(1);
+    }
+    out
+}
+
 #[mvl::total]
 fn map_json(map: &BTreeMap<String, u64>) -> Value {
     Value::Object(
@@ -360,6 +389,10 @@ pub fn to_json(stats: &Stats) -> String {
     if let Some(n) = stats.refused_24h {
         fields.push(("refused_24h".to_string(), Value::Number(n as f64)));
     }
+    fields.push((
+        "withheld_by_rule".to_string(),
+        map_json(&stats.withheld_by_rule),
+    ));
     fields.push(("advisories".to_string(), map_json(&stats.advisories)));
     if let Some(at) = stats.snapshot_at {
         fields.push(("snapshot_at".to_string(), Value::String(format_rfc3339(at))));
@@ -519,6 +552,8 @@ pub fn to_html(stats: &Stats) -> String {
         };
         body.push_str(&format!("<tr><td>{label}</td><td>{n}</td></tr>"));
     }
+    body.push_str("</table><h2>Withheld by rule</h2><table>");
+    body.push_str(&rows(&stats.withheld_by_rule));
     body.push_str("</table><h2>Advisories</h2><table>");
     body.push_str(&rows(&stats.advisories));
     body.push_str("</table><h2>Policy and snapshot</h2><table>");
