@@ -4,11 +4,12 @@ version = 4
 
 [[package]]
 name = "annotate-snippets"
-version = "0.11.5"
+version = "0.12.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "710e8eae58854cdc1790fcb56cca04d712a17be849eeb81da2a724bf4bae2bc4"
+checksum = "0258346f92c78dbc5b336b9a5b27c64447aa10643bc64e651db2edb145361564"
 dependencies = [
  "anstyle",
+ "memchr",
  "unicode-width",
 ]
 
@@ -94,16 +95,16 @@ dependencies = [
 
 [[package]]
 name = "mvl"
-version = "0.11.1"
-source = "git+https://github.com/mvl-lang/mvl-rust?rev=981e1c38c1e2dc91faf9965b0d784ca1c1c3e115#981e1c38c1e2dc91faf9965b0d784ca1c1c3e115"
+version = "0.15.0"
+source = "git+https://github.com/mvl-lang/mvl-rust?rev=64f1bdfbd6384db353d0949d3a1283655ef6c554#64f1bdfbd6384db353d0949d3a1283655ef6c554"
 dependencies = [
  "mvl-macros",
 ]
 
 [[package]]
 name = "mvl-macros"
-version = "0.11.1"
-source = "git+https://github.com/mvl-lang/mvl-rust?rev=981e1c38c1e2dc91faf9965b0d784ca1c1c3e115#981e1c38c1e2dc91faf9965b0d784ca1c1c3e115"
+version = "0.15.0"
+source = "git+https://github.com/mvl-lang/mvl-rust?rev=64f1bdfbd6384db353d0949d3a1283655ef6c554#64f1bdfbd6384db353d0949d3a1283655ef6c554"
 dependencies = [
  "mvl-rust-core",
  "proc-macro2",
@@ -113,8 +114,8 @@ dependencies = [
 
 [[package]]
 name = "mvl-rust-core"
-version = "0.11.1"
-source = "git+https://github.com/mvl-lang/mvl-rust?rev=981e1c38c1e2dc91faf9965b0d784ca1c1c3e115#981e1c38c1e2dc91faf9965b0d784ca1c1c3e115"
+version = "0.15.0"
+source = "git+https://github.com/mvl-lang/mvl-rust?rev=64f1bdfbd6384db353d0949d3a1283655ef6c554#64f1bdfbd6384db353d0949d3a1283655ef6c554"
 dependencies = [
  "annotate-snippets",
  "proc-macro2",
@@ -219,9 +220,9 @@ dependencies = [
 
 [[package]]
 name = "schemars"
-version = "0.9.0"
+version = "1.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4cd191f9397d57d581cddd31014772520aa448f65ef991055d7f61582c65165f"
+checksum = "ab508826f74a77ca9d5aba6ff19b522583ee3eaf28a19384ff3d0e5835fadf6e"
 dependencies = [
  "dyn-clone",
  "ref-cast",
@@ -232,14 +233,14 @@ dependencies = [
 
 [[package]]
 name = "schemars_derive"
-version = "0.9.0"
+version = "1.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5016d94c77c6d32f0b8e08b781f7dc8a90c2007d4e77472cc2807bc10a8438fe"
+checksum = "e1c3a92094fa7d61aa124645844facb6b554dfc797136d0f5fd1f890e2bffc69"
 dependencies = [
  "proc-macro2",
  "quote",
  "serde_derive_internals",
- "syn 2.0.119",
+ "syn 3.0.6",
 ]
 
 [[package]]
@@ -274,13 +275,13 @@ dependencies = [
 
 [[package]]
 name = "serde_derive_internals"
-version = "0.29.1"
+version = "0.30.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "18d26a20a969b9e3fdf2fc2d9f21eda6c40e2de84c9408bb5d3b05d499aae711"
+checksum = "f852137cce035d6a4df67ccce505ff6b3e9fd3a10e3e52b24dc71e650bb1a9bd"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 2.0.119",
+ "syn 3.0.6",
 ]
 
 [[package]]
