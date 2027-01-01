@@ -389,19 +389,28 @@ fn an_audit_against_the_server_applies_the_server_s_policy() {
         "the server's policy, not a local file's: {}",
         text(&out)
     );
-    // A local file cannot skip a lockfile behind the server's back: the
-    // server's policy has no skip, so a local one changes nothing.
+    // A local file cannot skip a lockfile behind the server's back. The
+    // audit's directory holds a second lockfile under `fixtures/`, and a
+    // local policy (a stale one, delay 3) says to skip it; the server's
+    // policy has no skip, so both lockfiles are audited and the server's
+    // delay (5) is the one applied.
+    ok(fs::create_dir_all(dir.join("fixtures")));
+    ok(fs::copy(
+        dir.join("Cargo.lock"),
+        dir.join("fixtures/Cargo.lock"),
+    ));
     let local = dir.join("sluis-policy.toml");
     ok(fs::write(
         &local,
-        "[[audit_skip]]\npath = \".\"\nreason = \"a local file must not hide a lockfile from the server\"\n",
+        "delay_days = 3\n\n[[audit_skip]]\npath = \"fixtures\"\nreason = \"a local file must not hide a lockfile from the server\"\n",
     ));
     let out = audit(&stack, &xdg, &dir, &[]);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    let said = text(&out);
+    assert!(said.contains("delay=5d"), "the server's delay: {said}");
     assert!(
-        text(&out).contains("2 packages"),
-        "both lockfiles still audited: {}",
-        text(&out)
+        said.contains("3 lockfiles"),
+        "the lockfile under fixtures/ is audited too: {said}"
     );
     ok(fs::remove_file(&local));
 

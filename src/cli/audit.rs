@@ -34,8 +34,8 @@ nothing per package when all is well, and one summary line. Exit code 0 when
 the audit passes, 1 when a finding fails the policy, 2 when it couldn't run.
 
 options:
-  --standalone       ask the registries directly, never a running sluis dev
-                     (without it, a sluis dev on --port is trusted for metadata; use it in CI)
+  --standalone       stay local: ask the registries directly, never the
+                     enrolled server or a running sluis dev (use it in CI)
   --server URL       audit against a sluis server (https://HOST:7272 over
                      mTLS, or http://127.0.0.1:7272); with no --server, the
                      one this machine is enrolled with is asked, and its
@@ -47,7 +47,9 @@ options:
                      to (default: server-ca.pem in ~/.local/share/sluis)
   --client-cert FILE with https://, this machine's certificate (client.pem)
   --client-key FILE  ...and its key (client.key)
-  --policy FILE      the policy (default: ./sluis-policy.toml if it exists)
+  --policy FILE      judge by this file, also against a server (default: the
+                     server's policy when there is a server, else
+                     ./sluis-policy.toml if it exists)
   --offline          read OSV's bulk data (`sluis audit update-db`) instead of
                      asking api.osv.dev, so the dependency list stays local
   --informational KIND
@@ -324,7 +326,11 @@ fn enrolled_server() -> Option<Endpoint> {
     let url =
         login::enrolled(&files).and_then(|(record, _)| super::proxy::gate_url(&record.control))?;
     let origin = sluis_core::upstream::Origin::parse(&url).ok()?;
-    Some(Endpoint {
+    // Over plain HTTP the token travels in the clear: loopback only, as
+    // for a `--server` given by hand. Anything else is not a server to
+    // send a credential to; the audit stays local.
+    let loopback = matches!(origin.host.as_str(), "127.0.0.1" | "localhost" | "::1");
+    (origin.tls || loopback).then_some(Endpoint {
         host: origin.host,
         port: origin.port,
         tls: origin.tls,
@@ -382,17 +388,11 @@ fn policy_for(options: &Options) -> Result<Policy, String> {
 #[mvl::partial]
 #[mvl::effect(Net)]
 fn server_policy(server: &sluis_core::audit::server::Server) -> Result<Policy, String> {
-    let text = match server.get(sluis_core::protocol::POLICY_PATH) {
-        Ok(text) => text,
-        Err(sluis_core::audit::server::ServerError::Status { status: 404, .. }) => {
-            return Ok(Policy::default());
-        }
-        Err(e) => {
-            return Err(format!(
-                "cannot read the policy from the server: {e:?}; pass --policy FILE to audit against a file instead"
-            ));
-        }
-    };
+    let text = server.get(sluis_core::protocol::POLICY_PATH).map_err(|e| {
+        format!(
+            "cannot read the policy from the server: {e:?}; pass --policy FILE to audit against a file instead, or --standalone to stay local"
+        )
+    })?;
     parse_server_policy(&text)
 }
 
@@ -434,6 +434,9 @@ fn run(options: &Options) -> Result<i32, String> {
     // audit from the start: the server's when there is a server (unless
     // `--policy` names a file), else the local one. So no local file can
     // skip a lockfile or allow a source behind the server's back (#500).
+    if let Some(why) = conflict(options) {
+        return Err(why.to_string());
+    }
     let policy = policy_for(options)?;
     let found = without_skipped(discover(&paths)?, &paths, &policy.audit_skips);
     if found.is_empty() {

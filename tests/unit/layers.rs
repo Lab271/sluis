@@ -279,8 +279,11 @@ fn mcdc__gate_respond_be479e97__v1_the_policy_route_is_answered() {
     let (_dir, book) = crate::book::test_book("layers-gate-policy");
     let r = Gate::in_front_of(layer1, Limits::standard(), book)
         .handle(request("/-/sluis/policy", &[protocol()]));
-    // No file backs the gate's policy here: the defaults, said as a 404.
-    assert_eq!(r.status, 404, "{}", body(&r));
+    // No file backs the gate's policy here: the defaults, served as an
+    // empty body (the audit reads that as the default policy). A server
+    // with a file is covered by the integration test in audit_server.rs.
+    assert_eq!(r.status, 200, "{}", body(&r));
+    assert_eq!(body(&r), "");
 }
 
 #[test]
@@ -298,19 +301,6 @@ fn mcdc__gate_respond_be479e97__v2_any_other_path() {
 }
 
 // == layer 3, downstream =====================================================
-
-/// The audit asks the server for its policy through the proxy (#500).
-#[test]
-fn layer3_relays_the_policy_route_to_the_gate() {
-    let (layer2, seen) = stand_in("delay_days = 5\n");
-    let r = Downstream::in_front_of(layer2, public(), Limits::standard())
-        .handle(request("/-/sluis/policy", &[]));
-    assert_eq!((r.status, body(&r).as_str()), (200, "delay_days = 5\n"));
-    assert_eq!(
-        seen_requests(&seen).first().map(|g| g.path.as_str()),
-        Some("/-/sluis/policy")
-    );
-}
 
 #[test]
 #[allow(

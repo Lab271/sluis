@@ -17,7 +17,8 @@ use std::io::IsTerminal;
 use std::path::PathBuf;
 
 const USAGE: &str = "usage: sluis explain PACKAGE [--registry cargo|npm|pypi|go] [--full]
-       sluis explain PACKAGE [--port N]          (ask sluis dev / sluis proxy, default 7271)
+       sluis explain PACKAGE [--port N]          (no --server: the enrolled
+                                          server, else sluis dev / sluis proxy)
        sluis explain PACKAGE --server https://HOST:PORT [--server-ca FILE]
                                          [--client-cert FILE] [--client-key FILE]";
 
@@ -115,8 +116,6 @@ pub fn command(args: &[String]) -> i32 {
     }
 }
 
-#[mvl::partial]
-#[mvl::effect(Fs, Net, Env)]
 /// The server this machine is enrolled with, when it is: the gate's
 /// address. `sluis explain` asks it when `--server` is not given, so
 /// nobody has to keep a local policy or an address around (#500).
@@ -124,9 +123,14 @@ pub fn command(args: &[String]) -> i32 {
 #[mvl::effect(Fs)]
 fn enrolled_server() -> Option<Origin> {
     let files = client_files(None, None, None).ok()?;
-    login::enrolled(&files)
+    let origin = login::enrolled(&files)
         .and_then(|(record, _)| super::proxy::gate_url(&record.control))
-        .and_then(|url| Origin::parse(&url).ok())
+        .and_then(|url| Origin::parse(&url).ok())?;
+    // Over plain HTTP the token travels in the clear: loopback only, as
+    // for a `--server` given by hand. Anything else is not a server to
+    // send a credential to; the local proxy is asked.
+    let loopback = matches!(origin.host.as_str(), "127.0.0.1" | "localhost" | "::1");
+    (origin.tls || loopback).then_some(origin)
 }
 
 /// `options` with the server filled in: the one given, else the enrolled
