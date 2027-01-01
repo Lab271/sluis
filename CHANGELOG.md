@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-## [0.74.0] - 2026-12-31
+## [0.74.0] - 2027-01-01
 
 ### Added
 
@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Thirteen dependencies that fit the project's requirements are updated, among them `cc` 1.16.0, `libc` 0.2.192, `proc-macro2` 1.0.113, `serde_json` 1.0.158, `syn` 3.0.14 and `rustls-pki-types` 1.16.0. rustls stays on 0.23.46: from 0.23.48 it deprecates the ring provider sluis uses (ADR-0001).
 - mvl is pinned to 0.15.0 (it was 0.11.1). With it come annotate-snippets 0.12.18, schemars 1.2.3, schemars_derive 1.2.3 and serde_derive_internals 0.30.0 (#488).
 - In the coloured audit report, the rule and detail lines of a failing finding are dimmed, as the warnings already were (#481).
 
