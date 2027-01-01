@@ -19180,9 +19180,29 @@
     "wildcard_risk": false
   },
   {
+    "id": "cli_audit_policy_for_eebfab7c",
+    "file": "src/cli/audit.rs",
+    "line": 373,
+    "decision": "match &options.server {\n        Some(_) if options.policy.is_none() => server_policy(&server_of(options)?),\n        _ => load_policy(options),\n    }",
+    "conditions": 0,
+    "vectors_required": 0,
+    "compiler_void": true,
+    "wildcard_risk": true
+  },
+  {
+    "id": "cli_audit_policy_for_a0aa052f",
+    "file": "src/cli/audit.rs",
+    "line": 374,
+    "decision": "options.policy.is_none()",
+    "conditions": 1,
+    "vectors_required": 2,
+    "compiler_void": false,
+    "wildcard_risk": false
+  },
+  {
     "id": "cli_audit_server_policy_92ea56ca",
     "file": "src/cli/audit.rs",
-    "line": 372,
+    "line": 385,
     "decision": "match server.get(sluis_core::protocol::POLICY_PATH) {\n        Ok(text) => text,\n        Err(sluis_core::audit::server::ServerError::Status { status: 404, .. }) => {\n            return Ok(Policy::default());\n        }\n        Err(e) => {\n            return Err(format!(\n                \"cannot read the policy from the server: {e:?}; pass --policy FILE to audit against a file instead\"\n            ));\n        }\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -19192,7 +19212,7 @@
   {
     "id": "cli_audit_parse_server_policy_ad7aa4bd",
     "file": "src/cli/audit.rs",
-    "line": 392,
+    "line": 405,
     "decision": "text.trim().is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -19202,7 +19222,7 @@
   {
     "id": "cli_audit_run_6a5c89be",
     "file": "src/cli/audit.rs",
-    "line": 405,
+    "line": 418,
     "decision": "match resolve_server(options, enrolled_server()) {\n        Some(server) => {\n            owned = Options {\n                server: Some(server),\n                ..options.clone()\n            };\n            &owned\n        }\n        None => options,\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -19212,7 +19232,7 @@
   {
     "id": "cli_audit_run_726de5be",
     "file": "src/cli/audit.rs",
-    "line": 416,
+    "line": 428,
     "decision": "options.paths.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -19222,7 +19242,7 @@
   {
     "id": "cli_audit_run_ac6097d4",
     "file": "src/cli/audit.rs",
-    "line": 422,
+    "line": 439,
     "decision": "found.is_empty()",
     "conditions": 1,
     "vectors_required": 2,
@@ -19232,7 +19252,7 @@
   {
     "id": "cli_audit_run_3cf169a0",
     "file": "src/cli/audit.rs",
-    "line": 433,
+    "line": 450,
     "decision": "options.server.is_some()",
     "conditions": 1,
     "vectors_required": 2,
@@ -19240,19 +19260,9 @@
     "wildcard_risk": false
   },
   {
-    "id": "cli_audit_run_d42a0fb4",
-    "file": "src/cli/audit.rs",
-    "line": 442,
-    "decision": "match &options.policy {\n            Some(_) => policy,\n            None => server_policy(&server)?,\n        }",
-    "conditions": 0,
-    "vectors_required": 0,
-    "compiler_void": true,
-    "wildcard_risk": false
-  },
-  {
     "id": "cli_audit_run_eb65170b",
     "file": "src/cli/audit.rs",
-    "line": 451,
+    "line": 464,
     "decision": "match options.format {\n            Format::Text => render_text(&report, options.quiet),\n            Format::Json => report::json(&report),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -19262,7 +19272,7 @@
   {
     "id": "cli_audit_run_c0f1b944",
     "file": "src/cli/audit.rs",
-    "line": 458,
+    "line": 471,
     "decision": "options.offline",
     "conditions": 1,
     "vectors_required": 2,
@@ -19272,7 +19282,7 @@
   {
     "id": "cli_audit_run_eb65170b_2",
     "file": "src/cli/audit.rs",
-    "line": 478,
+    "line": 491,
     "decision": "match options.format {\n        Format::Text => render_text(&report, options.quiet),\n        Format::Json => report::json(&report),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -19282,7 +19292,7 @@
   {
     "id": "cli_audit_narrow_f34a69e4",
     "file": "src/cli/audit.rs",
-    "line": 489,
+    "line": 502,
     "decision": "match &options.informational {\n        Some(kind) => report.informational_only(Some(kind.as_str()).filter(|k| *k != \"all\")),\n        None => report,\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -19292,7 +19302,7 @@
   {
     "id": "cli_audit_load_policy_c355f0d7",
     "file": "src/cli/audit.rs",
-    "line": 500,
+    "line": 513,
     "decision": "match &options.policy {\n        Some(p) => (p.clone(), true),\n        None => (PathBuf::from(\"sluis-policy.toml\"), false),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -19302,7 +19312,7 @@
   {
     "id": "cli_audit_load_policy_cf5036c4",
     "file": "src/cli/audit.rs",
-    "line": 504,
+    "line": 517,
     "decision": "match std::fs::read_to_string(&path) {\n        Ok(text) => policy::parse(&text)\n            .map_err(|e| format!(\"{}: line {}: {}\", path.display(), e.line, e.what)),\n        Err(e) if ![e.kind() == std::io::ErrorKind::NotFound, !required].contains(&false) => {\n            // A failed write to stderr changes nothing about the audit.\n            writeln!(\n                std::io::stderr(),\n                \"sluis audit: no {} found, using the default policy\",\n                path.display()\n            )\n            .ok();\n            Ok(Policy::default())\n        }\n        Err(e) => Err(format!(\"cannot read the policy {}: {e}\", path.display())),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -19312,7 +19322,7 @@
   {
     "id": "cli_audit_load_policy_9d755d28",
     "file": "src/cli/audit.rs",
-    "line": 507,
+    "line": 520,
     "decision": "![e.kind() == std::io::ErrorKind::NotFound, !required].contains(&false)",
     "conditions": 1,
     "vectors_required": 2,
@@ -19322,7 +19332,7 @@
   {
     "id": "cli_audit_origin_4ad1d01c",
     "file": "src/cli/audit.rs",
-    "line": 531,
+    "line": 544,
     "decision": "options.standalone",
     "conditions": 1,
     "vectors_required": 2,
@@ -19332,7 +19342,7 @@
   {
     "id": "cli_audit_origin_71fb6387",
     "file": "src/cli/audit.rs",
-    "line": 536,
+    "line": 549,
     "decision": "let Some(via) = via",
     "conditions": 1,
     "vectors_required": 2,
@@ -19342,7 +19352,7 @@
   {
     "id": "cli_audit_explain_b055f452",
     "file": "src/cli/audit.rs",
-    "line": 583,
+    "line": 596,
     "decision": "match error {\n        AuditError::Osv(OsvError::NoDatabase(what) | OsvError::Database(what)) => what,\n        AuditError::Osv(OsvError::Network(what)) => format!(\n            \"cannot reach OSV ({what}); retry, or use --offline with data from `sluis audit update-db`\"\n        ),\n        AuditError::Osv(OsvError::Status { path, status }) => {\n            format!(\"OSV answered {status} for {path}; retry, or use --offline\")\n        }\n        AuditError::Osv(other) => format!(\"OSV: {other:?}\"),\n        AuditError::Metadata(sluis_core::audit::metadata::MetaError::Network {\n            package: Some(package),\n            error,\n        }) => format!(\"cannot reach the registry for {package} ({error}); retry\"),\n        AuditError::Metadata(sluis_core::audit::metadata::MetaError::Network {\n            package: None,\n            error,\n        }) => format!(\"cannot reach the registry ({error}); retry\"),\n        AuditError::Metadata(sluis_core::audit::metadata::MetaError::Status { path, status }) => {\n            format!(\"the registry answered {status} for {path}; retry\")\n        }\n        AuditError::Metadata(other) => format!(\"registry metadata: {other:?}\"),\n        AuditError::Server(sluis_core::audit::server::ServerError::Snapshot(what)) => {\n            format!(\"the server's snapshot can't be trusted: {what}\")\n        }\n        AuditError::Server(sluis_core::audit::server::ServerError::Network(what)) => {\n            format!(\"cannot reach the sluis server ({what}); retry\")\n        }\n        AuditError::Server(other) => format!(\"the sluis server: {other:?}\"),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -19352,7 +19362,7 @@
   {
     "id": "cli_audit_registries_17831bbc",
     "file": "src/cli/audit.rs",
-    "line": 617,
+    "line": 630,
     "decision": "match args {\n        [] => Ok(Registry::ALL.to_vec()),\n        [name] => Registry::from_name(name)\n            .map(|r| vec![r])\n            .ok_or_else(|| format!(\"unknown registry `{name}`; expected {}\", Registry::names())),\n        _ => Err(\"update-db takes at most one registry\".to_string()),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -19362,7 +19372,7 @@
   {
     "id": "cli_audit_update_db_4f049fff",
     "file": "src/cli/audit.rs",
-    "line": 629,
+    "line": 642,
     "decision": "match registries(args) {\n        Ok(r) => r,\n        Err(e) => return fail(&e),\n    }",
     "conditions": 0,
     "vectors_required": 0,
@@ -19372,7 +19382,7 @@
   {
     "id": "cli_audit_update_db_ce983114",
     "file": "src/cli/audit.rs",
-    "line": 637,
+    "line": 650,
     "decision": "match db::update(&root, registry, &bulk_endpoint()) {\n            Ok(report) => println!(\n                \"sluis audit: {} advisories for {} ({} MB) in {}\",\n                report.advisories,\n                registry.name(),\n                report.bytes / 1_000_000,\n                db::ecosystem_dir(&root, registry).display()\n            ),\n            Err(e) => return fail(&format!(\"update-db {}: {e:?}\", registry.name())),\n        }",
     "conditions": 0,
     "vectors_required": 0,
@@ -19382,7 +19392,7 @@
   {
     "id": "cli_audit_fail_c68e9919",
     "file": "src/cli/audit.rs",
-    "line": 656,
+    "line": 669,
     "decision": "writeln!(stderr, \"sluis audit: {message}\").is_err()",
     "conditions": 1,
     "vectors_required": 2,

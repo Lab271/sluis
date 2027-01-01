@@ -363,6 +363,19 @@ fn server_of(options: &Options) -> Result<sluis_core::audit::server::Server, Str
     })
 }
 
+/// The policy that judges this audit's lockfiles, from the start: the
+/// server's when there is a server and no file was named, else the local
+/// one. So no local file can skip a lockfile or allow a source behind the
+/// server's back (#500).
+#[mvl::partial]
+#[mvl::effect(Console, Fs, Net)]
+fn policy_for(options: &Options) -> Result<Policy, String> {
+    match &options.server {
+        Some(_) if options.policy.is_none() => server_policy(&server_of(options)?),
+        _ => load_policy(options),
+    }
+}
+
 /// The policy in force on the server, for the audit's local checks: the
 /// text the gate serves, parsed. When the server runs the defaults and has
 /// no file to serve (404), so does the audit.
@@ -412,12 +425,16 @@ fn run(options: &Options) -> Result<i32, String> {
         }
         None => options,
     };
-    let policy = load_policy(options)?;
     let paths = if options.paths.is_empty() {
         vec![PathBuf::from(".")]
     } else {
         options.paths.clone()
     };
+    // The policy that judges the lockfiles is the one in force for this
+    // audit from the start: the server's when there is a server (unless
+    // `--policy` names a file), else the local one. So no local file can
+    // skip a lockfile or allow a source behind the server's back (#500).
+    let policy = policy_for(options)?;
     let found = without_skipped(discover(&paths)?, &paths, &policy.audit_skips);
     if found.is_empty() {
         return Err(format!(
@@ -425,7 +442,7 @@ fn run(options: &Options) -> Result<i32, String> {
             paths
                 .iter()
                 .map(|p| p.display().to_string())
-                .collect::<Vec<_>>()
+                .collect::<Vec<String>>()
                 .join(", ")
         ));
     }
@@ -439,10 +456,6 @@ fn run(options: &Options) -> Result<i32, String> {
             options.server_key.clone(),
             sluis_core::clock::now_unix,
         );
-        let policy = match &options.policy {
-            Some(_) => policy,
-            None => server_policy(&server)?,
-        };
         let mut report = audit::run_server(&locked, found.len(), &policy, &server, &follower)
             .map_err(explain)?
             .with_notes(sluis_core::audit::lockfiles::notes(&found));

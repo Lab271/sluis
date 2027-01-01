@@ -389,6 +389,22 @@ fn an_audit_against_the_server_applies_the_server_s_policy() {
         "the server's policy, not a local file's: {}",
         text(&out)
     );
+    // A local file cannot skip a lockfile behind the server's back: the
+    // server's policy has no skip, so a local one changes nothing.
+    let local = dir.join("sluis-policy.toml");
+    ok(fs::write(
+        &local,
+        "[[audit_skip]]\npath = \".\"\nreason = \"a local file must not hide a lockfile from the server\"\n",
+    ));
+    let out = audit(&stack, &xdg, &dir, &[]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    assert!(
+        text(&out).contains("2 packages"),
+        "both lockfiles still audited: {}",
+        text(&out)
+    );
+    ok(fs::remove_file(&local));
+
     // A policy given by hand still wins: a reproducible audit.
     let local = dir.join("sluis-policy.toml");
     ok(fs::write(&local, "delay_days = 7\n"));
