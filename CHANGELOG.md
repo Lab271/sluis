@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- The upgrade note in the README and onboarding says how to clear cargo's cached registry index after upgrading (a cached `config.json` with `auth-required` makes cargo demand credentials), and points to #500 for settings whose undo log is lost.
+
 ## [0.75.1] - 2027-01-01
 
 ### Changed
