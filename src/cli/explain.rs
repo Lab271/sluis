@@ -6,6 +6,7 @@
 //! the token the proxy on this machine presents to that server.
 
 use super::layers::{client_files, fail, token_path};
+use super::login;
 use sluis_core::audit::server::Server;
 use sluis_core::guard;
 use sluis_core::http::tls::TlsClient;
@@ -21,6 +22,7 @@ const USAGE: &str = "usage: sluis explain PACKAGE [--registry cargo|npm|pypi|go]
                                          [--client-cert FILE] [--client-key FILE]";
 
 /// What `sluis explain` was asked to do.
+#[derive(Clone)]
 struct Options {
     package: String,
     registry: Registry,
@@ -115,7 +117,34 @@ pub fn command(args: &[String]) -> i32 {
 
 #[mvl::partial]
 #[mvl::effect(Fs, Net, Env)]
+/// The server this machine is enrolled with, when it is: the gate's
+/// address. `sluis explain` asks it when `--server` is not given, so
+/// nobody has to keep a local policy or an address around (#500).
+#[mvl::partial]
+#[mvl::effect(Fs)]
+fn enrolled_server() -> Option<Origin> {
+    let files = client_files(None, None, None).ok()?;
+    login::enrolled(&files)
+        .and_then(|(record, _)| super::proxy::gate_url(&record.control))
+        .and_then(|url| Origin::parse(&url).ok())
+}
+
+/// `options` with the server filled in: the one given, else the enrolled
+/// one, else none (the local proxy).
+#[mvl::total]
+fn with_enrolled_server(options: &Options, enrolled: Option<Origin>) -> Options {
+    let mut owned = options.clone();
+    if owned.server.is_none() {
+        owned.server = enrolled;
+    }
+    owned
+}
+
+#[mvl::partial]
+#[mvl::effect(Fs, Net, Env)]
 fn run(options: &Options) -> Result<i32, String> {
+    let owned = with_enrolled_server(options, enrolled_server());
+    let options = &owned;
     // Over mTLS the certificate is the credential; over plain HTTP to a
     // server, the token. The local proxy asks for none (#496).
     let (host, port, token, tls) = match &options.server {
@@ -412,5 +441,51 @@ fn paint(text: &str, color: &str, on: bool) -> String {
         format!("{color}{text}{OFF}")
     } else {
         text.to_string()
+    }
+}
+
+#[cfg(test)]
+mod with_enrolled_server_tests {
+    use super::{Options, Origin, Registry, with_enrolled_server};
+
+    #[mvl::total]
+    fn options(server: Option<Origin>) -> Options {
+        Options {
+            package: "cfg-if".to_string(),
+            registry: Registry::Cargo,
+            port: 7271,
+            full: false,
+            server,
+            server_ca: None,
+            client_cert: None,
+            client_key: None,
+        }
+    }
+
+    #[mvl::total]
+    fn origin(port: u16) -> Option<Origin> {
+        Origin::parse(&format!("http://127.0.0.1:{port}")).ok()
+    }
+
+    #[test]
+    #[mvl::partial]
+    #[allow(
+        non_snake_case,
+        reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+    )]
+    fn mcdc__cli_explain_with_enrolled_server_d22d0018__v1_a_server_was_given() {
+        let given = with_enrolled_server(&options(origin(7000)), origin(7272));
+        assert_eq!(given.server.and_then(|s| s.port.into()), Some(7000));
+    }
+
+    #[test]
+    #[mvl::partial]
+    #[allow(
+        non_snake_case,
+        reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+    )]
+    fn mcdc__cli_explain_with_enrolled_server_d22d0018__v2_no_server_was_given() {
+        let filled = with_enrolled_server(&options(None), origin(7272));
+        assert_eq!(filled.server.map(|s| s.port), Some(7272));
     }
 }

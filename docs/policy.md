@@ -1,7 +1,7 @@
 # The policy file
 
-`sluis-policy.toml` lives in a git repository. `sluis audit` reads it with
-`--policy <path>`, or from `sluis-policy.toml` in the working directory.
+`sluis-policy.toml` lives on the server (and, for a standalone audit, in a git
+repository). `sluis audit` with no flags asks the server this machine is enrolled with and applies that server's policy, so one list rules; `--policy <path>` names a file instead, and a standalone audit (`--standalone`) reads `sluis-policy.toml` from the working directory.
 
 The server enforces the same file as its security baseline (spec 002, Req 3):
 `sluis server` and `sluis dev` read it with `--policy <path>`, or from

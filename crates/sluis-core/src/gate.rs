@@ -563,6 +563,34 @@ impl Gate {
     /// What the gate knows of one package: every version's state and the
     /// reason it stands there, for `sluis explain`.
     #[mvl::partial]
+    /// The policy in force, as text: a server audit applies the org's list
+    /// on the server to its local checks (allowed git owners and sources),
+    /// so one list rules. 404 when the defaults are in force with no file
+    /// behind them.
+    fn policy_answer(&self) -> Response {
+        let text = self
+            .policy
+            .path()
+            .and_then(|path| std::fs::read_to_string(path).ok());
+        match text {
+            Some(text) => Response {
+                status: 200,
+                reason: "OK".to_string(),
+                headers: vec![(
+                    "Content-Type".to_string(),
+                    "text/plain; charset=utf-8".to_string(),
+                )],
+                body: text.into_bytes(),
+            },
+            None => Refusal::not_found(
+                "sluis: no policy file is in force here; the server runs the default policy\n"
+                    .to_string(),
+            )
+            .into_response(),
+        }
+    }
+
+    #[mvl::partial]
     fn explain_answer(&self, rest: &str) -> Response {
         use crate::explain;
         let Some((registry, package)) = rest
@@ -831,6 +859,9 @@ impl Gate {
         }
         if let Some(rest) = request.path.strip_prefix(crate::protocol::EXPLAIN_PATH) {
             return self.explain_answer(rest);
+        }
+        if request.path == crate::protocol::POLICY_PATH {
+            return self.policy_answer();
         }
         if request.path == crate::snapshot::SNAPSHOT_PATH {
             return self.snapshot(&request);

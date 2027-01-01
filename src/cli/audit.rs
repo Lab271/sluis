@@ -8,6 +8,7 @@
 //! `sluis audit update-db` fetches OSV's bulk data for `--offline` (E2b-S3).
 
 use super::layers::{client_files, token_path};
+use super::login;
 use sluis_core::audit::lockfiles::{discover, read, without_skipped};
 use sluis_core::audit::metadata::Origin;
 use sluis_core::audit::{self, AuditError, OsvMode, report};
@@ -36,7 +37,9 @@ options:
   --standalone       ask the registries directly, never a running sluis dev
                      (without it, a sluis dev on --port is trusted for metadata; use it in CI)
   --server URL       audit against a sluis server (https://HOST:7272 over
-                     mTLS, or http://127.0.0.1:7272): fail on anything it
+                     mTLS, or http://127.0.0.1:7272); with no --server, the
+                     one this machine is enrolled with is asked, and its
+                     policy is the one applied. Fail on anything it
                      recalled, blocked or holds, or never saw; its snapshot
                      is verified first
   --server-key HEX   the server's public key (else pinned on first use)
@@ -298,9 +301,117 @@ pub fn command(args: &[String]) -> i32 {
     }
 }
 
+/// The server to audit against when `--server` is not given: the enrolled
+/// one, unless the audit was asked to stay local (`--standalone`,
+/// `--offline`) or to judge by a file (`--policy`). `None` keeps the audit
+/// local.
+#[mvl::total]
+fn resolve_server(options: &Options, enrolled: Option<Endpoint>) -> Option<Endpoint> {
+    if options.server.is_some() || options.standalone || options.offline || options.policy.is_some()
+    {
+        return None;
+    }
+    enrolled
+}
+
+/// The server this machine is enrolled with, when it is: the gate's
+/// address. With no `--server`, `sluis audit` asks it, so the policy that
+/// counts is the server's and nobody keeps a local list (#500).
+#[mvl::partial]
+#[mvl::effect(Fs)]
+fn enrolled_server() -> Option<Endpoint> {
+    let files = client_files(None, None, None).ok()?;
+    let url =
+        login::enrolled(&files).and_then(|(record, _)| super::proxy::gate_url(&record.control))?;
+    let origin = sluis_core::upstream::Origin::parse(&url).ok()?;
+    Some(Endpoint {
+        host: origin.host,
+        port: origin.port,
+        tls: origin.tls,
+    })
+}
+
+/// The server to ask, with its credential: the client certificate over
+/// mTLS, else the token the proxy presents over plain HTTP (#496).
+#[mvl::partial]
+#[mvl::effect(Fs, Net)]
+fn server_of(options: &Options) -> Result<sluis_core::audit::server::Server, String> {
+    let endpoint = options.server.as_ref().ok_or("no server was given")?;
+    // Over mTLS the certificate is the credential; on loopback, the token
+    // the proxy presents (#496).
+    let (token, tls) = if endpoint.tls {
+        let files = client_files(
+            options.server_ca.as_deref(),
+            options.client_cert.as_deref(),
+            options.client_key.as_deref(),
+        )?;
+        (None, Some(TlsClient::with_pinned_ca(&files)?))
+    } else {
+        let token = token_path()
+            .ok()
+            .and_then(|p| guard::read_token(&p).ok().flatten())
+            .ok_or(
+                "no sluis token on this machine: --server http:// needs the token the sluis proxy presents to it",
+            )?;
+        (Some(token), None)
+    };
+    Ok(sluis_core::audit::server::Server {
+        host: endpoint.host.clone(),
+        port: endpoint.port,
+        token,
+        tls,
+    })
+}
+
+/// The policy in force on the server, for the audit's local checks: the
+/// text the gate serves, parsed. When the server runs the defaults and has
+/// no file to serve (404), so does the audit.
+#[mvl::partial]
+#[mvl::effect(Net)]
+fn server_policy(server: &sluis_core::audit::server::Server) -> Result<Policy, String> {
+    let text = match server.get(sluis_core::protocol::POLICY_PATH) {
+        Ok(text) => text,
+        Err(sluis_core::audit::server::ServerError::Status { status: 404, .. }) => {
+            return Ok(Policy::default());
+        }
+        Err(e) => {
+            return Err(format!(
+                "cannot read the policy from the server: {e:?}; pass --policy FILE to audit against a file instead"
+            ));
+        }
+    };
+    parse_server_policy(&text)
+}
+
+/// The policy the server sent, as text. Empty text is the default policy.
+#[mvl::total]
+fn parse_server_policy(text: &[u8]) -> Result<Policy, String> {
+    let Ok(text) = std::str::from_utf8(text) else {
+        return Err("the server's policy is not UTF-8".to_string());
+    };
+    if text.trim().is_empty() {
+        return Ok(Policy::default());
+    }
+    policy::parse(text).map_err(|e| format!("the server's policy: line {}: {}", e.line, e.what))
+}
+
 #[mvl::partial]
 #[mvl::effect(Console, Fs, Net, Env)]
 fn run(options: &Options) -> Result<i32, String> {
+    // With no `--server` of its own, the audit asks the server this machine
+    // is enrolled with (#500): one list, the server's. Standalone and
+    // offline audits, and one that names a policy, stay local.
+    let owned;
+    let options = match resolve_server(options, enrolled_server()) {
+        Some(server) => {
+            owned = Options {
+                server: Some(server),
+                ..options.clone()
+            };
+            &owned
+        }
+        None => options,
+    };
     let policy = load_policy(options)?;
     let paths = if options.paths.is_empty() {
         vec![PathBuf::from(".")]
@@ -319,31 +430,8 @@ fn run(options: &Options) -> Result<i32, String> {
         ));
     }
     let locked: Vec<(Registry, LockfileEntry)> = read(&found)?;
-    if let Some(endpoint) = &options.server {
-        // Over mTLS the certificate is the credential; on loopback, the token
-        // the proxy presents (#496).
-        let (token, tls) = if endpoint.tls {
-            let files = client_files(
-                options.server_ca.as_deref(),
-                options.client_cert.as_deref(),
-                options.client_key.as_deref(),
-            )?;
-            (None, Some(TlsClient::with_pinned_ca(&files)?))
-        } else {
-            let token = token_path()
-                .ok()
-                .and_then(|p| guard::read_token(&p).ok().flatten())
-                .ok_or(
-                    "no sluis token on this machine: --server http:// needs the token the sluis proxy presents to it",
-                )?;
-            (Some(token), None)
-        };
-        let server = sluis_core::audit::server::Server {
-            host: endpoint.host.clone(),
-            port: endpoint.port,
-            token,
-            tls,
-        };
+    if options.server.is_some() {
+        let server = server_of(options)?;
         let state = sluis_core::dirs::state_dir()
             .ok_or("cannot find a state directory: set HOME or XDG_STATE_HOME")?;
         let follower = sluis_core::snapshot::Follower::open(
@@ -351,6 +439,10 @@ fn run(options: &Options) -> Result<i32, String> {
             options.server_key.clone(),
             sluis_core::clock::now_unix,
         );
+        let policy = match &options.policy {
+            Some(_) => policy,
+            None => server_policy(&server)?,
+        };
         let mut report = audit::run_server(&locked, found.len(), &policy, &server, &follower)
             .map_err(explain)?
             .with_notes(sluis_core::audit::lockfiles::notes(&found));
@@ -565,4 +657,134 @@ fn fail(message: &str) -> i32 {
         return 2;
     }
     2
+}
+
+#[cfg(test)]
+mod resolve_server_tests {
+    use super::{Endpoint, Options, Policy, parse_server_policy, resolve_server};
+
+    #[mvl::total]
+    fn options(standalone: bool, offline: bool, policy: bool, server: bool) -> Options {
+        Options {
+            standalone,
+            offline,
+            policy: policy.then(|| std::path::PathBuf::from("policy.toml")),
+            server: server.then(|| Endpoint {
+                host: "127.0.0.1".to_string(),
+                port: 7000,
+                tls: false,
+            }),
+            format: super::Format::Text,
+            informational: None,
+            quiet: false,
+            port: 7271,
+            osv: None,
+            cargo: None,
+            npm: None,
+            pypi: None,
+            go: None,
+            sumdb_key: None,
+            server_key: None,
+            server_ca: None,
+            client_cert: None,
+            client_key: None,
+            paths: Vec::new(),
+        }
+    }
+
+    #[mvl::total]
+    fn enrolled() -> Option<Endpoint> {
+        Some(Endpoint {
+            host: "127.0.0.1".to_string(),
+            port: 7272,
+            tls: false,
+        })
+    }
+
+    #[test]
+    #[mvl::partial]
+    #[allow(
+        non_snake_case,
+        reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+    )]
+    fn mcdc__cli_audit_resolve_server_88981381__v1_nothing_says_stay_local() {
+        assert_eq!(
+            resolve_server(&options(false, false, false, false), enrolled()),
+            enrolled()
+        );
+    }
+
+    #[test]
+    #[mvl::partial]
+    #[allow(
+        non_snake_case,
+        reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+    )]
+    fn mcdc__cli_audit_resolve_server_88981381__v2_a_server_was_given() {
+        assert_eq!(
+            resolve_server(&options(false, false, false, true), enrolled()),
+            None
+        );
+    }
+
+    #[test]
+    #[mvl::partial]
+    #[allow(
+        non_snake_case,
+        reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+    )]
+    fn mcdc__cli_audit_resolve_server_88981381__v3_standalone() {
+        assert_eq!(
+            resolve_server(&options(true, false, false, false), enrolled()),
+            None
+        );
+    }
+
+    #[test]
+    #[mvl::partial]
+    #[allow(
+        non_snake_case,
+        reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+    )]
+    fn mcdc__cli_audit_resolve_server_88981381__v4_offline() {
+        assert_eq!(
+            resolve_server(&options(false, true, false, false), enrolled()),
+            None
+        );
+    }
+
+    #[test]
+    #[mvl::partial]
+    #[allow(
+        non_snake_case,
+        reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+    )]
+    fn mcdc__cli_audit_resolve_server_88981381__v5_a_policy_was_given() {
+        assert_eq!(
+            resolve_server(&options(false, false, true, false), enrolled()),
+            None
+        );
+    }
+
+    #[test]
+    #[mvl::partial]
+    #[allow(
+        non_snake_case,
+        reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+    )]
+    fn mcdc__cli_audit_parse_server_policy_ad7aa4bd__v1_the_server_sent_a_policy() {
+        assert!(matches!(parse_server_policy(b"delay_days = 5\n"), Ok(p) if p.delay_days == 5));
+    }
+
+    #[test]
+    #[mvl::partial]
+    #[allow(
+        non_snake_case,
+        reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+    )]
+    fn mcdc__cli_audit_parse_server_policy_ad7aa4bd__v2_the_server_sent_nothing() {
+        assert!(
+            matches!(parse_server_policy(b""), Ok(p) if p.delay_days == Policy::default().delay_days)
+        );
+    }
 }
