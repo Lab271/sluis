@@ -83,7 +83,7 @@ the token an earlier setup left in `~/.cargo/credentials.toml` (while its
 undo log under `$XDG_STATE_HOME/sluis/setup` is still there). Until you do,
 go and cargo's git sources get a 404 from the proxy, because their address
 still has the token in it; pip, uv, npm and cargo keep working, and the
-proxy keeps the token out of its log.
+proxy keeps the token out of its log. If cargo then says `authenticated registries require a credential-provider`, it has cached the old proxy's `config.json`; clear the cache with `rm -rf "$CARGO_HOME/registry/index/127.0.0.1-"*` (default `$CARGO_HOME`: `~/.cargo`), run cargo again; settings whose undo log is lost are tracked in #500.
 
 Check it works:
 
