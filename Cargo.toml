@@ -27,7 +27,7 @@ ring = "0.17"
 # crates.io: pinned by tag, the commit recorded in Cargo.lock and
 # sluis-policy.toml. `ingest` writes the tables, `engine-column` queries
 # them, `storage-s3` keeps them in a bucket.
-db-core = { git = "https://github.com/t-rust-db/db-core", tag = "v0.241.0", version = "0.241.0", default-features = false, features = ["ingest", "engine-column", "storage-column-write", "storage-s3"] }
+db-core = { git = "https://github.com/t-rust-db/db-core", tag = "v0.252.0", version = "0.252.0", default-features = false, features = ["ingest", "engine-column", "storage-column-write", "storage-s3"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
