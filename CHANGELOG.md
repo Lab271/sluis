@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.76.0] - 2027-01-01
+
 ### Changed
 
 - `sluis audit` and `sluis explain` with no `--server` ask the server this machine is enrolled with, the one `sluis proxy` starts against: no address or policy has to be kept locally. An audit against a server applies the server's policy to its local checks (the gate serves it at `/-/sluis/policy`), so the list on the server is the only list; `--policy` still names a file, and `--standalone` stays local (#500).
