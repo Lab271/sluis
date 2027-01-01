@@ -37,8 +37,8 @@ checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
 name = "db-core"
-version = "0.241.0"
-source = "git+https://github.com/t-rust-db/db-core?tag=v0.241.0#a8ac84b537de98a94d9a07938efda09fd2db76db"
+version = "0.252.0"
+source = "git+https://github.com/t-rust-db/db-core?tag=v0.252.0#3dfa608da781a35ec46c59a615ab866d2a1660b3"
 dependencies = [
  "memmap2",
 ]
