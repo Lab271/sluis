@@ -10,9 +10,8 @@
 //! by its project page: the wheels this machine installs, with their
 //! metadata files.
 
-use super::layers::{references_path, token_path};
+use super::layers::references_path;
 use sluis_core::audit::lockfiles::{discover, not_hash_pinned, read};
-use sluis_core::guard;
 use sluis_core::http::Limits;
 use sluis_core::http::client::fetch_plain;
 use sluis_core::lockfile;
@@ -100,15 +99,6 @@ fn run(options: &Options) -> Result<Vec<String>, String> {
             options.dir.display()
         ));
     }
-    let token_file = token_path()?;
-    let token = guard::read_token(&token_file)
-        .map_err(|e| format!("cannot read {}: {e}", token_file.display()))?
-        .ok_or_else(|| {
-            format!(
-                "no sluis token at {}; start `sluis dev` or run `sluis setup` first",
-                token_file.display()
-            )
-        })?;
     let path = references_path()?;
     let references =
         References::load(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
@@ -116,14 +106,15 @@ fn run(options: &Options) -> Result<Vec<String>, String> {
     let mut cached = 0usize;
     for (registry, entry) in &locked {
         let fetched = match registry {
-            Registry::Pypi => prefetch_python(options.port, &token, entry, &references),
-            Registry::Go => prefetch_go(options.port, &token, entry, &references),
-            Registry::Cargo | Registry::Npm => prefetch_one(options.port, &token, *registry, entry)
-                .map(|()| {
+            Registry::Pypi => prefetch_python(options.port, entry, &references),
+            Registry::Go => prefetch_go(options.port, entry, &references),
+            Registry::Cargo | Registry::Npm => {
+                prefetch_one(options.port, *registry, entry).map(|()| {
                     if let Some((key, native)) = lockfile::reference(*registry, entry) {
                         references.insert(key, native);
                     }
-                }),
+                })
+            }
         };
         match fetched {
             Ok(()) => cached = cached.saturating_add(1),
@@ -191,12 +182,7 @@ fn prefetchable(entry: &LockfileEntry) -> bool {
 /// file cargo will ask for offline), checking it against the lockfile's hash.
 #[mvl::partial]
 #[mvl::effect(Net)]
-fn prefetch_one(
-    port: u16,
-    token: &str,
-    registry: Registry,
-    entry: &LockfileEntry,
-) -> Result<(), String> {
+fn prefetch_one(port: u16, registry: Registry, entry: &LockfileEntry) -> Result<(), String> {
     let rest = lockfile::artifact_path(registry, entry).ok_or_else(|| {
         format!(
             "{} has no registry tarball to fetch in the lockfile",
@@ -211,7 +197,6 @@ fn prefetch_one(
             })?;
             get(
                 port,
-                token,
                 &format!("/{}{}", registry.name(), metadata_path(&key)),
             )?;
         }
@@ -220,7 +205,7 @@ fn prefetch_one(
         Registry::Npm | Registry::Pypi | Registry::Go => {}
     }
     let artifact_path = format!("/{}{rest}", registry.name());
-    let body = get(port, token, &artifact_path)?;
+    let body = get(port, &artifact_path)?;
     match &entry.native_hash {
         Some(native) if native.verify(&body) => Ok(()),
         _ => Err("sluis served bytes that don't match the lockfile's hash".to_string()),
@@ -235,19 +220,14 @@ fn prefetch_one(
 /// what `sluis dev` fetched.
 #[mvl::partial]
 #[mvl::effect(Net)]
-fn prefetch_go(
-    port: u16,
-    token: &str,
-    entry: &LockfileEntry,
-    references: &References,
-) -> Result<(), String> {
+fn prefetch_go(port: u16, entry: &LockfileEntry, references: &References) -> Result<(), String> {
     let base = format!(
         "/{}/{}/@v/{}",
         Registry::Go.name(),
         go::escape(&entry.name),
         go::escape(&entry.version)
     );
-    get(port, token, &format!("{base}.info"))?;
+    get(port, &format!("{base}.info"))?;
     for locked in &entry.hashes {
         let NativeHash::Go(sum) = locked else {
             continue;
@@ -256,7 +236,7 @@ fn prefetch_go(
             GoDocument::Zip => "zip",
             GoDocument::Mod => "mod",
         };
-        let body = get(port, token, &format!("{base}.{suffix}"))?;
+        let body = get(port, &format!("{base}.{suffix}"))?;
         if !locked.verify(&body) {
             return Err(format!(
                 "sluis served a {suffix} that doesn't match go.sum's {}",
@@ -286,13 +266,12 @@ fn prefetch_go(
 #[mvl::effect(Net)]
 fn prefetch_python(
     port: u16,
-    token: &str,
     entry: &LockfileEntry,
     references: &References,
 ) -> Result<(), String> {
     let package = pypi::normalize(&entry.name)
         .ok_or_else(|| format!("{} is not a PyPI project name", entry.name))?;
-    let page = get(port, token, &format!("/pypi{}", pypi::page_path(&package)))?;
+    let page = get(port, &format!("/pypi{}", pypi::page_path(&package)))?;
     let pinned: Vec<PageFile> = pypi::page_files(&page, &package, &entry.version)
         .into_iter()
         .filter(|f| entry.hashes.is_empty() || entry.hashes.contains(&f.sha256))
@@ -322,7 +301,7 @@ fn prefetch_python(
             package: package.clone(),
             artifact,
         };
-        let body = get(port, token, &format!("/pypi{}", file.path))?;
+        let body = get(port, &format!("/pypi{}", file.path))?;
         if !file.sha256.verify(&body) {
             return Err(format!(
                 "sluis served {} with other bytes than the lockfile pins",
@@ -331,7 +310,7 @@ fn prefetch_python(
         }
         references.insert(key(file.file.clone()), file.sha256.clone());
         if let Some(metadata) = &file.metadata {
-            let body = get(port, token, &format!("/pypi{}.metadata", file.path))?;
+            let body = get(port, &format!("/pypi{}.metadata", file.path))?;
             if !metadata.verify(&body) {
                 return Err(format!(
                     "sluis served {}.metadata with other bytes than its page names",
@@ -348,10 +327,9 @@ fn prefetch_python(
 /// only a 200 counts.
 #[mvl::partial]
 #[mvl::effect(Net)]
-fn get(port: u16, token: &str, path: &str) -> Result<Vec<u8>, String> {
+fn get(port: u16, path: &str) -> Result<Vec<u8>, String> {
     let patient = Limits::standard().in_front().in_front().in_front();
-    let auth = [("Authorization".to_string(), token.to_string())];
-    let response = fetch_plain("127.0.0.1", port, path, &auth, &patient).map_err(|e| {
+    let response = fetch_plain("127.0.0.1", port, path, &[], &patient).map_err(|e| {
         format!("sluis dev isn't answering on 127.0.0.1:{port} ({e:?}); start it with `sluis dev`")
     })?;
     if response.status == 200 {

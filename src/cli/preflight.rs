@@ -205,7 +205,7 @@ fn run(options: &Options) -> Result<i32, String> {
     let server = Server {
         host: options.server.host.clone(),
         port: options.server.port,
-        token: String::new(),
+        token: None,
         tls: Some(TlsClient::with_pinned_ca(&files)?),
     };
     let mut facts: Vec<(String, Value)> = Vec::new();

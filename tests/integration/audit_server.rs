@@ -283,7 +283,7 @@ fn go_warm(tag: &str) -> Stack {
     crate::go::serve_module(&stack.upstream, &log, "example.com/m", "v1.0.0");
     let proxy = stack.proxy(0);
     for document in ["zip", "mod"] {
-        let path = crate::go::tokened(&format!("/example.com/m/@v/v1.0.0.{document}"));
+        let path = crate::go::go_path(&format!("/example.com/m/@v/v1.0.0.{document}"));
         assert_eq!(
             crate::go::go_get(proxy.port, &path).status,
             200,

@@ -94,18 +94,30 @@ fn prefetch_explains_what_is_missing() {
         "{stderr}"
     );
 
-    // A lockfile with a registry package, but no token: start `sluis dev` first.
+    // A lockfile with a registry package, but no proxy on the port: start
+    // `sluis dev` first. The proxy asks for no token (#496). The port is
+    // one nothing listens on, so the test does not depend on what else
+    // runs on this machine.
+    let closed = std::net::TcpListener::bind("127.0.0.1:0")
+        .ok()
+        .and_then(|listener| listener.local_addr().ok())
+        .map(|addr| addr.port())
+        .unwrap_or(7271);
     let lock = "version = 3\n\n[[package]]\nname = \"itoa\"\nversion = \"1.0.11\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"49f1f14873335454500d59611f1cf4a4b0f786f9ac11f4312a78e4cf2566695b\"\n";
-    let (code, stderr) = prefetch("token", &["project"], |root| {
-        let project = root.join("project");
-        if std::fs::create_dir_all(&project).is_err()
-            || std::fs::write(project.join("Cargo.lock"), lock).is_err()
-        {
-            unreachable!("cannot write the lockfile");
-        }
-    });
+    let (code, stderr) = prefetch(
+        "no-proxy",
+        &["--port", &closed.to_string(), "project"],
+        |root| {
+            let project = root.join("project");
+            if std::fs::create_dir_all(&project).is_err()
+                || std::fs::write(project.join("Cargo.lock"), lock).is_err()
+            {
+                unreachable!("cannot write the lockfile");
+            }
+        },
+    );
     assert_eq!(code, 1);
-    assert!(stderr.contains("no sluis token"), "{stderr}");
+    assert!(stderr.contains("isn't answering"), "{stderr}");
 
     // A lockfile that doesn't parse.
     let (code, stderr) = prefetch("broken", &["project"], |root| {

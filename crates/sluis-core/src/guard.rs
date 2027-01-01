@@ -1,16 +1,17 @@
-//! Local protection (spec 001, Req 5; E2-S6): on a developer's machine, other
-//! local processes and web pages must not use sluis. Every layer refuses a
-//! `Host` other than loopback, which stops DNS rebinding, and requires the
-//! per-user token: layer 3 from cargo and npm, layers 2 and 1 from the layer
-//! in front of them, so no layer's loopback port is a way around it.
+//! Local protection (spec 001, Req 5): on a developer's machine, web pages
+//! must not use sluis through a browser. Every layer refuses a `Host` other
+//! than loopback, which stops DNS rebinding.
+//!
+//! The proxy asks no program on the machine for a token (#496): it answers
+//! any local process. The token is what one sluis layer presents to the next,
+//! and what the proxy presents to a server over plain HTTP. A server's
+//! listener on loopback requires it (ADR-0007), so the layers behind it are
+//! authenticated whichever path leads to them.
 //!
 //! The token is 32 random bytes as hex, kept user-only under
-//! `$XDG_DATA_HOME/sluis`. cargo sends it raw (`auth-required` in
-//! `config.json`, with the `cargo:token` provider), npm as a bearer token
-//! (`_authToken`). It is never logged or echoed in a refusal.
+//! `$XDG_DATA_HOME/sluis`. It is never logged or echoed in a refusal.
 
 use crate::fsutil::{create_private_dir, read_string_if_present};
-use crate::hash::from_base64;
 use crate::http::request::RequestHead;
 use crate::http::response::Response;
 use crate::refusal::Refusal;
@@ -21,14 +22,9 @@ use std::io::{self, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
-/// The one path layer 3 answers without a token: cargo fetches its sparse
-/// registry's `config.json` before it knows a token is needed. It reveals
-/// only the download URL and that a token is required.
-pub const TOKEN_FREE_PATH: &str = "/cargo/index/config.json";
-
-/// The per-user token, read from `path`, or created there (user-only) if
-/// there is none yet. `sluis setup` and `sluis dev` both call this, so they
-/// agree whichever runs first.
+/// The token, read from `path`, or created there (user-only) if there is
+/// none yet. `sluis proxy` and `sluis dev` both call this, so they agree
+/// whichever runs first.
 #[mvl::partial]
 pub fn load_or_create(path: &Path) -> io::Result<String> {
     if let Some(token) = read_token(path)? {
@@ -101,7 +97,20 @@ pub fn misdirected() -> Response {
     }
 }
 
-/// Layer 3's guard: the Host check, then the token.
+/// The proxy's guard: the Host check. The proxy asks no program on the
+/// machine for a token (#496), so this is all it requires of a request.
+#[mvl::total]
+pub fn check_host(request: &RequestHead) -> Result<(), Response> {
+    if host_is_loopback(request) {
+        Ok(())
+    } else {
+        Err(misdirected())
+    }
+}
+
+/// The guard of a server's listener on loopback: the Host check, then the
+/// token. Only sluis's own processes talk to such a listener, and each
+/// presents the token.
 #[derive(Debug, Clone)]
 pub struct Guard {
     token: String,
@@ -120,44 +129,14 @@ impl Guard {
         if !host_is_loopback(request) {
             return Err(misdirected());
         }
-        if request.path == TOKEN_FREE_PATH || self.presented(request) {
+        if self.presented(request) {
             return Ok(());
         }
         let refusal = Refusal::unauthorized(
-            "sluis: this request has no valid sluis token; run `sluis setup` to configure your package managers\n"
+            "sluis: this request has no valid sluis token; only a sluis proxy or another sluis command presents one to this port\n"
                 .to_string(),
         );
         Err(refusal.into_response_for(registry))
-    }
-
-    /// Go and git cannot send credentials to a plain-HTTP URL, so their
-    /// token is the first path segment under `/go` (ADR-0015) or `/git`
-    /// (ADR-0032): `/go/<token>/…`. When the segment is the token, the
-    /// request comes back without it, carrying the token as `Authorization`,
-    /// so no later step (log, record, refusal) sees it in a path. Any other
-    /// request comes back unchanged.
-    #[mvl::total]
-    pub fn admit_path_token(&self, request: RequestHead) -> RequestHead {
-        for prefix in ["/go/", "/git/"] {
-            let Some((segment, rest)) = request
-                .path
-                .strip_prefix(prefix)
-                .and_then(|tail| tail.split_once('/'))
-            else {
-                continue;
-            };
-            if !constant_time_eq(segment.as_bytes(), self.token.as_bytes()) {
-                continue;
-            }
-            let mut headers = request.headers.clone();
-            headers.push(("Authorization".to_string(), self.token.clone()));
-            return RequestHead {
-                method: request.method.clone(),
-                path: format!("{prefix}{rest}"),
-                headers,
-            };
-        }
-        request
     }
 
     /// The token, for a layer that presents it to the layer above.
@@ -166,23 +145,13 @@ impl Guard {
         &self.token
     }
 
-    /// Whether the request carries the token: raw (cargo), `Bearer` (npm),
-    /// or as the password of `Basic` credentials (uv and pip, which send
-    /// the user and password of the index URL; the user is not checked).
+    /// Whether `Authorization` carries the token, raw: how one sluis layer
+    /// presents it to the next.
     #[mvl::total]
     fn presented(&self, request: &RequestHead) -> bool {
-        let Some(value) = request.header("authorization") else {
-            return false;
-        };
-        let value = value.trim();
-        if let Some(encoded) = value.strip_prefix("Basic ") {
-            let password = from_base64(encoded.trim())
-                .and_then(|bytes| String::from_utf8(bytes).ok())
-                .and_then(|pair| pair.split_once(':').map(|(_, p)| p.to_string()));
-            return password.is_some_and(|p| constant_time_eq(p.as_bytes(), self.token.as_bytes()));
-        }
-        let offered = value.strip_prefix("Bearer ").unwrap_or(value).trim();
-        constant_time_eq(offered.as_bytes(), self.token.as_bytes())
+        request
+            .header("authorization")
+            .is_some_and(|value| constant_time_eq(value.trim().as_bytes(), self.token.as_bytes()))
     }
 }
 

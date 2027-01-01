@@ -3,7 +3,7 @@
 //! allowed owner's repository is mirrored and served; any other is refused
 //! before anything is cloned.
 
-use crate::dev::{TEST_TOKEN, ok, unique};
+use crate::dev::{ok, unique};
 use crate::record::{Stack, data, decisions, field, log_events};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -101,7 +101,7 @@ fn start_scanned(tag: &str, clamd: Option<&str>) -> (Stack, PathBuf) {
 }
 
 fn clone(port: u16, name: &str, into: &Path) -> Output {
-    let url = format!("http://127.0.0.1:{port}/git/{TEST_TOKEN}/github.com/{name}");
+    let url = format!("http://127.0.0.1:{port}/git/github.com/{name}");
     ok(Command::new("git")
         .args(["clone", "--quiet", &url])
         .arg(into)
@@ -230,7 +230,7 @@ fn project(root: &Path, port: u16, owner: &str) -> (PathBuf, PathBuf) {
     ok(fs::write(
         home.join("config.toml"),
         format!(
-            "[source.git-x]\ngit = \"https://github.com/{owner}/tool\"\nreplace-with = \"sluis-git-x\"\n\n[source.sluis-git-x]\ngit = \"http://127.0.0.1:{port}/git/{TEST_TOKEN}/github.com/{owner}/tool\"\n"
+            "[source.git-x]\ngit = \"https://github.com/{owner}/tool\"\nreplace-with = \"sluis-git-x\"\n\n[source.sluis-git-x]\ngit = \"http://127.0.0.1:{port}/git/github.com/{owner}/tool\"\n"
         ),
     ));
     (dir, home)

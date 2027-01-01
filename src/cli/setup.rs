@@ -1,15 +1,14 @@
 //! `sluis setup` / `--undo` (E1-S6, E5-S7, E6-S3, spec 001 Req 2): point
-//! cargo, npm, uv, pip and go at `sluis dev` by editing
-//! `~/.cargo/config.toml`, `~/.npmrc`, `uv.toml`, `pip.conf` and go's env
-//! file, and record
+//! cargo, npm, uv, pip and go at the proxy by editing `~/.cargo/config.toml`,
+//! `~/.npmrc`, `uv.toml`, `pip.conf` and go's env file, and record
 //! what changed under `$XDG_STATE_HOME/sluis/setup` so `--undo` restores the
-//! previous state byte for byte. The merge itself (`sluis_core::setup`) is
-//! pure; this module only does the reading, writing and undo-log bookkeeping.
+//! previous state byte for byte. The proxy asks no program for a token
+//! (#496), so no setting written here holds one. The merge itself
+//! (`sluis_core::setup`) is pure; this module only does the reading, writing
+//! and undo-log bookkeeping.
 
-use sluis_core::guard;
 use sluis_core::setup::{self, Edit};
 use std::io::Write;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 /// Options for `sluis setup`.
@@ -86,9 +85,12 @@ struct Target {
     edits: Vec<(Option<String>, String, String)>,
     /// An ini file with sections (pip's): values are written unquoted.
     ini: bool,
-    /// Holds the token: written user-only (0600).
-    secret: bool,
 }
+
+/// Targets of an earlier `sluis setup` that wrote the token into a file of
+/// their own (#496). Setup no longer has them, but what they recorded is
+/// still taken back, on a re-run as on `--undo`.
+const RETIRED_TARGETS: [&str; 1] = ["cargo-credentials"];
 
 /// The port `sluis dev` and `sluis proxy` listen on by default: the one in
 /// every `uv.lock` written through sluis (ADR-0014).
@@ -138,13 +140,11 @@ fn git_repos(lock: &str) -> Vec<sluis_core::policy::git::GitRepo> {
 }
 
 /// The `config.toml` edits that send each git repository in `repos` to
-/// sluis: the original source, replaced by one on the data plane. The token
-/// is the first path segment, as for Go.
+/// sluis: the original source, replaced by one on the data plane.
 #[mvl::total]
 fn git_edits(
     repos: &[sluis_core::policy::git::GitRepo],
     port: u16,
-    token: &str,
 ) -> Vec<(Option<String>, String, String)> {
     let mut edits = Vec::new();
     for r in repos {
@@ -155,7 +155,7 @@ fn git_edits(
         );
         let origin = format!("https://{}/{}/{}", r.host, r.owner, r.repo);
         let sluis = format!(
-            "http://127.0.0.1:{port}/git/{token}/{}/{}/{}",
+            "http://127.0.0.1:{port}/git/{}/{}/{}",
             r.host, r.owner, r.repo
         );
         edits.push((Some(from.clone()), "git".to_string(), origin));
@@ -181,16 +181,15 @@ struct Places {
 
 #[mvl::total]
 #[mvl::effect(Env)]
-fn targets(port: u16, places: &Places, token: &str) -> Vec<Target> {
+fn targets(port: u16, places: &Places) -> Vec<Target> {
     let cargo_home = &places.cargo_home;
     let index = format!("sparse+http://127.0.0.1:{port}/cargo/index/");
-    // uv and pip send the URL's credentials as `Basic`; the token is the
-    // password. uv keeps them out of uv.lock (tests/integration/setup.rs).
-    let pypi = format!("http://__token__:{token}@127.0.0.1:{port}/pypi/simple");
-    // Go sends no credentials to a plain-HTTP URL, so the token is the first
-    // path segment. No `,direct`: a 404 would otherwise send go to the
-    // module's own host, around sluis (ADR-0015).
-    let go = format!("http://127.0.0.1:{port}/go/{token}");
+    // The proxy asks no program for a token (#496), so every URL is plain.
+    // uv keeps the index URL out of uv.lock (tests/integration/setup.rs).
+    let pypi = format!("http://127.0.0.1:{port}/pypi/simple");
+    // No `,direct`: a 404 would otherwise send go to the module's own host,
+    // around sluis (ADR-0015).
+    let go = format!("http://127.0.0.1:{port}/go");
     let mut targets = vec![
         Target {
             name: "cargo-config",
@@ -204,52 +203,20 @@ fn targets(port: u16, places: &Places, token: &str) -> Vec<Target> {
                 (
                     Some("source.sluis".to_string()),
                     "registry".to_string(),
-                    index.clone(),
-                ),
-                // The same index as a registry, so cargo sends it the token
-                // (sluis's config.json sets `auth-required`, E2-S6).
-                (
-                    Some("registries.sluis".to_string()),
-                    "index".to_string(),
                     index,
-                ),
-                (
-                    Some("registries.sluis".to_string()),
-                    "credential-provider".to_string(),
-                    "cargo:token".to_string(),
                 ),
             ],
             ini: false,
-            secret: false,
-        },
-        Target {
-            name: "cargo-credentials",
-            path: cargo_home.join("credentials.toml"),
-            edits: vec![(
-                Some("registries.sluis".to_string()),
-                "token".to_string(),
-                token.to_string(),
-            )],
-            ini: false,
-            secret: true,
         },
         Target {
             name: "npmrc",
             path: places.npmrc.clone(),
-            edits: vec![
-                (
-                    None,
-                    "registry".to_string(),
-                    format!("http://127.0.0.1:{port}/npm/"),
-                ),
-                (
-                    None,
-                    format!("//127.0.0.1:{port}/npm/:_authToken"),
-                    token.to_string(),
-                ),
-            ],
+            edits: vec![(
+                None,
+                "registry".to_string(),
+                format!("http://127.0.0.1:{port}/npm/"),
+            )],
             ini: false,
-            secret: true,
         },
         Target {
             name: "uv-config",
@@ -265,7 +232,6 @@ fn targets(port: u16, places: &Places, token: &str) -> Vec<Target> {
                 ),
             ],
             ini: false,
-            secret: true,
         },
         Target {
             name: "pip-config",
@@ -279,7 +245,6 @@ fn targets(port: u16, places: &Places, token: &str) -> Vec<Target> {
                 ),
             ],
             ini: true,
-            secret: true,
         },
     ];
     if let Some(go_env) = &places.go_env {
@@ -288,7 +253,6 @@ fn targets(port: u16, places: &Places, token: &str) -> Vec<Target> {
             path: go_env.clone(),
             edits: vec![(None, "GOPROXY".to_string(), go)],
             ini: false,
-            secret: true,
         });
     }
     targets
@@ -298,23 +262,21 @@ fn targets(port: u16, places: &Places, token: &str) -> Vec<Target> {
 /// lockfiles named.
 #[mvl::total]
 #[mvl::effect(Env, Fs)]
-fn all_targets(options: &Options, places: &Places, token: &str) -> Result<Vec<Target>, String> {
+fn all_targets(options: &Options, places: &Places) -> Result<Vec<Target>, String> {
     let mut repos = Vec::new();
     for lockfile in &options.lockfiles {
         let text = std::fs::read_to_string(lockfile)
             .map_err(|e| format!("cannot read {}: {e}", lockfile.display()))?;
         repos.extend(git_repos(&text));
     }
-    let mut all = targets(options.port, places, token);
-    // The token is in the URLs, so the file is user-only like the others.
+    let mut all = targets(options.port, places);
     // On `--undo` the target is always there, to take recorded edits out.
     if matches!((options.undo, repos.is_empty()), (true, _) | (_, false)) {
         all.push(Target {
             name: "cargo-git",
             path: places.cargo_home.join("config.toml"),
-            edits: git_edits(&repos, options.port, token),
+            edits: git_edits(&repos, options.port),
             ini: false,
-            secret: true,
         });
     }
     Ok(all)
@@ -327,18 +289,6 @@ fn run(options: &Options) -> Result<(), String> {
     let state_dir = sluis_core::dirs::state_dir()
         .ok_or_else(|| "$HOME is not set".to_string())?
         .join("setup");
-    // `--undo` only reverts recorded edits, so it never creates a token.
-    let token_path = super::layers::token_path()?;
-    let token = if options.undo {
-        String::new()
-    } else {
-        guard::load_or_create(&token_path).map_err(|e| {
-            format!(
-                "cannot read or create the token at {}: {e}",
-                token_path.display()
-            )
-        })?
-    };
     // Where each tool really reads its user config: many developers move
     // them out of $HOME (XDG-style dotfiles), and writing the default path
     // then would leave the tools going around sluis.
@@ -367,7 +317,7 @@ fn run(options: &Options) -> Result<(), String> {
             options.port
         );
     }
-    let all = all_targets(options, &places, &token)?;
+    let all = all_targets(options, &places)?;
     for target in all {
         let log_path = state_dir.join(format!("{}.edits", target.name));
         let legacy = legacy_path(target.name, &home_dir);
@@ -376,6 +326,28 @@ fn run(options: &Options) -> Result<(), String> {
         } else {
             apply_target(&target, &log_path, &state_dir, &legacy)?;
         }
+    }
+    forget_retired(&state_dir, &home_dir)
+}
+
+/// Take back what an earlier `sluis setup` recorded for the targets it no
+/// longer has ([`RETIRED_TARGETS`]), on a re-run as on `--undo`. A machine
+/// set up before #496 keeps no token in `credentials.toml` that way.
+#[mvl::total]
+#[mvl::effect(Console, Fs)]
+fn forget_retired(state_dir: &Path, home: &Path) -> Result<(), String> {
+    for name in RETIRED_TARGETS {
+        let log_path = state_dir.join(format!("{name}.edits"));
+        let legacy = legacy_path(name, home);
+        let Some(recorded) = read_log(&log_path, &legacy)? else {
+            continue;
+        };
+        revert(&recorded)?;
+        std::fs::remove_file(&log_path).map_err(|e| e.to_string())?;
+        println!(
+            "sluis setup: {name}: removed the earlier configuration from {}",
+            recorded.path.display()
+        );
     }
     Ok(())
 }
@@ -432,7 +404,7 @@ fn go_bypasses(places: &Places) -> Vec<String> {
     );
     if places.go_env.is_none() {
         warnings.push(
-            "GOENV=off: go reads no env file, so setup cannot point it at sluis; set GOPROXY=http://127.0.0.1:<port>/go/<your sluis token> in the environment"
+            "GOENV=off: go reads no env file, so setup cannot point it at sluis; set GOPROXY=http://127.0.0.1:<port>/go in the environment"
                 .to_string(),
         );
     }
@@ -532,11 +504,7 @@ fn apply_target(
         content = new_content;
         edits.push(edit);
     }
-    if target.secret {
-        write_secret_file(&target.path, &content)?;
-    } else {
-        write_file(&target.path, &content)?;
-    }
+    write_file(&target.path, &content)?;
     std::fs::create_dir_all(state_dir).map_err(|e| e.to_string())?;
     write_file(log_path, &serialize_log(&target.path, existed, &edits))?;
     println!("sluis setup: {} -> {}", target.name, target.path.display());
@@ -566,30 +534,6 @@ fn read_or_empty(path: &Path) -> Result<String, String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
         Err(e) => Err(format!("cannot read {}: {e}", path.display())),
     }
-}
-
-/// Write a file that will hold the token so that no other user can ever
-/// read it: an existing file is made user-only before its content changes,
-/// and a new one is created user-only (never written first and chmod-ed
-/// after).
-#[mvl::total]
-#[mvl::effect(Fs)]
-fn write_secret_file(path: &Path, content: &str) -> Result<(), String> {
-    let describe = |e: std::io::Error| format!("cannot write {} user-only: {e}", path.display());
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-    if path.exists() {
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).map_err(describe)?;
-    }
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(path)
-        .map_err(describe)?;
-    file.write_all(content.as_bytes()).map_err(describe)
 }
 
 #[mvl::total]

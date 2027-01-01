@@ -92,7 +92,7 @@ released. The checks that need only the lockfile (sources, dependency
 confusion, look-alikes) still run. Against a remote server it is
 `--server https://HOST:7272` over mTLS, with a client certificate
 ([mtls.md](mtls.md)); `http://` is for a server on the same machine, where it
-presents the per-user token. The server's key is pinned with `--server-key`,
+presents the token. The server's key is pinned with `--server-key`,
 else on first use.
 
 A job that starts `sluis server` and `sluis proxy`, resolves `Cargo.lock`
@@ -152,11 +152,13 @@ form (`uv export --format requirements-txt`, pinned by hash) and audit that.
 
 ### Go
 
-The same job for a Go project. `go.sum` records contents hashes and no URL, so
-it is portable: it names neither sluis nor the token, and the lock written on a
-laptop is the one CI audits. The token is in `GOPROXY`, which `sluis setup`
-writes to go's env file; the job's own sluis has its own token, and a public CI
-log must not print `go env`:
+The same job for a Go project. `go.sum` records contents hashes and no URL,
+so it is portable: it names neither sluis nor its address, and the lock
+written on a laptop is the one CI audits. `sluis setup` writes
+`GOPROXY=http://127.0.0.1:7271/go` to go's env file, with no token in it, so
+a public CI log may print `go env`. The job's own sluis still makes a token,
+which its proxy presents to the server in the job over plain HTTP; it is in
+none of the settings `sluis setup` writes:
 
 ```yaml
       - run: |

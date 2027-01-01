@@ -11,9 +11,9 @@ The downstream is what native package managers talk to: on a developer laptop, i
 
 ### Requirement 1: Native registry protocols [MUST]
 
-The downstream SHALL serve the cargo sparse index, the PyPI simple API (PEP 691 JSON and PEP 658/714 metadata files; not PEP 503 HTML, since uv and pip ask for JSON and the downstream always asks the index for it), the npm registry API (including scoped packages and abbreviated metadata) and the GOPROXY protocol (including `/sumdb/` proxying) on one loopback port, under `/cargo`, `/pypi`, `/npm` and `/go`. Metadata SHALL keep package managers going through the downstream without writing the downstream's address into lockfiles: cargo gets a local `config.json` whose `dl` points back at the downstream; npm metadata is served **unchanged** for `registry.npmjs.org` tarball URLs, because npm's default `replace-registry-host` routes them to the configured registry and the lockfile stays canonical and portable (spike 002, finding 3). URLs on other hosts SHALL be rewritten only where the client has no such mechanism. PyPI is that case: its file URLs are absolute and on `files.pythonhosted.org`, so they SHALL be rewritten to the downstream (as URLs relative to the project page, so no layer needs its own address), and `uv.lock` records the fixed loopback index URL (ADR-0014). Go needs no rewriting: `go.sum` records `h1:` hashes of contents and no URL, so it stays canonical and portable. But Go sends no credentials to a plain-HTTP URL, so the per-user token SHALL be the first path segment of the proxy URL, `GOPROXY=http://127.0.0.1:7271/go/<token>` (ADR-0015); `GOPROXY` SHALL name the downstream alone, with no `direct`; 404 and 410 SHALL be answered as Go's protocol defines them; and `/sumdb/sum.golang.org/` (`supported`, `lookup`, `tile`) SHALL be served, so that Go never contacts the checksum database itself. Cargo's `config.json` SHALL NOT carry an `api` URL (publishing is out of scope).
+The downstream SHALL serve the cargo sparse index, the PyPI simple API (PEP 691 JSON and PEP 658/714 metadata files; not PEP 503 HTML, since uv and pip ask for JSON and the downstream always asks the index for it), the npm registry API (including scoped packages and abbreviated metadata) and the GOPROXY protocol (including `/sumdb/` proxying) on one loopback port, under `/cargo`, `/pypi`, `/npm` and `/go`. Metadata SHALL keep package managers going through the downstream without writing the downstream's address into lockfiles: cargo gets a local `config.json` whose `dl` points back at the downstream; npm metadata is served **unchanged** for `registry.npmjs.org` tarball URLs, because npm's default `replace-registry-host` routes them to the configured registry and the lockfile stays canonical and portable (spike 002, finding 3). URLs on other hosts SHALL be rewritten only where the client has no such mechanism. PyPI is that case: its file URLs are absolute and on `files.pythonhosted.org`, so they SHALL be rewritten to the downstream (as URLs relative to the project page, so no layer needs its own address), and `uv.lock` records the fixed loopback index URL (ADR-0014). Go needs no rewriting: `go.sum` records `h1:` hashes of contents and no URL, so it stays canonical and portable. The proxy URL for Go is `GOPROXY=http://127.0.0.1:7271/go`, with no token in it (ADR-0015, amended); `GOPROXY` SHALL name the downstream alone, with no `direct`; 404 and 410 SHALL be answered as Go's protocol defines them; and `/sumdb/sum.golang.org/` (`supported`, `lookup`, `tile`) SHALL be served, so that Go never contacts the checksum database itself. Cargo's `config.json` SHALL NOT carry an `api` URL (publishing is out of scope).
 
-**Implementation:** `crates/sluis-core/src/registry/cargo.rs`, `crates/sluis-core/src/registry/pypi.rs`, `crates/sluis-core/src/registry/npm.rs`, `crates/sluis-core/src/registry.rs` (the registry names and what they share), `crates/sluis-core/src/registry/go.rs` (ADR-0010), `crates/sluis-core/src/registry/go/sumdb.rs` (the checksum database), `crates/sluis-core/src/guard.rs` (the token in Go's path)
+**Implementation:** `crates/sluis-core/src/registry/cargo.rs`, `crates/sluis-core/src/registry/pypi.rs`, `crates/sluis-core/src/registry/npm.rs`, `crates/sluis-core/src/registry.rs` (the registry names and what they share), `crates/sluis-core/src/registry/go.rs` (ADR-0010), `crates/sluis-core/src/registry/go/sumdb.rs` (the checksum database)
 
 #### Scenario: cargo fetches a crate through sluis
 
@@ -54,7 +54,7 @@ The downstream SHALL serve the cargo sparse index, the PyPI simple API (PEP 691 
 - WHEN `go mod download` runs
 - THEN module and checksum-database requests both go through sluis, with none to `sum.golang.org`
 
-**Tests:** `tests/integration/go.rs::download_with_sumdb_proxy`, `tests/integration/go.rs::a_module_with_capitals_in_its_path_comes_through_percent_encoded`, `tests/integration/go.rs::the_module_list_comes_through_with_the_token_in_the_path`, `tests/integration/go.rs::without_the_token_nothing_is_served`
+**Tests:** `tests/integration/go.rs::download_with_sumdb_proxy`, `tests/integration/go.rs::a_module_with_capitals_in_its_path_comes_through_percent_encoded`, `tests/integration/go.rs::the_module_list_comes_through_with_no_token_in_the_path`, `tests/integration/go.rs::a_request_with_no_token_is_served_and_a_token_in_the_path_is_not_a_module`
 
 ### Requirement 2: Minimal client configuration [MUST]
 
@@ -66,7 +66,7 @@ The downstream SHALL serve the cargo sparse index, the PyPI simple API (PEP 691 
 
 - GIVEN a go env file with its own `GOFLAGS` and a `GOPROXY` ending in `,direct`, and `GOPRIVATE` set in the environment
 - WHEN `sluis setup` runs and then `sluis setup --undo`
-- THEN `GOPROXY` is `http://127.0.0.1:<port>/go/<token>` with no `direct` in a user-only file, `GOPRIVATE` is warned about, and the file is restored byte for byte
+- THEN `GOPROXY` is `http://127.0.0.1:<port>/go` with no token and no `direct`, `GOPRIVATE` is warned about, and the file is restored byte for byte
 
 **Tests:** `tests/integration/setup.rs::setup_points_go_at_sluis_without_direct_and_undo_restores_the_env_file`, `tests/integration/setup.rs::setup_warns_about_what_lets_go_modules_around_sluis`
 
@@ -132,33 +132,41 @@ In offline mode (`--offline` on `sluis dev` and `sluis proxy`; there is no `slui
 
 ### Requirement 5: Local protection [MUST]
 
-The downstream SHALL listen on loopback only, SHALL require a per-user token on every request, and SHALL reject any request whose `Host` header is not `127.0.0.1` or `localhost` (DNS rebinding). Two requests carry the token differently: cargo's `/cargo/index/config.json` is answered without it (cargo asks for the token only after reading that file), and Go, which cannot send credentials to a plain-HTTP URL, puts the token in the first path segment (`/go/<token>/…`), which the downstream moves to `Authorization` before anything logs the path (ADR-0015).
+The downstream SHALL listen on loopback only and SHALL reject any request whose `Host` header is not `127.0.0.1` or `localhost` (DNS rebinding). It SHALL ask no program on the machine for a token: any local process may use it, and a request with no `Authorization` is served like any other (#496). What the downstream presents to the server is its own credential, never one the client had to present: the client certificate over mTLS, else the token the proxy keeps on the machine, with which it authenticates to a server over plain HTTP (ADR-0007). A token a program still sends, in a header or in the path as settings written before #496 do, changes nothing and gets no special treatment.
 
-**Implementation:** `crates/sluis-core/src/guard.rs` (the Host check, the token, the config.json exemption and Go's path token), `crates/sluis-core/src/downstream.rs` (where the guard runs), `src/cli/setup.rs` (client configuration)
+**Implementation:** `crates/sluis-core/src/guard.rs::check_host` (the Host check), `crates/sluis-core/src/downstream.rs` (where the Host check runs, and the credential toward the server), `src/cli/setup.rs` (client configuration with no token)
 
-#### Scenario: a request without a token is refused
+#### Scenario: a request without a token is served
 
 - GIVEN the downstream is running
-- WHEN a request arrives without the token
-- THEN the downstream responds 401 and serves nothing
+- WHEN a request arrives with `Host: 127.0.0.1` and no `Authorization`
+- THEN the downstream answers it like any other
 
-**Tests:** `tests/integration/guard.rs::no_token_refused`
+**Tests:** `tests/integration/guard.rs::no_token_needed`
 
 #### Scenario: a DNS-rebinding request is refused
 
-- GIVEN a valid token
+- GIVEN the downstream is running
 - WHEN a request arrives with `Host: attacker.example`
 - THEN the downstream responds 421 and serves nothing
 
 **Tests:** `tests/integration/guard.rs::foreign_host_refused`
 
-#### Scenario: Go's path token is stripped before anything logs it
+#### Scenario: the tools are configured with no token
 
-- GIVEN a valid token
-- WHEN a Go client requests `/go/<token>/a.io/m/@v/list`
-- THEN the request is answered as `/go/a.io/m/@v/list` with the token as `Authorization`, and a wrong or missing path token is refused
+- GIVEN cargo and npm configured only by `sluis setup`
+- WHEN they fetch through the downstream
+- THEN they are served, no setting of theirs holds a token, and `sluis setup` writes no file user-only
 
-**Tests:** `tests/unit/go.rs::the_token_in_the_path_is_stripped_and_presented_as_authorization`, `tests/unit/go.rs::a_wrong_or_missing_path_token_is_refused`
+**Tests:** `tests/integration/guard.rs::sluis_setup_configures_real_cargo_and_npm_with_no_token`
+
+#### Scenario: a setup from before #496 loses its tokens
+
+- GIVEN a machine `sluis setup` configured before #496, so that the token is in cargo's `credentials.toml`, npm's `.npmrc`, the index URL of uv and pip, and Go's `GOPROXY`
+- WHEN `sluis setup` runs again, and then `sluis setup --undo`
+- THEN after the run no setting holds the token, and after the undo every file is as it was before the first setup
+
+**Tests:** `tests/integration/setup.rs::a_setup_from_before_496_loses_its_tokens_on_the_next_run`
 
 ### Requirement 6: Only the layer above [MUST]
 

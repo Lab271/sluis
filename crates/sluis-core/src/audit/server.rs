@@ -20,13 +20,15 @@ use crate::registry::Registry;
 use crate::snapshot::{Accepted, Follower, KEY_PATH, SNAPSHOT_PATH, Snapshot};
 use std::collections::BTreeMap;
 
-/// A sluis server's gate: on loopback with the per-user token it requires,
-/// or over mTLS, where the client certificate is the credential (E8-S1).
+/// A sluis server's gate: on loopback with the token it requires, or over
+/// mTLS, where the client certificate is the credential (E8-S1). The token
+/// is `None` when there is none to present: over mTLS, and to the local
+/// proxy, which asks for no token (#496).
 #[derive(Debug, Clone)]
 pub struct Server {
     pub host: String,
     pub port: u16,
-    pub token: String,
+    pub token: Option<String>,
     pub tls: Option<TlsClient>,
 }
 
@@ -47,7 +49,11 @@ impl Server {
     #[mvl::partial]
     pub fn get(&self, path: &str) -> Result<Vec<u8>, ServerError> {
         let headers = forward_headers_as(&RequestHead::get(path), PROTOCOL_VERSION);
-        let token = self.tls.is_none().then_some(self.token.as_str());
+        let token = self
+            .tls
+            .is_none()
+            .then_some(self.token.as_deref())
+            .flatten();
         let headers = with_authorization(&headers, token);
         let response = fetch_via(
             self.tls.as_ref(),

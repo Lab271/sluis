@@ -172,10 +172,10 @@ pub(crate) fn with_token(
     env
 }
 
-/// A project `.npmrc` for sluis on `port`, with [`TEST_TOKEN`].
+/// A project `.npmrc` for sluis on `port`; the proxy asks for no token.
 pub(crate) fn npmrc(port: u16) -> String {
     format!(
-        "registry=http://127.0.0.1:{port}/npm/\n//127.0.0.1:{port}/npm/:_authToken={TEST_TOKEN}\naudit=false\nfund=false\nupdate-notifier=false\nfetch-retries=0\n"
+        "registry=http://127.0.0.1:{port}/npm/\naudit=false\nfund=false\nupdate-notifier=false\nfetch-retries=0\n"
     )
 }
 

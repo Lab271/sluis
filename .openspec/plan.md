@@ -67,7 +67,7 @@ Decisions made along the way, which later epics build on:
 
 - **Each layer waits 5 s longer than the one behind it**, so a stalled registry's explanation from layer 1 reaches the package manager instead of a timeout from an outer layer.
 - **Offline, the lockfile is the trust anchor.** `sluis prefetch` records each locked artifact's hash in `$XDG_STATE_HOME/sluis`, never in the cache, so a restored CI cache can't bring its own permission to serve a blob. Layer 3 keeps a copy of the metadata it serves, for cargo, which reads index files even with a lockfile.
-- **The per-user token is required on every layer**, not only layer 3, so no layer's loopback port is a way around it.
+- **The per-user token is required by the server's listeners**, so no layer's loopback port is a way around the authentication of the server. The proxy itself asks no program on the machine for one (#496).
 
 ### E2b: Standalone audit (pulled forward from E4)
 

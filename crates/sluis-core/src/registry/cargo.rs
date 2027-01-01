@@ -194,19 +194,12 @@ fn is_version_char(c: char) -> bool {
 
 /// The local `config.json`: `dl` points back at this downstream's own
 /// `/cargo/dl`, which [`route`] maps to crate downloads; no `api` field,
-/// since publishing is out of scope (issue #9).
+/// since publishing is out of scope (issue #9). The proxy asks cargo for no
+/// token (#496).
 #[mvl::total]
-pub fn config_json(downstream: &LayerAddr, auth_required: bool) -> String {
-    // `auth-required` makes cargo send its registry token on every index and
-    // download request (verified on cargo 1.98, E2-S6), though not on this
-    // `config.json` request itself.
-    let auth = if auth_required {
-        r#","auth-required":true"#
-    } else {
-        ""
-    };
+pub fn config_json(downstream: &LayerAddr) -> String {
     format!(
-        r#"{{"dl":"http://{}:{}/cargo/dl"{auth}}}"#,
+        r#"{{"dl":"http://{}:{}/cargo/dl"}}"#,
         downstream.host, downstream.port
     )
 }
@@ -463,12 +456,8 @@ mod tests {
             host: "127.0.0.1".to_string(),
             port: 7271,
         };
-        let json = config_json(&addr, false);
+        let json = config_json(&addr);
         assert_eq!(json, r#"{"dl":"http://127.0.0.1:7271/cargo/dl"}"#);
         assert!(!json.contains("api"));
-        assert_eq!(
-            config_json(&addr, true),
-            r#"{"dl":"http://127.0.0.1:7271/cargo/dl","auth-required":true}"#
-        );
     }
 }

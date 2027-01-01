@@ -44,9 +44,9 @@ pub enum Origin {
         go: Endpoint,
         sumdb_key: Option<String>,
     },
-    /// Through a running `sluis dev` or `sluis proxy`, which serves both
-    /// registries under `/cargo` and `/npm` and wants the sluis token.
-    Via { endpoint: Endpoint, token: String },
+    /// Through a running `sluis proxy` or `sluis dev`, which serves both
+    /// registries under `/cargo` and `/npm` and asks for no token (#496).
+    Via { endpoint: Endpoint },
 }
 
 impl Origin {
@@ -537,10 +537,10 @@ impl Fetcher {
         let lookup = format!("/lookup/{}@{}", go::escape(module), go::escape(version));
         let (endpoint, path, headers) = match &self.origin {
             Origin::Direct { go, .. } => (go, lookup, Vec::new()),
-            Origin::Via { endpoint, token } => (
+            Origin::Via { endpoint } => (
                 endpoint,
                 format!("/go/sumdb/{}{lookup}", sumdb::NAME),
-                vec![("Authorization".to_string(), token.clone())],
+                Vec::new(),
             ),
         };
         let response = self
@@ -596,13 +596,10 @@ impl Fetcher {
                 pypi::page_path(name),
                 vec![("Accept".to_string(), pypi::PAGE_TYPE.to_string())],
             ),
-            (Origin::Via { endpoint, token }, Registry::Pypi) => (
+            (Origin::Via { endpoint }, Registry::Pypi) => (
                 endpoint,
                 format!("/pypi{}", pypi::page_path(name)),
-                vec![
-                    ("Authorization".to_string(), token.clone()),
-                    ("Accept".to_string(), pypi::PAGE_TYPE.to_string()),
-                ],
+                vec![("Accept".to_string(), pypi::PAGE_TYPE.to_string())],
             ),
             (Origin::Direct { cargo, .. }, Registry::Cargo) => {
                 (cargo, cargo::index_path(name), Vec::new())
@@ -612,18 +609,15 @@ impl Fetcher {
                 npm::packument_path(name),
                 vec![("Accept".to_string(), "application/json".to_string())],
             ),
-            (Origin::Via { endpoint, token }, Registry::Cargo) => (
+            (Origin::Via { endpoint }, Registry::Cargo) => (
                 endpoint,
                 format!("/cargo/index{}", cargo::index_path(name)),
-                vec![("Authorization".to_string(), token.clone())],
+                Vec::new(),
             ),
-            (Origin::Via { endpoint, token }, Registry::Npm) => (
+            (Origin::Via { endpoint }, Registry::Npm) => (
                 endpoint,
                 format!("/npm{}", npm::packument_path(name)),
-                vec![
-                    ("Authorization".to_string(), token.clone()),
-                    ("Accept".to_string(), "application/json".to_string()),
-                ],
+                vec![("Accept".to_string(), "application/json".to_string())],
             ),
         };
         let response = self

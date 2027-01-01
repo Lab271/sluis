@@ -64,8 +64,9 @@ fn request(path: &str, headers: &[(&str, &str)]) -> RequestHead {
     RequestHead {
         method: "GET".to_string(),
         path: path.to_string(),
-        headers: headers
-            .iter()
+        // Every request a package manager sends names the proxy it means.
+        headers: std::iter::once(("Host", "127.0.0.1:7271"))
+            .chain(headers.iter().copied())
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect(),
     }

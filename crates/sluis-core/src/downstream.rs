@@ -13,7 +13,7 @@
 //! says about each package, so the list never leaves for the public registry
 //! and the data plane between the layers stays `GET` only.
 
-use crate::guard::{Guard, with_authorization};
+use crate::guard::{check_host, with_authorization};
 use crate::hash::Sha256;
 use crate::http::Limits;
 use crate::http::client::fetch_via;
@@ -97,8 +97,10 @@ pub struct Downstream {
     references: References,
     /// Offline (spec 001, Req 4): answer only from the store, never the gate.
     offline: bool,
-    /// Local protection (spec 001, Req 5): the Host check and the token.
-    guard: Option<Guard>,
+    /// What the proxy presents to a server over plain HTTP on loopback: the
+    /// token (#496). None over mTLS, where the client certificate is the
+    /// credential.
+    credential: Option<String>,
     /// The protocol version sent to the gate.
     protocol: u32,
     /// The `served` log table: one event per artifact served (E3-S8).
@@ -163,7 +165,7 @@ impl Downstream {
             store: None,
             references: References::default(),
             offline: false,
-            guard: None,
+            credential: None,
             protocol: PROTOCOL_VERSION,
             served: None,
             follower: None,
@@ -208,12 +210,13 @@ impl Downstream {
         Downstream { protocol, ..self }
     }
 
-    /// The same downstream, answering only loopback requests that carry the
-    /// per-user token (and cargo's `config.json`, which asks for it).
+    /// The same downstream, presenting `token` to a server over plain HTTP:
+    /// the proxy's credential (#496). A server over mTLS takes the client
+    /// certificate instead.
     #[mvl::total]
-    pub fn with_guard(self, guard: Guard) -> Downstream {
+    pub fn with_credential(self, token: String) -> Downstream {
         Downstream {
-            guard: Some(guard),
+            credential: Some(token),
             ..self
         }
     }
@@ -255,10 +258,6 @@ impl Downstream {
     /// else as [`Downstream::handle`] does.
     #[mvl::partial]
     pub fn handle_request(&self, request: Request) -> Response {
-        let request = Request {
-            head: self.admit(request.head),
-            ..request
-        };
         if request.head.path.starts_with(crate::gitmirror::GIT_PREFIX) {
             return harden_data_plane(self.git(&request));
         }
@@ -269,10 +268,8 @@ impl Downstream {
         if audit.contains(&false) {
             return self.handle(request.head);
         }
-        if let Some(guard) = &self.guard {
-            if let Err(refusal) = guard.check(&request.head, Some(Registry::Npm)) {
-                return refusal;
-            }
+        if let Err(refusal) = check_host(&request.head) {
+            return refusal;
         }
         harden_data_plane(self.npm_audit(&request))
     }
@@ -282,10 +279,8 @@ impl Downstream {
     /// exception). Only those two routes are forwarded, nothing is cached.
     #[mvl::partial]
     fn git(&self, request: &Request) -> Response {
-        if let Some(guard) = &self.guard {
-            if let Err(refusal) = guard.check(&request.head, None) {
-                return refusal;
-            }
+        if let Err(refusal) = check_host(&request.head) {
+            return refusal;
         }
         if self.offline {
             return crate::http::server::text(
@@ -303,7 +298,7 @@ impl Downstream {
         }
         let token = match &self.gate_tls {
             Some(_) => None,
-            None => self.guard.as_ref().map(Guard::token),
+            None => self.credential.as_deref(),
         };
         let mut headers =
             with_authorization(&forward_headers_as(&request.head, self.protocol), token);
@@ -451,24 +446,11 @@ impl Downstream {
             .collect())
     }
 
-    /// The request with Go's path token moved to `Authorization` (see
-    /// [`Guard::admit_path_token`]). The listener calls this before it logs
-    /// the path, so the token is never written; [`Downstream::handle`]
-    /// repeats it, which changes nothing once done.
-    #[mvl::total]
-    pub fn admit(&self, request: RequestHead) -> RequestHead {
-        match &self.guard {
-            Some(guard) => guard.admit_path_token(request),
-            None => request,
-        }
-    }
-
     /// Answer a package manager: `config.json` locally for cargo, artifacts
     /// verified (from the store when current metadata references them),
     /// everything else through the gate.
     #[mvl::partial]
     pub fn handle(&self, request: RequestHead) -> Response {
-        let request = self.admit(request);
         let path = request.path.clone();
         let is_head = request.method == "HEAD";
         let response = harden_data_plane(self.respond(request));
@@ -506,11 +488,8 @@ impl Downstream {
     /// [`Downstream::handle`] before the data plane's last step.
     #[mvl::partial]
     fn respond(&self, request: RequestHead) -> Response {
-        if let Some(guard) = &self.guard {
-            let registry = Registry::from_path(&request.path).map(|(r, _)| r);
-            if let Err(refusal) = guard.check(&request, registry) {
-                return refusal;
-            }
+        if let Err(refusal) = check_host(&request) {
+            return refusal;
         }
         if let Err(refusal) = require_read(&request) {
             return refusal;
@@ -544,7 +523,7 @@ impl Downstream {
                 status: 200,
                 reason: "OK".to_string(),
                 headers: vec![("Content-Type".to_string(), "application/json".to_string())],
-                body: cargo::config_json(&self.public, self.guard.is_some()).into_bytes(),
+                body: cargo::config_json(&self.public).into_bytes(),
             };
         }
         // Go asks first whether this proxy serves the checksum database; if
@@ -802,11 +781,11 @@ impl Downstream {
         path: &str,
         headers: &[(String, String)],
     ) -> Response {
-        // A gate on loopback requires the same per-user token layer 3 does;
-        // one over mTLS takes the client certificate instead.
+        // A server on loopback requires the token, the proxy's credential
+        // (#496); one over mTLS takes the client certificate instead.
         let token = match &self.gate_tls {
             Some(_) => None,
-            None => self.guard.as_ref().map(Guard::token),
+            None => self.credential.as_deref(),
         };
         let headers = with_authorization(headers, token);
         match fetch_via(

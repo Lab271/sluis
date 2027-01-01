@@ -18,10 +18,10 @@ container that is thrown away:
   snapshot, and still refuses what it withdraws, but keeps it in memory.
 
 `--no-cache` doesn't go with `--offline`. The one file the proxy still writes
-is the per-user token, under `$XDG_DATA_HOME/sluis` (`/state/data/sluis` in the
-image): the proxy's own guard on its loopback port, which `sluis setup` reads
-to configure the package managers. It is made at start and is gone with the
-container.
+is the token, under `$XDG_DATA_HOME/sluis` (`/state/data/sluis` in the image):
+what it presents to a server over plain HTTP on the same machine. The proxy
+asks the package managers in the build for no token, and `sluis setup` writes
+them none. It is made at start and is gone with the container.
 A proxy that enrolls with `--enroll-token` keeps its certificate, key and CA in
 memory as well, and renews them there: they are in no layer.
 
@@ -152,7 +152,7 @@ mounted, not copied, and are in no layer.
 Keep your build image as it is and run the proxy next to it, in a pod (or
 `docker run --network container:NAME`), so both see the same `127.0.0.1`.
 The proxy's home is a volume the build shares: `sluis setup` writes the
-package managers' config there, and reads the proxy's token from it.
+package managers' config there.
 
 ```sh
 podman volume create sluis-home

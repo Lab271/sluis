@@ -333,8 +333,7 @@ Cargo replaces a git source per URL, so there is no block per owner.
 `sluis setup --lockfile Cargo.lock` (repeatable) reads the git dependencies
 of a lockfile and writes, into cargo's `config.toml`, a `[source.git-…]` block
 for each repository, replaced by a `[source.sluis-git-…]` block on the data
-plane (`http://127.0.0.1:7271/git/<token>/HOST/OWNER/REPO`). The file then
-holds the token, so setup writes it user-only (0600). `sluis setup --undo`
+plane (`http://127.0.0.1:7271/git/HOST/OWNER/REPO`). `sluis setup --undo`
 takes the blocks out again. Run setup again when a new git dependency appears.
 
 ### How the gate enforces it

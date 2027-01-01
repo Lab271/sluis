@@ -809,7 +809,7 @@ fn other_registries_are_not_checked_and_via_uses_the_sluis_paths() {
     );
     assert_eq!(server.total_requests(), 0);
 
-    // Through sluis: `/cargo/index…`, with the token.
+    // Through sluis: `/cargo/index…`, with no token.
     server.set_body(
         "/cargo/index/cf/g-/cfg-if",
         "text/plain",
@@ -817,7 +817,6 @@ fn other_registries_are_not_checked_and_via_uses_the_sluis_paths() {
     );
     let via = Origin::Via {
         endpoint: Endpoint::plain("127.0.0.1", server.port()),
-        token: "t".to_string(),
     };
     let locked = both_locks(&cargo_lock_text("1.0.0", CKSUM), "{}");
     let findings = metadata::check(

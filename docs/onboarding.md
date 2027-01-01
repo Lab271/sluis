@@ -69,8 +69,19 @@ back byte for byte. It edits the config each tool itself reads: with
 the files it edits (pip on macOS reads `~/.config/pip/pip.conf`, not
 `XDG_CONFIG_HOME`). go's env file is the one `go env GOENV` names, or
 `~/Library/Application Support/go/env` on macOS and `$XDG_CONFIG_HOME/go/env`
-elsewhere. The files for npm, uv, pip and go hold your sluis token, so they
-are user-only.
+elsewhere. None of these files holds a token: the proxy asks no program on
+your machine for one. It answers any local process, on loopback only, and
+refuses (421) a request whose `Host` is not `127.0.0.1` or `localhost`, so
+web pages cannot use it. Any process under your account can use the proxy;
+a machine shared by several people is not a case sluis designs for.
+
+**Upgrading from 0.74.0 or earlier:** run `sluis setup` again. The earlier
+version wrote your sluis token into these files; this one writes settings
+without it, and removes the token an earlier setup left in
+`~/.cargo/credentials.toml` (while its undo log under
+`$XDG_STATE_HOME/sluis/setup` is still there). Until you do, go and cargo's
+git sources get a 404 from the proxy, because their address still has the
+token in it; pip, uv, npm and cargo keep working.
 
 Check it works:
 
@@ -81,15 +92,12 @@ uv sync --frozen        # or: pip install -r requirements.txt
 go mod download
 ```
 
-**Go and the token.** go sends no credentials to a plain-HTTP URL, so the
-token is part of the `GOPROXY` URL's path: `sluis setup` writes
-`GOPROXY=http://127.0.0.1:7271/go/<token>`, with no `,direct` after it (a 404
-would otherwise send go to the module's own host, around sluis). go prints
-that URL in its own error output, which is why go's env file is user-only: keep
-it out of CI logs that are public. sluis serves the checksum database too
+**Go.** `sluis setup` writes `GOPROXY=http://127.0.0.1:7271/go` to go's env
+file, with no `,direct` after it (a 404 would otherwise send go to the
+module's own host, around sluis). sluis serves the checksum database too
 (`/sumdb/sum.golang.org/…`), so go never contacts sum.golang.org, and checks
 every module against it itself. `go.sum` records contents hashes and no URL,
-so it is portable: it names neither sluis nor the token.
+so it is portable: it names neither sluis nor its address.
 
 Three things send modules around sluis, and `sluis setup` warns about each:
 `GOPRIVATE` and `GONOPROXY` (modules matching them are fetched directly) and
@@ -110,7 +118,7 @@ holds.
 
 **Python and the port.** PyPI has no way to keep a lockfile free of the index
 it was resolved through, so a `uv.lock` written through sluis names
-`http://127.0.0.1:7271/pypi/simple` (the token is not written to it). Keep sluis
+`http://127.0.0.1:7271/pypi/simple`. Keep sluis
 on its default port, 7271, on every machine and in CI, so that one lockfile
 installs everywhere; `sluis setup --port N` warns when you don't. For builds
 that run without sluis, such as a container build, export the portable form:
@@ -186,7 +194,7 @@ server and released when the reason goes away.
 
 | Message | What to do |
 |---|---|
-| `this request has no valid sluis token; run sluis setup` | Run `sluis setup` again; something replaced your cargo, npm, uv, pip or go configuration (for go, check `go env GOPROXY`). |
+| `this request has no valid sluis token; only a sluis proxy or another sluis command presents one to this port` | A tool, or a sluis command of another user, is talking to the server directly instead of to the proxy. Point the tool at the proxy (`sluis setup` does), and run `sluis proxy` and the other sluis commands as the user the server runs as, so that they hold the same token (`$XDG_DATA_HOME/sluis/token`). |
 | `this server only answers requests for 127.0.0.1 or localhost` | Point the tool at `127.0.0.1`, not another name. |
 | `protocol version mismatch …: upgrade …` | Your proxy and the server are too far apart in version: upgrade the one it names. |
 | `… is not a registry path` | A tool is configured with the wrong URL: sluis serves `/cargo/`, `/npm/`, `/pypi/` and `/go/`. |

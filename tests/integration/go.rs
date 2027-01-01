@@ -43,9 +43,9 @@ pub(crate) fn go_get(port: u16, path: &str) -> Response {
     }
 }
 
-/// `path` below `/go/<token>`.
-pub(crate) fn tokened(path: &str) -> String {
-    format!("/go/{TEST_TOKEN}{path}")
+/// `path` below `/go`: the proxy asks for no token (#496).
+pub(crate) fn go_path(path: &str) -> String {
+    format!("/go{path}")
 }
 
 /// The database's log: six records, the fourth is the module's.
@@ -108,7 +108,7 @@ fn dev_delayed(server: &UpstreamServer, log: &Log, tag: &str, days: u32) -> Dev 
 }
 
 #[test]
-fn the_module_list_comes_through_with_the_token_in_the_path() {
+fn the_module_list_comes_through_with_no_token_in_the_path() {
     let server = UpstreamServer::start();
     server.set_body(
         LIST,
@@ -116,34 +116,33 @@ fn the_module_list_comes_through_with_the_token_in_the_path() {
         b"v1.0.0\nv1.1.0\n".to_vec(),
     );
     let dev = dev(&server, &log(), "e6-list");
-    let list = go_get(dev.port, &tokened(LIST));
+    let list = go_get(dev.port, &go_path(LIST));
     assert_eq!(list.status, 200, "{}", body(&list));
     assert_eq!(body(&list), "v1.0.0\nv1.1.0\n");
     assert_eq!(server.requests(LIST), 1);
-    let log = dev.log().join("\n");
-    assert!(
-        !log.contains(TEST_TOKEN),
-        "the token reached the log:\n{log}"
-    );
 }
 
 #[test]
-fn without_the_token_nothing_is_served() {
+fn a_request_with_no_token_is_served_and_a_token_in_the_path_is_not_a_module() {
     let server = UpstreamServer::start();
     server.set_body(LIST, "text/plain; charset=utf-8", b"v1.0.0\n".to_vec());
     let dev = dev(&server, &log(), "e6-notoken");
-    for path in [format!("/go{LIST}"), format!("/go/not-the-token{LIST}")] {
-        let refused = go_get(dev.port, &path);
-        assert_eq!(refused.status, 401, "{path}: {}", body(&refused));
-    }
-    assert_eq!(server.total_requests(), 0);
+    let served = go_get(dev.port, &format!("/go{LIST}"));
+    assert_eq!(served.status, 200, "{}", body(&served));
+    assert_eq!(body(&served), "v1.0.0\n");
+    assert_eq!(server.requests(LIST), 1);
+
+    // The token an earlier `sluis setup` put in Go's path is gone (#496):
+    // the proxy gives it no special treatment, it is simply no module.
+    let stale = go_get(dev.port, &format!("/go/{TEST_TOKEN}{LIST}"));
+    assert_eq!(stale.status, 404, "{}", body(&stale));
 }
 
 #[test]
 fn an_unknown_module_is_a_404_go_understands() {
     let server = UpstreamServer::start();
     let dev = dev(&server, &log(), "e6-404");
-    let missing = go_get(dev.port, &tokened("/github.com/nobody/@v/list"));
+    let missing = go_get(dev.port, &go_path("/github.com/nobody/@v/list"));
     assert_eq!(missing.status, 404, "{}", body(&missing));
 }
 
@@ -153,14 +152,14 @@ fn a_zip_and_a_go_mod_come_through_once_their_hashes_match_the_database() {
     let log = log();
     serve(&server, &log);
     let dev = dev(&server, &log, "e6-verified");
-    let zip = go_get(dev.port, &tokened(ZIP_PATH));
+    let zip = go_get(dev.port, &go_path(ZIP_PATH));
     assert_eq!(zip.status, 200, "{}", body(&zip));
     assert_eq!(zip.body, ZIP);
-    let gomod = go_get(dev.port, &tokened(MOD_PATH));
+    let gomod = go_get(dev.port, &go_path(MOD_PATH));
     assert_eq!(gomod.status, 200, "{}", body(&gomod));
     assert_eq!(gomod.body, MOD);
     // A second time, from the cache.
-    let again = go_get(dev.port, &tokened(ZIP_PATH));
+    let again = go_get(dev.port, &go_path(ZIP_PATH));
     assert_eq!(again.body, ZIP);
 }
 
@@ -171,11 +170,11 @@ fn the_checksum_database_is_served_through_sluis_for_go_to_check_itself() {
     serve(&server, &log);
     let dev = dev(&server, &log, "e6-sumdb");
     // Go asks first; without a 200 it would go to sum.golang.org itself.
-    let supported = go_get(dev.port, &tokened("/sumdb/sum.golang.org/supported"));
+    let supported = go_get(dev.port, &go_path("/sumdb/sum.golang.org/supported"));
     assert_eq!(supported.status, 200, "{}", body(&supported));
     let lookup = go_get(
         dev.port,
-        &tokened("/sumdb/sum.golang.org/lookup/example.com/m@v1.0.0"),
+        &go_path("/sumdb/sum.golang.org/lookup/example.com/m@v1.0.0"),
     );
     assert_eq!(lookup.status, 200, "{}", body(&lookup));
     assert_eq!(
@@ -183,7 +182,7 @@ fn the_checksum_database_is_served_through_sluis_for_go_to_check_itself() {
         log.lookup(ID, SIZE),
         "as the database signed it"
     );
-    let tile = go_get(dev.port, &tokened("/sumdb/sum.golang.org/tile/8/0/000.p/6"));
+    let tile = go_get(dev.port, &go_path("/sumdb/sum.golang.org/tile/8/0/000.p/6"));
     assert_eq!(tile.status, 200, "{}", body(&tile));
     assert_eq!(tile.body.len(), 6 * 32);
     assert_eq!(
@@ -191,7 +190,7 @@ fn the_checksum_database_is_served_through_sluis_for_go_to_check_itself() {
         Some("application/octet-stream")
     );
     // Not another database.
-    let other = go_get(dev.port, &tokened("/sumdb/sum.example.org/supported"));
+    let other = go_get(dev.port, &go_path("/sumdb/sum.example.org/supported"));
     assert_eq!(other.status, 404);
 }
 
@@ -207,7 +206,7 @@ fn a_tampered_zip_is_refused_and_not_stored() {
     }
     server.set_body(ZIP_PATH, "application/zip", tampered);
     let dev = dev(&server, &log, "e6-tampered");
-    let zip = go_get(dev.port, &tokened(ZIP_PATH));
+    let zip = go_get(dev.port, &go_path(ZIP_PATH));
     assert_eq!(zip.status, 502, "{}", body(&zip));
     assert!(
         body(&zip).contains("doesn't match its published hash"),
@@ -215,7 +214,7 @@ fn a_tampered_zip_is_refused_and_not_stored() {
         body(&zip)
     );
     // The go.mod is another document, and still fine.
-    assert_eq!(go_get(dev.port, &tokened(MOD_PATH)).status, 200);
+    assert_eq!(go_get(dev.port, &go_path(MOD_PATH)).status, 200);
 }
 
 #[test]
@@ -228,11 +227,11 @@ fn a_forged_lookup_is_refused_and_its_module_is_not_served() {
     let dev = dev(&server, &log, "e6-forged");
     let lookup = go_get(
         dev.port,
-        &tokened("/sumdb/sum.golang.org/lookup/example.com/m@v1.0.0"),
+        &go_path("/sumdb/sum.golang.org/lookup/example.com/m@v1.0.0"),
     );
     assert_eq!(lookup.status, 502, "{}", body(&lookup));
     assert!(body(&lookup).contains("isn't signed"), "{}", body(&lookup));
-    let zip = go_get(dev.port, &tokened(ZIP_PATH));
+    let zip = go_get(dev.port, &go_path(ZIP_PATH));
     assert_ne!(zip.status, 200, "{}", body(&zip));
 }
 
@@ -247,7 +246,7 @@ fn a_record_the_database_does_not_hold_leaves_the_module_unverifiable() {
         ZIP.to_vec(),
     );
     let dev = dev(&server, &log, "e6-unknown-record");
-    let zip = go_get(dev.port, &tokened("/example.com/m/@v/v9.9.9.zip"));
+    let zip = go_get(dev.port, &go_path("/example.com/m/@v/v9.9.9.zip"));
     assert_eq!(zip.status, 502, "{}", body(&zip));
     assert!(
         body(&zip).contains("no published hash") || body(&zip).contains("verif"),
@@ -581,7 +580,7 @@ fn young_version(server: &UpstreamServer, tag: &str, delay_days: u32) -> Dev {
 fn list_when_known(port: u16, wanted: &str) -> String {
     let mut last = String::new();
     for _ in 0..50 {
-        let list = go_get(port, &tokened(&format!("/{M}/@v/list")));
+        let list = go_get(port, &go_path(&format!("/{M}/@v/list")));
         last = body(&list);
         if last == wanted {
             return last;
@@ -597,20 +596,20 @@ fn a_version_published_an_hour_ago_is_left_out_and_latest_is_the_one_before() {
     let dev = young_version(&server, "e6-delay", 3);
     // The feed says an hour ago, though `.info` says 2020: the list leaves it out.
     assert_eq!(list_when_known(dev.port, "v1.0.0\n"), "v1.0.0\n");
-    let latest = go_get(dev.port, &tokened(&format!("/{M}/@latest")));
+    let latest = go_get(dev.port, &go_path(&format!("/{M}/@latest")));
     assert_eq!(latest.status, 200, "{}", body(&latest));
     assert!(body(&latest).contains("\"v1.0.0\""), "{}", body(&latest));
     // Asked for directly, the held version is refused, in every form.
     for document in ["info", "mod", "zip"] {
-        let held = go_get(dev.port, &tokened(&format!("/{M}/@v/v1.1.0.{document}")));
+        let held = go_get(dev.port, &go_path(&format!("/{M}/@v/v1.1.0.{document}")));
         assert_eq!(held.status, 403, "{document}: {}", body(&held));
         assert!(body(&held).contains("delay"), "{document}: {}", body(&held));
     }
     // The old one is served.
-    let zip = go_get(dev.port, &tokened(&format!("/{M}/@v/v1.0.0.zip")));
+    let zip = go_get(dev.port, &go_path(&format!("/{M}/@v/v1.0.0.zip")));
     assert_eq!(zip.status, 200, "{}", body(&zip));
     assert_eq!(
-        go_get(dev.port, &tokened(&format!("/{M}/@v/v1.0.0.info"))).status,
+        go_get(dev.port, &go_path(&format!("/{M}/@v/v1.0.0.info"))).status,
         200
     );
     // The feed was read in pages.
@@ -621,9 +620,9 @@ fn a_version_published_an_hour_ago_is_left_out_and_latest_is_the_one_before() {
 fn without_a_delay_the_feed_is_not_read_and_every_version_is_listed() {
     let server = UpstreamServer::start();
     let dev = young_version(&server, "e6-nodelay", 0);
-    let list = go_get(dev.port, &tokened(&format!("/{M}/@v/list")));
+    let list = go_get(dev.port, &go_path(&format!("/{M}/@v/list")));
     assert_eq!(body(&list), "v1.0.0\nv1.1.0\n");
-    let latest = go_get(dev.port, &tokened(&format!("/{M}/@latest")));
+    let latest = go_get(dev.port, &go_path(&format!("/{M}/@latest")));
     assert!(body(&latest).contains("\"v1.1.0\""), "{}", body(&latest));
     assert_eq!(server.requests_matching("/index?"), 0);
 }
@@ -640,7 +639,7 @@ fn listing_a_module_with_hundreds_of_versions_is_one_fast_request() {
     );
     assert_eq!(list_when_known(dev.port, &versions), versions);
     let started = std::time::Instant::now();
-    let list = go_get(dev.port, &tokened(&format!("/{M}/@v/list")));
+    let list = go_get(dev.port, &go_path(&format!("/{M}/@v/list")));
     assert_eq!(body(&list), versions);
     assert!(
         started.elapsed() < std::time::Duration::from_secs(2),
@@ -713,7 +712,7 @@ fn a_malware_advisory_refuses_a_module_version_at_fetch_time() {
     let log = module_log("example.com/evil", "v0.1.0");
     serve_module(&server, &log, "example.com/evil", "v0.1.0");
     let dev = dev(&server, &log, "e6-malware");
-    let zip = go_get(dev.port, &tokened("/example.com/evil/@v/v0.1.0.zip"));
+    let zip = go_get(dev.port, &go_path("/example.com/evil/@v/v0.1.0.zip"));
     assert_eq!(zip.status, 403, "{}", body(&zip));
     assert!(
         body(&zip).contains("OSV advisory MAL-2026-0201 (malware)"),
@@ -724,7 +723,7 @@ fn a_malware_advisory_refuses_a_module_version_at_fetch_time() {
     let log = module_log("example.com/evil", "v0.2.0");
     serve_module(&server, &log, "example.com/evil", "v0.2.0");
     assert_ne!(
-        go_get(dev.port, &tokened("/example.com/evil/@v/v0.1.0.zip")).status,
+        go_get(dev.port, &go_path("/example.com/evil/@v/v0.1.0.zip")).status,
         200
     );
 }
@@ -750,7 +749,7 @@ fn a_new_go_advisory_recalls_a_cached_module_version() {
     let proxy = stack.proxy(0);
     let purl = format!("pkg:golang/{M}@v1.0.0?file_name=v1.0.0.zip");
     assert_eq!(
-        go_get(proxy.port, &tokened(&format!("/{M}/@v/v1.0.0.zip"))).status,
+        go_get(proxy.port, &go_path(&format!("/{M}/@v/v1.0.0.zip"))).status,
         200
     );
     assert_eq!(
@@ -774,7 +773,7 @@ fn a_new_go_advisory_recalls_a_cached_module_version() {
     );
     let again = go_get(
         stack.proxy(1).port,
-        &tokened(&format!("/{M}/@v/v1.0.0.zip")),
+        &go_path(&format!("/{M}/@v/v1.0.0.zip")),
     );
     assert_eq!(again.status, 403, "{}", body(&again));
     fs::remove_dir_all(&policy_dir).ok();
@@ -801,7 +800,7 @@ fn an_exclusion_range_reads_go_versions() {
             &policy.to_string_lossy(),
         ],
     );
-    let zip = go_get(dev.port, &tokened(&format!("/{M}/@v/v1.0.0.zip")));
+    let zip = go_get(dev.port, &go_path(&format!("/{M}/@v/v1.0.0.zip")));
     assert_eq!(zip.status, 403, "{}", body(&zip));
     assert!(body(&zip).contains("broken release"), "{}", body(&zip));
 }
@@ -845,22 +844,22 @@ fn an_internal_module_path_never_reaches_the_public_proxy_or_database() {
         ],
     );
     // The documents come from the internal registry.
-    let list = go_get(dev.port, &tokened("/corp.example/tools/@v/list"));
+    let list = go_get(dev.port, &go_path("/corp.example/tools/@v/list"));
     assert_eq!(body(&list), "v1.0.0\n");
     assert!(internal.requests("/corp.example/tools/@v/list") >= 1);
     assert_eq!(
-        go_get(dev.port, &tokened("/corp.example/tools/@v/v1.0.0.info")).status,
+        go_get(dev.port, &go_path("/corp.example/tools/@v/v1.0.0.info")).status,
         200
     );
     // A name the internal registry lacks is missing, not found publicly.
     assert_eq!(
-        go_get(dev.port, &tokened("/corp.example/other/@v/list")).status,
+        go_get(dev.port, &go_path("/corp.example/other/@v/list")).status,
         404
     );
     // The public checksum database is not asked about it either.
     let lookup = go_get(
         dev.port,
-        &tokened("/sumdb/sum.golang.org/lookup/corp.example/tools@v1.0.0"),
+        &go_path("/sumdb/sum.golang.org/lookup/corp.example/tools@v1.0.0"),
     );
     assert_eq!(lookup.status, 404, "{}", body(&lookup));
     assert_eq!(
@@ -870,7 +869,7 @@ fn an_internal_module_path_never_reaches_the_public_proxy_or_database() {
     );
     // Its zip has no published hash; it is held to the hash of its first
     // fetch (ADR-0017), and still never asks the public side.
-    let zip = go_get(dev.port, &tokened("/corp.example/tools/@v/v1.0.0.zip"));
+    let zip = go_get(dev.port, &go_path("/corp.example/tools/@v/v1.0.0.zip"));
     assert_eq!(zip.status, 200, "{}", body(&zip));
     assert_eq!(public.total_requests(), 0);
 }
@@ -1002,7 +1001,7 @@ fn the_exit_drill_builds_with_the_proxy_cut() {
     assert_ok("go build (Go cut)", &go.go(&["build", "./..."]));
 
     // What isn't kept is refused, naming the kill switch.
-    let new = go_get(second.port, &tokened("/example.com/other/@v/list"));
+    let new = go_get(second.port, &go_path("/example.com/other/@v/list"));
     assert_eq!(new.status, 502, "{}", body(&new));
     assert!(
         body(&new).contains("cut off by the kill switch (exit drill)"),
@@ -1072,12 +1071,12 @@ fn an_internal_go_module_is_served_and_then_held_to_the_hash_of_its_first_fetch(
     for document in ["zip", "mod"] {
         let r = go_get(
             first.port,
-            &tokened(&format!("/corp.example/tools/@v/v1.0.0.{document}")),
+            &go_path(&format!("/corp.example/tools/@v/v1.0.0.{document}")),
         );
         assert_eq!(r.status, 200, "{document}: {}", body(&r));
     }
     assert_eq!(
-        go_get(first.port, &tokened("/corp.example/tools/@v/v1.0.0.zip")).body,
+        go_get(first.port, &go_path("/corp.example/tools/@v/v1.0.0.zip")).body,
         ZIP
     );
     let purl = "pkg:golang/corp.example/tools@v1.0.0?file_name=v1.0.0.zip";
@@ -1107,7 +1106,7 @@ fn an_internal_go_module_is_served_and_then_held_to_the_hash_of_its_first_fetch(
         ok(fs::remove_file(entry.path()));
     }
     let second = stack.proxy(1);
-    let refused = go_get(second.port, &tokened("/corp.example/tools/@v/v1.0.0.zip"));
+    let refused = go_get(second.port, &go_path("/corp.example/tools/@v/v1.0.0.zip"));
     assert_eq!(refused.status, 502, "{}", body(&refused));
     assert!(
         body(&refused).contains("doesn't match its published hash"),

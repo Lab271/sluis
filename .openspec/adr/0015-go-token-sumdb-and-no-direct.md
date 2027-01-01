@@ -1,6 +1,6 @@
 # 0015: Go: the token in the GOPROXY path; the checksum database through sluis and verified by sluis; no `direct`
 
-**Status:** Accepted · **Date:** 2026-10-02 · **Issue:** #158
+**Status:** Accepted · **Date:** 2026-10-02 · **Issue:** #158 · **Amended:** 2027-01-01 (no token in Go's path, #496)
 
 ## Context
 
@@ -18,6 +18,10 @@ E6 puts Go modules through the gate. A probe with the real `go` (1.27, run throu
 ## Decision
 
 **Go goes through `GOPROXY=http://127.0.0.1:7271/go/<token>`, with the checksum database proxied and verified by sluis, and no `direct`.**
+
+### Amendment: no token in Go's path (#496)
+
+Decision 1 and the token in the URL of decision 5 are withdrawn, and the first rejected option below is adopted. The proxy asks no program on the machine for a token (#496), so `sluis setup` writes `GOPROXY=http://127.0.0.1:<port>/go` and the go env file holds no secret. The guard reads no path token: a token left in the path by settings written before #496 is simply no module, and the request is answered 404. The reason the rejected option gave still holds, and the risk is accepted for every registry alike (ADR-0008, amendment #496): any local process can use the proxy. The rest of this record stands: the checksum database is proxied and verified by sluis, and there is no `direct`.
 
 1. **The per-user token is the first path segment under `/go`.** The guard accepts `/go/<token>/…`, compares the token in constant time, strips it, and routes the rest. Every other path form is refused with an explanation. The token is never written to a log, a refusal body or an error message. It does appear in `go env GOPROXY` and in Go's own error output (Go prints the URL), so the go env file is written user-only, as the npm, uv and pip files are, and the docs say so.
 2. **sluis answers `/sumdb/sum.golang.org/supported` with 200** and serves `lookup` and `tile/…` from the checksum database. Tiles are immutable, so they are cached. Go then never needs sum.golang.org, and an offline sluis can still serve what it has seen. Any other `GOSUMDB` (a private checksum database, or `off`) is not proxied: `sluis setup` and the audit warn when it is set.

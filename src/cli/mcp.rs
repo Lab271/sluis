@@ -2,10 +2,9 @@
 //! MCP server over stdio (ADR-0009, ADR-0030). It listens on no port; the
 //! facts about packages come from the local proxy (`sluis dev`).
 
-use super::layers::{client_files, fail, token_path};
+use super::layers::{client_files, fail};
 use super::login::enrolled;
 use sluis_core::audit::server::Server;
-use sluis_core::guard::read_token;
 use sluis_core::mcp::{Context, handle};
 use std::io::{BufRead, Write};
 
@@ -44,18 +43,16 @@ pub fn command(args: &[String]) -> i32 {
     0
 }
 
-/// A GET of `path` on the local proxy, with this user's token: the answer's
-/// body, or why there is none (the proxy is not running, or refused).
+/// A GET of `path` on the local proxy, which asks for no token (#496): the
+/// answer's body, or why there is none (the proxy is not running, or
+/// refused).
 #[mvl::partial]
-#[mvl::effect(Fs, Net)]
+#[mvl::effect(Net)]
 fn proxy_get(path: &str) -> Result<Vec<u8>, String> {
-    let token = read_token(&token_path()?)
-        .map_err(|e| format!("cannot read sluis's token: {e}"))?
-        .ok_or("no sluis token on this machine: run `sluis dev` first")?;
     let server = Server {
         host: "127.0.0.1".to_string(),
         port: PROXY_PORT,
-        token,
+        token: None,
         tls: None,
     };
     server.get(path).map_err(|e| {

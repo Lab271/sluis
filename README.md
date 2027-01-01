@@ -4,7 +4,7 @@
 
 A *sluis* is a Dutch canal lock: boats get in, but only through a chamber where the water level is checked and set before the next gate opens. sluis does that for packages. Every crate, npm package, wheel or Go module reaches your build through a quarantine where it's verified, then kept, before it's released downstream.
 
-> **Status: early.** MVP 5 is done (v0.15.0): compromised versions stay out, on laptops and in CI, for Rust, JavaScript, Python and Go. The gate enforces a security baseline from a policy file in git: a delay for new versions, an exclusion list, internal registries against dependency confusion, OSV advisories, a typosquat score and a kill switch per upstream. A new advisory recalls an artifact already released, signed snapshots carry the recall to every proxy, which refuses it even from its own cache, and `sluis audit` fails every lockfile that pins it, standalone or against the server. It runs as `sluis server` and `sluis proxy`, or all in one as `sluis dev`, and answers only loopback requests that carry your per-user token. Next is M4, one shared server for the organization, which is under way. See the [roadmap](#roadmap).
+> **Status: early.** MVP 5 is done (v0.15.0): compromised versions stay out, on laptops and in CI, for Rust, JavaScript, Python and Go. The gate enforces a security baseline from a policy file in git: a delay for new versions, an exclusion list, internal registries against dependency confusion, OSV advisories, a typosquat score and a kill switch per upstream. A new advisory recalls an artifact already released, signed snapshots carry the recall to every proxy, which refuses it even from its own cache, and `sluis audit` fails every lockfile that pins it, standalone or against the server. It runs as `sluis server` and `sluis proxy`, or all in one as `sluis dev`, and answers any local program, on loopback only. Next is M4, one shared server for the organization, which is under way. See the [roadmap](#roadmap).
 
 ## Why
 
@@ -113,7 +113,7 @@ cargo build --release
 ./target/release/sluis dev            # default port 7271
 ```
 
-`sluis setup` points cargo, npm, uv, pip and go at `sluis dev` and gives them your per-user token, which sluis requires on every request (other local processes and web pages can't use it). It writes where each tool reads its user config: `$CARGO_HOME` (or `~/.cargo`), `$NPM_CONFIG_USERCONFIG` (or `~/.npmrc`), uv's `uv.toml`, pip's `pip.conf` and go's env file (`go env GOENV`). `sluis setup --undo` restores those files byte for byte. The token lives user-only in `$XDG_DATA_HOME/sluis/token`.
+`sluis setup` points cargo, npm, uv, pip and go at `sluis dev`. It writes where each tool reads its user config: `$CARGO_HOME` (or `~/.cargo`), `$NPM_CONFIG_USERCONFIG` (or `~/.npmrc`), uv's `uv.toml`, pip's `pip.conf` and go's env file (`go env GOENV`). `sluis setup --undo` restores those files byte for byte. The proxy asks no program on your machine for a token: it answers any local process, on loopback only, and refuses (421) a request whose `Host` header is not `127.0.0.1` or `localhost`, which keeps web pages out. So none of the files `sluis setup` writes holds a secret. The token still exists, user-only in `$XDG_DATA_HOME/sluis/token`, and `sluis dev`, `sluis proxy` or `sluis server` makes it: it is what sluis presents to a server over plain HTTP on the same machine, not something a package manager sends. Any process under your account can use the proxy; a machine shared by several people is not a case sluis designs for.
 
 **Server and proxy.** `sluis dev` runs everything in one process. The same layers also run split, on one machine over plain HTTP on loopback:
 
@@ -135,9 +135,11 @@ log-retention-days = 30               # rotated log files older than this are de
 
 **Upgrading from 0.1.0:** run `sluis setup` with 0.2.1 or later. It takes 0.1.0's configuration back out of `$HOME` and writes today's where the tools read. (With 0.2.0 itself, follow the manual steps in its [release notes](https://github.com/lab271/sluis/releases/tag/v0.2.0).)
 
+**Upgrading from 0.74.0 or earlier:** run `sluis setup` again. The earlier version wrote your token into the settings of cargo, npm, uv, pip and go; this one writes settings without it, and removes the token an earlier setup left in `~/.cargo/credentials.toml` (while its undo log under `$XDG_STATE_HOME/sluis/setup` is still there). Until you do, go and cargo's git sources get a 404 from the proxy, because their address still has the token in it; pip, uv, npm and cargo keep working.
+
 What `sluis setup` writes, if you'd rather do it by hand:
 
-**cargo:** `config.toml`, and the token in `credentials.toml`:
+**cargo:** `config.toml`:
 
 ```toml
 [source.crates-io]
@@ -145,17 +147,12 @@ replace-with = "sluis"
 
 [source.sluis]
 registry = "sparse+http://127.0.0.1:7271/cargo/index/"
-
-[registries.sluis]
-index = "sparse+http://127.0.0.1:7271/cargo/index/"
-credential-provider = "cargo:token"
 ```
 
 **npm:** in your user `.npmrc`:
 
 ```ini
 registry=http://127.0.0.1:7271/npm/
-//127.0.0.1:7271/npm/:_authToken=<your token>
 ```
 
 npm's `resolved` URLs in `package-lock.json` keep pointing at `registry.npmjs.org`, on purpose: npm's `replace-registry-host` sends them through sluis anyway, and the lockfile stays portable for people without sluis (spike 002).
@@ -246,7 +243,7 @@ crates/sluis-core/src/
   reverify.rs serverconfig.rs   periodic re-hashing, and server.toml
   references.rs          which hash current metadata or a lockfile gives an artifact
   lockfile.rs            the lockfile readers, for sluis prefetch and sluis audit
-  guard.rs               the per-user token and the loopback Host check
+  guard.rs               the loopback Host check, and the token a server on loopback requires
   refusal.rs dirs.rs json.rs setup.rs
 tests/unit/              offline unit tests      (make test-unit)
 tests/integration/       end to end through the binary (make test-integration)

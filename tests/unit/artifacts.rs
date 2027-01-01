@@ -4,7 +4,6 @@
 
 use sluis_core::downstream::{CACHE_HEADER, Downstream, STORE_ERROR_HEADER};
 use sluis_core::gate::{Gate, INCIDENT_HEADER};
-use sluis_core::guard::Guard;
 use sluis_core::http::Limits;
 use sluis_core::http::request::RequestHead;
 use sluis_core::http::response::Response;
@@ -25,7 +24,6 @@ const CARGO_INDEX: &str = "/cargo/index/cf/g-/cfg-if";
 const CARGO_DOWNLOAD: &str = "/cargo/dl/cfg-if/1.0.0/download";
 const NPM_PACKUMENT: &str = "/npm/ms";
 const NPM_TARBALL: &str = "/npm/ms/-/ms-2.1.3.tgz";
-const TOKEN: &str = "5e11755e11755e11755e11755e11755e11755e11755e11755e11755e11755e11";
 
 fn ok<T, E: std::fmt::Debug>(r: Result<T, E>) -> T {
     match r {
@@ -130,11 +128,6 @@ fn request(path: &str) -> RequestHead {
             (PROTOCOL_HEADER.to_string(), "1".to_string()),
         ],
     }
-}
-
-fn with_header(mut req: RequestHead, name: &str, value: &str) -> RequestHead {
-    req.headers.push((name.to_string(), value.to_string()));
-    req
 }
 
 fn public() -> LayerAddr {
@@ -339,14 +332,16 @@ fn downstream_answers_locally_and_refuses_bad_requests() {
     assert_eq!(config.status, 200);
     assert!(body(&config).contains("/cargo/dl"));
     assert!(gate.seen.lock().map(|s| s.is_empty()).unwrap_or(false));
-
-    let guarded = layer3.clone().with_guard(Guard::new(TOKEN.to_string()));
-    assert!(body(&guarded.handle(request("/cargo/index/config.json"))).contains("auth-required"));
-    assert_eq!(guarded.handle(request(NPM_PACKUMENT)).status, 401);
-    let authorised = with_header(request(NPM_PACKUMENT), "Authorization", TOKEN);
-    assert_eq!(guarded.handle(authorised).status, 200);
-    let foreign = with_header(request(NPM_PACKUMENT), "Host", "evil.example");
-    assert_ne!(guarded.handle(foreign).status, 200);
+    assert!(
+        !body(&config).contains("auth-required"),
+        "no token is asked"
+    );
+    assert_eq!(layer3.handle(request(NPM_PACKUMENT)).status, 200);
+    let foreign = RequestHead {
+        headers: vec![("Host".to_string(), "evil.example".to_string())],
+        ..request(NPM_PACKUMENT)
+    };
+    assert_ne!(layer3.handle(foreign).status, 200);
 }
 
 #[test]

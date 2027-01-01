@@ -254,19 +254,20 @@ fn a_0_1_0_setup_is_upgraded_to_where_the_tools_now_read() {
         Some("fund=false\n")
     );
     // Today's configuration is where the tools read, next to the developer's
-    // own settings, with the fixed index path and the token.
+    // own settings, with the fixed index path and no token (#496).
     let cargo = read(&cargo_home.join("config.toml")).unwrap_or_default();
     assert!(cargo.starts_with(own_cargo), "{cargo}");
     assert!(
         cargo.contains("sparse+http://127.0.0.1:7271/cargo/index/"),
         "{cargo}"
     );
-    assert!(cargo_home.join("credentials.toml").exists());
+    assert!(!cargo_home.join("credentials.toml").exists());
     let npmrc = read(&npm_userconfig).unwrap_or_default();
     assert!(
-        npmrc.starts_with(own_npmrc) && npmrc.contains(":_authToken="),
+        npmrc.starts_with(own_npmrc) && npmrc.contains("registry=http://127.0.0.1:7271/npm/"),
         "{npmrc}"
     );
+    assert!(!npmrc.contains("_authToken"), "{npmrc}");
 
     // Undo restores exactly the developer's own files.
     let undo = home.sluis_with(&["setup", "--undo"], &env);
@@ -280,6 +281,185 @@ fn a_0_1_0_setup_is_upgraded_to_where_the_tools_now_read() {
     assert_eq!(
         read(&home.path().join(".npmrc")).as_deref(),
         Some("fund=false\n")
+    );
+}
+
+/// The token `sluis setup` wrote before #496.
+const OLD_TOKEN: &str = "5e11755e11755e11755e11755e11755e11755e11755e11755e11755e11755e11";
+
+/// What `sluis setup` wrote before #496: the token in every setting, and the
+/// undo logs that recorded it. Built with the same core edit functions the
+/// earlier setup used, so a re-run and `--undo` see exactly what it left.
+fn install_before_496(
+    home: &Home,
+    files: &[(&str, PathBuf)],
+) -> Vec<(&'static str, PathBuf, bool)> {
+    use sluis_core::setup::{set_ini_key, set_section_key, set_toml_key};
+    let index = "sparse+http://127.0.0.1:7271/cargo/index/";
+    let pypi = format!("http://__token__:{OLD_TOKEN}@127.0.0.1:7271/pypi/simple");
+    let (cargo, e1) = set_toml_key(
+        "[net]\nretry = 2\n",
+        "source.crates-io",
+        "replace-with",
+        "sluis",
+    );
+    let (cargo, e2) = set_toml_key(&cargo, "source.sluis", "registry", index);
+    let (cargo, e3) = set_toml_key(&cargo, "registries.sluis", "index", index);
+    let (cargo, e4) = set_toml_key(
+        &cargo,
+        "registries.sluis",
+        "credential-provider",
+        "cargo:token",
+    );
+    let credentials = "[registries.other]\ntoken = \"keep-me\"\n";
+    let (credentials_now, e5) = set_toml_key(credentials, "registries.sluis", "token", OLD_TOKEN);
+    let (npmrc, e6) = set_ini_key("fund=false\n", "registry", "http://127.0.0.1:7271/npm/");
+    let (npmrc, e7) = set_ini_key(&npmrc, "//127.0.0.1:7271/npm/:_authToken", OLD_TOKEN);
+    let (uv, e8) = set_toml_key("", "", "index-url", &pypi);
+    let (uv, e9) = set_toml_key(&uv, "", "python-downloads", "never");
+    let pip = "[install]\ntimeout = 60\n";
+    let (pip_now, e10) = set_section_key(pip, "global", "index-url", &pypi);
+    let (pip_now, e11) = set_section_key(&pip_now, "global", "disable-pip-version-check", "true");
+    let (go_env, e12) = set_ini_key(
+        "",
+        "GOPROXY",
+        &format!("http://127.0.0.1:7271/go/{OLD_TOKEN}"),
+    );
+
+    let logs = home.path().join("state/sluis/setup");
+    ok(std::fs::create_dir_all(&logs));
+    let mut placed = Vec::new();
+    for (name, edits, now, existed) in [
+        ("cargo-config", vec![&e1, &e2, &e3, &e4], cargo, true),
+        ("cargo-credentials", vec![&e5], credentials_now, true),
+        ("npmrc", vec![&e6, &e7], npmrc, true),
+        ("uv-config", vec![&e8, &e9], uv, false),
+        ("pip-config", vec![&e10, &e11], pip_now, true),
+        ("go-env", vec![&e12], go_env, false),
+    ] {
+        let (_, path) = files
+            .iter()
+            .find(|(placed, _)| *placed == name)
+            .unwrap_or_else(|| unreachable!("no file for {name}"));
+        if let Some(parent) = path.parent() {
+            ok(std::fs::create_dir_all(parent));
+        }
+        ok(std::fs::write(path, now));
+        let mut log = format!("path={}\nexisted={}\n", path.display(), i32::from(existed));
+        for e in edits {
+            log.push_str(&format!(
+                "table_present={}\ntable={}\ncreated_table={}\nkey={}\ntrailing={}\nprevious_present={}\nprevious={}\n",
+                i32::from(e.table.is_some()),
+                e.table.clone().unwrap_or_default(),
+                i32::from(e.created_table),
+                e.key,
+                i32::from(e.had_trailing_newline),
+                i32::from(e.previous.is_some()),
+                e.previous.clone().unwrap_or_default()
+            ));
+        }
+        ok(std::fs::write(logs.join(format!("{name}.edits")), log));
+        placed.push((name, path.clone(), existed));
+    }
+    placed
+}
+
+#[test]
+fn a_setup_from_before_496_loses_its_tokens_on_the_next_run() {
+    let home = Home::new();
+    let root = home.path();
+    let env: Vec<(&'static str, PathBuf)> = vec![
+        ("CARGO_HOME", root.join("cargo-home")),
+        ("NPM_CONFIG_USERCONFIG", root.join("npmrc")),
+        ("UV_CONFIG_FILE", root.join("uv.toml")),
+        ("PIP_CONFIG_FILE", root.join("pip.conf")),
+        ("GOENV", root.join("go.env")),
+    ];
+    let files: Vec<(&str, PathBuf)> = vec![
+        ("cargo-config", root.join("cargo-home/config.toml")),
+        (
+            "cargo-credentials",
+            root.join("cargo-home/credentials.toml"),
+        ),
+        ("npmrc", root.join("npmrc")),
+        ("uv-config", root.join("uv.toml")),
+        ("pip-config", root.join("pip.conf")),
+        ("go-env", root.join("go.env")),
+    ];
+    let placed = install_before_496(&home, &files);
+    assert_eq!(placed.len(), 6, "every earlier target was placed");
+    let file = |name: &str| {
+        placed
+            .iter()
+            .find(|(n, _, _)| *n == name)
+            .map(|(_, p, _)| p.clone())
+    };
+    let read_or = |name: &str| file(name).and_then(|p| read(&p)).unwrap_or_default();
+    // `config.toml` never held the token itself, only the lines that made
+    // cargo send it.
+    assert!(read_or("cargo-config").contains("registries.sluis"));
+    for name in [
+        "cargo-credentials",
+        "npmrc",
+        "uv-config",
+        "pip-config",
+        "go-env",
+    ] {
+        assert!(
+            read_or(name).contains(OLD_TOKEN),
+            "{name} starts with the token"
+        );
+    }
+
+    // A re-run writes today's settings, and takes the token out of every
+    // file the earlier setup put it in (#496).
+    let setup = home.sluis_with(&["setup"], &env);
+    assert!(setup.status.success(), "{setup:?}");
+    for name in [
+        "cargo-config",
+        "cargo-credentials",
+        "npmrc",
+        "uv-config",
+        "pip-config",
+        "go-env",
+    ] {
+        let text = read_or(name);
+        assert!(
+            !text.contains(OLD_TOKEN),
+            "{name} still holds the token:\n{text}"
+        );
+    }
+    assert!(read_or("cargo-config").contains("sparse+http://127.0.0.1:7271/cargo/index/"));
+    assert!(!read_or("cargo-config").contains("registries.sluis"));
+    assert!(
+        read_or("cargo-credentials") == "[registries.other]\ntoken = \"keep-me\"\n",
+        "{}",
+        read_or("cargo-credentials")
+    );
+    assert!(read_or("npmrc").contains("registry=http://127.0.0.1:7271/npm/"));
+    assert!(read_or("uv-config").contains("index-url = \"http://127.0.0.1:7271/pypi/simple\""));
+    assert!(read_or("go-env").contains("GOPROXY=http://127.0.0.1:7271/go"));
+    // Setup no longer creates the token the proxy presents to a server.
+    assert!(!root.join("data/sluis/token").exists());
+
+    // `--undo` then restores every file byte for byte, the one that held
+    // the token included, and removes the two the earlier setup created.
+    let undo = home.sluis_with(&["setup", "--undo"], &env);
+    assert!(undo.status.success(), "{undo:?}");
+    assert_eq!(read_or("cargo-config"), "[net]\nretry = 2\n");
+    assert_eq!(
+        read_or("cargo-credentials"),
+        "[registries.other]\ntoken = \"keep-me\"\n"
+    );
+    assert_eq!(read_or("npmrc"), "fund=false\n");
+    assert_eq!(read_or("pip-config"), "[install]\ntimeout = 60\n");
+    assert!(
+        file("uv-config").is_some_and(|p| !p.exists()),
+        "uv.toml was created by setup"
+    );
+    assert!(
+        file("go-env").is_some_and(|p| !p.exists()),
+        "go's env file was created by setup"
     );
 }
 
@@ -309,11 +489,6 @@ fn undo_reverts_the_file_setup_edited_not_the_one_the_environment_names_now() {
 
 // == uv and pip (E5-S7, #123) ===============================================
 
-fn mode(path: &Path) -> u32 {
-    use std::os::unix::fs::PermissionsExt;
-    ok(std::fs::metadata(path)).permissions().mode() & 0o777
-}
-
 #[test]
 fn setup_points_uv_and_pip_at_sluis_and_undo_restores_them_byte_for_byte() {
     let home = Home::new();
@@ -325,13 +500,8 @@ fn setup_points_uv_and_pip_at_sluis_and_undo_restores_them_byte_for_byte() {
 
     let setup = home.sluis(&["setup"]);
     assert!(setup.status.success(), "{setup:?}");
-    let token = ok(std::fs::read_to_string(
-        home.path().join("data/sluis/token"),
-    ));
-    let index = format!(
-        "http://__token__:{}@127.0.0.1:7271/pypi/simple",
-        token.trim()
-    );
+    // The proxy asks for no token (#496): the index URL is plain.
+    let index = "http://127.0.0.1:7271/pypi/simple";
 
     let uv = read(&uv_toml).unwrap_or_default();
     assert!(uv.contains(&format!("index-url = \"{index}\"")), "{uv}");
@@ -343,10 +513,6 @@ fn setup_points_uv_and_pip_at_sluis_and_undo_restores_them_byte_for_byte() {
         pip.contains("timeout = 60") && pip.contains("[install]"),
         "{pip}"
     );
-    // Both hold the token.
-    assert_eq!(mode(&uv_toml), 0o600);
-    assert_eq!(mode(&pip_conf), 0o600);
-    assert!(!String::from_utf8_lossy(&setup.stdout).contains(token.trim()));
 
     let undo = home.sluis(&["setup", "--undo"]);
     assert!(undo.status.success(), "{undo:?}");
@@ -387,21 +553,11 @@ fn setup_points_go_at_sluis_without_direct_and_undo_restores_the_env_file() {
 
     let setup = home.sluis(&["setup", "--port", "7271"]);
     assert!(setup.status.success(), "{setup:?}");
-    let token = ok(std::fs::read_to_string(
-        home.path().join("data/sluis/token"),
-    ));
+    // The proxy asks for no token (#496): Go's path is plain.
     let env = read(&go_env).unwrap_or_default();
-    assert!(
-        env.contains(&format!(
-            "GOPROXY=http://127.0.0.1:7271/go/{}\n",
-            token.trim()
-        )),
-        "{env}"
-    );
+    assert!(env.contains("GOPROXY=http://127.0.0.1:7271/go\n"), "{env}");
     assert!(!env.contains("direct"), "{env}");
     assert!(env.contains("GOFLAGS=-mod=mod"), "{env}");
-    assert_eq!(mode(&go_env), 0o600, "it holds the token");
-    assert!(!String::from_utf8_lossy(&setup.stdout).contains(token.trim()));
     assert!(!String::from_utf8_lossy(&setup.stdout).contains("warning"));
 
     let undo = home.sluis(&["setup", "--undo"]);
@@ -416,7 +572,7 @@ fn setup_makes_the_go_env_file_it_needs_and_undo_removes_it() {
     let env = [("GOENV", go_env.clone())];
     let setup = home.sluis_with(&["setup"], &env);
     assert!(setup.status.success(), "{setup:?}");
-    assert!(read(&go_env).is_some_and(|c| c.starts_with("GOPROXY=http://127.0.0.1:7271/go/")));
+    assert!(read(&go_env).is_some_and(|c| c.starts_with("GOPROXY=http://127.0.0.1:7271/go")));
     assert!(
         !default_go_env(&home).exists(),
         "GOENV names the file, not the default place"
@@ -514,7 +670,6 @@ fn setup_routes_the_git_dependencies_of_a_lockfile_and_undo_restores_the_file() 
         text.contains("/git/") && text.contains("/github.com/mvl-lang/mvl-rust\""),
         "{text}"
     );
-    assert_eq!(mode(&config), 0o600);
 
     let undo = home.sluis(&["setup", "--undo"]);
     assert!(undo.status.success(), "{undo:?}");
