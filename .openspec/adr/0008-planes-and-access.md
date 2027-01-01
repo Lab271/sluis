@@ -1,6 +1,6 @@
 # 0008: A one-way data plane, a control plane, and a cascade of human access
 
-**Status:** Accepted · **Date:** 2026-09-26 · **Amended:** 2026-09-30 (layer 3 answers `npm audit`, #92); 2026-10-03 (reload by `sluis server reload`, not `SIGHUP`, #138); 2026-10-04 (client certificates by hand until enrollment exists, #141); 2026-12-01 (enrollment by invitation, ADR-0028, #139); 2026-12-05 (the admin web fetches through the gate in process, ADR-0027, #387); 2026-12-05 (a git fetch is a read that needs a `POST`, ADR-0032, #401)
+**Status:** Accepted · **Date:** 2026-09-26 · **Amended:** 2026-09-30 (layer 3 answers `npm audit`, #92); 2026-10-03 (reload by `sluis server reload`, not `SIGHUP`, #138); 2026-10-04 (client certificates by hand until enrollment exists, #141); 2026-12-01 (enrollment by invitation, ADR-0028, #139); 2026-12-05 (the admin web fetches through the gate in process, ADR-0027, #387); 2026-12-05 (a git fetch is a read that needs a `POST`, ADR-0032, #401); 2027-01-01 (the proxy asks no program for a token, #496)
 
 ## Context
 
@@ -31,9 +31,15 @@ Reviewing an SBOM changes no state, so it is on the data plane, not the control 
 
 Layer 3 (`sluis proxy`, or `sluis dev` on a laptop) holds the data plane's rule too: `GET` and `HEAD` only, towards package managers and towards the gate. It makes one exception. `npm audit` `POST`s the project's dependency list, often gzipped, to the registry's `/-/npm/v1/security/advisories/bulk`, and that registry is sluis. Refusing it would break `npm audit`; passing it through would send the dependency list to the public registry (spike 002, finding 8).
 
-So layer 3 takes that one `POST` itself, on loopback, behind the per-user token (spec 001, Req 5). It asks the gate about each package with a `GET` (`/-/sluis/advisories/npm/<name>?versions=…`, answered from the gate's own advisory data), and answers npm in its format. What crosses to the gate is still a read. Nothing is stored, no state changes, and without advisory data the gate answers `503` and `npm audit` fails rather than report nothing.
+So layer 3 takes that one `POST` itself, on loopback, behind the Host check (spec 001, Req 5; the per-user token until #496). It asks the gate about each package with a `GET` (`/-/sluis/advisories/npm/<name>?versions=…`, answered from the gate's own advisory data), and answers npm in its format. What crosses to the gate is still a read. Nothing is stored, no state changes, and without advisory data the gate answers `503` and `npm audit` fails rather than report nothing.
 
 The server's data plane is unchanged: it takes no `POST` of any kind.
+
+### The proxy asks no program for a token (amendment, #496)
+
+Until #496 layer 3 required the per-user token on every request, and `sluis setup` wrote that token into the settings of cargo, npm, uv, pip and Go. The proxy now answers any local program. It still listens on loopback only and still refuses a foreign `Host` (spec 001, Req 5). The token is unchanged as the credential toward the server: the proxy presents it to a server over plain HTTP on loopback, the server's listeners answer 401 to a request without it, and over mTLS the client certificate is the credential. The authentication of the server (ADR-0007) is as it was. What changes is the step from a program on the machine to the proxy, which is not authenticated any more.
+
+The reasons: `cargo audit` reads the crate index with its own client and cannot send a token; and the token protected nothing where the packages are public and any program under the user's account could read it from the tools' settings. The residual risk is accepted as it was for the statistics page (ADR-0022): any local process can use the proxy, and a machine shared by several people is not a case sluis designs for. A CI job keeps its short-lived token as the credential its proxy presents to the server. A token an earlier setup left in a Go or git path is replaced before the request is logged or forwarded (ADR-0015, amended), so the token stays out of the logs; a request with more than one `Host` header is refused with 400 (RFC 9112).
 
 ### A git fetch is a read that needs a `POST` (amendment, #401)
 
@@ -85,7 +91,7 @@ OIDC and local accounts need JSON parsing, JWT validation, password hashing and 
 ## Consequences
 
 - A compromised or hostile downstream can only read on the data plane; every write passes the control plane's authentication, limits and audit.
-- Layer 3 reads request bodies (up to 16 MiB, decompressed with the in-tree `gunzip`) for `npm audit` alone. That parser is on loopback behind the token, and belongs in the fuzz targets (#13) and the security review of the listeners (E8).
+- Layer 3 reads request bodies (up to 16 MiB, decompressed with the in-tree `gunzip`) for `npm audit` alone. That parser is on loopback behind the Host check (#496), and belongs in the fuzz targets (#13) and the security review of the listeners (E8).
 - The control plane exists from the moment writes do: it starts minimal, carrying only machine calls (a policy reload), when the layers first split (plan, E3), and becomes complete with management and access (E7, E9).
 - Browser vulnerabilities can't reach the artifact path, and a flood on one port can't starve the other.
 - A deployment exposes exactly the human surface it chose: at levels 0 and 1 there's no public login form at all.

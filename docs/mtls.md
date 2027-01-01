@@ -4,8 +4,9 @@ A `sluis server` that other machines use takes connections only over mTLS
 (ADR-0007, E8-S1): both ends present a certificate from **sluis's own CA**.
 A client without one, with one from another CA, or with a revoked one fails
 the TLS handshake before the server reads any HTTP. This covers the gate and
-the control plane. Over mTLS the certificate is the credential, so the
-per-user token stays on each machine.
+the control plane. Over mTLS the certificate is the credential and the proxy
+sends no token: the token is what it presents to a server over plain HTTP on
+the same machine.
 
 Client certificates can be issued by hand (below) or by **enrollment**: an
 admin mints a one-time invitation and the machine trades it for a 7-day

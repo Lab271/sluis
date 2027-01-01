@@ -6,7 +6,6 @@ use sluis_core::http::client::fetch_plain;
 use sluis_core::http::request::RequestHead;
 use sluis_core::http::server::{serve, text};
 use sluis_core::protocol::PROTOCOL_HEADER;
-use std::ffi::OsString;
 use std::io::{BufRead, BufReader};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
@@ -142,40 +141,10 @@ pub(crate) fn auth() -> Vec<(String, String)> {
     vec![("Authorization".to_string(), TEST_TOKEN.to_string())]
 }
 
-/// Env vars that make cargo send [`TEST_TOKEN`] to sluis on `port`: the
-/// replaced source's index as a registry, with the `cargo:token` provider.
-pub(crate) fn cargo_token_env(port: u16) -> Vec<(&'static str, String)> {
-    vec![
-        (
-            "CARGO_REGISTRIES_SLUIS_INDEX",
-            format!("sparse+http://127.0.0.1:{port}/cargo/index/"),
-        ),
-        (
-            "CARGO_REGISTRIES_SLUIS_CREDENTIAL_PROVIDER",
-            "cargo:token".to_string(),
-        ),
-        ("CARGO_REGISTRIES_SLUIS_TOKEN", TEST_TOKEN.to_string()),
-    ]
-}
-
-/// `env` for a cargo run, plus [`cargo_token_env`] for sluis on `port`.
-pub(crate) fn with_token(
-    port: u16,
-    env: Vec<(&'static str, OsString)>,
-) -> Vec<(&'static str, OsString)> {
-    let mut env = env;
-    env.extend(
-        cargo_token_env(port)
-            .into_iter()
-            .map(|(k, v)| (k, OsString::from(v))),
-    );
-    env
-}
-
-/// A project `.npmrc` for sluis on `port`, with [`TEST_TOKEN`].
+/// A project `.npmrc` for sluis on `port`; the proxy asks for no token.
 pub(crate) fn npmrc(port: u16) -> String {
     format!(
-        "registry=http://127.0.0.1:{port}/npm/\n//127.0.0.1:{port}/npm/:_authToken={TEST_TOKEN}\naudit=false\nfund=false\nupdate-notifier=false\nfetch-retries=0\n"
+        "registry=http://127.0.0.1:{port}/npm/\naudit=false\nfund=false\nupdate-notifier=false\nfetch-retries=0\n"
     )
 }
 

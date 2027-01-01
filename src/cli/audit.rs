@@ -34,8 +34,7 @@ the audit passes, 1 when a finding fails the policy, 2 when it couldn't run.
 
 options:
   --standalone       ask the registries directly, never a running sluis dev
-                     (without it, a sluis dev on --port is trusted for metadata
-                     and is sent the sluis token; use it in CI)
+                     (without it, a sluis dev on --port is trusted for metadata; use it in CI)
   --server URL       audit against a sluis server (https://HOST:7272 over
                      mTLS, or http://127.0.0.1:7272): fail on anything it
                      recalled, blocked or holds, or never saw; its snapshot
@@ -321,22 +320,23 @@ fn run(options: &Options) -> Result<i32, String> {
     }
     let locked: Vec<(Registry, LockfileEntry)> = read(&found)?;
     if let Some(endpoint) = &options.server {
-        // Over mTLS the certificate is the credential; on loopback, the token.
+        // Over mTLS the certificate is the credential; on loopback, the token
+        // the proxy presents (#496).
         let (token, tls) = if endpoint.tls {
             let files = client_files(
                 options.server_ca.as_deref(),
                 options.client_cert.as_deref(),
                 options.client_key.as_deref(),
             )?;
-            (String::new(), Some(TlsClient::with_pinned_ca(&files)?))
+            (None, Some(TlsClient::with_pinned_ca(&files)?))
         } else {
             let token = token_path()
                 .ok()
                 .and_then(|p| guard::read_token(&p).ok().flatten())
                 .ok_or(
-                    "no sluis token on this machine: --server http:// needs the per-user token",
+                    "no sluis token on this machine: --server http:// needs the token the sluis proxy presents to it",
                 )?;
-            (token, None)
+            (Some(token), None)
         };
         let server = sluis_core::audit::server::Server {
             host: endpoint.host.clone(),
@@ -459,19 +459,13 @@ fn origin(options: &Options) -> Origin {
     }
 }
 
-/// A running `sluis dev` on `port` and its token, if there are both.
+/// A running `sluis proxy` or `sluis dev` on `port`, if there is one. It
+/// asks for no token (#496).
 #[mvl::partial]
-#[mvl::effect(Fs, Net, Env)]
+#[mvl::effect(Net)]
 fn via_sluis(port: u16) -> Option<Origin> {
-    if !sluis_dev_is_listening(port) {
-        return None;
-    }
-    let token = token_path()
-        .ok()
-        .and_then(|p| guard::read_token(&p).ok().flatten())?;
-    Some(Origin::Via {
+    sluis_dev_is_listening(port).then(|| Origin::Via {
         endpoint: Endpoint::plain("127.0.0.1", port),
-        token,
     })
 }
 

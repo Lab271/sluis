@@ -3,7 +3,7 @@
 //! tampered crate and a tampered tarball. Real cargo and npm must fail with
 //! sluis's own integrity message, and nothing may reach the store.
 
-use crate::dev::{XdgSandbox, npmrc, ok, with_token};
+use crate::dev::{XdgSandbox, npmrc, ok};
 use crate::harness::{
     MS_INTEGRITY, body, cargo_config, cargo_toml, dev_against, get, ms_lock, run, write,
 };
@@ -52,15 +52,12 @@ fn hash_mismatch_refused() {
         "cargo",
         &["build"],
         &crate_project,
-        &with_token(
-            dev.port,
-            vec![
-                ("HOME", root.join("home").into()),
-                ("CARGO_HOME", root.join("cargo-home").into()),
-                // A refusal is final; cargo's retries would only slow the test.
-                ("CARGO_NET_RETRY", OsString::from("0")),
-            ],
-        ),
+        &[
+            ("HOME", root.join("home").into()),
+            ("CARGO_HOME", root.join("cargo-home").into()),
+            // A refusal is final; cargo's retries would only slow the test.
+            ("CARGO_NET_RETRY", OsString::from("0")),
+        ],
     );
     let cargo_err = String::from_utf8_lossy(&cargo.stderr);
     assert!(

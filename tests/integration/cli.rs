@@ -81,6 +81,54 @@ fn prefetch_refuses_bad_arguments() {
     }
 }
 
+/// `sluis explain ARGS` with `HOME` and the XDG directories in an empty
+/// directory of its own, so there is no state of the user's.
+fn explain(tag: &str, args: &[&str]) -> (i32, String) {
+    let root = std::env::temp_dir().join(format!("sluis-cli-{tag}-{}", std::process::id()));
+    if std::fs::create_dir_all(&root).is_err() {
+        unreachable!("cannot create {}", root.display());
+    }
+    let out = match Command::new(env!("CARGO_BIN_EXE_sluis"))
+        .arg("explain")
+        .args(args)
+        .current_dir(&root)
+        .env("HOME", &root)
+        .env("XDG_DATA_HOME", root.join("data"))
+        .env("XDG_STATE_HOME", root.join("state"))
+        .env("XDG_CONFIG_HOME", root.join("config"))
+        .env_remove("HTTPS_PROXY")
+        .env_remove("https_proxy")
+        .output()
+    {
+        Ok(out) => out,
+        Err(e) => unreachable!("cannot run the sluis binary: {e}"),
+    };
+    match std::fs::remove_dir_all(&root) {
+        Ok(()) | Err(_) => {}
+    }
+    (
+        out.status.code().unwrap_or(-1),
+        String::from_utf8_lossy(&out.stderr).to_string(),
+    )
+}
+
+/// Over plain HTTP the token travels in the clear, so `--server` names
+/// loopback or it is `https://` — the rule `sluis audit` has always had.
+#[test]
+fn explain_off_loopback_http_is_refused() {
+    let (code, stderr) = explain(
+        "explain-plain-off-loopback",
+        &[
+            "--server",
+            "http://attacker.example:7272",
+            "cargo",
+            "cfg-if",
+        ],
+    );
+    assert_eq!(code, 2);
+    assert!(stderr.contains("http:// is for loopback"), "{stderr}");
+}
+
 #[test]
 fn prefetch_explains_what_is_missing() {
     let (code, stderr) = prefetch("empty", &["nothing"], |root| {
@@ -94,18 +142,30 @@ fn prefetch_explains_what_is_missing() {
         "{stderr}"
     );
 
-    // A lockfile with a registry package, but no token: start `sluis dev` first.
+    // A lockfile with a registry package, but no proxy on the port: start
+    // `sluis dev` first. The proxy asks for no token (#496). The port is
+    // one nothing listens on, so the test does not depend on what else
+    // runs on this machine.
+    let closed = std::net::TcpListener::bind("127.0.0.1:0")
+        .ok()
+        .and_then(|listener| listener.local_addr().ok())
+        .map(|addr| addr.port())
+        .unwrap_or(7271);
     let lock = "version = 3\n\n[[package]]\nname = \"itoa\"\nversion = \"1.0.11\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"49f1f14873335454500d59611f1cf4a4b0f786f9ac11f4312a78e4cf2566695b\"\n";
-    let (code, stderr) = prefetch("token", &["project"], |root| {
-        let project = root.join("project");
-        if std::fs::create_dir_all(&project).is_err()
-            || std::fs::write(project.join("Cargo.lock"), lock).is_err()
-        {
-            unreachable!("cannot write the lockfile");
-        }
-    });
+    let (code, stderr) = prefetch(
+        "no-proxy",
+        &["--port", &closed.to_string(), "project"],
+        |root| {
+            let project = root.join("project");
+            if std::fs::create_dir_all(&project).is_err()
+                || std::fs::write(project.join("Cargo.lock"), lock).is_err()
+            {
+                unreachable!("cannot write the lockfile");
+            }
+        },
+    );
     assert_eq!(code, 1);
-    assert!(stderr.contains("no sluis token"), "{stderr}");
+    assert!(stderr.contains("isn't answering"), "{stderr}");
 
     // A lockfile that doesn't parse.
     let (code, stderr) = prefetch("broken", &["project"], |root| {

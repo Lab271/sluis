@@ -3,8 +3,8 @@
 //! against real crates.io, with a temporary `HOME` and `XDG_*` directories.
 
 use crate::dev::{
-    Spawned, cargo_token_env, in_xdg_dirs, install_fixture_advisories, install_test_token,
-    sluis_dev, spawn_dev, unique,
+    Spawned, in_xdg_dirs, install_fixture_advisories, install_test_token, sluis_dev, spawn_dev,
+    unique,
 };
 use sluis_core::http::Limits;
 use sluis_core::http::client::fetch_plain;
@@ -92,11 +92,10 @@ impl Sandbox {
 
     /// Env vars for the `cargo` process: its own home, away from the real one.
     fn cargo_env(&self) -> Vec<(&'static str, String)> {
-        let mut env = vec![
+        let env = vec![
             ("HOME", path(&self.root.join("home"))),
             ("CARGO_HOME", path(&self.cargo_home)),
         ];
-        env.extend(cargo_token_env(self.port));
         env
     }
 

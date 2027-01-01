@@ -10,7 +10,6 @@ use super::layers::{
 };
 use sluis_core::dirs;
 use sluis_core::downstream::Downstream;
-use sluis_core::guard::Guard;
 use sluis_core::http::Limits;
 use sluis_core::http::tls::TlsClient;
 use sluis_core::logs::SyncPolicy;
@@ -293,7 +292,6 @@ fn start(options: &Options) -> Result<(), String> {
     let (upstream, config) = build_upstream(options, limits)?;
     let served_log = open_log("served", SyncPolicy::BATCHED, &config)?;
     let token = open_token()?;
-    let guard = Guard::new(token.clone());
     let follower = open_follower(None, options.snapshot_max_age, false)?;
     let layer3 = listen("127.0.0.1", options.port)?;
     // The port layer 3 really got: `--port 0` asks the system for a free one,
@@ -332,7 +330,7 @@ fn start(options: &Options) -> Result<(), String> {
     };
     let mut downstream = downstream
         .with_store(store)
-        .with_guard(guard)
+        .with_credential(token.clone())
         .with_served_log(wiring.served)
         .with_follower(std::sync::Arc::clone(&follower));
     if let Some(gate) = snapshots {

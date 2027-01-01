@@ -7,7 +7,7 @@ date: 2026-11-29
 
 # 005: Operations and command line
 
-This spec describes how sluis is run: the commands of the one binary (ADR-0006), their flags and exit codes, the two server listeners and the statistics page (ADR-0008, ADR-0022), how a developer's tools are pointed at sluis and how the per-user token reaches each of them (ADR-0014, ADR-0015), and what an administrator does on the server's machine. What the layers decide is in spec 001 (downstream) and spec 002 (server). Policy semantics (exclusions, the kill switch, delay) are in spec 004, and the log and storage internals are in spec 006; this spec names those only where a command touches them. `sluis audit` and `sluis sbom` are commands too, and belong to the lockfile and SBOM specs. Each requirement links its code in `**Implementation:**` and each scenario its tests in `**Tests:**`; `(planned)` marks what is not built yet (ADR-0024, `make assurance`).
+This spec describes how sluis is run: the commands of the one binary (ADR-0006), their flags and exit codes, the two server listeners and the statistics page (ADR-0008, ADR-0022), how a developer's tools are pointed at sluis, with no token in their settings (ADR-0014, ADR-0015), and what an administrator does on the server's machine. What the layers decide is in spec 001 (downstream) and spec 002 (server). Policy semantics (exclusions, the kill switch, delay) are in spec 004, and the log and storage internals are in spec 006; this spec names those only where a command touches them. `sluis audit` and `sluis sbom` are commands too, and belong to the lockfile and SBOM specs. Each requirement links its code in `**Implementation:**` and each scenario its tests in `**Tests:**`; `(planned)` marks what is not built yet (ADR-0024, `make assurance`).
 
 Default ports, all on `127.0.0.1`: package managers talk to layer 3 on 7271 (`sluis dev`, `sluis proxy`, `sluis setup`, `sluis prefetch`); the server's data plane (the gate) is on 7272 and its control plane on 7273; the statistics page is on 7274 for `sluis server` and 7275 for `sluis dev`. Specs 001 and 002 and the README speak of a control plane on 443; that is not what the code does.
 
@@ -155,7 +155,7 @@ Whatever leaves the machine SHALL go over mTLS. A server with `tls-cert`, `tls-k
 
 ### Requirement 6: sluis prefetch warms the cache from lockfiles [MUST]
 
-`sluis prefetch [--port N] [DIR]` SHALL read the lockfiles in `DIR` (default `.`): `Cargo.lock`, `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, `uv.lock`, `pylock.toml`, a hash-pinned `requirements.txt` and `go.sum`. It SHALL request every locked artifact that has a hash (and, for cargo, its index file) through the layer 3 listening on `127.0.0.1:N` (default 7271), with the per-user token, so that each takes the verify-and-store path of a real build, and SHALL record each lockfile hash as a reference in the state directory, which is what `--offline` serves from. It SHALL print how many artifacts are cached and exit 0 when all are; when some fail it SHALL name each (name, version, registry, reason), keep the rest and exit 1. It SHALL exit 1 with a message when there is no lockfile with registry packages, no lockfile that parses, or no token (start `sluis dev` or run `sluis setup` first), and 2 for bad arguments.
+`sluis prefetch [--port N] [DIR]` SHALL read the lockfiles in `DIR` (default `.`): `Cargo.lock`, `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, `uv.lock`, `pylock.toml`, a hash-pinned `requirements.txt` and `go.sum`. It SHALL request every locked artifact that has a hash (and, for cargo, its index file) through the layer 3 listening on `127.0.0.1:N` (default 7271), which asks for no token (#496), so that each takes the verify-and-store path of a real build, and SHALL record each lockfile hash as a reference in the state directory, which is what `--offline` serves from. It SHALL print how many artifacts are cached and exit 0 when all are; when some fail it SHALL name each (name, version, registry, reason), keep the rest and exit 1. It SHALL exit 1 with a message when there is no lockfile with registry packages, no lockfile that parses, or no layer 3 answering on the port (start `sluis dev` first), and 2 for bad arguments.
 
 **Implementation:** `src/cli/prefetch.rs::parse_options`, `src/cli/prefetch.rs::command`, `src/cli/prefetch.rs::run`, `src/cli/prefetch.rs::read_lockfiles`, `src/cli/layers.rs::references_path`
 
@@ -169,7 +169,7 @@ Whatever leaves the machine SHALL go over mTLS. A server with `tls-cert`, `tls-k
 
 #### Scenario: what is missing is explained
 
-- GIVEN a directory with no lockfile, then one with a `Cargo.lock` but no token, then one with a `package-lock.json` that does not parse
+- GIVEN a directory with no lockfile, then one with a `Cargo.lock` but no layer 3 answering, then one with a `package-lock.json` that does not parse
 - WHEN `sluis prefetch` runs on each
 - THEN each exits 1 and says which of the three it is
 
@@ -185,9 +185,9 @@ Whatever leaves the machine SHALL go over mTLS. A server with `tls-cert`, `tls-k
 
 ### Requirement 7: sluis setup points the tools at sluis and undoes it [MUST]
 
-`sluis setup [--port N] [--undo]` SHALL point cargo, npm, uv, pip and Go at the layer 3 on `127.0.0.1:N` (default 7271), by editing the files where each tool really reads its user config: cargo's `config.toml` and `credentials.toml` (`$CARGO_HOME` or `~/.cargo`), `.npmrc` (`$NPM_CONFIG_USERCONFIG` or `~/.npmrc`), uv's `uv.toml` (`$UV_CONFIG_FILE` or `$XDG_CONFIG_HOME/uv/uv.toml`), pip's `pip.conf` (`$PIP_CONFIG_FILE` or the per-user file) and Go's env file (`$GOENV` or `go/env` in the user config directory). The token SHALL be created user-only on first use and written only to files that are made user-only (0600), and never printed. Each edit SHALL change one key, keep the rest of the file, be idempotent when run again, and be recorded under `$XDG_STATE_HOME/sluis/setup`, so that `--undo` restores every file byte for byte, and removes a file that setup created. `setup` SHALL warn when a port other than 7271 is given (a `uv.lock` written through it records that port, ADR-0014) and when the Go environment lets modules go around sluis (`GOPRIVATE`, `GONOPROXY`, `GONOSUMDB`, `GOSUMDB`, a `GOPROXY` of its own, or `GOENV=off`, in which case nothing is written for Go). Go SHALL get no `,direct` after the proxy (ADR-0015). The usage text and the README say that setup configures "cargo and npm"; it configures the five.
+`sluis setup [--port N] [--undo]` SHALL point cargo, npm, uv, pip and Go at the layer 3 on `127.0.0.1:N` (default 7271), by editing the files where each tool really reads its user config: cargo's `config.toml` (`$CARGO_HOME` or `~/.cargo`), `.npmrc` (`$NPM_CONFIG_USERCONFIG` or `~/.npmrc`), uv's `uv.toml` (`$UV_CONFIG_FILE` or `$XDG_CONFIG_HOME/uv/uv.toml`), pip's `pip.conf` (`$PIP_CONFIG_FILE` or the per-user file) and Go's env file (`$GOENV` or `go/env` in the user config directory). No setting SHALL hold a token: the proxy asks no program for one (spec 001, Req 5). What an earlier `sluis setup` recorded, the token it wrote included, SHALL be taken back on the next run and on `--undo`. Each edit SHALL change one key, keep the rest of the file, be idempotent when run again, and be recorded under `$XDG_STATE_HOME/sluis/setup`, so that `--undo` restores every file byte for byte, and removes a file that setup created. `setup` SHALL warn when a port other than 7271 is given (a `uv.lock` written through it records that port, ADR-0014) and when the Go environment lets modules go around sluis (`GOPRIVATE`, `GONOPROXY`, `GONOSUMDB`, `GOSUMDB`, a `GOPROXY` of its own, or `GOENV=off`, in which case nothing is written for Go). Go SHALL get no `,direct` after the proxy (ADR-0015). The usage text and the README say that setup configures "cargo and npm"; it configures the five.
 
-**Implementation:** `src/cli/setup.rs::parse_options`, `src/cli/setup.rs::command`, `src/cli/setup.rs::run`, `src/cli/setup.rs::targets`, `src/cli/setup.rs::go_env_file`, `src/cli/setup.rs::go_bypasses`, `crates/sluis-core/src/setup.rs::set_toml_key`, `crates/sluis-core/src/setup.rs::revert_toml_key`, `crates/sluis-core/src/setup.rs::set_ini_key`, `crates/sluis-core/src/setup.rs::revert_ini_key`, `crates/sluis-core/src/setup.rs::go_warnings`
+**Implementation:** `src/cli/setup.rs::parse_options`, `src/cli/setup.rs::command`, `src/cli/setup.rs::run`, `src/cli/setup.rs::targets`, `src/cli/setup.rs::go_env_file`, `src/cli/setup.rs::go_bypasses`, `src/cli/setup.rs::forget_retired`, `crates/sluis-core/src/setup.rs::set_toml_key`, `crates/sluis-core/src/setup.rs::revert_toml_key`, `crates/sluis-core/src/setup.rs::set_ini_key`, `crates/sluis-core/src/setup.rs::revert_ini_key`, `crates/sluis-core/src/setup.rs::go_warnings`
 
 #### Scenario: setup and undo are a byte-for-byte round trip
 
@@ -197,11 +197,11 @@ Whatever leaves the machine SHALL go over mTLS. A server with `tls-cert`, `tls-k
 
 **Tests:** `tests/integration/setup.rs::setup_and_undo_round_trip_byte_identical`, `tests/integration/setup.rs::setup_creates_files_that_did_not_exist_and_undo_removes_them`, `tests/integration/setup.rs::running_setup_twice_does_not_stack_or_lose_the_backup`
 
-#### Scenario: uv and pip are pointed at sluis, with the token kept secret
+#### Scenario: uv and pip are pointed at sluis, with no token in the index URL
 
 - GIVEN a `pip.conf` with other settings
 - WHEN `sluis setup` runs
-- THEN uv and pip get the index with the token as the password, uv gets `python-downloads = "never"`, pip keeps its other settings, both files are 0600, and the token is not on stdout; `--undo` restores pip's file and removes uv's
+- THEN uv and pip get the index URL `http://127.0.0.1:N/pypi/simple` with no token in it, uv gets `python-downloads = "never"`, pip keeps its other settings; `--undo` restores pip's file and removes uv's
 
 **Tests:** `tests/integration/setup.rs::setup_points_uv_and_pip_at_sluis_and_undo_restores_them_byte_for_byte`
 
@@ -221,35 +221,43 @@ Whatever leaves the machine SHALL go over mTLS. A server with `tls-cert`, `tls-k
 
 **Tests:** `tests/integration/setup.rs::a_port_other_than_the_default_warns_that_uv_lock_records_it`
 
-### Requirement 8: The token travels in each tool's own credential slot [MUST]
+### Requirement 8: No program is asked for a token, and no setting holds one [MUST]
 
-Layer 3 SHALL accept the per-user token in the form each tool can send: raw in `Authorization` (cargo, through its `cargo:token` provider), as a `Bearer` token (npm), as the password of `Basic` credentials (uv and pip; the user name is not checked), and for Go, which sends no credentials over plain HTTP, as the first path segment, `/go/<token>/...`. The token in a Go path SHALL be removed and presented as `Authorization` before anything else sees the request, so that no log, record or refusal contains it; a wrong or missing segment leaves the path as it came and is refused with 401. Every request SHALL still have a loopback `Host` (421 otherwise). The one path answered without a token is `/cargo/index/config.json`, which cargo reads before it knows a token is needed; it reveals the download URL and that a token is required, and its `Host` is still checked. Over mTLS the certificate is the credential and no token is asked for.
+Layer 3 SHALL ask no program on the machine for a token (spec 001, Req 5), and no setting `sluis setup` writes SHALL hold one: cargo is pointed at sluis by `[source.crates-io]` and `[source.sluis]` alone, with no registry token, npm by `registry` alone, uv and pip by a plain index URL, and Go by a `GOPROXY` with no token in the path. The token itself SHALL be created user-only on first use by `sluis proxy`, `sluis dev` and `sluis server`, never printed, and presented only to a server: over plain HTTP on loopback, where the server's listener answers 401 to a request without it. A token a program still sends in a header SHALL change nothing. A token still in a Go or git path, as settings written before #496 put it, SHALL be replaced before the request is logged or forwarded (spec 001, Req 5), and the request SHALL be answered 404.
 
-**Implementation:** `crates/sluis-core/src/guard.rs::check`, `crates/sluis-core/src/guard.rs::admit_path_token`, `crates/sluis-core/src/guard.rs::load_or_create`, `crates/sluis-core/src/guard.rs::read_token`, `src/cli/layers.rs::open_token`, `src/cli/setup.rs::targets`
+**Implementation:** `crates/sluis-core/src/guard.rs::check_host`, `crates/sluis-core/src/guard.rs::redact_path_token`, `crates/sluis-core/src/guard.rs::load_or_create`, `crates/sluis-core/src/guard.rs::read_token`, `src/cli/layers.rs::open_token`, `src/cli/setup.rs::targets`
 
-#### Scenario: each tool's form of the token is accepted
+#### Scenario: the proxy's guard needs a loopback Host and no token
 
-- GIVEN a guard with a token
-- WHEN a request carries it raw, as a bearer, or as the password of Basic credentials
-- THEN it passes, and a wrong token does not
+- GIVEN a request for any path, `config.json` included
+- WHEN it comes with a loopback `Host`, with or without an `Authorization` header, then with a foreign `Host`, and then with two `Host` headers
+- THEN the first two pass the guard, the third is refused with 421 and the fourth with 400
 
-**Tests:** `tests/unit/guard.rs::the_guard_wants_the_token_raw_or_as_a_bearer`, `tests/unit/guard.rs::uv_and_pip_present_the_token_as_a_basic_password`
+**Tests:** `tests/unit/guard.rs::the_proxy_s_guard_needs_loopback_and_no_token`, `tests/unit/go.rs::the_proxy_s_guard_asks_for_no_token_in_the_path`
 
-#### Scenario: the Go token in the path is stripped and never logged
+#### Scenario: a server's listener on loopback still requires the token
 
-- GIVEN `sluis dev` and a Go module list asked for under `/go/<token>/`
-- WHEN the request is answered, and when it is asked for with no token or the wrong one
-- THEN the first is served and the log does not contain the token; the others are refused with 401 and nothing reaches upstream
+- GIVEN a server's listener on loopback, behind a guard with the token
+- WHEN a request carries the token raw in `Authorization`, and when it carries none, a wrong one or a bearer token
+- THEN the first passes, the others are refused with 401, and a foreign `Host` is refused with 421 before the token is looked at
 
-**Tests:** `tests/integration/go.rs::the_module_list_comes_through_with_the_token_in_the_path`, `tests/integration/go.rs::without_the_token_nothing_is_served`, `tests/unit/go.rs::the_token_in_the_path_is_stripped_and_presented_as_authorization`, `tests/unit/go.rs::a_wrong_or_missing_path_token_is_refused`
+**Tests:** `tests/unit/guard.rs::a_server_s_listener_wants_the_token_raw`, `tests/unit/guard.rs::a_server_s_listener_refuses_a_foreign_host_before_the_token`
 
-#### Scenario: config.json needs no token, but still a loopback Host
+#### Scenario: a token left in a path is no module, and is not logged
 
-- GIVEN a guard with a token
-- WHEN `/cargo/index/config.json` is asked for without a token, and with a foreign `Host`
-- THEN the first passes and the second is refused with 421
+- GIVEN `sluis dev` and a Go module list asked for under `/go/<token>/`, as settings written before #496 do
+- WHEN the request arrives, and when the same list is asked for under `/go/`
+- THEN the first is answered 404 with the token kept out of every log, and the second is served
 
-**Tests:** `tests/unit/guard.rs::config_json_needs_no_token_but_every_path_needs_loopback`, `tests/unit/guard.rs::the_token_free_path_is_exactly_cargo_s_config_json_route`
+**Tests:** `tests/integration/go.rs::a_request_with_no_token_is_served_and_a_token_in_the_path_is_not_a_module`, `tests/unit/guard.rs::a_stale_path_token_is_replaced_before_anything_sees_it`
+
+#### Scenario: the token is created by the proxy, user-only
+
+- GIVEN no token on the machine
+- WHEN `sluis dev` starts
+- THEN the token file is created user-only (0600) in a user-only directory, holds 64 hex digits, and is never printed
+
+**Tests:** `tests/integration/guard.rs::the_token_sluis_creates_is_user_only`, `tests/unit/guard.rs::the_token_is_created_once_user_only_and_reused`
 
 ### Requirement 9: Record commands on the server's machine [MUST]
 

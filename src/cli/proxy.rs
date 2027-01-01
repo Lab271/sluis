@@ -10,7 +10,6 @@ use super::layers::{
 };
 use super::login::Credentials;
 use sluis_core::downstream::Downstream;
-use sluis_core::guard::Guard;
 use sluis_core::http::Limits;
 use sluis_core::http::tls::TlsClient;
 use sluis_core::logs::SyncPolicy;
@@ -412,7 +411,7 @@ fn start(options: &Options, enrolled: Option<Credentials>) -> Result<(), String>
     let tls = connect_tls(options, enrolled)?;
     let mut downstream =
         Downstream::in_front_of(options.server.clone(), public, limits.in_front().in_front())
-            .with_guard(Guard::new(token.clone()))
+            .with_credential(token.clone())
             .with_follower(std::sync::Arc::clone(&follower));
     if let Some(store) = store {
         downstream = downstream.with_store(store);

@@ -82,7 +82,7 @@ fn proxy_speaking(version: u32, server_port: u16) -> u16 {
         loopback(port),
         Limits::standard().in_front().in_front(),
     )
-    .with_guard(Guard::new(TEST_TOKEN.to_string()))
+    .with_credential(TEST_TOKEN.to_string())
     .with_protocol_version(version);
     std::thread::spawn(move || {
         serve(proxy_listener, Limits::standard(), move |req| {

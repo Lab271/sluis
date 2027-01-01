@@ -35,7 +35,7 @@ fn err<T, E>(r: Result<T, E>) -> E {
     }
 }
 
-// == downstream_respond_12259b4c: registry == Cargo && route(rest) == Config ==
+// == downstream_respond_dfc292ea: the Host check ==============================
 
 fn closed_port() -> LayerAddr {
     let port = ok(ok(TcpListener::bind("127.0.0.1:0")).local_addr()).port();
@@ -56,6 +56,62 @@ fn get(path: &str) -> sluis_core::http::request::RequestHead {
     sluis_core::http::request::RequestHead::get(path)
 }
 
+/// `request` as a package manager on this machine sends it: to the proxy
+/// on loopback.
+fn local(
+    mut request: sluis_core::http::request::RequestHead,
+) -> sluis_core::http::request::RequestHead {
+    request
+        .headers
+        .push(("Host".to_string(), "127.0.0.1".to_string()));
+    request
+}
+
+/// `request` with `Host` set to `host`: what a rebinding attack sends.
+fn from(
+    host: &str,
+    mut request: sluis_core::http::request::RequestHead,
+) -> sluis_core::http::request::RequestHead {
+    request.headers.push(("Host".to_string(), host.to_string()));
+    request
+}
+
+/// A request with an empty body, from `host`.
+fn sent(
+    host: &str,
+    head: sluis_core::http::request::RequestHead,
+) -> sluis_core::http::server::Request {
+    sluis_core::http::server::Request {
+        head: from(host, head),
+        body: Vec::new(),
+        peer: Default::default(),
+    }
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__downstream_respond_dfc292ea__v1_loopback_host() {
+    let r = Downstream::in_front_of(closed_port(), public(), Limits::standard())
+        .handle(local(get("/cargo/index/config.json")));
+    assert_eq!(r.status, 200);
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__downstream_respond_dfc292ea__v2_foreign_host() {
+    let r = Downstream::in_front_of(closed_port(), public(), Limits::standard())
+        .handle(from("attacker.example", get("/cargo/index/config.json")));
+    assert_eq!(r.status, 421, "refused before anything else");
+}
+
+// == downstream_respond_12259b4c: registry == Cargo && route(rest) == Config ==
+
 #[test]
 #[allow(
     non_snake_case,
@@ -63,7 +119,7 @@ fn get(path: &str) -> sluis_core::http::request::RequestHead {
 )]
 fn mcdc__downstream_respond_12259b4c__v1_cargo_and_config() {
     let r = Downstream::in_front_of(closed_port(), public(), Limits::standard())
-        .handle(get("/cargo/index/config.json"));
+        .handle(local(get("/cargo/index/config.json")));
     assert_eq!(r.status, 200);
 }
 
@@ -74,7 +130,7 @@ fn mcdc__downstream_respond_12259b4c__v1_cargo_and_config() {
 )]
 fn mcdc__downstream_respond_12259b4c__v2_cargo_but_not_config() {
     let r = Downstream::in_front_of(closed_port(), public(), Limits::standard())
-        .handle(get("/cargo/index/it/oa/itoa"));
+        .handle(local(get("/cargo/index/it/oa/itoa")));
     assert_eq!(r.status, 502, "falls through to the (unreachable) gate");
 }
 
@@ -84,9 +140,63 @@ fn mcdc__downstream_respond_12259b4c__v2_cargo_but_not_config() {
     reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
 )]
 fn mcdc__downstream_respond_12259b4c__v3_not_cargo() {
-    let r =
-        Downstream::in_front_of(closed_port(), public(), Limits::standard()).handle(get("/npm/ms"));
+    let r = Downstream::in_front_of(closed_port(), public(), Limits::standard())
+        .handle(local(get("/npm/ms")));
     assert_eq!(r.status, 502, "falls through to the (unreachable) gate");
+}
+
+// == downstream_handle_request_18403573: the Host check before npm audit =====
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__downstream_handle_request_18403573__v1_loopback_host() {
+    let mut head = get("/npm/-/npm/v1/security/advisories/bulk");
+    head.method = "POST".to_string();
+    let r = Downstream::in_front_of(closed_port(), public(), Limits::standard())
+        .handle_request(sent("127.0.0.1", head));
+    assert_eq!(r.status, 400, "falls through to npm audit's own checks");
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__downstream_handle_request_18403573__v2_foreign_host() {
+    let mut head = get("/npm/-/npm/v1/security/advisories/bulk");
+    head.method = "POST".to_string();
+    let r = Downstream::in_front_of(closed_port(), public(), Limits::standard())
+        .handle_request(sent("attacker.example", head));
+    assert_eq!(r.status, 421, "refused before anything else");
+}
+
+// == downstream_git_18403573: the Host check before a git fetch ==============
+
+const GIT_REFS: &str = "/git/github.com/o/r/info/refs?service=git-upload-pack";
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__downstream_git_18403573__v1_loopback_host() {
+    let r = Downstream::in_front_of(closed_port(), public(), Limits::standard())
+        .handle_request(sent("127.0.0.1", get(GIT_REFS)));
+    assert_eq!(r.status, 502, "falls through to the (unreachable) gate");
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__downstream_git_18403573__v2_foreign_host() {
+    let r = Downstream::in_front_of(closed_port(), public(), Limits::standard())
+        .handle_request(sent("attacker.example", get(GIT_REFS)));
+    assert_eq!(r.status, 421, "refused before anything else");
 }
 
 // == http_chunked_skip_trailers_ec7a73bd: eof || trailer is empty ============
@@ -501,7 +611,7 @@ fn mcdc__hash_from_integrity_dd43c962__v3_88_chars_not_all_base64() {
     ));
 }
 
-// == guard_check_22faa6fd: path is config.json || token presented ============
+// == guard_check_953c6e23: token presented ====================================
 
 fn guarded(path: &str, auth: Option<&str>) -> Result<(), u16> {
     let token = "5e11755e11755e11755e11755e11755e11755e11755e11755e11755e11755e11";
@@ -524,16 +634,7 @@ fn guarded(path: &str, auth: Option<&str>) -> Result<(), u16> {
     non_snake_case,
     reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
 )]
-fn mcdc__guard_check_22faa6fd__v1_config_json_without_a_token() {
-    assert_eq!(guarded("/cargo/index/config.json", None), Ok(()));
-}
-
-#[test]
-#[allow(
-    non_snake_case,
-    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
-)]
-fn mcdc__guard_check_22faa6fd__v2_another_path_with_the_token() {
+fn mcdc__guard_check_953c6e23__v1_the_token_is_presented() {
     assert_eq!(guarded("/npm/ms", Some("TOKEN")), Ok(()));
 }
 
@@ -542,8 +643,90 @@ fn mcdc__guard_check_22faa6fd__v2_another_path_with_the_token() {
     non_snake_case,
     reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
 )]
-fn mcdc__guard_check_22faa6fd__v3_another_path_without_it() {
+fn mcdc__guard_check_953c6e23__v2_no_token_is_presented() {
     assert_eq!(guarded("/npm/ms", None), Err(401));
+}
+
+// == guard_host_guard_8ca63712: more than one Host header ====================
+
+fn hosts(hosts: &[&str]) -> Result<(), u16> {
+    let request = sluis_core::http::request::RequestHead {
+        method: "GET".to_string(),
+        path: "/npm/ms".to_string(),
+        headers: hosts
+            .iter()
+            .map(|h| ("Host".to_string(), h.to_string()))
+            .collect(),
+    };
+    sluis_core::guard::check_host(&request).map_err(|r| r.status)
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__guard_host_guard_8ca63712__v1_two_host_headers() {
+    assert_eq!(hosts(&["127.0.0.1", "attacker.example"]), Err(400));
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__guard_host_guard_8ca63712__v2_one_host_header() {
+    assert_eq!(hosts(&["127.0.0.1"]), Ok(()));
+}
+
+// == guard_host_guard_c0eb0e25: the Host names loopback ======================
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__guard_host_guard_c0eb0e25__v1_the_host_is_loopback() {
+    assert_eq!(hosts(&["127.0.0.1:7271"]), Ok(()));
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__guard_host_guard_c0eb0e25__v2_the_host_is_not_loopback() {
+    assert_eq!(hosts(&["attacker.example"]), Err(421));
+}
+
+// == guard_redact_path_token_abb58a33: the segment is a stale token ==========
+
+fn redacted(path: &str) -> String {
+    sluis_core::guard::redact_path_token(sluis_core::http::request::RequestHead::get(path)).path
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__guard_redact_path_token_abb58a33__v1_a_stale_token_in_the_path() {
+    assert_eq!(
+        redacted(&format!(
+            "/go/{}/a.io/m/@v/list",
+            "5e11755e11755e11755e11755e11755e11755e11755e11755e11755e11755e11"
+        )),
+        "/go/stale-token/a.io/m/@v/list"
+    );
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__guard_redact_path_token_abb58a33__v2_no_stale_token_in_the_path() {
+    assert_eq!(redacted("/go/a.io/m/@v/list"), "/go/a.io/m/@v/list");
 }
 
 // == web_get_1ed69019: now >= s.taken && now - s.taken < CACHE_SECONDS ==

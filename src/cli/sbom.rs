@@ -181,7 +181,7 @@ fn run(options: &Options) -> Result<i32, String> {
         options.client_cert.as_deref(),
         options.client_key.as_deref(),
     )?;
-    let (token, tls) = (String::new(), Some(TlsClient::with_pinned_ca(&files)?));
+    let (token, tls) = (None, Some(TlsClient::with_pinned_ca(&files)?));
     let server = Server {
         host: options.server.host.clone(),
         port: options.server.port,

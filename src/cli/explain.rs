@@ -1,8 +1,9 @@
 //! `sluis explain`: what the server knows of one package, and why each
 //! version is or isn't served. Read-only: a `GET` on the data plane
 //! (`/-/sluis/explain/<registry>/<package>`). With no `--server`, the local
-//! `sluis dev` or `sluis proxy` on `--port` (7271) is asked with the
-//! per-user token `sluis setup` put there; with `--server https://…`, mTLS.
+//! `sluis proxy` or `sluis dev` on `--port` (7271) is asked, which needs no
+//! token (#496); with `--server https://…`, mTLS; with `--server http://…`,
+//! the token the proxy on this machine presents to that server.
 
 use super::layers::{client_files, fail, token_path};
 use sluis_core::audit::server::Server;
@@ -76,7 +77,15 @@ fn take_value(options: &mut Options, flag: &str, arg: &str) -> Result<(), String
     match flag {
         "--port" => options.port = arg.parse().map_err(|_| format!("invalid port: {arg}"))?,
         "--server" => {
-            options.server = Some(Origin::parse(arg).map_err(|e| format!("--server: {e}"))?);
+            let server = Origin::parse(arg).map_err(|e| format!("--server: {e}"))?;
+            // Over plain HTTP the token travels in the clear: loopback only.
+            let loopback = matches!(server.host.as_str(), "127.0.0.1" | "localhost" | "::1");
+            if ![server.tls, loopback].contains(&true) {
+                return Err(format!(
+                    "--server off this machine is https:// (mTLS); http:// is for loopback: {arg}"
+                ));
+            }
+            options.server = Some(server);
         }
         "--registry" => {
             options.registry =
@@ -107,8 +116,8 @@ pub fn command(args: &[String]) -> i32 {
 #[mvl::partial]
 #[mvl::effect(Fs, Net, Env)]
 fn run(options: &Options) -> Result<i32, String> {
-    // Over mTLS the certificate is the credential; on plain HTTP, the
-    // per-user token.
+    // Over mTLS the certificate is the credential; over plain HTTP to a
+    // server, the token. The local proxy asks for none (#496).
     let (host, port, token, tls) = match &options.server {
         Some(server) if server.tls => {
             let files = client_files(
@@ -119,12 +128,12 @@ fn run(options: &Options) -> Result<i32, String> {
             (
                 server.host.clone(),
                 server.port,
-                String::new(),
+                None,
                 Some(TlsClient::with_pinned_ca(&files)?),
             )
         }
-        Some(server) => (server.host.clone(), server.port, token()?, None),
-        None => ("127.0.0.1".to_string(), options.port, token()?, None),
+        Some(server) => (server.host.clone(), server.port, Some(token()?), None),
+        None => ("127.0.0.1".to_string(), options.port, None, None),
     };
     let server = Server {
         host: host.clone(),
@@ -152,7 +161,8 @@ fn run(options: &Options) -> Result<i32, String> {
     Ok(i32::from(hidden))
 }
 
-/// The per-user token, as `sluis setup` installed it.
+/// The token a server on plain HTTP requires: the one `sluis proxy` or
+/// `sluis dev` keeps on this machine.
 #[mvl::partial]
 #[mvl::effect(Fs, Env)]
 fn token() -> Result<String, String> {
@@ -160,7 +170,7 @@ fn token() -> Result<String, String> {
         .ok()
         .and_then(|p| guard::read_token(&p).ok().flatten())
         .ok_or(
-            "no sluis token on this machine: run `sluis setup` first, or use --server https://… with --client-cert/--client-key",
+            "no sluis token on this machine: start `sluis proxy`, `sluis dev` or `sluis server` once, or use --server https://… with --client-cert/--client-key",
         )?;
     Ok(token)
 }

@@ -3,12 +3,13 @@
 //! only for the hash current metadata gives it, and a warm second run of real
 //! cargo and npm downloads nothing from upstream. Loopback only.
 
-use crate::dev::{XdgSandbox, npmrc, ok, with_token};
+use crate::dev::{XdgSandbox, npmrc, ok};
 use crate::harness::{
     blob, body, cargo_config, cargo_toml, dev_against, get, run, succeeded, tampered, write,
 };
 use crate::upstream_server::{CARGO_CRATE, NPM_PACKUMENT, NPM_TARBALL, UpstreamServer, fixture};
 use sluis_core::hash::{Sha256, Sha512};
+use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -130,18 +131,13 @@ fn a_warm_second_cargo_fetch_downloads_nothing_from_upstream() {
     for (run_number, cargo_home) in [(1, "cargo-home-1"), (2, "cargo-home-2")] {
         succeeded(
             "cargo fetch",
-            &run(
-                "cargo",
-                &["fetch"],
-                &project,
-                &with_token(
-                    dev.port,
-                    vec![
-                        ("HOME", home.clone().into()),
-                        ("CARGO_HOME", root.join(cargo_home).into()),
-                    ],
-                ),
-            ),
+            &run("cargo", &["fetch"], &project, &{
+                let env: Vec<(&str, OsString)> = vec![
+                    ("HOME", home.clone().into()),
+                    ("CARGO_HOME", root.join(cargo_home).into()),
+                ];
+                env
+            }),
         );
         assert_eq!(server.requests(CARGO_CRATE), 1, "after run {run_number}");
     }

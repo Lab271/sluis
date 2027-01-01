@@ -4,8 +4,8 @@
 //! directories.
 
 use crate::dev::{
-    Spawned, TEST_TOKEN, in_xdg_dirs, install_fixture_advisories, install_test_token, sluis_dev,
-    spawn_dev, unique,
+    Spawned, in_xdg_dirs, install_fixture_advisories, install_test_token, sluis_dev, spawn_dev,
+    unique,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -72,7 +72,7 @@ impl Sandbox {
         ok(fs::write(
             self.project.join(".npmrc"),
             format!(
-                "registry=http://127.0.0.1:{port}/npm/\n//127.0.0.1:{port}/npm/:_authToken={TEST_TOKEN}\naudit=false\nfund=false\nupdate-notifier=false\n"
+                "registry=http://127.0.0.1:{port}/npm/\naudit=false\nfund=false\nupdate-notifier=false\n"
             ),
         ));
     }

@@ -1,7 +1,7 @@
 //! The Go adapter (E6-S1): escaping, routes, hostile paths, and the token
 //! in the GOPROXY path.
 
-use sluis_core::guard::Guard;
+use sluis_core::guard::check_host;
 use sluis_core::http::request::RequestHead;
 use sluis_core::references::{artifact_id, artifact_key};
 use sluis_core::registry::Registry;
@@ -9,8 +9,6 @@ use sluis_core::registry::go::{
     Route, artifact_target, artifact_version, escape, in_namespace, module_name, route, unescape,
     upstream_path, valid_module, valid_namespace, valid_version,
 };
-
-const TOKEN: &str = "5e11755e11755e11755e11755e11755e11755e11755e11755e11755e11755e11";
 
 #[test]
 fn uppercase_is_escaped_with_a_bang_and_back() {
@@ -161,28 +159,21 @@ fn get(path: &str) -> RequestHead {
 }
 
 #[test]
-fn the_token_in_the_path_is_stripped_and_presented_as_authorization() {
-    let guard = Guard::new(TOKEN.to_string());
-    let admitted = guard.admit_path_token(get(&format!("/go/{TOKEN}/a.io/m/@v/list")));
-    assert_eq!(admitted.path, "/go/a.io/m/@v/list");
-    assert!(!admitted.path.contains(TOKEN));
-    assert!(guard.check(&admitted, Some(Registry::Go)).is_ok());
-}
-
-#[test]
-fn a_wrong_or_missing_path_token_is_refused() {
-    let guard = Guard::new(TOKEN.to_string());
+fn the_proxy_s_guard_asks_for_no_token_in_the_path() {
+    // Go's token used to be the first path segment (ADR-0015). Since #496
+    // a path with none is admitted like any other.
     for path in [
-        "/go/a.io/m/@v/list".to_string(),
-        "/go/wrong/a.io/m/@v/list".to_string(),
-        format!("/go/{}x/a.io/m/@v/list", TOKEN),
-        format!("/npm/{TOKEN}/left-pad"),
+        "/go/a.io/m/@v/list",
+        "/npm/left-pad",
+        "/git/github.com/o/r/info/refs?service=git-upload-pack",
     ] {
-        let admitted = guard.admit_path_token(get(&path));
-        assert_eq!(admitted.path, path, "left as it came");
-        let refused = guard.check(&admitted, Registry::from_path(&path).map(|(r, _)| r));
-        assert_eq!(refused.err().map(|r| r.status), Some(401), "{path}");
+        assert!(check_host(&get(path)).is_ok(), "{path}");
     }
+    let foreign = RequestHead {
+        headers: vec![("Host".to_string(), "attacker.example".to_string())],
+        ..get("/go/a.io/m/@v/list")
+    };
+    assert!(check_host(&foreign).is_err());
 }
 
 #[test]

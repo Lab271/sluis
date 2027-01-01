@@ -1,7 +1,10 @@
-//! Local protection's parts (E2-S6, #41): the Host check, the token check,
-//! and the token file.
+//! Local protection's parts (#41, #496): the Host check, the token a
+//! server's listener on loopback requires, and the token file. The proxy
+//! itself asks no program on the machine for a token.
 
-use sluis_core::guard::{Guard, TOKEN_FREE_PATH, host_is_loopback, load_or_create, read_token};
+use sluis_core::guard::{
+    Guard, check_host, host_is_loopback, load_or_create, read_token, redact_path_token,
+};
 use sluis_core::http::request::RequestHead;
 use sluis_core::registry::Registry;
 use std::os::unix::fs::PermissionsExt;
@@ -49,70 +52,87 @@ fn only_loopback_hosts_pass() {
     assert!(!host_is_loopback(&request("/", &[])), "no Host at all");
 }
 
-/// Standard padded base64, for building `Basic` credentials.
-fn base64(bytes: &[u8]) -> String {
-    const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let sextet = |n: u32, shift: u32| {
-        char::from(
-            ALPHABET
-                .get(((n >> shift) & 0x3f) as usize)
-                .copied()
-                .unwrap_or(b'A'),
-        )
-    };
-    let mut out = String::new();
-    for chunk in bytes.chunks(3) {
-        let at = |i: usize| u32::from(chunk.get(i).copied().unwrap_or(0));
-        let n = (at(0) << 16) | (at(1) << 8) | at(2);
-        out.push(sextet(n, 18));
-        out.push(sextet(n, 12));
-        out.push(if chunk.len() > 1 { sextet(n, 6) } else { '=' });
-        out.push(if chunk.len() > 2 { sextet(n, 0) } else { '=' });
-    }
-    out
-}
-
 #[test]
-fn uv_and_pip_present_the_token_as_a_basic_password() {
-    let guard = Guard::new(TOKEN.to_string());
-    let host = ("Host", "127.0.0.1:7271");
-    let basic = |pair: &str| format!("Basic {}", base64(pair.as_bytes()));
-    for user in ["__token__", "sluis", ""] {
-        let auth = basic(&format!("{user}:{TOKEN}"));
-        assert!(
-            guard
-                .check(
-                    &request("/pypi/simple/ms/", &[host, ("Authorization", &auth)]),
-                    None
-                )
-                .is_ok(),
-            "{user:?}"
-        );
+fn the_proxy_s_guard_needs_loopback_and_no_token() {
+    for host in ["127.0.0.1:7271", "localhost"] {
+        for token in [None, Some("")] {
+            let headers: Vec<(&str, &str)> =
+                [Some(("Host", host)), token.map(|t| ("Authorization", t))]
+                    .into_iter()
+                    .flatten()
+                    .collect();
+            assert!(
+                check_host(&request("/cargo/index/config.json", &headers)).is_ok(),
+                "{headers:?}"
+            );
+            assert!(
+                check_host(&request("/npm/left-pad", &headers)).is_ok(),
+                "{headers:?}"
+            );
+        }
     }
-    for auth in [
-        basic("__token__:wrong"),
-        // The token as the user name, not the password.
-        basic(&format!("{TOKEN}:")),
-        basic(TOKEN),
-        format!("Basic {TOKEN}"),
-        "Basic !!!!".to_string(),
-        format!(
-            "Basic {}",
-            base64(format!("__token__:{TOKEN}").as_bytes())
-                .get(1..)
-                .unwrap_or("")
-        ),
+    for headers in [
+        vec![("Host", "attacker.example")],
+        vec![("Host", "attacker.example"), ("Authorization", TOKEN)],
+        Vec::new(),
     ] {
-        let refused = guard.check(
-            &request("/pypi/simple/ms/", &[host, ("Authorization", &auth)]),
-            Some(Registry::Pypi),
+        let refusal = check_host(&request("/npm/left-pad", &headers));
+        assert!(
+            matches!(refusal, Err(r) if r.status == 421),
+            "{headers:?} must be refused"
         );
-        assert!(refused.is_err(), "{auth:?} must be refused");
+    }
+    // Two `Host` headers: which host the client meant is not knowable (RFC
+    // 9112), so 400, even with loopback first.
+    for headers in [
+        vec![("Host", "127.0.0.1"), ("Host", "attacker.example")],
+        vec![("Host", "attacker.example"), ("Host", "127.0.0.1")],
+    ] {
+        let refusal = check_host(&request("/npm/left-pad", &headers));
+        assert!(
+            matches!(refusal, Err(r) if r.status == 400),
+            "{headers:?} must be refused"
+        );
     }
 }
 
 #[test]
-fn the_guard_wants_the_token_raw_or_as_a_bearer() {
+fn a_stale_path_token_is_replaced_before_anything_sees_it() {
+    // Settings written before #496 put the token, still the live credential,
+    // in Go's path and cargo's git path. It is replaced, never logged.
+    let stale = format!("/go/{TOKEN}/a.io/m/@v/list");
+    let redacted = redact_path_token(request(&stale, &[("Host", "127.0.0.1")]));
+    assert_eq!(redacted.path, "/go/stale-token/a.io/m/@v/list");
+    assert!(!redacted.path.contains(TOKEN));
+
+    let git = format!("/git/{TOKEN}/github.com/o/r/info/refs?service=git-upload-pack");
+    let redacted = redact_path_token(request(&git, &[]));
+    assert_eq!(
+        redacted.path,
+        "/git/stale-token/github.com/o/r/info/refs?service=git-upload-pack"
+    );
+    assert!(!redacted.path.contains(TOKEN));
+
+    // Anything else comes back unchanged, the near misses included.
+    for path in [
+        "/go/a.io/m/@v/list",
+        "/git/github.com/o/r/info/refs?service=git-upload-pack",
+        "/npm/left-pad",
+        "/go",
+        &format!("/go/{}g/a.io/m/@v/list", &TOKEN[..63]),
+        &format!("/go/{TOKEN}x/a.io/m/@v/list"),
+        "/go/not-a-token-at-all-just-a-module-name/a.io/m/@v/list",
+    ] {
+        assert_eq!(
+            redact_path_token(request(path, &[])).path,
+            path,
+            "{path} must come back as it came"
+        );
+    }
+}
+
+#[test]
+fn a_server_s_listener_wants_the_token_raw() {
     let guard = Guard::new(TOKEN.to_string());
     let host = ("Host", "127.0.0.1:7271");
     assert!(
@@ -120,17 +140,9 @@ fn the_guard_wants_the_token_raw_or_as_a_bearer() {
             .check(&request("/npm/ms", &[host, ("Authorization", TOKEN)]), None)
             .is_ok()
     );
-    let bearer = format!("Bearer {TOKEN}");
-    assert!(
-        guard
-            .check(
-                &request("/npm/ms", &[host, ("Authorization", &bearer)]),
-                None
-            )
-            .is_ok()
-    );
 
-    for auth in [None, Some("wrong"), Some("Bearer wrong"), Some(&TOKEN[1..])] {
+    let bearer = format!("Bearer {TOKEN}");
+    for auth in [None, Some("wrong"), Some(&bearer), Some(&TOKEN[1..])] {
         let headers: Vec<(&str, &str)> = [Some(host), auth.map(|a| ("Authorization", a))]
             .into_iter()
             .flatten()
@@ -146,21 +158,24 @@ fn the_guard_wants_the_token_raw_or_as_a_bearer() {
 }
 
 #[test]
-fn config_json_needs_no_token_but_every_path_needs_loopback() {
+fn a_server_s_listener_refuses_a_foreign_host_before_the_token() {
     let guard = Guard::new(TOKEN.to_string());
-    assert!(
-        guard
-            .check(&request(TOKEN_FREE_PATH, &[("Host", "localhost")]), None)
-            .is_ok()
-    );
-    let foreign = guard.check(
+    let refusal = guard.check(
         &request(
-            TOKEN_FREE_PATH,
+            "/npm/ms",
             &[("Host", "attacker.example"), ("Authorization", TOKEN)],
         ),
         None,
     );
-    assert!(matches!(foreign, Err(r) if r.status == 421));
+    assert!(matches!(refusal, Err(r) if r.status == 421));
+    let refusal = guard.check(
+        &request(
+            "/npm/ms",
+            &[("Host", "127.0.0.1"), ("Host", "attacker.example")],
+        ),
+        None,
+    );
+    assert!(matches!(refusal, Err(r) if r.status == 400));
 }
 
 #[test]
@@ -184,18 +199,4 @@ fn the_token_is_created_once_user_only_and_reused() {
     assert!(load_or_create(&path).is_err());
     assert_eq!(ok(std::fs::read_to_string(&path)), "not a token");
     ok(std::fs::remove_dir_all(&dir));
-}
-
-#[test]
-fn the_token_free_path_is_exactly_cargo_s_config_json_route() {
-    use sluis_core::registry::cargo::{Route, route};
-    let Some((registry, rest)) = Registry::from_path(TOKEN_FREE_PATH) else {
-        unreachable!("{TOKEN_FREE_PATH} must be a registry path");
-    };
-    assert_eq!(registry, Registry::Cargo);
-    assert_eq!(
-        route(rest),
-        Some(Route::Config),
-        "only config.json goes without a token"
-    );
 }
