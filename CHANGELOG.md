@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.75.1] - 2027-01-01
+
+### Changed
+
+- The log store's engine (db-core) is updated to 0.252.0 (#499).
+
 ## [0.75.0] - 2027-01-01
 
 ### Changed
