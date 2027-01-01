@@ -9,17 +9,17 @@ delay_days = 3
 # lines in the same commit, which is the review this rule exists to force.
 [[allow_source]]
 name = "mvl"
-source = "git+https://github.com/mvl-lang/mvl-rust?rev=981e1c38c1e2dc91faf9965b0d784ca1c1c3e115#981e1c38c1e2dc91faf9965b0d784ca1c1c3e115"
+source = "git+https://github.com/mvl-lang/mvl-rust?rev=64f1bdfbd6384db353d0949d3a1283655ef6c554#64f1bdfbd6384db353d0949d3a1283655ef6c554"
 reason = "the mvl-rust build gate (ADR-0004); not on crates.io (#25)"
 
 [[allow_source]]
 name = "mvl-macros"
-source = "git+https://github.com/mvl-lang/mvl-rust?rev=981e1c38c1e2dc91faf9965b0d784ca1c1c3e115#981e1c38c1e2dc91faf9965b0d784ca1c1c3e115"
+source = "git+https://github.com/mvl-lang/mvl-rust?rev=64f1bdfbd6384db353d0949d3a1283655ef6c554#64f1bdfbd6384db353d0949d3a1283655ef6c554"
 reason = "part of mvl-rust (ADR-0004); not on crates.io (#25)"
 
 [[allow_source]]
 name = "mvl-rust-core"
-source = "git+https://github.com/mvl-lang/mvl-rust?rev=981e1c38c1e2dc91faf9965b0d784ca1c1c3e115#981e1c38c1e2dc91faf9965b0d784ca1c1c3e115"
+source = "git+https://github.com/mvl-lang/mvl-rust?rev=64f1bdfbd6384db353d0949d3a1283655ef6c554#64f1bdfbd6384db353d0949d3a1283655ef6c554"
 reason = "part of mvl-rust (ADR-0004); not on crates.io (#25)"
 
 [[allow_source]]

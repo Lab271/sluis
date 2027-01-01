@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.74.0] - 2026-12-31
+
+### Added
+
+- `sluis explain PACKAGE`: what the server knows of one package, with each version's state and the reason it is or isn't served, as a table. Runs of versions withheld for the same reason share a row, and `--full` lists every version (#479, #481, #482, #483).
+- The statistics page and `stats.json` count the artifacts the policy withholds, by rule (`withheld_by_rule`) (#484).
+- `sluis audit` ends with a "newer versions" section: the newest version the registry lists above each locked one. It never fails the audit, and `-q` leaves it out. The JSON report has it in `newer` (#486).
+
+### Changed
+
+- mvl is pinned to 0.15.0 (it was 0.11.1). With it come annotate-snippets 0.12.18, schemars 1.2.3, schemars_derive 1.2.3 and serde_derive_internals 0.30.0 (#488).
+- In the coloured audit report, the rule and detail lines of a failing finding are dimmed, as the warnings already were (#481).
+
 ## [0.73.1] - 2026-12-17
 
 ### Fixed
