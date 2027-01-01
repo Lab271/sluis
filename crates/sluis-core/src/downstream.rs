@@ -516,6 +516,12 @@ impl Downstream {
             let headers = forward_headers_as(&request, self.protocol);
             return self.through_gate(None, &request.path, &headers);
         }
+        // The audit asks for the org's one list: its local checks run against
+        // the server's policy, not a local file (#500).
+        if request.path == crate::protocol::POLICY_PATH {
+            let headers = forward_headers_as(&request, self.protocol);
+            return self.through_gate(None, &request.path, &headers);
+        }
         let Some((registry, rest)) = Registry::from_path(&request.path) else {
             let prefixes: Vec<String> = Registry::ALL
                 .iter()

@@ -269,7 +269,67 @@ fn layer2_refuses_a_protocol_version_mismatch() {
     assert!(seen_requests(&seen).is_empty());
 }
 
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__gate_respond_be479e97__v1_the_policy_route_is_answered() {
+    let (layer1, _) = stand_in("unused");
+    let (_dir, book) = crate::book::test_book("layers-gate-policy");
+    let r = Gate::in_front_of(layer1, Limits::standard(), book)
+        .handle(request("/-/sluis/policy", &[protocol()]));
+    // No file backs the gate's policy here: the defaults, served as an
+    // empty body (the audit reads that as the default policy). A server
+    // with a file is covered by the integration test in audit_server.rs.
+    assert_eq!(r.status, 200, "{}", body(&r));
+    assert_eq!(body(&r), "");
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__gate_respond_be479e97__v2_any_other_path() {
+    let (layer1, seen) = stand_in("from layer 1");
+    let (_dir, book) = crate::book::test_book("layers-gate-policy-other");
+    let r = Gate::in_front_of(layer1, Limits::standard(), book)
+        .handle(request("/npm/ms", &[protocol()]));
+    assert_eq!(r.status, 200);
+    assert_eq!(seen_requests(&seen).len(), 1);
+}
+
 // == layer 3, downstream =====================================================
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__downstream_respond_be479e97__v1_the_policy_route_is_relayed() {
+    let (layer2, seen) = stand_in("the policy");
+    let r = Downstream::in_front_of(layer2, public(), Limits::standard())
+        .handle(request("/-/sluis/policy", &[]));
+    assert_eq!((r.status, body(&r).as_str()), (200, "the policy"));
+    assert_eq!(
+        seen_requests(&seen).first().map(|g| g.path.as_str()),
+        Some("/-/sluis/policy")
+    );
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__downstream_respond_be479e97__v2_any_other_path_is_not() {
+    let (layer2, seen) = stand_in("unused");
+    let r = Downstream::in_front_of(layer2, public(), Limits::standard())
+        .handle(request("/cargo/index/config.json", &[]));
+    assert_eq!(r.status, 200, "answered here, not relayed");
+    assert!(seen_requests(&seen).is_empty());
+}
 
 #[test]
 fn layer3_forwards_to_layer2_and_never_to_a_registry() {

@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- `sluis audit` and `sluis explain` with no `--server` ask the server this machine is enrolled with, the one `sluis proxy` starts against: no address or policy has to be kept locally. An audit against a server applies the server's policy to its local checks (the gate serves it at `/-/sluis/policy`), so the list on the server is the only list; `--policy` still names a file, and `--standalone` stays local (#500).
+
 - The upgrade note in the README and onboarding says how to clear cargo's cached registry index after upgrading (a cached `config.json` with `auth-required` makes cargo demand credentials), and points to #500 for settings whose undo log is lost.
 
 ## [0.75.1] - 2027-01-01

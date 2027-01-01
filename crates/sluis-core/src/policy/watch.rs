@@ -96,6 +96,16 @@ impl Watched {
         self.path.as_deref()
     }
 
+    /// The text of the policy in force, the file as it parsed when it came
+    /// into force; empty for the defaults with no file behind them.
+    #[mvl::total]
+    pub fn text(&self) -> String {
+        self.state
+            .lock()
+            .map(|s| s.text.clone())
+            .unwrap_or_default()
+    }
+
     /// The policy in force, without looking at the file: for a layer behind
     /// the one that does ([`Watched::current`] and notes the change).
     #[mvl::total]

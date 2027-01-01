@@ -218,3 +218,66 @@ fn renew_without_an_enrollment_says_so() {
 fn renew_takes_no_arguments() {
     assert_eq!(sluis(&["renew", "now"]).status.code(), Some(2));
 }
+
+/// With no `--server`, `sluis explain` asks the server this machine is
+/// enrolled with — the same server `sluis proxy` starts against — so nobody
+/// keeps an address or a policy around for it (#500).
+#[test]
+fn explain_with_no_server_asks_the_enrolled_one() {
+    let root = std::env::temp_dir().join(format!("sluis-cli-explain-{}", std::process::id()));
+    ok_or_die(&root);
+    // An enrollment record naming a control plane on a port nothing answers:
+    // the gate it implies (7272) is then asked, and the failure names it.
+    let credentials = root.join("data/sluis");
+    if std::fs::create_dir_all(&credentials).is_err() {
+        unreachable!("cannot create {}", credentials.display());
+    }
+    if std::fs::write(
+        credentials.join("enrolled.json"),
+        format!(
+            r#"{{"control":"http://127.0.0.1:{}","name":"ci","issued":0,"expires":9999999999,"attempt":0,"failure":""}}"#,
+            7273
+        ),
+    ).is_err() {
+        unreachable!("cannot write the enrollment record");
+    }
+    // The credential for a server over plain HTTP: the token the proxy
+    // keeps (#496).
+    if std::fs::write(
+        credentials.join("token"),
+        "5e11755e11755e11755e11755e11755e11755e11755e11755e11755e11755e11",
+    )
+    .is_err()
+    {
+        unreachable!("cannot write the token");
+    }
+    let out = match Command::new(env!("CARGO_BIN_EXE_sluis"))
+        .args(["explain", "cfg-if"])
+        .current_dir(&root)
+        .env("HOME", &root)
+        .env("XDG_DATA_HOME", root.join("data"))
+        .env("XDG_STATE_HOME", root.join("state"))
+        .env("XDG_CONFIG_HOME", root.join("config"))
+        .output()
+    {
+        Ok(out) => out,
+        Err(e) => unreachable!("cannot run the sluis binary: {e}"),
+    };
+    let said = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(out.status.code(), Some(2), "{said}");
+    assert!(
+        said.contains("sluis server on 127.0.0.1:7272"),
+        "the enrolled server's gate, not the local proxy: {said}"
+    );
+    if std::fs::remove_dir_all(&root).is_err() {}
+}
+
+fn ok_or_die(root: &std::path::Path) {
+    if std::fs::create_dir_all(root).is_err() {
+        unreachable!("cannot create {}", root.display());
+    }
+}

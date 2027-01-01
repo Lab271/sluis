@@ -18,6 +18,12 @@ pub const PROTOCOL_VERSION: u32 = 1;
 /// state and the reason it stands there (`GET`, `/-/sluis/explain/<registry>/<package>`).
 pub const EXPLAIN_PATH: &str = "/-/sluis/explain/";
 
+/// The gate's answer with the policy in force, as text. A server audit
+/// applies the org's policy to its local checks (allowed git owners and
+/// sources), so the list on the server is the one list; `--policy`
+/// overrides it for a reproducible audit.
+pub const POLICY_PATH: &str = "/-/sluis/policy";
+
 /// Where the gate answers what OSV's data says about versions of a package
 /// (E4-S5): `{ADVISORIES_PATH}npm/<name as in a packument path>?versions=a,b`.
 /// A GET, like everything between the layers; layer 3 builds its answer to

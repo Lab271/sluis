@@ -349,3 +349,81 @@ fn a_go_sum_hash_that_differs_from_the_released_one_fails() {
         text(&out)
     );
 }
+
+/// The gate serves the policy in force as text and the proxy relays it; an
+/// audit against that server applies the server's policy to its local
+/// checks, so one list rules and no local file is consulted (#500).
+#[test]
+fn an_audit_against_the_server_applies_the_server_s_policy() {
+    let policy = "delay_days = 5\n\n[[allow_git]]\nhost = \"github.com\"\nowner = \"t-rust-db\"\nreason = \"db-core\"\n";
+    let path = std::env::temp_dir().join(format!("sluis-policy-{}.toml", std::process::id()));
+    ok(fs::write(&path, policy));
+    let stack = Stack::start_with(
+        "audit-server-policy",
+        &["--policy".to_string(), path.display().to_string()],
+    );
+    let proxy = stack.proxy(0);
+    for path in [CRATE, TARBALL] {
+        assert_eq!(get(proxy.port, path).status, 200, "{path}");
+    }
+    let served = get(proxy.port, "/-/sluis/policy");
+    assert_eq!(
+        served.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&served.body)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&served.body),
+        policy,
+        "the policy in force, as text, through the proxy"
+    );
+
+    // The audit runs where a local policy says 3 days; the server says 5.
+    let xdg = XdgSandbox::new("audit-server-policy-ci");
+    let dir = project(&xdg, "1.0.0", CKSUM);
+    let out = audit(&stack, &xdg, &dir, &[]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    assert!(
+        text(&out).contains("delay=5d"),
+        "the server's policy, not a local file's: {}",
+        text(&out)
+    );
+    // A local file cannot skip a lockfile behind the server's back. The
+    // audit's directory holds a second lockfile under `fixtures/`, and a
+    // local policy (a stale one, delay 3) says to skip it; the server's
+    // policy has no skip, so both lockfiles are audited and the server's
+    // delay (5) is the one applied.
+    ok(fs::create_dir_all(dir.join("fixtures")));
+    ok(fs::copy(
+        dir.join("Cargo.lock"),
+        dir.join("fixtures/Cargo.lock"),
+    ));
+    let local = dir.join("sluis-policy.toml");
+    ok(fs::write(
+        &local,
+        "delay_days = 3\n\n[[audit_skip]]\npath = \"fixtures\"\nreason = \"a local file must not hide a lockfile from the server\"\n",
+    ));
+    let out = audit(&stack, &xdg, &dir, &[]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    let said = text(&out);
+    assert!(said.contains("delay=5d"), "the server's delay: {said}");
+    assert!(
+        said.contains("3 lockfiles"),
+        "the lockfile under fixtures/ is audited too: {said}"
+    );
+    ok(fs::remove_file(&local));
+
+    // A policy given by hand still wins: a reproducible audit.
+    let local = dir.join("sluis-policy.toml");
+    ok(fs::write(&local, "delay_days = 7\n"));
+    let out = audit(
+        &stack,
+        &xdg,
+        &dir,
+        &["--policy", local.to_str().unwrap_or_default()],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    assert!(text(&out).contains("delay=7d"), "{}", text(&out));
+    ok(fs::remove_file(&path));
+}

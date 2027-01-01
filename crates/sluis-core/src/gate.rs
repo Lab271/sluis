@@ -560,8 +560,34 @@ impl Gate {
         json_response(200, "OK", body.to_json().into_bytes(), "application/json")
     }
 
+    /// The policy in force, as text: a server audit applies the org's list
+    /// on the server to its local checks (allowed git owners and sources),
+    /// so one list rules (#500). With the defaults in force and no file
+    /// behind them, an empty body: the audit reads that as the defaults.
+    /// Only text that parses is in force, so only that is served.
+    #[mvl::partial]
+    #[mvl::effect(Fs)]
+    fn policy_answer(&self) -> Response {
+        let _ = self.policy();
+        let text = self.policy.text();
+        let response = Response {
+            status: 200,
+            reason: "OK".to_string(),
+            headers: vec![
+                (
+                    "Content-Type".to_string(),
+                    "text/plain; charset=utf-8".to_string(),
+                ),
+                ("Cache-Control".to_string(), "no-cache".to_string()),
+            ],
+            body: text.into_bytes(),
+        };
+        harden_data_plane(response)
+    }
+
     /// What the gate knows of one package: every version's state and the
     /// reason it stands there, for `sluis explain`.
+    #[mvl::partial]
     #[mvl::partial]
     fn explain_answer(&self, rest: &str) -> Response {
         use crate::explain;
@@ -831,6 +857,9 @@ impl Gate {
         }
         if let Some(rest) = request.path.strip_prefix(crate::protocol::EXPLAIN_PATH) {
             return self.explain_answer(rest);
+        }
+        if request.path == crate::protocol::POLICY_PATH {
+            return self.policy_answer();
         }
         if request.path == crate::snapshot::SNAPSHOT_PATH {
             return self.snapshot(&request);
