@@ -77,7 +77,15 @@ fn take_value(options: &mut Options, flag: &str, arg: &str) -> Result<(), String
     match flag {
         "--port" => options.port = arg.parse().map_err(|_| format!("invalid port: {arg}"))?,
         "--server" => {
-            options.server = Some(Origin::parse(arg).map_err(|e| format!("--server: {e}"))?);
+            let server = Origin::parse(arg).map_err(|e| format!("--server: {e}"))?;
+            // Over plain HTTP the token travels in the clear: loopback only.
+            let loopback = matches!(server.host.as_str(), "127.0.0.1" | "localhost" | "::1");
+            if ![server.tls, loopback].contains(&true) {
+                return Err(format!(
+                    "--server off this machine is https:// (mTLS); http:// is for loopback: {arg}"
+                ));
+            }
+            options.server = Some(server);
         }
         "--registry" => {
             options.registry =

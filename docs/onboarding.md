@@ -75,13 +75,15 @@ refuses (421) a request whose `Host` is not `127.0.0.1` or `localhost`, so
 web pages cannot use it. Any process under your account can use the proxy;
 a machine shared by several people is not a case sluis designs for.
 
-**Upgrading from 0.74.0 or earlier:** run `sluis setup` again. The earlier
-version wrote your sluis token into these files; this one writes settings
-without it, and removes the token an earlier setup left in
-`~/.cargo/credentials.toml` (while its undo log under
-`$XDG_STATE_HOME/sluis/setup` is still there). Until you do, go and cargo's
-git sources get a 404 from the proxy, because their address still has the
-token in it; pip, uv, npm and cargo keep working.
+**Upgrading from 0.74.0 or earlier:** run `sluis setup` again (with the same
+`--lockfile` arguments, if you used them, so cargo's git sources are
+rewritten too). The earlier version wrote your token into the settings of
+cargo, npm, uv, pip and go; this one writes settings without it, and removes
+the token an earlier setup left in `~/.cargo/credentials.toml` (while its
+undo log under `$XDG_STATE_HOME/sluis/setup` is still there). Until you do,
+go and cargo's git sources get a 404 from the proxy, because their address
+still has the token in it; pip, uv, npm and cargo keep working, and the
+proxy keeps the token out of its log.
 
 Check it works:
 

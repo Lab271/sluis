@@ -2,7 +2,7 @@
 //! the local test server: prefetch a project's lockfiles online, then build
 //! it with real cargo and npm while sluis runs offline and upstream is gone.
 
-use crate::dev::{XdgSandbox, npmrc, ok, with_token};
+use crate::dev::{XdgSandbox, npmrc, ok};
 use crate::harness::{
     blob, body, cargo_config, cargo_toml, dev_against, dev_with, get, run, succeeded, write,
 };
@@ -38,15 +38,12 @@ fn new_project(root: &Path, port: u16) -> PathBuf {
     project
 }
 
-fn cargo_env(root: &Path, home: &str, port: u16) -> Vec<(&'static str, OsString)> {
-    with_token(
-        port,
-        vec![
-            ("HOME", root.join("home").into()),
-            ("CARGO_HOME", root.join(home).into()),
-            ("CARGO_NET_RETRY", OsString::from("0")),
-        ],
-    )
+fn cargo_env(root: &Path, home: &str) -> Vec<(&'static str, OsString)> {
+    vec![
+        ("HOME", root.join("home").into()),
+        ("CARGO_HOME", root.join(home).into()),
+        ("CARGO_NET_RETRY", OsString::from("0")),
+    ]
 }
 
 fn npm_env(root: &Path, cache: &str) -> Vec<(&'static str, PathBuf)> {
@@ -70,7 +67,7 @@ fn prefetched_build_offline() {
             "cargo",
             &["generate-lockfile"],
             &project,
-            &cargo_env(&root, "cargo-online", dev.port),
+            &cargo_env(&root, "cargo-online"),
         ),
     );
     succeeded(
@@ -109,7 +106,7 @@ fn prefetched_build_offline() {
             "cargo",
             &["build"],
             &project,
-            &cargo_env(&root, "cargo-offline", offline.port),
+            &cargo_env(&root, "cargo-offline"),
         ),
     );
     succeeded(
@@ -165,7 +162,7 @@ fn uncached_fails_with_hint() {
         "cargo",
         &["build"],
         &project,
-        &cargo_env(&root, "cargo-home", dev.port),
+        &cargo_env(&root, "cargo-home"),
     );
     let stderr = String::from_utf8_lossy(&cargo.stderr);
     assert!(!cargo.status.success());

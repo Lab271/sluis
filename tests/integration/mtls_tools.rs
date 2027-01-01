@@ -7,9 +7,7 @@
 //! artifact came over the mTLS leg. `mtls.rs` covers the same legs with plain
 //! HTTP clients.
 
-use crate::dev::{
-    Spawned, TEST_TOKEN, XdgSandbox, cargo_token_env, ok, spawn_proxy, spawn_server_at,
-};
+use crate::dev::{Spawned, XdgSandbox, ok, spawn_proxy, spawn_server_at};
 use crate::mtls::{free_port, over_mtls, tls_server_sandbox, wait_until};
 use crate::split::upstream_args;
 use crate::upstream_server::UpstreamServer;
@@ -157,10 +155,9 @@ fn cargo_fetches_through_the_proxy_over_mtls() {
             ),
         ),
     ]);
-    let token = cargo_token_env(stack.port);
     assert_ok(
         "cargo fetch",
-        &stack.run("cargo", &["fetch"], &project, &token),
+        &stack.run("cargo", &["fetch"], &project, &[]),
     );
     stack.assert_downloaded("cargo fetch", "pkg:cargo/cfg-if@1.0.0");
 }
@@ -176,7 +173,7 @@ fn npm_installs_through_the_proxy_over_mtls() {
         (
             ".npmrc",
             &format!(
-                "registry=http://127.0.0.1:{p}/npm/\n//127.0.0.1:{p}/npm/:_authToken={TEST_TOKEN}\naudit=false\nfund=false\nupdate-notifier=false\n",
+                "registry=http://127.0.0.1:{p}/npm/\naudit=false\nfund=false\nupdate-notifier=false\n",
                 p = stack.port
             ),
         ),
@@ -189,7 +186,7 @@ fn npm_installs_through_the_proxy_over_mtls() {
 }
 
 fn index(port: u16) -> String {
-    format!("http://__token__:{TEST_TOKEN}@127.0.0.1:{port}/pypi/simple")
+    format!("http://127.0.0.1:{port}/pypi/simple")
 }
 
 #[test]

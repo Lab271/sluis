@@ -9,7 +9,10 @@
 //! authenticated whichever path leads to them.
 //!
 //! The token is 32 random bytes as hex, kept user-only under
-//! `$XDG_DATA_HOME/sluis`. It is never logged or echoed in a refusal.
+//! `$XDG_DATA_HOME/sluis`. It is never sent to a registry and never logged:
+//! a stale path token (settings written before #496 put it in Go's path and
+//! cargo's git path) is replaced by [`redact_path_token`] before the request
+//! is logged or forwarded.
 
 use crate::fsutil::{create_private_dir, read_string_if_present};
 use crate::http::request::RequestHead;
@@ -97,15 +100,75 @@ pub fn misdirected() -> Response {
     }
 }
 
-/// The proxy's guard: the Host check. The proxy asks no program on the
-/// machine for a token (#496), so this is all it requires of a request.
+/// The refusal for a request with more than one `Host` header: 400 Bad
+/// Request, since which host the client meant is not knowable (RFC 9112).
 #[mvl::total]
-pub fn check_host(request: &RequestHead) -> Result<(), Response> {
+pub fn ambiguous_host() -> Response {
+    Response {
+        status: 400,
+        reason: "Bad Request".to_string(),
+        headers: vec![(
+            "Content-Type".to_string(),
+            "text/plain; charset=utf-8".to_string(),
+        )],
+        body: b"sluis: this request has more than one Host header\n".to_vec(),
+    }
+}
+
+/// The Host part of both guards: exactly one `Host` header (400 otherwise),
+/// and it names loopback (421 otherwise). `host_is_loopback` reads the first
+/// header, which is the only one there is after this check.
+#[mvl::total]
+fn host_guard(request: &RequestHead) -> Result<(), Response> {
+    let hosts = request
+        .headers
+        .iter()
+        .filter(|(k, _)| k.eq_ignore_ascii_case("host"))
+        .count();
+    if hosts > 1 {
+        return Err(ambiguous_host());
+    }
     if host_is_loopback(request) {
         Ok(())
     } else {
         Err(misdirected())
     }
+}
+
+/// The proxy's guard: the Host check. The proxy asks no program on the
+/// machine for a token (#496), so this is all it requires of a request.
+#[mvl::total]
+pub fn check_host(request: &RequestHead) -> Result<(), Response> {
+    host_guard(request)
+}
+
+/// The request with a stale path token replaced. Settings written before
+/// #496 put the token, which is still the live credential toward a server
+/// over plain HTTP, in Go's path (`/go/<token>/…`) and cargo's git path
+/// (`/git/<token>/…`); a first segment of 64 hex digits under either is
+/// replaced before the request is logged or forwarded, so no log, record or
+/// refusal holds it. The request then names no module or repository and is
+/// answered 404, as #496 decided for stale settings. Any other request comes
+/// back unchanged.
+#[mvl::total]
+pub fn redact_path_token(request: RequestHead) -> RequestHead {
+    for prefix in ["/go/", "/git/"] {
+        let Some((segment, rest)) = request
+            .path
+            .strip_prefix(prefix)
+            .and_then(|tail| tail.split_once('/'))
+        else {
+            continue;
+        };
+        let stale = segment.len() == 64 && segment.chars().all(|c| c.is_ascii_hexdigit());
+        if stale {
+            return RequestHead {
+                path: format!("{prefix}stale-token/{rest}"),
+                ..request
+            };
+        }
+    }
+    request
 }
 
 /// The guard of a server's listener on loopback: the Host check, then the
@@ -126,9 +189,7 @@ impl Guard {
     /// `Ok` if the request may be answered, else the refusal to send.
     #[mvl::total]
     pub fn check(&self, request: &RequestHead, registry: Option<Registry>) -> Result<(), Response> {
-        if !host_is_loopback(request) {
-            return Err(misdirected());
-        }
+        host_guard(request)?;
         if self.presented(request) {
             return Ok(());
         }

@@ -647,13 +647,16 @@ fn mcdc__guard_check_953c6e23__v2_no_token_is_presented() {
     assert_eq!(guarded("/npm/ms", None), Err(401));
 }
 
-// == guard_check_host_c0eb0e25: the Host names loopback ======================
+// == guard_host_guard_8ca63712: more than one Host header ====================
 
-fn checked(host: &str) -> Result<(), u16> {
+fn hosts(hosts: &[&str]) -> Result<(), u16> {
     let request = sluis_core::http::request::RequestHead {
         method: "GET".to_string(),
         path: "/npm/ms".to_string(),
-        headers: vec![("Host".to_string(), host.to_string())],
+        headers: hosts
+            .iter()
+            .map(|h| ("Host".to_string(), h.to_string()))
+            .collect(),
     };
     sluis_core::guard::check_host(&request).map_err(|r| r.status)
 }
@@ -663,8 +666,8 @@ fn checked(host: &str) -> Result<(), u16> {
     non_snake_case,
     reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
 )]
-fn mcdc__guard_check_host_c0eb0e25__v1_the_host_is_loopback() {
-    assert_eq!(checked("127.0.0.1:7271"), Ok(()));
+fn mcdc__guard_host_guard_8ca63712__v1_two_host_headers() {
+    assert_eq!(hosts(&["127.0.0.1", "attacker.example"]), Err(400));
 }
 
 #[test]
@@ -672,8 +675,58 @@ fn mcdc__guard_check_host_c0eb0e25__v1_the_host_is_loopback() {
     non_snake_case,
     reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
 )]
-fn mcdc__guard_check_host_c0eb0e25__v2_the_host_is_not_loopback() {
-    assert_eq!(checked("attacker.example"), Err(421));
+fn mcdc__guard_host_guard_8ca63712__v2_one_host_header() {
+    assert_eq!(hosts(&["127.0.0.1"]), Ok(()));
+}
+
+// == guard_host_guard_c0eb0e25: the Host names loopback ======================
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__guard_host_guard_c0eb0e25__v1_the_host_is_loopback() {
+    assert_eq!(hosts(&["127.0.0.1:7271"]), Ok(()));
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__guard_host_guard_c0eb0e25__v2_the_host_is_not_loopback() {
+    assert_eq!(hosts(&["attacker.example"]), Err(421));
+}
+
+// == guard_redact_path_token_abb58a33: the segment is a stale token ==========
+
+fn redacted(path: &str) -> String {
+    sluis_core::guard::redact_path_token(sluis_core::http::request::RequestHead::get(path)).path
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__guard_redact_path_token_abb58a33__v1_a_stale_token_in_the_path() {
+    assert_eq!(
+        redacted(&format!(
+            "/go/{}/a.io/m/@v/list",
+            "5e11755e11755e11755e11755e11755e11755e11755e11755e11755e11755e11"
+        )),
+        "/go/stale-token/a.io/m/@v/list"
+    );
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "mcdc__<id>__v<N> naming convention, ADR-0011"
+)]
+fn mcdc__guard_redact_path_token_abb58a33__v2_no_stale_token_in_the_path() {
+    assert_eq!(redacted("/go/a.io/m/@v/list"), "/go/a.io/m/@v/list");
 }
 
 // == web_get_1ed69019: now >= s.taken && now - s.taken < CACHE_SECONDS ==

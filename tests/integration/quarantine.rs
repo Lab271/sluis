@@ -3,7 +3,7 @@
 //! cross to layer 3. Against the split `sluis server`, with the test server
 //! standing in for an upstream that tampers.
 
-use crate::dev::{XdgSandbox, npmrc, ok, with_token};
+use crate::dev::{XdgSandbox, npmrc, ok};
 use crate::harness::{body, cargo_config, cargo_toml, get, run, tampered, write};
 use crate::listeners::raw_request;
 use crate::record::{
@@ -172,14 +172,11 @@ fn cargo_lock(root: &Path, name: &str, port: u16) -> String {
         "cargo",
         &["generate-lockfile"],
         &project,
-        &with_token(
-            port,
-            vec![
-                ("HOME", root.join("home").into()),
-                ("CARGO_HOME", root.join(format!("cargo-home-{name}")).into()),
-                ("CARGO_NET_RETRY", OsString::from("0")),
-            ],
-        ),
+        &[
+            ("HOME", root.join("home").into()),
+            ("CARGO_HOME", root.join(format!("cargo-home-{name}")).into()),
+            ("CARGO_NET_RETRY", OsString::from("0")),
+        ],
     );
     assert!(
         out.status.success(),

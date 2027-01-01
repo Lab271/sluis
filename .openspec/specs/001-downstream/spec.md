@@ -132,9 +132,9 @@ In offline mode (`--offline` on `sluis dev` and `sluis proxy`; there is no `slui
 
 ### Requirement 5: Local protection [MUST]
 
-The downstream SHALL listen on loopback only and SHALL reject any request whose `Host` header is not `127.0.0.1` or `localhost` (DNS rebinding). It SHALL ask no program on the machine for a token: any local process may use it, and a request with no `Authorization` is served like any other (#496). What the downstream presents to the server is its own credential, never one the client had to present: the client certificate over mTLS, else the token the proxy keeps on the machine, with which it authenticates to a server over plain HTTP (ADR-0007). A token a program still sends, in a header or in the path as settings written before #496 do, changes nothing and gets no special treatment.
+The downstream SHALL listen on loopback only and SHALL reject any request whose `Host` header is not `127.0.0.1` or `localhost` (DNS rebinding); a request with more than one `Host` header SHALL be refused with 400, since which host it means is not knowable (RFC 9112). It SHALL ask no program on the machine for a token: any local process may use it, and a request with no `Authorization` is served like any other (#496). What the downstream presents to the server is its own credential, never one the client had to present: the client certificate over mTLS, else the token the proxy keeps on the machine, with which it authenticates to a server over plain HTTP (ADR-0007). A token a program still sends in a header changes nothing. A token still in the path, as settings written before #496 put it, SHALL be replaced before the request is logged or forwarded, so that no log, record or refusal holds it; the request then names no module or repository and is answered 404.
 
-**Implementation:** `crates/sluis-core/src/guard.rs::check_host` (the Host check), `crates/sluis-core/src/downstream.rs` (where the Host check runs, and the credential toward the server), `src/cli/setup.rs` (client configuration with no token)
+**Implementation:** `crates/sluis-core/src/guard.rs::check_host` (the Host check), `crates/sluis-core/src/guard.rs::redact_path_token` (the stale path token), `crates/sluis-core/src/downstream.rs` (where the Host check runs, and the credential toward the server), `src/cli/setup.rs` (client configuration with no token)
 
 #### Scenario: a request without a token is served
 
@@ -151,6 +151,22 @@ The downstream SHALL listen on loopback only and SHALL reject any request whose 
 - THEN the downstream responds 421 and serves nothing
 
 **Tests:** `tests/integration/guard.rs::foreign_host_refused`
+
+#### Scenario: a request with two Host headers is refused
+
+- GIVEN the downstream is running
+- WHEN a request arrives with `Host: 127.0.0.1` and `Host: attacker.example`
+- THEN the downstream responds 400 and serves nothing
+
+**Tests:** `tests/integration/guard.rs::a_request_with_two_host_headers_is_refused`
+
+#### Scenario: a stale path token is redacted before anything logs it
+
+- GIVEN settings written before #496, so that Go asks for `/go/<token>/a.io/m/@v/list`
+- WHEN the request is answered
+- THEN it is answered 404, and no log line, record or refusal holds the token
+
+**Tests:** `tests/unit/guard.rs::a_stale_path_token_is_replaced_before_anything_sees_it`, `tests/integration/go.rs::a_request_with_no_token_is_served_and_a_token_in_the_path_is_not_a_module`
 
 #### Scenario: the tools are configured with no token
 

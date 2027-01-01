@@ -223,15 +223,15 @@ Whatever leaves the machine SHALL go over mTLS. A server with `tls-cert`, `tls-k
 
 ### Requirement 8: No program is asked for a token, and no setting holds one [MUST]
 
-Layer 3 SHALL ask no program on the machine for a token (spec 001, Req 5), and no setting `sluis setup` writes SHALL hold one: cargo is pointed at sluis by `[source.crates-io]` and `[source.sluis]` alone, with no registry token, npm by `registry` alone, uv and pip by a plain index URL, and Go by a `GOPROXY` with no token in the path. The token itself SHALL be created user-only on first use by `sluis proxy`, `sluis dev` and `sluis server`, never printed, and presented only to a server: over plain HTTP on loopback, where the server's listener answers 401 to a request without it. A token a program still sends, or leaves in a Go or git path from settings written before #496, SHALL change nothing and get no special treatment.
+Layer 3 SHALL ask no program on the machine for a token (spec 001, Req 5), and no setting `sluis setup` writes SHALL hold one: cargo is pointed at sluis by `[source.crates-io]` and `[source.sluis]` alone, with no registry token, npm by `registry` alone, uv and pip by a plain index URL, and Go by a `GOPROXY` with no token in the path. The token itself SHALL be created user-only on first use by `sluis proxy`, `sluis dev` and `sluis server`, never printed, and presented only to a server: over plain HTTP on loopback, where the server's listener answers 401 to a request without it. A token a program still sends in a header SHALL change nothing. A token still in a Go or git path, as settings written before #496 put it, SHALL be replaced before the request is logged or forwarded (spec 001, Req 5), and the request SHALL be answered 404.
 
-**Implementation:** `crates/sluis-core/src/guard.rs::check_host`, `crates/sluis-core/src/guard.rs::load_or_create`, `crates/sluis-core/src/guard.rs::read_token`, `src/cli/layers.rs::open_token`, `src/cli/setup.rs::targets`
+**Implementation:** `crates/sluis-core/src/guard.rs::check_host`, `crates/sluis-core/src/guard.rs::redact_path_token`, `crates/sluis-core/src/guard.rs::load_or_create`, `crates/sluis-core/src/guard.rs::read_token`, `src/cli/layers.rs::open_token`, `src/cli/setup.rs::targets`
 
 #### Scenario: the proxy's guard needs a loopback Host and no token
 
 - GIVEN a request for any path, `config.json` included
-- WHEN it comes with a loopback `Host`, with or without an `Authorization` header, and then with a foreign `Host`
-- THEN the first two pass the guard and the third is refused with 421
+- WHEN it comes with a loopback `Host`, with or without an `Authorization` header, then with a foreign `Host`, and then with two `Host` headers
+- THEN the first two pass the guard, the third is refused with 421 and the fourth with 400
 
 **Tests:** `tests/unit/guard.rs::the_proxy_s_guard_needs_loopback_and_no_token`, `tests/unit/go.rs::the_proxy_s_guard_asks_for_no_token_in_the_path`
 
@@ -243,13 +243,13 @@ Layer 3 SHALL ask no program on the machine for a token (spec 001, Req 5), and n
 
 **Tests:** `tests/unit/guard.rs::a_server_s_listener_wants_the_token_raw`, `tests/unit/guard.rs::a_server_s_listener_refuses_a_foreign_host_before_the_token`
 
-#### Scenario: a token left in a path is no module
+#### Scenario: a token left in a path is no module, and is not logged
 
 - GIVEN `sluis dev` and a Go module list asked for under `/go/<token>/`, as settings written before #496 do
 - WHEN the request arrives, and when the same list is asked for under `/go/`
-- THEN the first is answered 404 and the second is served
+- THEN the first is answered 404 with the token kept out of every log, and the second is served
 
-**Tests:** `tests/integration/go.rs::a_request_with_no_token_is_served_and_a_token_in_the_path_is_not_a_module`
+**Tests:** `tests/integration/go.rs::a_request_with_no_token_is_served_and_a_token_in_the_path_is_not_a_module`, `tests/unit/guard.rs::a_stale_path_token_is_replaced_before_anything_sees_it`
 
 #### Scenario: the token is created by the proxy, user-only
 

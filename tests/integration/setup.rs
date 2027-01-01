@@ -490,6 +490,25 @@ fn undo_reverts_the_file_setup_edited_not_the_one_the_environment_names_now() {
 // == uv and pip (E5-S7, #123) ===============================================
 
 #[test]
+fn undo_keeps_a_created_file_that_holds_settings_of_its_own() {
+    let home = Home::new();
+    let uv_toml = home.path().join(".config/uv/uv.toml");
+    let setup = home.sluis(&["setup"]);
+    assert!(setup.status.success(), "{setup:?}");
+    assert!(read(&uv_toml).is_some(), "setup created uv's file");
+
+    // The developer adds settings of their own to the file setup created.
+    ok(std::fs::write(
+        &uv_toml,
+        "index-url = \"http://127.0.0.1:7271/pypi/simple\"\npython-downloads = \"never\"\nnative-tls = true\n",
+    ));
+    let undo = home.sluis(&["setup", "--undo"]);
+    assert!(undo.status.success(), "{undo:?}");
+    // sluis's edits are taken out; the developer's own setting stays.
+    assert_eq!(read(&uv_toml).as_deref(), Some("native-tls = true\n"));
+}
+
+#[test]
 fn setup_points_uv_and_pip_at_sluis_and_undo_restores_them_byte_for_byte() {
     let home = Home::new();
     let uv_toml = home.path().join(".config/uv/uv.toml");

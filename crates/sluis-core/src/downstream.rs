@@ -13,7 +13,7 @@
 //! says about each package, so the list never leaves for the public registry
 //! and the data plane between the layers stays `GET` only.
 
-use crate::guard::{check_host, with_authorization};
+use crate::guard::{check_host, redact_path_token, with_authorization};
 use crate::hash::Sha256;
 use crate::http::Limits;
 use crate::http::client::fetch_via;
@@ -446,11 +446,21 @@ impl Downstream {
             .collect())
     }
 
+    /// The request as the proxy admits it: a stale path token (#496)
+    /// replaced, so nothing logs or forwards the credential. The listener
+    /// calls this before it logs the path; [`Downstream::handle`] repeats
+    /// it, which changes nothing once done.
+    #[mvl::total]
+    pub fn admit(&self, request: RequestHead) -> RequestHead {
+        redact_path_token(request)
+    }
+
     /// Answer a package manager: `config.json` locally for cargo, artifacts
     /// verified (from the store when current metadata references them),
     /// everything else through the gate.
     #[mvl::partial]
     pub fn handle(&self, request: RequestHead) -> Response {
+        let request = redact_path_token(request);
         let path = request.path.clone();
         let is_head = request.method == "HEAD";
         let response = harden_data_plane(self.respond(request));

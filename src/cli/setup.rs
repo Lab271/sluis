@@ -463,9 +463,19 @@ fn revert(recorded: &Recorded) -> Result<(), String> {
     }
     if recorded.existed {
         write_file(&recorded.path, &content)
-    } else if recorded.path.exists() {
-        std::fs::remove_file(&recorded.path).map_err(|e| e.to_string())
+    } else if content.trim().is_empty() {
+        if recorded.path.exists() {
+            std::fs::remove_file(&recorded.path).map_err(|e| e.to_string())?;
+        }
+        Ok(())
     } else {
+        // The file setup created holds settings of its own now: keep it,
+        // with sluis's edits taken out, rather than delete the user's.
+        write_file(&recorded.path, &content)?;
+        println!(
+            "sluis setup: kept {}: it holds settings of its own now",
+            recorded.path.display()
+        );
         Ok(())
     }
 }

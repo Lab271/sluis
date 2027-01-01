@@ -68,6 +68,8 @@ fn no_token_needed() {
         );
     }
 
+    // Two `Host` headers are refused with 400 on their own test below.
+
     // cargo's config.json asks for no token.
     let config = raw_get(dev.port, "/cargo/index/config.json", "localhost:1234", None);
     assert_eq!(config.status, 200);
@@ -119,6 +121,25 @@ fn foreign_host_refused() {
             "layer on {port} with the token"
         );
     }
+    assert_eq!(server.total_requests(), 0);
+}
+
+#[test]
+fn a_request_with_two_host_headers_is_refused() {
+    let server = UpstreamServer::start();
+    let dev = dev_against(&server, XdgSandbox::new("guard-two-hosts"));
+    // Which host the client meant is not knowable (RFC 9112), so 400, even
+    // with loopback first.
+    let mut stream = ok(TcpStream::connect(("127.0.0.1", dev.port)));
+    ok(stream.write_all(
+        b"GET /npm/ms HTTP/1.1\r\nHost: 127.0.0.1\r\nHost: attacker.example\r\nConnection: close\r\n\r\n",
+    ));
+    let r = ok(read_response(
+        &mut BufReader::new(stream),
+        &Limits::standard(),
+        false,
+    ));
+    assert_eq!(r.status, 400, "{}", body(&r));
     assert_eq!(server.total_requests(), 0);
 }
 

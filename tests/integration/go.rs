@@ -133,9 +133,15 @@ fn a_request_with_no_token_is_served_and_a_token_in_the_path_is_not_a_module() {
     assert_eq!(server.requests(LIST), 1);
 
     // The token an earlier `sluis setup` put in Go's path is gone (#496):
-    // the proxy gives it no special treatment, it is simply no module.
+    // the proxy gives it no special treatment, it is simply no module — and
+    // it is kept out of every log.
     let stale = go_get(dev.port, &format!("/go/{TEST_TOKEN}{LIST}"));
     assert_eq!(stale.status, 404, "{}", body(&stale));
+    assert!(
+        !dev.log().join("\n").contains(TEST_TOKEN),
+        "the token reached the log:\n{}",
+        dev.log().join("\n")
+    );
 }
 
 #[test]

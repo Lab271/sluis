@@ -2,7 +2,9 @@
 //! server's listener on loopback requires, and the token file. The proxy
 //! itself asks no program on the machine for a token.
 
-use sluis_core::guard::{Guard, check_host, host_is_loopback, load_or_create, read_token};
+use sluis_core::guard::{
+    Guard, check_host, host_is_loopback, load_or_create, read_token, redact_path_token,
+};
 use sluis_core::http::request::RequestHead;
 use sluis_core::registry::Registry;
 use std::os::unix::fs::PermissionsExt;
@@ -80,6 +82,53 @@ fn the_proxy_s_guard_needs_loopback_and_no_token() {
             "{headers:?} must be refused"
         );
     }
+    // Two `Host` headers: which host the client meant is not knowable (RFC
+    // 9112), so 400, even with loopback first.
+    for headers in [
+        vec![("Host", "127.0.0.1"), ("Host", "attacker.example")],
+        vec![("Host", "attacker.example"), ("Host", "127.0.0.1")],
+    ] {
+        let refusal = check_host(&request("/npm/left-pad", &headers));
+        assert!(
+            matches!(refusal, Err(r) if r.status == 400),
+            "{headers:?} must be refused"
+        );
+    }
+}
+
+#[test]
+fn a_stale_path_token_is_replaced_before_anything_sees_it() {
+    // Settings written before #496 put the token, still the live credential,
+    // in Go's path and cargo's git path. It is replaced, never logged.
+    let stale = format!("/go/{TOKEN}/a.io/m/@v/list");
+    let redacted = redact_path_token(request(&stale, &[("Host", "127.0.0.1")]));
+    assert_eq!(redacted.path, "/go/stale-token/a.io/m/@v/list");
+    assert!(!redacted.path.contains(TOKEN));
+
+    let git = format!("/git/{TOKEN}/github.com/o/r/info/refs?service=git-upload-pack");
+    let redacted = redact_path_token(request(&git, &[]));
+    assert_eq!(
+        redacted.path,
+        "/git/stale-token/github.com/o/r/info/refs?service=git-upload-pack"
+    );
+    assert!(!redacted.path.contains(TOKEN));
+
+    // Anything else comes back unchanged, the near misses included.
+    for path in [
+        "/go/a.io/m/@v/list",
+        "/git/github.com/o/r/info/refs?service=git-upload-pack",
+        "/npm/left-pad",
+        "/go",
+        &format!("/go/{}g/a.io/m/@v/list", &TOKEN[..63]),
+        &format!("/go/{TOKEN}x/a.io/m/@v/list"),
+        "/go/not-a-token-at-all-just-a-module-name/a.io/m/@v/list",
+    ] {
+        assert_eq!(
+            redact_path_token(request(path, &[])).path,
+            path,
+            "{path} must come back as it came"
+        );
+    }
 }
 
 #[test]
@@ -119,6 +168,14 @@ fn a_server_s_listener_refuses_a_foreign_host_before_the_token() {
         None,
     );
     assert!(matches!(refusal, Err(r) if r.status == 421));
+    let refusal = guard.check(
+        &request(
+            "/npm/ms",
+            &[("Host", "127.0.0.1"), ("Host", "attacker.example")],
+        ),
+        None,
+    );
+    assert!(matches!(refusal, Err(r) if r.status == 400));
 }
 
 #[test]
