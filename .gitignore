@@ -22,6 +22,9 @@ target
 
 # spike sandboxes (CARGO_HOME, caches)
 .sandbox/
+# A spike's own Cargo.lock: written when it is run, not kept (the spike
+# resolves when it is run; the lockfiles of September 2026 are gone)
+tests/spike/*/Cargo.lock
 tests/spike/001_proxy_rust/demo/.cargo/
 tests/spike/001_proxy_rust/demo/Cargo.lock
 tests/spike/002_proxy_npm/demo/.npmrc
